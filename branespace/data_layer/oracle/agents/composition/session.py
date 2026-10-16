@@ -90,6 +90,9 @@ from branespace.data_layer.oracle.models.embedding_presets import (
 )
 from branespace.data_layer.oracle.models.message_vectors import OracleMessageVectorStore
 from branespace.data_layer.oracle.models.native_tool_checks import OracleNativeToolCheckStore
+from branespace.data_layer.oracle.models.projection_journal import (
+    OracleRelevanceProjectionJournalStore,
+)
 from branespace.data_layer.oracle.operational_failures.store import OracleOperationalFailureStore
 from branespace.data_layer.oracle.relevance.domain_record_changes import (
     OracleDomainRecordRelevanceChangeStore,
@@ -377,6 +380,12 @@ class OracleConversationSession:
         )
         self.relevance_queries = OracleRelevanceQueryOperationStore(connection, self.transactions)
         self.relevance_messages = OracleMessageRelevanceSource(connection)
+        self.relevance_journal = OracleRelevanceProjectionJournalStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            require_readable=self.require_coherent_read,
+        )
         self.message_vectors = OracleMessageVectorStore(
             connection,
             self.transactions,
@@ -514,6 +523,7 @@ class OracleConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.relevance_journal,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -618,6 +628,7 @@ class OracleConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.relevance_journal,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

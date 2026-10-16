@@ -149,6 +149,49 @@ class MessageVectorStorageCompositionTests(unittest.TestCase):
                     signature(getattr(implementation, operation)).bind(None, **arguments)
 
 
+class ProjectionJournalStorageCompositionTests(unittest.TestCase):
+    def test_native_journals_implement_only_the_engine_neutral_port_calls(self):
+        from importlib import import_module
+
+        from branespace.kernel.ports.relevance.projection_journal import (
+            RelevanceProjectionJournalStore,
+        )
+
+        calls = {
+            "save": {"record": None, "previous": None, "scope": None},
+            "get": {"job_id": None, "operation_id": None},
+            "list_page": {"job_id": None, "after_operation_id": None, "limit": 64},
+        }
+        self.assertEqual(
+            {name for name in RelevanceProjectionJournalStore.__dict__ if not name.startswith("_")},
+            set(calls),
+        )
+        for engine, prefix in (
+            ("sqlite", "SQLite"),
+            ("postgresql", "PostgreSQL"),
+            ("oracle", "Oracle"),
+            ("mysql", "MySQL"),
+            ("sqlserver", "SQLServer"),
+        ):
+            module = (
+                "relevance.vectors.journal" if engine == "sqlite" else "models.projection_journal"
+            )
+            implementation = getattr(
+                import_module(f"branespace.data_layer.{engine}.{module}"),
+                prefix + "RelevanceProjectionJournalStore",
+            )
+            self.assertEqual(
+                {name for name in implementation.__dict__ if not name.startswith("_")},
+                set(calls),
+            )
+            for operation, arguments in calls.items():
+                with self.subTest(engine=engine, operation=operation):
+                    signature(getattr(RelevanceProjectionJournalStore, operation)).bind(
+                        None, **arguments
+                    )
+                    signature(getattr(implementation, operation)).bind(None, **arguments)
+
+
 class StartupStorageFactoryTests(unittest.TestCase):
     def test_factory_contract_and_implementations_exclude_private_host_dependencies(self):
         from importlib import import_module

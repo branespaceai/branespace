@@ -58,3 +58,51 @@ BEGIN
     END IF;
 END
 /
+
+-- Exact owner journal in selected storage; target/base descriptors belong to the parent Job.
+CREATE TABLE relevance_projection_operation_journal (
+    operation_id VARCHAR(36) NOT NULL PRIMARY KEY,
+    job_id VARCHAR(36) NOT NULL,
+    operation_digest VARCHAR(71) NOT NULL UNIQUE,
+    operation_kind VARCHAR(12) NOT NULL,
+    opening_acquisition_generation BIGINT NOT NULL,
+    opening_checkpoint_revision BIGINT NOT NULL,
+    opening_target_revision BIGINT NOT NULL,
+    target_corpus_revision BIGINT NOT NULL,
+    from_revision BIGINT NOT NULL,
+    through_revision BIGINT NOT NULL,
+    batch_digest VARCHAR(71),
+    opened_at VARCHAR(64) NOT NULL,
+    execute_request_digest VARCHAR(71),
+    recovery_request_digest VARCHAR(71),
+    state VARCHAR(24) NOT NULL,
+    embedding_was_dispatched BIGINT NOT NULL,
+    revision BIGINT NOT NULL,
+    response_payload LONGTEXT,
+    FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    CHECK (operation_kind IN ('seed','apply','finalize')),
+    CHECK (opening_acquisition_generation BETWEEN 1 AND 9007199254740991),
+    CHECK (opening_checkpoint_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (opening_target_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (target_corpus_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (from_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (through_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (revision BETWEEN 0 AND 9007199254740991),
+    CHECK ((operation_kind='apply' AND batch_digest IS NOT NULL AND from_revision>=1 AND through_revision>=from_revision AND through_revision<=target_corpus_revision) OR (operation_kind='seed' AND batch_digest IS NULL AND from_revision=0) OR (operation_kind='finalize' AND batch_digest IS NULL AND from_revision=target_corpus_revision AND through_revision=target_corpus_revision)),
+    CHECK (state IN ('reserved','embedding_dispatched','completed','aborted','effect_unresolved')),
+    CHECK (embedding_was_dispatched IN (0,1)),
+    CHECK (operation_kind='apply' OR embedding_was_dispatched=0),
+    CHECK (state NOT IN ('reserved','aborted') OR embedding_was_dispatched=0),
+    CHECK (state<>'embedding_dispatched' OR embedding_was_dispatched=1),
+    CHECK (state IN ('aborted','effect_unresolved') OR execute_request_digest IS NOT NULL),
+    CHECK ((state IN ('aborted','effect_unresolved') AND recovery_request_digest IS NOT NULL) OR (state NOT IN ('aborted','effect_unresolved') AND recovery_request_digest IS NULL)),
+    CHECK ((state IN ('reserved','embedding_dispatched') AND response_payload IS NULL) OR (state IN ('completed','aborted','effect_unresolved') AND response_payload IS NOT NULL)),
+    CHECK (response_payload IS NULL OR (JSON_VALID(response_payload) AND JSON_TYPE(CAST(response_payload AS JSON))='OBJECT' AND CHAR_LENGTH(response_payload)<=65536))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE INDEX relevance_journal_job_page ON relevance_projection_operation_journal(job_id,operation_id)
+/
+CREATE TRIGGER relevance_journal_update_guard BEFORE UPDATE ON relevance_projection_operation_journal FOR EACH ROW BEGIN IF (OLD.operation_id<>NEW.operation_id OR OLD.job_id<>NEW.job_id OR OLD.operation_digest<>NEW.operation_digest OR OLD.operation_kind<>NEW.operation_kind OR OLD.opening_acquisition_generation<>NEW.opening_acquisition_generation OR OLD.opening_checkpoint_revision<>NEW.opening_checkpoint_revision OR OLD.opening_target_revision<>NEW.opening_target_revision OR OLD.target_corpus_revision<>NEW.target_corpus_revision OR OLD.from_revision<>NEW.from_revision OR OLD.through_revision<>NEW.through_revision OR COALESCE(OLD.batch_digest,'-')<>COALESCE(NEW.batch_digest,'-') OR OLD.opened_at<>NEW.opened_at OR COALESCE(OLD.execute_request_digest,'-')<>COALESCE(NEW.execute_request_digest,'-') OR NEW.revision<>OLD.revision+1 OR NOT ((OLD.state='reserved' AND NEW.state IN ('embedding_dispatched','completed','aborted','effect_unresolved')) OR (OLD.state='embedding_dispatched' AND NEW.state IN ('completed','effect_unresolved'))) OR (NEW.state<>'embedding_dispatched' AND NEW.embedding_was_dispatched<>OLD.embedding_was_dispatched)) THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20025,MESSAGE_TEXT='Projection journal transition conflicts'; END IF; END
+/
+CREATE TRIGGER relevance_journal_delete_guard BEFORE DELETE ON relevance_projection_operation_journal FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20025,MESSAGE_TEXT='Projection journal history is retained'; END
+/

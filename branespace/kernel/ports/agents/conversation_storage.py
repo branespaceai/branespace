@@ -96,6 +96,7 @@ from branespace.kernel.ports.models.model_embedding_target_presets import (
     ModelEmbeddingTargetPresetStore,
 )
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStore
+from branespace.kernel.ports.relevance.projection_journal import RelevanceProjectionJournalStore
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationStore,
 )
@@ -279,6 +280,7 @@ class ConversationStorageSession(Protocol):
     domain_records: DomainRecordProjectionStore
     structured_content: StructuredContentStore
     message_vectors: MessageVectorStore
+    relevance_journal: RelevanceProjectionJournalStore
     managed_input_content: ManagedInputContentStore
     domain_record_changes: DomainRecordChangeStore
     local_identity: LocalIdentityStore

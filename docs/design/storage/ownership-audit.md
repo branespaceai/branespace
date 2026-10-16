@@ -239,3 +239,11 @@ storage custody, not a runtime cutover or ANN implementation. The relevance and
 Memory plugin splits above still require integration and removal. See the
 [message-vector checkpoint](message-vector-storage-rd.md) for exact scope and
 verification evidence.
+
+The operation-journal dependency now also has selected-storage implementations
+behind one typed interface in all five adapters. It retains operation identity,
+dispatch/receipt/recovery state and native Job relationships, and shares the
+message-vector writer transaction. Eleven focused cases pass on SQLite,
+PostgreSQL, Oracle and MySQL; SQL Server native execution remains unrun. This
+still does not switch the relevance runtime away from private SQLite. See the
+[journal checkpoint](projection-journal-rd.md) for evidence and remaining work.

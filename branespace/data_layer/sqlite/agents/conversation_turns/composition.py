@@ -153,6 +153,9 @@ from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevance
 from branespace.data_layer.sqlite.relevance.spatial_neighborhoods.store import (
     SQLiteSpatialCandidateReader,
 )
+from branespace.data_layer.sqlite.relevance.vectors.journal import (
+    SQLiteRelevanceProjectionJournalStore,
+)
 from branespace.data_layer.sqlite.relevance.vectors.store import SQLiteMessageVectorStore
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
@@ -392,6 +395,12 @@ class SQLiteConversationSession:
         )
         self.relevance_queries = SQLiteRelevanceQueryOperationStore(connection)
         self.relevance_messages = SQLiteMessageRelevanceSource(connection)
+        self.relevance_journal = SQLiteRelevanceProjectionJournalStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            require_readable=self.require_coherent_read,
+        )
         self.message_vectors = SQLiteMessageVectorStore(
             connection,
             self.transactions,
@@ -538,6 +547,7 @@ class SQLiteConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.relevance_journal,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -656,6 +666,7 @@ class SQLiteConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.relevance_journal,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

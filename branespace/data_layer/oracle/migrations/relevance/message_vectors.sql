@@ -57,3 +57,49 @@ DECLARE matches NUMBER; BEGIN
     IF matches<>1 THEN RAISE_APPLICATION_ERROR(-20024,'Vector dimensions differ'); END IF;
 END;
 /
+
+-- Exact owner journal in selected storage; target/base descriptors belong to the parent Job.
+CREATE TABLE relevance_projection_operation_journal (
+    operation_id VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+    job_id VARCHAR2(36 CHAR) NOT NULL,
+    operation_digest VARCHAR2(71 CHAR) NOT NULL UNIQUE,
+    operation_kind VARCHAR2(12 CHAR) NOT NULL,
+    opening_acquisition_generation NUMBER(19) NOT NULL,
+    opening_checkpoint_revision NUMBER(19) NOT NULL,
+    opening_target_revision NUMBER(19) NOT NULL,
+    target_corpus_revision NUMBER(19) NOT NULL,
+    from_revision NUMBER(19) NOT NULL,
+    through_revision NUMBER(19) NOT NULL,
+    batch_digest VARCHAR2(71 CHAR),
+    opened_at VARCHAR2(64 CHAR) NOT NULL,
+    execute_request_digest VARCHAR2(71 CHAR),
+    recovery_request_digest VARCHAR2(71 CHAR),
+    state VARCHAR2(24 CHAR) NOT NULL,
+    embedding_was_dispatched NUMBER(19) NOT NULL,
+    revision NUMBER(19) NOT NULL,
+    response_payload CLOB,
+    FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    CHECK (operation_kind IN ('seed','apply','finalize')),
+    CHECK (opening_acquisition_generation BETWEEN 1 AND 9007199254740991),
+    CHECK (opening_checkpoint_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (opening_target_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (target_corpus_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (from_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (through_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (revision BETWEEN 0 AND 9007199254740991),
+    CHECK ((operation_kind='apply' AND batch_digest IS NOT NULL AND from_revision>=1 AND through_revision>=from_revision AND through_revision<=target_corpus_revision) OR (operation_kind='seed' AND batch_digest IS NULL AND from_revision=0) OR (operation_kind='finalize' AND batch_digest IS NULL AND from_revision=target_corpus_revision AND through_revision=target_corpus_revision)),
+    CHECK (state IN ('reserved','embedding_dispatched','completed','aborted','effect_unresolved')),
+    CHECK (embedding_was_dispatched IN (0,1)),
+    CHECK (operation_kind='apply' OR embedding_was_dispatched=0),
+    CHECK (state NOT IN ('reserved','aborted') OR embedding_was_dispatched=0),
+    CHECK (state<>'embedding_dispatched' OR embedding_was_dispatched=1),
+    CHECK (state IN ('aborted','effect_unresolved') OR execute_request_digest IS NOT NULL),
+    CHECK ((state IN ('aborted','effect_unresolved') AND recovery_request_digest IS NOT NULL) OR (state NOT IN ('aborted','effect_unresolved') AND recovery_request_digest IS NULL)),
+    CHECK ((state IN ('reserved','embedding_dispatched') AND response_payload IS NULL) OR (state IN ('completed','aborted','effect_unresolved') AND response_payload IS NOT NULL)),
+    CHECK (response_payload IS NULL OR (response_payload IS JSON STRICT WITH UNIQUE KEYS))
+)
+/
+CREATE INDEX relevance_journal_job_page ON relevance_projection_operation_journal(job_id,operation_id)
+/
+CREATE TRIGGER relevance_journal_guard BEFORE UPDATE OR DELETE ON relevance_projection_operation_journal FOR EACH ROW BEGIN IF DELETING THEN RAISE_APPLICATION_ERROR(-20025,'Projection journal history is retained'); END IF; IF (:OLD.operation_id<>:NEW.operation_id OR :OLD.job_id<>:NEW.job_id OR :OLD.operation_digest<>:NEW.operation_digest OR :OLD.operation_kind<>:NEW.operation_kind OR :OLD.opening_acquisition_generation<>:NEW.opening_acquisition_generation OR :OLD.opening_checkpoint_revision<>:NEW.opening_checkpoint_revision OR :OLD.opening_target_revision<>:NEW.opening_target_revision OR :OLD.target_corpus_revision<>:NEW.target_corpus_revision OR :OLD.from_revision<>:NEW.from_revision OR :OLD.through_revision<>:NEW.through_revision OR COALESCE(:OLD.batch_digest,'-')<>COALESCE(:NEW.batch_digest,'-') OR :OLD.opened_at<>:NEW.opened_at OR COALESCE(:OLD.execute_request_digest,'-')<>COALESCE(:NEW.execute_request_digest,'-') OR :NEW.revision<>:OLD.revision+1 OR NOT ((:OLD.state='reserved' AND :NEW.state IN ('embedding_dispatched','completed','aborted','effect_unresolved')) OR (:OLD.state='embedding_dispatched' AND :NEW.state IN ('completed','effect_unresolved'))) OR (:NEW.state<>'embedding_dispatched' AND :NEW.embedding_was_dispatched<>:OLD.embedding_was_dispatched)) THEN RAISE_APPLICATION_ERROR(-20025,'Projection journal transition conflicts'); END IF; END;
+/

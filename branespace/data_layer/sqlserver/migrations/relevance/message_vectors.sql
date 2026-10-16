@@ -57,3 +57,51 @@ AS BEGIN SET XACT_ABORT OFF;
         THROW 50024,'Vector dimensions differ',1;
 END
 /
+
+-- Exact owner journal in selected storage; target/base descriptors belong to the parent Job.
+CREATE TABLE relevance_projection_operation_journal (
+    operation_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL PRIMARY KEY NONCLUSTERED,
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    operation_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL UNIQUE,
+    operation_kind NVARCHAR(12) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    opening_acquisition_generation BIGINT NOT NULL,
+    opening_checkpoint_revision BIGINT NOT NULL,
+    opening_target_revision BIGINT NOT NULL,
+    target_corpus_revision BIGINT NOT NULL,
+    from_revision BIGINT NOT NULL,
+    through_revision BIGINT NOT NULL,
+    batch_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8,
+    opened_at NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    execute_request_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8,
+    recovery_request_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8,
+    state NVARCHAR(24) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    embedding_was_dispatched BIGINT NOT NULL,
+    revision BIGINT NOT NULL,
+    response_payload NVARCHAR(MAX),
+    FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    CHECK (operation_kind IN ('seed','apply','finalize')),
+    CHECK (opening_acquisition_generation BETWEEN 1 AND 9007199254740991),
+    CHECK (opening_checkpoint_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (opening_target_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (target_corpus_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (from_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (through_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (revision BETWEEN 0 AND 9007199254740991),
+    CHECK ((operation_kind='apply' AND batch_digest IS NOT NULL AND from_revision>=1 AND through_revision>=from_revision AND through_revision<=target_corpus_revision) OR (operation_kind='seed' AND batch_digest IS NULL AND from_revision=0) OR (operation_kind='finalize' AND batch_digest IS NULL AND from_revision=target_corpus_revision AND through_revision=target_corpus_revision)),
+    CHECK (state IN ('reserved','embedding_dispatched','completed','aborted','effect_unresolved')),
+    CHECK (embedding_was_dispatched IN (0,1)),
+    CHECK (operation_kind='apply' OR embedding_was_dispatched=0),
+    CHECK (state NOT IN ('reserved','aborted') OR embedding_was_dispatched=0),
+    CHECK (state<>'embedding_dispatched' OR embedding_was_dispatched=1),
+    CHECK (state IN ('aborted','effect_unresolved') OR execute_request_digest IS NOT NULL),
+    CHECK ((state IN ('aborted','effect_unresolved') AND recovery_request_digest IS NOT NULL) OR (state NOT IN ('aborted','effect_unresolved') AND recovery_request_digest IS NULL)),
+    CHECK ((state IN ('reserved','embedding_dispatched') AND response_payload IS NULL) OR (state IN ('completed','aborted','effect_unresolved') AND response_payload IS NOT NULL)),
+    CHECK (response_payload IS NULL OR (ISJSON(response_payload)=1 AND LEN(response_payload)<=65536))
+)
+/
+CREATE INDEX relevance_journal_job_page ON relevance_projection_operation_journal(job_id,operation_id)
+/
+CREATE TRIGGER relevance_journal_update_guard ON relevance_projection_operation_journal AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; IF EXISTS (SELECT 1 FROM inserted n FULL JOIN deleted o ON n.operation_id=o.operation_id WHERE n.operation_id IS NULL OR o.operation_id IS NULL OR (o.operation_id<>n.operation_id OR o.job_id<>n.job_id OR o.operation_digest<>n.operation_digest OR o.operation_kind<>n.operation_kind OR o.opening_acquisition_generation<>n.opening_acquisition_generation OR o.opening_checkpoint_revision<>n.opening_checkpoint_revision OR o.opening_target_revision<>n.opening_target_revision OR o.target_corpus_revision<>n.target_corpus_revision OR o.from_revision<>n.from_revision OR o.through_revision<>n.through_revision OR COALESCE(o.batch_digest,'-')<>COALESCE(n.batch_digest,'-') OR o.opened_at<>n.opened_at OR COALESCE(o.execute_request_digest,'-')<>COALESCE(n.execute_request_digest,'-') OR n.revision<>o.revision+1 OR NOT ((o.state='reserved' AND n.state IN ('embedding_dispatched','completed','aborted','effect_unresolved')) OR (o.state='embedding_dispatched' AND n.state IN ('completed','effect_unresolved'))) OR (n.state<>'embedding_dispatched' AND n.embedding_was_dispatched<>o.embedding_was_dispatched))) THROW 50025,'Projection journal transition conflicts',1; END
+/
+CREATE TRIGGER relevance_journal_delete_guard ON relevance_projection_operation_journal AFTER DELETE AS BEGIN SET XACT_ABORT OFF; THROW 50025,'Projection journal history is retained',1; END
+/
