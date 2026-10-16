@@ -54,6 +54,9 @@ from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections im
 )
 from branespace.data_layer.sqlite.agents.native_tools.checks import SQLiteNativeToolCheckStore
 from branespace.data_layer.sqlite.agents.origin_custody.store import SQLiteOriginAttemptStore
+from branespace.data_layer.sqlite.agents.pending_inputs.content import (
+    SQLiteManagedInputContentStore,
+)
 from branespace.data_layer.sqlite.agents.pending_inputs.managed import (
     SQLiteManagedPendingInputStore,
 )
@@ -277,6 +280,13 @@ class SQLiteConversationSession:
         )
         self.profile_history = SQLiteProfileHistoryReader(connection, self.transactions)
         self.presets = SQLiteAgentRunCompositionPresetStore(connection)
+        self.managed_input_content = SQLiteManagedInputContentStore(
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            presets=self.presets,
+            require_readable=self.require_coherent_read,
+        )
         self.embedding_presets = SQLiteModelEmbeddingTargetPresetStore(
             connection, transactions=self.transactions
         )
@@ -519,6 +529,7 @@ class SQLiteConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -635,6 +646,7 @@ class SQLiteConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

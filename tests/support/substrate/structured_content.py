@@ -455,3 +455,213 @@ class StructuredContentContract:
             ):
                 self.native_delete(session, table, column, value)
         self.assertEqual(self.read(brane, stored), b'{"text":"hello"}')
+
+    def managed_command_fixture(self, *, attachments=False):
+        from branespace.kernel.domain.agents.presets.composition_presets import (
+            AgentRunCompositionPresetDocument,
+        )
+        from branespace.kernel.domain.agents.sessions.managed_input_content import (
+            ManagedInputCommand,
+        )
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AgentSessionTurnAttachment,
+        )
+        from branespace.kernel.services.composition_presets.agent_run import (
+            AgentRunCompositionPresetService,
+        )
+
+        with self.provider.session() as session:
+            profile = (
+                AgentRunCompositionPresetService(
+                    presets=session.presets,
+                    events=session.events,
+                    transactions=session.transactions,
+                )
+                .create(
+                    preset_id="preset_" + uuid4().hex,
+                    document=AgentRunCompositionPresetDocument(
+                        "Captured profile",
+                        "test.agent",
+                        "test.agent.plugin",
+                        "test.model",
+                        "test.model.plugin",
+                        "test-model",
+                    ),
+                    timestamp="2026-10-16T12:00:00.000Z",
+                    command_origin="local.cli",
+                    actor_id=None,
+                )
+                .record
+            )
+        items = ()
+        with self.provider.session() as session, session.transaction() as scope:
+            parent = self.create_brane(session, scope, "core.conversation.input")
+            if attachments:
+                artifact = self.create_brane(session, scope, "core.artifact")
+                version = self.create_brane(session, scope, "core.artifact.version")
+                items = (
+                    AgentSessionTurnAttachment(
+                        1,
+                        artifact,
+                        version,
+                        ObjectId.from_bytes(b"physical bytes").value,
+                        "Forecast 🌦️.png",
+                        "image/png",
+                        len(b"physical bytes"),
+                    ),
+                )
+        command = ManagedInputCommand(
+            profile.preset_id,
+            profile.revision,
+            ("First 🌦️" * 1200, "Second\nblock"),
+            items,
+            bool(items),
+            "sha256:" + "a" * 64 if items else None,
+        )
+        return parent, profile, command
+
+    def publish_managed_command(self, parent, command):
+        with self.provider.session() as session, session.transaction() as scope:
+            return session.managed_input_content.publish(
+                brane_id=parent, command=command, scope=scope
+            )
+
+    def read_managed_command(self, parent, stored):
+        from unittest.mock import patch
+
+        with (
+            self.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+            patch.object(
+                session.structured_content, "read", side_effect=AssertionError("JSON read")
+            ),
+        ):
+            return session.managed_input_content.read(brane_id=parent, object_id=stored.object_id)
+
+    def test_managed_commands_read_ordered_relations_without_json_or_files(self):
+        parent, _, command = self.managed_command_fixture(attachments=True)
+        stored = self.publish_managed_command(parent, command)
+        self.assertEqual(self.read_managed_command(parent, stored), command)
+        self.assertFalse((self.home / "objects").exists())
+        # Intact canonical JSON must not mask a missing normalized projection.
+        with self.provider.session() as session, session.transaction():
+            self.native_delete(
+                session, "managed_input_text_blocks", "object_id", stored.object_id.value
+            )
+        with self.assertRaises((ObjectStoreIntegrityError, ValueError)):
+            self.read_managed_command(parent, stored)
+
+    def test_managed_commands_retain_exact_profile_revision_after_profile_edit(self):
+        from dataclasses import replace
+
+        from branespace.kernel.services.composition_presets.agent_run import (
+            AgentRunCompositionPresetService,
+        )
+
+        parent, profile, command = self.managed_command_fixture()
+        stored = self.publish_managed_command(parent, command)
+        with self.provider.session() as session:
+            AgentRunCompositionPresetService(
+                presets=session.presets, events=session.events, transactions=session.transactions
+            ).replace(
+                preset_id=profile.preset_id,
+                expected_revision=profile.revision,
+                document=replace(
+                    profile.document, display_name="Revised profile", model_id="new-model"
+                ),
+                timestamp="2026-10-16T12:01:00.000Z",
+                command_origin="local.cli",
+                actor_id=None,
+            )
+        self.assertEqual(self.read_managed_command(parent, stored), command)
+        edited = replace(command, text_blocks=("Edited text, original exact selection",))
+        newer = self.publish_managed_command(parent, edited)
+        self.assertEqual(self.read_managed_command(parent, newer), edited)
+        foreign_parent, foreign_profile, _ = self.managed_command_fixture()
+        with self.assertRaises(ObjectStoreIntegrityError):
+            self.publish_managed_command(
+                foreign_parent, replace(command, preset_id=foreign_profile.preset_id)
+            )
+
+    def test_managed_command_foreign_keys_protect_profile_and_attachment_identity(self):
+        parent, _, command = self.managed_command_fixture(attachments=True)
+        stored = self.publish_managed_command(parent, command)
+        for table, column, value, key, selected in (
+            (
+                "managed_input_commands",
+                "profile_revision",
+                "rev_" + uuid4().hex,
+                "object_id",
+                stored.object_id.value,
+            ),
+            (
+                "captured_model_profile_revisions",
+                "source_event_id",
+                str(uuid4()),
+                "revision",
+                command.preset_revision,
+            ),
+            (
+                "captured_model_profile_revisions",
+                "preset_id",
+                "preset_" + uuid4().hex,
+                "revision",
+                command.preset_revision,
+            ),
+            (
+                "captured_artifact_versions",
+                "artifact_id",
+                str(uuid4()),
+                "artifact_version_id",
+                command.attachments[0].artifact_version_id,
+            ),
+            (
+                "captured_artifact_versions",
+                "content_object_id",
+                "f" * 64,
+                "artifact_version_id",
+                command.attachments[0].artifact_version_id,
+            ),
+            (
+                "managed_input_attachments",
+                "artifact_version_id",
+                str(uuid4()),
+                "object_id",
+                stored.object_id.value,
+            ),
+        ):
+            with (
+                self.subTest(table=table, column=column),
+                self.provider.session() as session,
+                self.assertRaises(self.constraint_error),
+                session.transaction(),
+            ):
+                self.native_update(session, table, column, value, key, selected)
+        self.assertEqual(self.read_managed_command(parent, stored), command)
+
+    def test_managed_command_rollback_and_last_reference_cleanup_are_atomic(self):
+        parent, _, command = self.managed_command_fixture()
+        with (
+            self.assertRaises(LookupError),
+            self.provider.session() as session,
+            session.transaction() as scope,
+        ):
+            rolled_back = session.managed_input_content.publish(
+                brane_id=parent, command=command, scope=scope
+            )
+            raise LookupError("synthetic abort")
+        self.assertEqual(self.body_count(rolled_back.object_id), 0)
+        first = self.publish_managed_command(parent, command)
+        with self.provider.session() as session, session.transaction() as scope:
+            second_parent = self.create_brane(session, scope, "core.conversation.input")
+            second = session.managed_input_content.publish(
+                brane_id=second_parent, command=command, scope=scope
+            )
+            session.structured_content.remove_references(brane_id=parent, scope=scope)
+        self.assertEqual(self.read_managed_command(second_parent, second), command)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(brane_id=second_parent, scope=scope)
+        self.assertEqual(self.body_count(first.object_id), 0)
+        # A fresh capture with the same content proves dependent rows were pruned.
+        restored = self.publish_managed_command(parent, command)
+        self.assertEqual(self.read_managed_command(parent, restored), command)

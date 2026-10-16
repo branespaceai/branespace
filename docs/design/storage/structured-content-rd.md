@@ -323,6 +323,86 @@ cascade that loses occurrence outcome evidence or suppress the constraints.
 SQL Server native execution and complete current-version recovery remain unrun.
 No live dev data was reset, migrated or modified for this checkpoint.
 
+## Normalized managed command checkpoint — 2026-10-16
+
+The managed queue now captures a typed command and reconstructs it from native
+relational rows for HTTP detail, editing and Engine promotion. The selected
+session exposes this bounded content port to those consumers; SQL remains in the
+five storage adapters. This is existing command ownership, not a new generic
+plugin database or a second durable object model.
+
+The fresh schema separates the following functional dependencies:
+
+- A captured profile revision identifies its profile, canonical source event and
+  typed selection fields. Commands reference the revision; they do not duplicate
+  its profile ID. Later profile edits do not retarget previously captured intent.
+- A physical content digest determines byte length. An artifact version references
+  its artifact brane and content digest. Captured attachment labels remain on the
+  command attachment, since display name and media type are supplied at capture.
+- Each command identifies a profile revision and optional exact attachment
+  recipient. Text blocks and attachment selections have ordered composite keys.
+  Each attachment version is unique within a command. Egress confirmation is
+  derived from the validated nonempty attachment selection, not duplicated state.
+
+Native foreign keys enforce these parent relationships. Reads use an admitted
+snapshot, verify the exact input/schema/content reference, bound materialization,
+then compare the reconstructed command's size and digest to its captured identity.
+An intact JSON encoding does not hide a missing normalized projection. The exact
+encoding remains in selected storage for canonical content identity; it is not
+used to serve this command read path. Physical attachment bytes remain files.
+Removing the last retained content reference prunes the command and its child
+rows atomically; rollback and shared references preserve them. Captured profile
+revisions remain tied to their retained canonical events.
+
+Text retains the existing 64-block/16-KiB bounds. Embedded NUL is rejected as an
+invalid request before persistence so PostgreSQL's native text limitation does
+not become a provider-specific server error. No old-home importer, conversion or
+backward compatibility path was added. The unreleased R&D schema was changed in
+place.
+
+Focused R&D verification (Python is the main checkout's Python 3.14 virtualenv):
+
+- The following shared cases in
+  `tests.integration.substrate.objects.test_object_store.<Engine>StructuredContentTests`
+  passed for SQLite, PostgreSQL, Oracle and MySQL (four per engine):
+  `test_managed_commands_read_ordered_relations_without_json_or_files`,
+  `test_managed_commands_retain_exact_profile_revision_after_profile_edit`,
+  `test_managed_command_foreign_keys_protect_profile_and_attachment_identity`,
+  `test_managed_command_rollback_and_last_reference_cleanup_are_atomic`.
+  Commands used `python -B -m unittest <case names> -v` through the existing
+  disposable native runners. Logs are
+  `/private/tmp/branespace-normalized-command-{sqlite,postgresql,oracle,mysql}.log`.
+- `python -B -m unittest
+  tests.integration.governance.managed_service.test_queue_http.SQLiteQueueHttpTests -v`
+  passed the 14 existing HTTP cases. The subsequently added
+  `test_nul_text_is_rejected_before_native_storage` passed separately.
+  PostgreSQL HTTP publication, publication rollback and NUL validation passed
+  through the same disposable runner (three cases).
+- The two real Engine cases in `test_managed_queue_execution`,
+  `SQLiteManagedQueueExecutionTests.test_fifo_real_engine_signout_and_duplicate_inspection_never_repeat_effect`
+  and
+  `SQLiteManagedContextualQueueExecutionTests.test_edited_intent_keeps_exact_material_and_one_canonical_completion`,
+  passed with the official source catalog supplied to their fixture. They use a
+  deterministic model, not real model egress. See
+  `/private/tmp/branespace-normalized-command-engine.log`.
+- `python -B -m unittest
+  tests.architecture.governance.test_policy_storage_composition
+  tests.architecture.repository.test_import_and_core_boundaries -v` supplied 57
+  passing architecture checks. The combined first run also included the new NUL
+  test, whose expected HTTP status was corrected from 400 to the existing 422
+  contract and passed on rerun; no implementation failure was concealed.
+- Ruff, diff whitespace and the skill's default structural policy passed for the
+  changed source scopes. SQL Server code and schema are present, but native
+  execution is unrun: `pyodbc.drivers()` still returns an empty list on this host.
+
+The review identified a separate remaining owner constraint: the current shared
+`conversation_pending_inputs.command_object_id` is still a hash-only field.
+Its exact retained input/content pair must gain a native foreign key, with the
+personal and managed writers reordered together so the reference exists before
+projection. Schedule deletion/retention coordination, personal/scheduled command
+fields, business-record fields, Memory/vectors and skill ledgers also remain open.
+This checkpoint is not a completed database correction or a dev-cutover gate.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas

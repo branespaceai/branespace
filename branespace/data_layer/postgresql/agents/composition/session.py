@@ -25,6 +25,9 @@ from branespace.data_layer.postgresql.agents.conversations.personal import (
 from branespace.data_layer.postgresql.agents.conversations.turns import (
     PostgreSQLAgentSessionTurnStore,
 )
+from branespace.data_layer.postgresql.agents.inputs.content import (
+    PostgreSQLManagedInputContentStore,
+)
 from branespace.data_layer.postgresql.agents.inputs.managed import PostgreSQLPendingInputStore
 from branespace.data_layer.postgresql.agents.inputs.origin import PostgreSQLOriginAttemptStore
 from branespace.data_layer.postgresql.agents.inputs.personal import (
@@ -283,6 +286,13 @@ class PostgreSQLConversationSession:
         )
         self.profile_history = PostgreSQLProfileHistoryReader(connection, self.transactions)
         self.presets = PostgreSQLAgentRunCompositionPresetStore(connection, self.transactions)
+        self.managed_input_content = PostgreSQLManagedInputContentStore(
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            presets=self.presets,
+            require_readable=self.require_coherent_read,
+        )
         self.embedding_presets = PostgreSQLModelEmbeddingTargetPresetStore(
             connection, self.transactions
         )
@@ -560,6 +570,7 @@ class PostgreSQLConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -664,6 +675,7 @@ class PostgreSQLConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

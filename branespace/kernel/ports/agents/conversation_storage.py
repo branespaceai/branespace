@@ -23,7 +23,10 @@ from branespace.kernel.ports.agents.direct_turns import (
     DirectConversationTurnStore,
 )
 from branespace.kernel.ports.agents.origin_attempts import OriginAttemptStore
-from branespace.kernel.ports.agents.pending_inputs import PendingInputStore
+from branespace.kernel.ports.agents.pending_inputs import (
+    ManagedInputContentStore,
+    PendingInputStore,
+)
 from branespace.kernel.ports.agents.personal_pending_inputs import PersonalPendingInputStore
 from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnStore, PersonalTurnStore
 from branespace.kernel.ports.agents.routing import RoutingAttemptStore, RoutingProfileStore
@@ -274,6 +277,7 @@ class ConversationStorageSession(Protocol):
 
     domain_records: DomainRecordProjectionStore
     structured_content: StructuredContentStore
+    managed_input_content: ManagedInputContentStore
     domain_record_changes: DomainRecordChangeStore
     local_identity: LocalIdentityStore
     agent_run_policy: AgentRunPolicyStore

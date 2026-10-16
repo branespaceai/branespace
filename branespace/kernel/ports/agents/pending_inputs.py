@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from branespace.kernel.domain.agents.sessions.managed_input_content import ManagedInputCommand
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     ManagedPendingInputCapture,
     PendingInputControl,
@@ -10,6 +11,7 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
 from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
@@ -21,6 +23,15 @@ class PendingInputHead:
     control: PendingInputControl
     capture: ManagedPendingInputCapture
     scope: TransactionScope = field(repr=False)
+
+
+class ManagedInputContentStore(Protocol):
+    """Normalized command capture in the same selected writer as its input."""
+
+    def publish(
+        self, *, brane_id: str, command: ManagedInputCommand, scope: TransactionScope
+    ) -> StoredObject: ...
+    def read(self, *, brane_id: str, object_id: ObjectId) -> ManagedInputCommand: ...
 
 
 class PendingInputStore(Protocol):

@@ -18,6 +18,7 @@ from branespace.data_layer.oracle.agents.conversations.metadata import (
 )
 from branespace.data_layer.oracle.agents.conversations.personal import OraclePersonalTurnStore
 from branespace.data_layer.oracle.agents.conversations.turns import OracleAgentSessionTurnStore
+from branespace.data_layer.oracle.agents.inputs.content import OracleManagedInputContentStore
 from branespace.data_layer.oracle.agents.inputs.managed import OraclePendingInputStore
 from branespace.data_layer.oracle.agents.inputs.origin import OracleOriginAttemptStore
 from branespace.data_layer.oracle.agents.inputs.personal import OraclePersonalPendingInputStore
@@ -230,6 +231,13 @@ class OracleConversationSession:
         )
         self.profile_history = OracleProfileHistoryReader(connection, self.transactions)
         self.presets = OracleAgentRunCompositionPresetStore(connection, self.transactions)
+        self.managed_input_content = OracleManagedInputContentStore(
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            presets=self.presets,
+            require_readable=self.require_coherent_read,
+        )
         self.embedding_presets = OracleModelEmbeddingTargetPresetStore(
             connection, self.transactions
         )
@@ -496,6 +504,7 @@ class OracleConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -598,6 +607,7 @@ class OracleConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

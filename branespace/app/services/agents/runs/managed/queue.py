@@ -216,7 +216,7 @@ def promote_managed_input_in_transaction(
         read_managed_input_command,
     )
 
-    command = read_managed_input_command(session.structured_content, head.input)
+    command = read_managed_input_command(session.managed_input_content, head.input)
     attachments = managed_input_attachments(command)
     if attachments and not contextual:
         raise ManagedEndpointError("upgrade_required")

@@ -18,6 +18,7 @@ from branespace.data_layer.mysql.agents.conversations.metadata import (
 )
 from branespace.data_layer.mysql.agents.conversations.personal import MySQLPersonalTurnStore
 from branespace.data_layer.mysql.agents.conversations.turns import MySQLAgentSessionTurnStore
+from branespace.data_layer.mysql.agents.inputs.content import MySQLManagedInputContentStore
 from branespace.data_layer.mysql.agents.inputs.managed import MySQLPendingInputStore
 from branespace.data_layer.mysql.agents.inputs.origin import MySQLOriginAttemptStore
 from branespace.data_layer.mysql.agents.inputs.personal import MySQLPersonalPendingInputStore
@@ -226,6 +227,13 @@ class MySQLConversationSession:
         )
         self.profile_history = MySQLProfileHistoryReader(connection, self.transactions)
         self.presets = MySQLAgentRunCompositionPresetStore(connection, self.transactions)
+        self.managed_input_content = MySQLManagedInputContentStore(
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            presets=self.presets,
+            require_readable=self.require_coherent_read,
+        )
         self.embedding_presets = MySQLModelEmbeddingTargetPresetStore(connection, self.transactions)
         self.sequential_presets = MySQLSequentialAgentRunCompositionPresetStore(
             connection, self.transactions, legacy_only=True
@@ -488,6 +496,7 @@ class MySQLConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -590,6 +599,7 @@ class MySQLConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

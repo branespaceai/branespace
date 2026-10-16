@@ -214,3 +214,14 @@ lifecycle needs a coordinated correction before enforcing the remaining foreign
 keys. This remains part of fresh-schema correctness, alongside command-field
 normalization and Memory/vector and operation-ledger ownership. It is not a reason
 to build legacy imports or preserve the existing dev database.
+
+
+The managed queue's command content now has normalized native profile-revision,
+text-block and attachment/version relations in all five fresh schemas. Reads
+reconstruct those rows instead of reading the JSON encoding. Four focused cases
+passed on each of SQLite, PostgreSQL, Oracle and MySQL, plus real HTTP and Engine
+workflows; SQL Server remains unexecuted. See the [managed command checkpoint](structured-content-rd.md#normalized-managed-command-checkpoint--2026-10-16).
+The shared pending-input current row still needs its exact input/content foreign
+key and coordinated write ordering. This finding applies to both personal and
+managed owners and remains explicit follow-up; it is not solved by the new
+command-content tables. No dev reset or live migration has occurred.

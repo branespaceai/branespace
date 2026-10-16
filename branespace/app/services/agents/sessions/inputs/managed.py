@@ -1,6 +1,5 @@
 """Private managed intent; promotion remains with the existing turn owner."""
 
-import json
 import time
 from datetime import UTC, datetime
 
@@ -27,12 +26,12 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
+from branespace.kernel.domain.agents.sessions.managed_input_content import ManagedInputCommand
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     ManagedPendingInputCapture,
     require_uuid,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
-    MANAGED_INPUT_CONTENT_SCHEMA_ID,
     MAX_PENDING_INPUTS,
     MAX_STEERING_BYTES,
     PendingInput,
@@ -50,7 +49,6 @@ from branespace.kernel.domain.governance.managed_identity import (
     NodeAuthorityScope,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    json_object_without_duplicate_keys,
     to_json_compatible,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
@@ -86,7 +84,7 @@ def _texts(value):
     if (
         type(value) is not list
         or not 1 <= len(value) <= 64
-        or any(type(text) is not str or not text.strip() for text in value)
+        or any(type(text) is not str or not text.strip() or "\0" in text for text in value)
         or sum(len(text.encode("utf-8")) for text in value) > MAX_STEERING_BYTES
     ):
         raise ManagedEndpointError("invalid_request")
@@ -111,41 +109,19 @@ def managed_input_attachments(command):
 
 
 def _command(value):
-    contextual = type(value) is dict and "attachments" in value
-    _closed(
-        value,
-        "preset_id preset_revision text_blocks"
-        + (
-            " attachments attachment_egress_confirmed attachment_recipient_digest"
-            if contextual
-            else ""
-        ),
-    )
-    validate_preset_id(value["preset_id"])
-    validate_preset_revision(value["preset_revision"])
-    _texts(value["text_blocks"])
-    attachments = managed_input_attachments(value)
-    if contextual and not attachments:
-        raise ManagedEndpointError("invalid_request")
-    return value
+    try:
+        return ManagedInputCommand.from_payload(value).payload()
+    except TypeError, ValueError:
+        raise ManagedEndpointError("invalid_request") from None
 
 
 def read_managed_input_command(content, fact):
-    """Materialize exact service content only while its private permit is held."""
+    """Read normalized rows only while the private permit is held."""
     try:
-        raw = content.read(
+        return content.read(
             brane_id=fact.record.input_id,
-            schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
             object_id=ObjectId(fact.record.command_object_id),
-            max_bytes=131_072,
-        )
-        if raw is None:
-            raise ValueError
-        value = json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
-        _command(value)
-        if canonical_json_bytes(value) != raw:
-            raise ValueError
-        return value
+        ).payload()
     except Exception:
         raise ManagedEndpointError("unavailable") from None
 
@@ -319,7 +295,7 @@ class ManagedInputApplication:
         def read(session, scope, _membership, _proof):
             self._reconcile(session, scope, conversation_id, self._authority(_membership, _proof))
             fact, capture = self._fact(session, scope, conversation_id, input_id)
-            command = read_managed_input_command(session.structured_content, fact)
+            command = read_managed_input_command(session.managed_input_content, fact)
             if (
                 command.get("attachments")
                 and authority["contract"] != MANAGED_CONTEXTUAL_INPUT_CONTRACT
@@ -471,7 +447,7 @@ class ManagedInputApplication:
                 capture,
                 scope=scope,
             )
-            self._publish(session, scope, fact.record, raw)
+            self._publish(session, scope, fact.record, command)
             return {"input": _metadata(fact, capture), "duplicate": False}
 
         return self._execute(
@@ -495,7 +471,7 @@ class ManagedInputApplication:
             elif record.state != "pending":
                 raise ManagedEndpointError("conflict")
             elif action == "edit":
-                command = read_managed_input_command(session.structured_content, fact)
+                command = read_managed_input_command(session.managed_input_content, fact)
                 command["text_blocks"] = _texts(payload["text_blocks"])
                 raw = canonical_json_bytes(command)
                 updated = record.advance(command_object_id=ObjectId.from_bytes(raw).value)
@@ -522,7 +498,7 @@ class ManagedInputApplication:
                 raise ManagedEndpointError("conflict")
             result = session.pending_inputs.update(updated, previous=fact, scope=scope)
             if action == "edit":
-                self._publish(session, scope, result.record, raw)
+                self._publish(session, scope, result.record, command)
             return {"input": _metadata(result, capture)}
 
         return self._execute(
@@ -533,13 +509,10 @@ class ManagedInputApplication:
         return self._change("edit", **arguments)
 
     @staticmethod
-    def _publish(session, scope, record, raw):
-        if len(raw) > 131_072:
-            raise ManagedEndpointError("invalid_request")
-        stored = session.structured_content.publish(
+    def _publish(session, scope, record, command):
+        stored = session.managed_input_content.publish(
             brane_id=record.input_id,
-            schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
-            content=raw,
+            command=ManagedInputCommand.from_payload(command),
             scope=scope,
         )
         if stored.object_id.value != record.command_object_id:

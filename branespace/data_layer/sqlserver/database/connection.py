@@ -119,7 +119,16 @@ _LEGACY_SUBSTRATE_TABLES = frozenset(
 )
 # The original cohort stays fixed so installed migration receipts remain a prefix.
 _STRUCTURED_CONTENT_TABLES = frozenset(
-    ("structured_content_objects", "structured_content_references")
+    (
+        "structured_content_objects",
+        "structured_content_references",
+        "captured_model_profile_revisions",
+        "captured_file_objects",
+        "captured_artifact_versions",
+        "managed_input_commands",
+        "managed_input_text_blocks",
+        "managed_input_attachments",
+    )
 )
 _SUBSTRATE_TABLES = _LEGACY_SUBSTRATE_TABLES | _STRUCTURED_CONTENT_TABLES
 

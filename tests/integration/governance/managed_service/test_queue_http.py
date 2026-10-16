@@ -185,6 +185,20 @@ class QueueHttpContract:
         self.assertEqual(retry.status_code, 200, retry.text)
         self.assertFalse(retry.json()["duplicate"])
 
+    def test_nul_text_is_rejected_before_native_storage(self):
+        rejected, _ = self.enqueue(text="Not portable\0text")
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        created, body = self.enqueue()
+        self.assertEqual(created.status_code, 200, created.text)
+        edited = self.client.post(
+            self.path + "/" + body["input_id"] + "/edit",
+            headers=self.auth(),
+            json={"expected_revision": 1, "text_blocks": ["Also\0invalid"]},
+        )
+        self.assertEqual(edited.status_code, 422, edited.text)
+        detail = self.client.get(self.path + "/" + body["input_id"], headers=self.auth())
+        self.assertEqual(detail.json()["command"]["text_blocks"], body["text_blocks"])
+
     def control(self, revision=0, *, paused=False):
         body = {"expected_revision": revision, "paused": paused}
         if not paused:

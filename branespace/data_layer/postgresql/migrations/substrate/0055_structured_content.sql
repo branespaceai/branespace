@@ -40,3 +40,72 @@ CREATE TRIGGER structured_content_reference_prune AFTER DELETE ON structured_con
 ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_content_fk
     FOREIGN KEY(schedule_id, content_object_id)
     REFERENCES structured_content_references(brane_id, object_id);
+
+-- Normalized managed command projections in the selected database.
+CREATE TABLE captured_model_profile_revisions (
+    revision TEXT COLLATE "C" PRIMARY KEY NOT NULL CHECK (revision ~ '^rev_[0-9a-f]{32}$'),
+    preset_id TEXT COLLATE "C" NOT NULL,
+    source_event_id TEXT COLLATE "C" NOT NULL UNIQUE,
+    display_name TEXT COLLATE "C" NOT NULL CHECK (octet_length(display_name) BETWEEN 1 AND 128),
+    agent_provider_id TEXT COLLATE "C" NOT NULL CHECK (octet_length(agent_provider_id) BETWEEN 1 AND 255),
+    agent_provider_plugin_id TEXT COLLATE "C" NOT NULL CHECK (octet_length(agent_provider_plugin_id) BETWEEN 1 AND 255),
+    model_provider_id TEXT COLLATE "C" NOT NULL CHECK (octet_length(model_provider_id) BETWEEN 1 AND 255),
+    model_provider_plugin_id TEXT COLLATE "C" NOT NULL CHECK (octet_length(model_provider_plugin_id) BETWEEN 1 AND 255),
+    model_id TEXT COLLATE "C" NOT NULL CHECK (octet_length(model_id) BETWEEN 1 AND 255),
+    FOREIGN KEY (preset_id) REFERENCES agent_run_model_only_composition_presets(preset_id),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+);
+
+CREATE TABLE captured_file_objects (
+    object_id TEXT COLLATE "C" PRIMARY KEY NOT NULL CHECK (object_id ~ '^[0-9a-f]{64}$'),
+    size_bytes BIGINT NOT NULL CHECK (size_bytes BETWEEN 0 AND 16777216)
+);
+
+CREATE TABLE captured_artifact_versions (
+    artifact_version_id TEXT COLLATE "C" PRIMARY KEY NOT NULL,
+    artifact_id TEXT COLLATE "C" NOT NULL,
+    content_object_id TEXT COLLATE "C" NOT NULL,
+    FOREIGN KEY (artifact_version_id) REFERENCES branes(id) ON DELETE CASCADE,
+    FOREIGN KEY (artifact_id) REFERENCES branes(id),
+    FOREIGN KEY (content_object_id) REFERENCES captured_file_objects(object_id)
+);
+
+CREATE TABLE managed_input_commands (
+    object_id TEXT COLLATE "C" PRIMARY KEY NOT NULL,
+    profile_revision TEXT COLLATE "C" NOT NULL,
+    recipient_digest TEXT COLLATE "C",
+    CHECK (recipient_digest IS NULL OR (recipient_digest ~ '^sha256:[0-9a-f]{64}$')),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision)
+);
+
+CREATE TABLE managed_input_text_blocks (
+    object_id TEXT COLLATE "C" NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 64),
+    block_text TEXT NOT NULL,
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES managed_input_commands(object_id) ON DELETE CASCADE,
+    CHECK (octet_length(block_text) BETWEEN 1 AND 16384)
+);
+
+CREATE TABLE managed_input_attachments (
+    object_id TEXT COLLATE "C" NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 8),
+    artifact_version_id TEXT COLLATE "C" NOT NULL,
+    display_name TEXT COLLATE "C" NOT NULL CHECK (octet_length(display_name) BETWEEN 1 AND 255),
+    media_type TEXT COLLATE "C" NOT NULL CHECK (octet_length(media_type) BETWEEN 1 AND 127),
+    PRIMARY KEY (object_id,position),
+    UNIQUE (object_id,artifact_version_id),
+    FOREIGN KEY (object_id) REFERENCES managed_input_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (artifact_version_id) REFERENCES captured_artifact_versions(artifact_version_id)
+);
+
+CREATE INDEX captured_model_profile_revisions_preset_id_idx ON captured_model_profile_revisions(preset_id);
+
+CREATE INDEX captured_artifact_versions_artifact_id_idx ON captured_artifact_versions(artifact_id);
+
+CREATE INDEX captured_artifact_versions_content_object_id_idx ON captured_artifact_versions(content_object_id);
+
+CREATE INDEX managed_input_commands_profile_revision_idx ON managed_input_commands(profile_revision);
+
+CREATE INDEX managed_input_attachments_artifact_version_id_idx ON managed_input_attachments(artifact_version_id);

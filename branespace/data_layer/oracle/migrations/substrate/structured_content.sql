@@ -48,3 +48,80 @@ ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_conte
     FOREIGN KEY(schedule_id, content_object_id)
     REFERENCES structured_content_references(brane_id, object_id)
 /
+
+-- Normalized managed command projections in the selected database.
+CREATE TABLE captured_model_profile_revisions (
+    revision VARCHAR2(36 BYTE) PRIMARY KEY NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')),
+    preset_id VARCHAR2(39 BYTE) NOT NULL,
+    source_event_id VARCHAR2(512 BYTE) NOT NULL UNIQUE,
+    display_name VARCHAR2(128 BYTE) NOT NULL CHECK (LENGTHB(display_name) BETWEEN 1 AND 128),
+    agent_provider_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(agent_provider_id) BETWEEN 1 AND 255),
+    agent_provider_plugin_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(agent_provider_plugin_id) BETWEEN 1 AND 255),
+    model_provider_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(model_provider_id) BETWEEN 1 AND 255),
+    model_provider_plugin_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(model_provider_plugin_id) BETWEEN 1 AND 255),
+    model_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(model_id) BETWEEN 1 AND 255),
+    FOREIGN KEY (preset_id) REFERENCES agent_run_model_only_composition_presets(preset_id),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+)
+/
+CREATE TABLE captured_file_objects (
+    object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL CHECK (REGEXP_LIKE(object_id,'^[0-9a-f]{64}$','c')),
+    size_bytes NUMBER(19) NOT NULL CHECK (size_bytes BETWEEN 0 AND 16777216)
+)
+/
+CREATE TABLE captured_artifact_versions (
+    artifact_version_id VARCHAR2(512 BYTE) PRIMARY KEY NOT NULL,
+    artifact_id VARCHAR2(512 BYTE) NOT NULL,
+    content_object_id VARCHAR2(64 BYTE) NOT NULL,
+    FOREIGN KEY (artifact_version_id) REFERENCES branes(id) ON DELETE CASCADE,
+    FOREIGN KEY (artifact_id) REFERENCES branes(id),
+    FOREIGN KEY (content_object_id) REFERENCES captured_file_objects(object_id)
+)
+/
+CREATE TABLE managed_input_commands (
+    object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,
+    profile_revision VARCHAR2(36 BYTE) NOT NULL,
+    recipient_digest VARCHAR2(71 BYTE),
+    CHECK (recipient_digest IS NULL OR (REGEXP_LIKE(recipient_digest,'^sha256:[0-9a-f]{64}$','c'))),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision)
+)
+/
+CREATE TABLE managed_input_text_blocks (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    position NUMBER(2) NOT NULL CHECK (position BETWEEN 1 AND 64),
+    block_text CLOB NOT NULL,
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES managed_input_commands(object_id) ON DELETE CASCADE
+)
+/
+CREATE TABLE managed_input_attachments (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    position NUMBER(2) NOT NULL CHECK (position BETWEEN 1 AND 8),
+    artifact_version_id VARCHAR2(512 BYTE) NOT NULL,
+    display_name VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(display_name) BETWEEN 1 AND 255),
+    media_type VARCHAR2(127 BYTE) NOT NULL CHECK (LENGTHB(media_type) BETWEEN 1 AND 127),
+    PRIMARY KEY (object_id,position),
+    UNIQUE (object_id,artifact_version_id),
+    FOREIGN KEY (object_id) REFERENCES managed_input_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (artifact_version_id) REFERENCES captured_artifact_versions(artifact_version_id)
+)
+/
+CREATE INDEX captured_model_profile_revisions_preset_id_idx ON captured_model_profile_revisions(preset_id)
+/
+CREATE INDEX captured_artifact_versions_artifact_id_idx ON captured_artifact_versions(artifact_id)
+/
+CREATE INDEX captured_artifact_versions_content_object_id_idx ON captured_artifact_versions(content_object_id)
+/
+CREATE INDEX managed_input_commands_profile_revision_idx ON managed_input_commands(profile_revision)
+/
+CREATE INDEX managed_input_attachments_artifact_version_id_idx ON managed_input_attachments(artifact_version_id)
+/
+CREATE TRIGGER managed_input_text_bound BEFORE INSERT OR UPDATE ON managed_input_text_blocks
+FOR EACH ROW
+BEGIN
+    IF DBMS_LOB.GETLENGTH(:NEW.block_text) NOT BETWEEN 1 AND 16384 THEN
+        RAISE_APPLICATION_ERROR(-20025, 'Managed command text exceeds its bound');
+    END IF;
+END;
+/

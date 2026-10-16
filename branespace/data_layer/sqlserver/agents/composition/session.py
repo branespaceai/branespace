@@ -22,6 +22,7 @@ from branespace.data_layer.sqlserver.agents.conversations.personal import SQLSer
 from branespace.data_layer.sqlserver.agents.conversations.turns import (
     SQLServerAgentSessionTurnStore,
 )
+from branespace.data_layer.sqlserver.agents.inputs.content import SQLServerManagedInputContentStore
 from branespace.data_layer.sqlserver.agents.inputs.managed import SQLServerPendingInputStore
 from branespace.data_layer.sqlserver.agents.inputs.origin import SQLServerOriginAttemptStore
 from branespace.data_layer.sqlserver.agents.inputs.personal import (
@@ -272,6 +273,13 @@ class SQLServerConversationSession:
         )
         self.profile_history = SQLServerProfileHistoryReader(connection, self.transactions)
         self.presets = SQLServerAgentRunCompositionPresetStore(connection, self.transactions)
+        self.managed_input_content = SQLServerManagedInputContentStore(
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            presets=self.presets,
+            require_readable=self.require_coherent_read,
+        )
         self.embedding_presets = SQLServerModelEmbeddingTargetPresetStore(
             connection, self.transactions
         )
@@ -542,6 +550,7 @@ class SQLServerConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -644,6 +653,7 @@ class SQLServerConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

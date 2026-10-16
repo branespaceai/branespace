@@ -38,3 +38,72 @@ BEGIN
             SELECT 1 FROM structured_content_references WHERE object_id=OLD.object_id
         );
 END;
+
+-- Normalized managed command projections in the selected database.
+CREATE TABLE captured_model_profile_revisions (
+    revision TEXT PRIMARY KEY NOT NULL CHECK (length(revision)=36 AND substr(revision,1,4)='rev_' AND substr(revision,5) NOT GLOB '*[^0-9a-f]*'),
+    preset_id TEXT NOT NULL,
+    source_event_id TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL CHECK (length(CAST(display_name AS BLOB)) BETWEEN 1 AND 128),
+    agent_provider_id TEXT NOT NULL CHECK (length(CAST(agent_provider_id AS BLOB)) BETWEEN 1 AND 255),
+    agent_provider_plugin_id TEXT NOT NULL CHECK (length(CAST(agent_provider_plugin_id AS BLOB)) BETWEEN 1 AND 255),
+    model_provider_id TEXT NOT NULL CHECK (length(CAST(model_provider_id AS BLOB)) BETWEEN 1 AND 255),
+    model_provider_plugin_id TEXT NOT NULL CHECK (length(CAST(model_provider_plugin_id AS BLOB)) BETWEEN 1 AND 255),
+    model_id TEXT NOT NULL CHECK (length(CAST(model_id AS BLOB)) BETWEEN 1 AND 255),
+    FOREIGN KEY (preset_id) REFERENCES agent_run_model_only_composition_presets(preset_id),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+);
+
+CREATE TABLE captured_file_objects (
+    object_id TEXT PRIMARY KEY NOT NULL CHECK (length(object_id)=64 AND object_id NOT GLOB '*[^0-9a-f]*'),
+    size_bytes BIGINT NOT NULL CHECK (size_bytes BETWEEN 0 AND 16777216)
+);
+
+CREATE TABLE captured_artifact_versions (
+    artifact_version_id TEXT PRIMARY KEY NOT NULL,
+    artifact_id TEXT NOT NULL,
+    content_object_id TEXT NOT NULL,
+    FOREIGN KEY (artifact_version_id) REFERENCES branes(id) ON DELETE CASCADE,
+    FOREIGN KEY (artifact_id) REFERENCES branes(id),
+    FOREIGN KEY (content_object_id) REFERENCES captured_file_objects(object_id)
+);
+
+CREATE TABLE managed_input_commands (
+    object_id TEXT PRIMARY KEY NOT NULL,
+    profile_revision TEXT NOT NULL,
+    recipient_digest TEXT,
+    CHECK (recipient_digest IS NULL OR (length(recipient_digest)=71 AND substr(recipient_digest,1,7)='sha256:' AND substr(recipient_digest,8) NOT GLOB '*[^0-9a-f]*')),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision)
+);
+
+CREATE TABLE managed_input_text_blocks (
+    object_id TEXT NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 64),
+    block_text TEXT NOT NULL,
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES managed_input_commands(object_id) ON DELETE CASCADE,
+    CHECK (length(CAST(block_text AS BLOB)) BETWEEN 1 AND 16384)
+);
+
+CREATE TABLE managed_input_attachments (
+    object_id TEXT NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 8),
+    artifact_version_id TEXT NOT NULL,
+    display_name TEXT NOT NULL CHECK (length(CAST(display_name AS BLOB)) BETWEEN 1 AND 255),
+    media_type TEXT NOT NULL CHECK (length(CAST(media_type AS BLOB)) BETWEEN 1 AND 127),
+    PRIMARY KEY (object_id,position),
+    UNIQUE (object_id,artifact_version_id),
+    FOREIGN KEY (object_id) REFERENCES managed_input_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (artifact_version_id) REFERENCES captured_artifact_versions(artifact_version_id)
+);
+
+CREATE INDEX captured_model_profile_revisions_preset_id_idx ON captured_model_profile_revisions(preset_id);
+
+CREATE INDEX captured_artifact_versions_artifact_id_idx ON captured_artifact_versions(artifact_id);
+
+CREATE INDEX captured_artifact_versions_content_object_id_idx ON captured_artifact_versions(content_object_id);
+
+CREATE INDEX managed_input_commands_profile_revision_idx ON managed_input_commands(profile_revision);
+
+CREATE INDEX managed_input_attachments_artifact_version_id_idx ON managed_input_attachments(artifact_version_id);
