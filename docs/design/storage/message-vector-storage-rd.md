@@ -235,9 +235,9 @@ scopes; `/private/tmp/brane-oracle-native-vector-structure.json`. Other engines'
 native suites and exhaustive/release checks were not repeated for this Oracle
 representation change.
 
-These changes target fresh R&D schemas only. Native ANN query plans, supported
-server/feature admission and vector-aware current-version backup/restore remain
-unfinished. Recovery catalogs, serialization and profiles must recognize native
+These changes target fresh R&D schemas only. Branespace's native ANN query path,
+supported server/feature admission and vector-aware current-version backup/restore
+remain unfinished. Recovery catalogs, serialization and profiles must recognize native
 vectors before this adapter is eligible for dev cutover or qualification.
 
 ## Normalized lexical terms alongside message vectors
@@ -336,14 +336,78 @@ Sources checked on 2026-10-16:
 [MySQL vector functions](https://dev.mysql.com/doc/refman/9.7/en/vector-functions.html),
 [SQLite Vec1](https://www.sqlite.org/vec1.html).
 
-Before implementation, specify how trusted storage maintenance provisions these
-objects without extending ordinary runtime/feature-plugin schema privileges,
-how interrupted builds are reconciled, and how query plans are verified against
-the exact space and generation. Capability checks must cover version, edition,
-extension, dimension, metric and required resources. An unsupported pairing must
-be reported during setup; silently switching its data to SQLite is forbidden.
-Choosing an extension, reduced precision or a different search algorithm is a
-separate explicit decision, not an automatic compatibility workaround.
+The proposed [native vector provisioning boundary](native-vector-space-provisioning.md)
+specifies how trusted storage maintenance could prepare these objects without
+extending ordinary runtime/feature-plugin schema privileges. It addresses
+interrupted builds, existing query availability and exact space/generation
+identity. It remains proposed: online product provisioning has not been added.
+Capability checks must cover version, edition, extension, dimension, metric and
+required resources. An unsupported pairing must be reported during setup;
+silently switching its data to SQLite is forbidden. Choosing an extension,
+reduced precision or a different search algorithm is a separate explicit
+decision, not an automatic compatibility workaround.
+
+## Disposable Oracle native ANN layout
+
+On 2026-10-16, the opt-in
+`tests.integration.relevance.storage.test_oracle_ann_layout` fixture passed
+against Oracle Free `23.26.3.0.0`. It created one random synthetic schema in the
+existing local container and removed that schema on completion. It did not use
+the dev instance's credentials, data or schema, or change server settings.
+
+Three native `VECTOR(n, FLOAT32)` child tables used independent spaces at 768,
+1,536 and 1,536 dimensions. Each had a native cosine IVF index, 512 synthetic
+vectors, a space constraint and a cascading foreign key to the source table.
+The two equal-width spaces represented different synthetic models. Actual
+executed plans used each index's `IVF_FLAT_CENTROIDS` and
+`IVF_FLAT_CENTROID_PARTITIONS` structures. All three approximate top-ten results
+matched the exact top-ten set in this small synthetic corpus. Query times were
+0.0056, 0.0077 and 0.0115 seconds; these are feasibility observations, not scale,
+recall or performance qualification.
+
+The same test rejected wrong-space rows, missing sources and wrong-width
+vectors. Deleting a source cascaded to all three vector tables and removed it
+from native ANN results; rolling back restored it. Reopening the database
+connection retained vectors, dimensions and working indexes. Writes used the
+current storage port's 32-vector batch bound.
+
+Exact command, from the isolated worktree root:
+
+```sh
+BRANESPACE_TEST_ORACLE_ANN_CONTAINER=oracle-free \
+  /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.storage.test_oracle_ann_layout -v
+```
+
+One test passed in 1.944 seconds;
+`/private/tmp/brane-oracle-ann-layout-test.log`. Without the explicit fixture
+environment variable, this test skips rather than discovering a database.
+The reusable fixture followed a successful standalone layout probe recorded in
+`/private/tmp/brane-oracle-ivf-spaces-probe-3.log`.
+
+`ruff check --no-cache tests/integration/relevance/storage/test_oracle_ann_layout.py`
+and `ruff format --no-cache --check` on that file passed. The unchanged structure
+checker reported no violations in `tests/integration/relevance/storage` or
+`docs/design/storage`; Markdown local links, fenced blocks and diff whitespace
+checks passed. The default no-environment unittest invocation reported one skip,
+as intended. No application runtime code changed, and no exhaustive suite or
+release qualification was run for this R&D fixture and proposal.
+
+Earlier probe evidence is retained. The first probe's plan-inspection bind name
+collided with a driver argument; correcting the test's bind name resolved that
+test error. The second probe lost its connection with `DPY-4011` during a
+512-vector insert at 1,536 dimensions. The container did not restart or report
+OOM. Restricting writes to the existing 32-vector contract passed; this does not
+explain or resolve the separate bulk-insert failure. Logs are
+`/private/tmp/brane-oracle-ivf-spaces-probe.log` and
+`/private/tmp/brane-oracle-ivf-spaces-probe-2.log`.
+
+The container has no HNSW vector pool allocated. IVF demonstrated native ANN
+without modifying that server configuration; it does not change the relevance
+provider's existing HNSW recipe or prove HNSW behavior. This test also does not
+exercise Branespace's provisioning authority, generation lifecycle, filtered
+candidate completeness, backup/recovery or live selected-adapter query path.
+Those remain required integration work.
 
 ## Outstanding before dev cutover
 
