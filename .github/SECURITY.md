@@ -55,7 +55,7 @@ computer output, or other sensitive user data.
   plugin selection must not load code into the shared service. Ordinary runtime
   credentials cannot perform DDL. Separately provisioned maintenance authority
   must work independently of broken Core role tables or unavailable cohosted ID;
-  its exclusion intersects ordinary transactions before schema changes. A lease
+  its exclusion intersects ordinary transactions before general schema changes. A lease
   timeout alone authorizes neither takeover nor replay of uncertain work.
 
   Database connections verify TLS server identity using driver/system trust or an
@@ -642,6 +642,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   effect receipts; it grants no cross-plugin SQL, model disclosure or replay.
   Database backups still do not include physical files, vaults or independent
   history-admission custody unless those domains are explicitly captured too.
+- ADR-175's bounded online vector provisioning exception uses only the selected
+  trusted adapter and separate operator credentials. Ordinary runtime and feature
+  plugins retain no DDL authority. Exact space/generation scope, adapter-chosen
+  identifiers, durable intent and verified native catalog reconciliation are
+  required; queries cannot trigger provisioning. General maintenance excludes
+  these operations too. Interrupted DDL, lease expiry and object-name existence
+  do not establish success or authorize replay. This accepted boundary does not
+  assert that every adapter already implements or qualifies it.
 - Current split-store host-local relevance recovery assumes the exact migration-current
   provider-private projection database remains intact. Deleting, replacing,
   restoring, or rolling back that database can destroy dispatch and receipt

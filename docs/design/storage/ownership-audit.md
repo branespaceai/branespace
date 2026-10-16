@@ -265,3 +265,13 @@ records the 3 native and 69 value/boundary checks. It uses a disposable schema
 profile; canonical recovery profiles, native ANN index recovery and live feature
 cutover remain unfinished. The personal/scheduled command and other relational
 owners listed above still require their full normalization and integration.
+
+Steering command text and optional presenter coordinates now use normalized
+selected-database fields through the personal-input port. The real worker reads
+them without JSON, including edits and rollback after a caught publication failure.
+Three native storage cases passed on SQLite, PostgreSQL, Oracle and MySQL;
+SQL Server remains unexecuted. See the [steering checkpoint](structured-content-rd.md#normalized-steering-command-checkpoint--2026-10-17).
+Ordinary/function/routing and scheduled command fields remain unfinished.
+The owner also approved bounded online vector provisioning; ADR-175/161 now record
+the separate operator boundary and pure-planner capability input. That approval
+is not evidence that product ANN provisioning or live relevance cutover is complete.

@@ -12,6 +12,11 @@ owner isolation. Separate private SQLite files are no longer the storage boundar
 Maintenance grants, model effects, checkpoints, promotion and uncertainty retain
 their existing semantics; changing location does not authorize replay or rebuild.
 
+Amended by ADR-175 on 2026-10-17 with owner approval: the pure planner may consume
+bounded storage capabilities, and the selected trusted adapter may provision
+exact native vector objects online under separate operator authority. No planner
+or ordinary feature plugin receives DDL or database credentials.
+
 Amended by ADR-167 on 2026-09-17 for registered recovery through the existing
 host-local owner. Private workers, read-only status, authority and uncertainty fences remain.
 
@@ -103,6 +108,18 @@ The acquired attempt supplies one operation-scoped context for a sealed batch,
 migration-current private projection database and bounded idempotent receipt.
 It exposes no source store, arbitrary brane query, Job mutator, scheduler, grant service,
 provider selector, model router, connection resolver, path, raw connection or cross-plugin transaction.
+
+Under ADR-175's bounded online provisioning amendment, the host supplies a
+validated, content-free description of the selected adapter's native vector and
+index capabilities to construction and revalidation. The pure planner receives
+no database handle, DDL callback or credential. Its ranking descriptor seals the
+chosen dimensions, representation, metric and algorithm/version; an unavailable
+HNSW recipe cannot silently become IVF or an exact scan under the same descriptor.
+Only the trusted adapter provisions the resulting exact space/generation objects,
+through ADR-175's independent operator boundary and durable custody. Query-time
+validation is read-only. Existing model and maintenance grants, incompatible
+rebuild confirmation, effect receipts and promotion rules remain required.
+Old promoted generations continue serving while replacement storage is prepared.
 
 Before dispatch, Core durably opens exactly one `seed`, `apply`, or `finalize` operation with acquisition, checkpoint, target, generation, revision-range, and batch-digest fences but no source payload.
 Core advances the checkpoint only after validating the receipt against every fence. A provider commit followed by a lost Core update is recovered through the same operation identity and durable provider receipt, never a rebuilt changed payload or a second logical application.

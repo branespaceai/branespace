@@ -110,6 +110,13 @@ class PendingContentStorageCompositionTests(unittest.TestCase):
                     "advance",
                     {"record": None, "content": None, "position": 2},
                 ),
+                (
+                    "personal",
+                    prefix + "PersonalPendingInputStore",
+                    BoundPersonalPendingInputs,
+                    "steering_command",
+                    {"record": None},
+                ),
             ):
                 with self.subTest(engine=engine, operation=operation, port=port.__name__):
                     adapter = getattr(import_module(root + "." + module), implementation)
@@ -465,6 +472,36 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
     def setUp(self):
         self.records = {number: text for number, _, text in adr_records()}
         self.storage = " ".join(self.records["175"].split())
+
+    def test_online_vector_amendment_is_bounded_and_reciprocal(self):
+        self.assertEqual(adr_status(self.records["161"]), "Accepted")
+        self.assertIn("161", adr_declared_amendment_targets(self.records["175"]))
+        self.assertIn(
+            "Amended by ADR-175 on 2026-10-17",
+            markdown_section(self.records["161"], "Status"),
+        )
+        for clause in (
+            "Ordinary runtime credentials retain no DDL authority",
+            "Queries, discovery and ordinary activation cannot provision vector objects",
+            "No canonical application table may be altered by this operation",
+            "DDL is separate from content publication transactions",
+            "reconciliation of retained intent with exact native catalog definitions",
+            "recovery includes dynamically created objects and unresolved provisioning intent",
+            "Existing promoted generations stay usable",
+            "An incompatible model selection does not itself authorize re-embedding old data",
+            "It receives no database or maintenance authority",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, self.storage)
+        relevance = " ".join(self.records["161"].split())
+        self.assertIn("no database handle, DDL callback or credential", relevance)
+        self.assertIn("Query-time validation is read-only", relevance)
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        self.assertIn("owner-approved 2026-10-17 amendment to ADR-175", register)
+        for number in ("161", "175"):
+            self.assertNotIn(
+                "Normative companion:", markdown_section(self.records[number], "Status")
+            )
 
     def test_single_database_policy_is_accepted_and_reciprocal(self):
         self.assertEqual(adr_status(self.records["175"]), "Accepted")

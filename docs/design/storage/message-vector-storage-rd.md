@@ -339,8 +339,8 @@ Sources checked on 2026-10-16:
 [MySQL vector functions](https://dev.mysql.com/doc/refman/9.7/en/vector-functions.html),
 [SQLite Vec1](https://www.sqlite.org/vec1.html).
 
-The proposed [native vector provisioning boundary](native-vector-space-provisioning.md)
-specifies how trusted storage maintenance could prepare these objects without
+The owner-approved [native vector provisioning boundary](native-vector-space-provisioning.md)
+specifies how trusted storage maintenance may prepare these objects without
 extending ordinary runtime/feature-plugin schema privileges. It addresses
 interrupted builds, existing query availability and exact space/generation
 identity. It remains proposed: online product provisioning has not been added.

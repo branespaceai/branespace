@@ -250,6 +250,20 @@ split stores or using one database with logical isolation. The owner chose the
 latter. ADR-175 already owns selected persistence, so this is a bounded amendment;
 no identity retires, no new number or normative companion is introduced.
 
+The owner-approved 2026-10-17 amendment to ADR-175, coordinated with ADR-161,
+admits bounded online native vector provisioning by the selected trusted adapter
+using separate operator credentials. Normal runtime credentials retain no DDL.
+Exact space/generation objects, durable Job/event intent and catalog reconciliation
+bound this exception; general migrations and restoration retain full exclusion.
+The pure relevance planner may consume bounded validated storage capabilities,
+without receiving I/O or maintenance authority. Chosen native index semantics
+are sealed into the ranking descriptor and never silently substituted.
+New model dimensions create concrete pressure; authority and recovery are durable
+consequences. Offline-only provisioning and runtime DDL are the alternatives.
+This is an engine-independent amendment owned by ADR-175/161, not a new decision
+identity or normative companion. Implementation and engine qualification remain
+separate from this approval.
+
 The 2026-10-05 admission review found three independent decisions: person/resource
 authority, managed deployment ownership and startup persistence trust. Folding
 these into local transport or SQLite mechanics would hide new authority. Their

@@ -849,7 +849,7 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
             "Engine-specific SQLite types remain appropriate inside its adapter",
             "committed event prefix",
             "explicit committed, confirmed-aborted and unknown outcomes",
-            "ordinary plugin migrations to their private stores",
+            "ordinary plugin changes to their logically owned data",
         ):
             self.assertIn(clause, records["175"])
 

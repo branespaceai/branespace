@@ -1,6 +1,6 @@
 # Native vector space provisioning
 
-Status: proposed; R&D review material, not architecture authority.
+Status: owner approved on 2026-10-17; supporting R&D design, not architecture authority.
 
 Governing decisions: [ADR-175](../../adr/decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md)
 and [ADR-161](../../adr/decisions/relevance/ADR-161-durable-relevance-projection-maintenance-authority-boundary.md).
@@ -13,15 +13,15 @@ in the instance's selected database. The user does not write DDL or perform a
 separate manual schema migration for every new model. Existing searches continue
 against their promoted generation while a replacement is prepared.
 
-The same-database correction is already authorized. This proposal concerns the
+The same-database correction is already authorized. This design concerns the
 additional authority needed for automatic, bounded physical index provisioning
 while Core is running, and the planner's knowledge of storage capabilities.
 
-## Proposed bounded amendment
+## Approved bounded amendment
 
-ADR-175 currently separates runtime DML credentials from operator DDL credentials
-and excludes ordinary runtime work during schema maintenance. Preserve that rule
-for application schema migrations. Add one narrower operation for preparing or
+ADR-175 separates runtime DML credentials from operator DDL credentials and
+excludes ordinary runtime work during general schema maintenance. The amendment
+preserves that rule and adds one narrower operation for preparing or
 retiring adapter-owned derived vector objects while unrelated runtime work
 continues. It must not alter canonical application tables, grant ordinary runtime
 DDL privileges or expose operator credentials to feature plugins.
@@ -87,7 +87,7 @@ Small-corpus exact search remains possible only where the provider's declared
 recipe explicitly supports it. It must not be advertised as native ANN, and
 cannot become an unbounded fallback when an ANN index is unavailable.
 
-This proposal does not select or admit a SQLite extension, approve a preview
+This approval does not select or admit a SQLite extension, approve a preview
 database feature, change database licensing, allocate Oracle instance memory or
 qualify every database/model pairing. Those engine profiles require concrete
 implementation and evidence. The initial empirical Oracle test uses IVF; it
@@ -99,18 +99,18 @@ The [message-vector R&D record](message-vector-storage-rd.md) distinguishes nati
 storage from ANN and records current engine constraints. A disposable Oracle
 23.26.3 probe has now created three independent IVF indexes at 768, 1,536 and
 1,536 dimensions, verified the executed native index plans and checked cascading
-source deletion. This demonstrates physical feasibility, not the proposed
-maintenance authorization or a complete Branespace workflow.
+source deletion. This demonstrates physical feasibility, not execution under the
+approved maintenance boundary or a complete Branespace workflow.
 
 The tradeoff is a small, auditable online DDL operation inside the trusted storage
 adapter. Keeping all DDL behind the existing offline maintenance gate would
 require stopping instances and performing schema maintenance when users select
 new embedding models. Giving the ordinary runtime broad schema privileges would
-weaken the established boundary. The proposed operation confines authority to
+weaken the established boundary. The approved operation confines authority to
 exact adapter-owned vector objects and retains the independent DDL credential.
 
-Acceptance should amend ADR-175's maintenance exclusion and ADR-161's pure-planner
-input boundary in place, with reciprocal metadata, the decision spine, security
-policy and focused executable invariants. No new numbered ADR is proposed.
-Until accepted, product runtime provisioning remains unchanged. R&D fixtures may
-continue to exercise native layouts in disposable schemas.
+ADR-175's maintenance exclusion and ADR-161's pure-planner input boundary are
+amended in place, with reciprocal metadata, the decision spine, security policy
+and focused structural checks. No new numbered ADR or normative companion was
+created. Product runtime implementation and engine qualification remain pending;
+the disposable Oracle layout probe is feasibility evidence only.
