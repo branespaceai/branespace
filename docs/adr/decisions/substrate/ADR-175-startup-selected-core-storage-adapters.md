@@ -22,7 +22,7 @@ Clarified on 2026-10-12: native setup inspection may exercise the selected
 adapter's credential probe with transient input before vault creation.
 Amended on 2026-10-12 by owner approval: explicit personal loopback TCP;
 verified TLS otherwise, with normal driver trust or an imported public CA.
-Owner authorized implementation on 2026-10-05. Acceptance qualifies no engine, artifact or deployment.
+Owner-approved in-place amendment, 2026-10-16: ADR-162 normal updates delegate exact compatible-storage admission; separate confirmation remains for other maintenance. Acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-143, ADR-162
 Builds on ADR-003, ADR-173 and ADR-174.
 
@@ -82,36 +82,36 @@ permission, feature settings or job ledger. The selected database cannot attest
 the provider that opens it. Boot credentials resolve through a narrow host-owned
 vault path independent of Core connection tables; secrets are not settings.
 
-Core startup opens only the selected compatible provider and expected namespace.
-Failure enters explicit storage recovery, never an empty SQLite fallback.
-The immutable initialization identity and initial receipt identify the target;
-they do not change when the admitted provider artifact changes. Current provider
-selection advances through an explicit operator intent and a canonical admission
-receipt after checksummed forward migration. Runtime admission checks that exact
-selection. Interrupted publication retains the exact target intent for verified
-settlement; it does not authorize reverting to older provider bytes or silently
-accepting whichever artifact happens to be installed.
-Recognized restoration advances current history only through the transition below;
-it never rewrites the original initialization fact or changes the stable store ID.
+Core startup opens only the selected compatible provider and expected namespace; failure enters explicit storage recovery, never an empty SQLite fallback.
+Immutable initialization identity, initial receipt and stable store ID survive
+provider-artifact changes. Explicit operator intent selects exact provider bytes;
+canonical admission follows checksummed forward migration. Runtime checks that
+selection; interrupted publication retains exact target intent for verified
+settlement, never arbitrary installed bytes or reversion to an older artifact.
+Recognized restoration advances history only through its separate transition below.
 
-Personal maintenance excludes every supported local runtime and command for its
-complete operation, including initialization and shutdown custody. A supervisor
-lock that excludes only other supervisors is insufficient. Managed namespaces
-retain ADR-174's explicit drain and transaction barrier; a personal maintenance
-entrypoint cannot bypass them. These are cooperative trusted-process boundaries,
-not isolation from an administrator with direct database or filesystem authority.
+Under ADR-162, one exact normal update action may delegate compatible admission
+for the already selected provider, destination, namespace and store identity.
+Bind old and verified candidate artifacts; determine forward-maintenance scope,
+compatibility and provider backup/recovery prerequisites before replacing files.
+Existing maintenance exclusion and canonical admission receipts still govern;
+routine compatible success needs no separate browser confirmation or Resume.
+Different providers or destinations, destructive/incompatible or unknown migration,
+missing maintenance authority and unavailable storage require guided recovery.
+No schema downgrade, restoration or uncertain maintenance replay is delegated.
 
-Provider replacement is controlled maintenance/restart, not hot switching or an
-ordinary disable/uninstall. Package admission and integrity are explicit; they
-do not prove benign code. External infrastructure packaging needs its own exact
-host contract and integrity checks before being admitted; this decision does not
-grant ordinary plugins unrestricted imports of private Core modules.
-
-Initialization rejects foreign or incompatible Core namespaces. A populated ID
-namespace alongside an empty Core namespace is not itself a conflict. Database
-initialization and publishing the local boot selection cannot be one transaction;
-the host must recover their bounded staged/current intent through target identity
-and durable receipts without guessing that a missing acknowledgement means abort.
+Personal maintenance excludes every supported local runtime and command through
+initialization and shutdown; a supervisor-only lock is insufficient. Managed
+namespaces retain ADR-174's explicit drain and transaction barrier, unavailable
+through personal maintenance or update delegation. These are cooperative trusted-
+process boundaries, not isolation from direct administrator DB/filesystem access.
+Provider replacement is controlled maintenance/restart, not hot switching or
+ordinary disable/uninstall. Exact package integrity and host-contract admission
+do not prove benign code or grant feature plugins private Core imports.
+Initialization rejects foreign/incompatible Core namespaces, not a populated ID
+namespace alongside an empty Core namespace. DB initialization and publishing the
+local boot selection are not one transaction: recover staged/current intent from
+target identity and durable receipts; a missing acknowledgement does not mean abort.
 
 ### Native-authenticated setup and boot credentials
 

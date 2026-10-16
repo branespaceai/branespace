@@ -301,11 +301,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Known failures and exhausted recovery stop for explicit attention. Registration,
   retry accounting and bounded status are private local operational files, never
   credentials or canonical domain truth. Removing the service retains user data.
-  Explicit native app-update review binds old/new selections at unchanged paths,
-  verifies the candidate and settles the old runtime before re-registration.
-  A retained attention hold blocks automatic and ordinary starts until explicit
-  storage-checked resume. This does not authenticate a download, replace app files,
-  authorize a database migration, replay effects or imply binary rollback.
+  Standalone re-registration binds old/new selections at unchanged paths and
+  retains storage-checked review; it grants no file replacement or download trust.
+  The accepted normal update boundary below coordinates these existing owners
+  without requiring a separate routine Resume or storage-maintain command.
   A separate explicit native operation may replace a trusted local app for one
   registered personal instance. It binds inspected file bytes and registration,
   refuses shared registrations or unknown active consumers, verifies staging
@@ -314,6 +313,23 @@ Branespace is currently a local-first, same-user, trusted-host system:
   interrupted exchange is inspected before continuing, never blindly repeated.
   Download trust, package-manager ownership, multi-instance updates and database
   rollback are outside that local replacement profile.
+- The approved normal update boundary (ADR-162/175, 2026-10-16) binds the exact
+  candidate, installation owner, affected consumers and previous running state.
+  Same-user coordinators fence intake and prove work settlement; busy/unreachable
+  consumers postpone before file mutation. Forceful shutdown is not readiness.
+  The owning manager alone replaces package files. Native shared/exclusive custody
+  and a protected pending record exclude starts through unpack, hook gaps and
+  reboot. Only verified completion or explicit repair releases a failed hold.
+  Minimal consumer records carry no credentials, private content or commands;
+  privileged hooks do not load candidate Python to inspect private homes.
+  Exact compatible admission for the selected provider/store is delegated by
+  the update action, using existing exclusion and canonical receipts after known
+  forward-maintenance and backup/recovery prerequisites. Other maintenance,
+  incompatible changes and uncertain outcomes require guided recovery; no replay,
+  fallback database or schema downgrade is authorized. Restart only previously
+  running instances, preserving origins, bindings and data. Uninstall retires
+  startup registrations before application removal and keeps private data.
+  This approved implementation boundary is not evidence of a qualified updater.
 - The approved Windows native-control boundary requires local-only named pipes with protected
   explicit current-user DACLs, remote-client rejection and first-instance exclusion.
   Each endpoint verifies its connected peer before authority-bearing data; clients

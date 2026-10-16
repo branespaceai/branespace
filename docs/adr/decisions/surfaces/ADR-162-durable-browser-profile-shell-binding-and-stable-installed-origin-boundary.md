@@ -18,7 +18,7 @@ Owner-directed in-place amendment, 2026-09-21: replace the initial concurrent-pr
 Owner-approved in-place amendment, 2026-10-14: personal OS-user login startup wraps the installed supervisor, superseding the packaging deferral without changing browser authority.
 
 Packaging clarification, 2026-10-14: prepared public TLS roots are explicit at entry and clean-exec launch.
-Update amendment, 2026-10-14: explicit local bundle replacement precedes re-registration; startup stays held until storage-checked resume under ADR-175.
+Owner-approved normal update amendment, 2026-10-16: one installation-owner operation coordinates settled replacement, registration and restart, superseding the 2026-10-14 manual re-registration/resume requirement for compatible updates. Amended by ADR-175 on 2026-10-16 for bounded compatible-storage admission within that operation.
 Owner-approved download amendment, 2026-10-14: separate macOS application acquisition authenticates an exact release before executing it; local replacement grants no acquisition authority.
 Owner-approved ownership amendment, 2026-10-15: distributed application inputs may be root-owned and publicly readable on macOS/Linux instead of requiring current-user ownership and private metadata; private instance/service custody is unchanged.
 Owner-approved Windows amendment, 2026-10-15: local-only, explicitly user-protected named pipes replace the Windows native-control deferral; verified peer identity and bounded I/O preserve the existing installed-runtime authority.
@@ -65,33 +65,30 @@ shell.pair  -> create one explicit short-lived trusted browser launch
 Explicit OS-user-authorized origin-rebind recovery may select another OS-assigned port, preserve Core-owned data, revoke every old-origin binding, and require fresh pairing.
 Stable-listener custody is an installed-runtime concern; OS-user login startup follows the personal desktop profile below.
 
-### Personal desktop startup (2026-10-14 amendment)
+### Personal desktop startup and normal updates (2026-10-16 amendment)
 
 Personal OS-user login startup wraps the supervisor with an exact release and prepared installation identity. The OS manager owns bounded outer recovery, never resets child budgets, and stops known failures for explicit recovery.
 Private registration/status is operational, not domain truth. Automatic startup never opens a browser, issues pairing, initializes storage, changes databases or resumes unaccepted effects; setup and initial pairing precede registration.
-Open starts or attaches at the stable non-secret origin; pairing stays explicit, changed identity/release requires re-registration, and removal retains the home/bindings. Managed boot-before-login authority stays with ADR-174; no kernel service or companion is added.
+Open starts or attaches at the stable non-secret origin. Managed boot-before-login authority remains with ADR-174; this personal profile adds no kernel service or companion.
 
-Explicit native re-registration at unchanged paths/interpreter/installation identity binds the inspected old and replacement selections. Verify the candidate before old-runtime settlement and again before publication; uncertain shutdown cannot advance.
-Exclusive private operational custody serializes atomic registration replacement. Persist an attention hold first: interruption or login cannot start the new selection. Ordinary Open/Start cannot clear this update hold.
-Explicit resume requires current release verification, selected-storage admission and foreground settlement before starting the unchanged login job. ADR-175's separate browser confirmation owns any required maintenance; failed or closed review stays held.
-Re-registration grants no download trust, migration, pairing, effect replay or rollback; it preserves home, installation and origin. File replacement requires the distinct explicit native operation below.
+An explicit normal Update or native package-manager operation binds the inspected old and replacement selections, installation owner, affected registrations and prior running state. Verify exact candidate availability, compatibility and integrity before disrupting service. Checking for updates grants no installation authority; automatic download, scheduling and authenticated channel selection are separate decisions.
+The owning installer alone replaces its files: in-app package updates delegate to a fixed native manager operation with normal privilege handling. Shared installations account for every registered consumer, including other users and dormant startup entries, through minimal protected operational records containing no credentials, conversation data or executable commands.
+Each same-user coordinator fences new intake and waits for actual owner settlement under ADR-164. The hold serializes with submissions, Run starts, channels, schedules, maintenance and computer/effect ownership; forceful shutdown is not readiness. Busy, unreachable or unknown active consumers postpone before mutation. Cancelling preparation restores intake only before replacement or maintenance begins.
+A native entrypoint takes shared application custody before loading replaceable code and retains it through descendants. The installer requires exclusive custody before unpacking, with a protected pending record surviving hook gaps and reboot. Only verified completion or explicit repair clears that hold; a one-time idle check or warning-only hook is insufficient.
+Private runtime and storage authority stays with its OS user. Package hooks neither execute user-supplied commands nor load candidate Python as root to inspect homes. Cross-user signalling and registration/removal require native proof; dormant consumers reconcile the exact verified update on their next launch.
+The exact update delegates compatible selected-storage admission under ADR-175. Once package, release and storage checks succeed, re-register and restart only previously running instances at their existing origins, preserving home, database, installation identity and browser bindings. No second approval or manual Resume is required for compatible success.
+Uncertain completion retains an attention hold and inspectable recovery state. Ordinary Open/Start cannot clear this update hold. Neither acknowledgement loss nor a retained old executable proves rollback or permits replay: retained binaries are not database rollback, and an uncertain exchange is never blindly repeated or reversed. Updates grant no pairing, plugin permissions or effect replay.
+Owner-authorized uninstall settles consumers and retires exact startup definitions and registrations before removing application files; uncertain retirement cannot report complete removal. Private instance data remains until a separate explicit deletion action.
 
-The owner-directed local replacement amendment admits one registered personal instance at the fixed user app path. Confirmation binds inspected old/candidate bundle bytes and registration; independent registrations sharing the app and unknown active consumers prevent replacement.
-The native operator verifies a staged local candidate before settled shutdown, holds runtime exclusion and login startup, then atomically exchanges bundles while retaining the previous one. An interrupted intent is reconciled from exact file positions; an uncertain exchange is never blindly repeated or reversed.
-This private operational receipt grants no release selection, database maintenance, download trust or package-manager ownership. The installed app still requires separate re-registration/storage review; retained binaries are not database rollback. Automatic or multi-instance replacement remains outside this profile.
-
+Standalone re-registration remains a distinct explicit native operation with selected-storage review and no file-replacement authority. Re-registration grants no download trust, migration, pairing, effect replay or rollback. Standalone local replacement remains limited to one registered personal instance at a fixed user app path, verified staging, settled shutdown, retained old bundle and exact intent reconciliation; it continues to refuse shared/package application paths. These helpers cannot substitute for the normal update operation above.
 The prepared runtime carries distribution-pinned public CA roots, explicitly selected at application entry and clean-exec launch rather than ambient/host-Python trust. Missing prepared trust fails closed; explicit connection-specific CA configuration retains precedence.
 Roots follow distribution updates, not host-dependent Keychain changes. TLS server authentication grants no network effects, plugin admission or browser authority; managed trust remains governed by ADR-173/174/175.
 
 ### Shared application inputs (2026-10-15 amendment)
 
-Native packages share read-only application inputs instead of requiring private copies per user.
-Application readers admit current-user or root ownership on macOS/Linux and public read access to metadata/catalogues;
-they reject group/world writable inputs, foreign owners, indirect paths and special files. Runtime contained-link rules remain unchanged.
+Native packages share read-only application inputs. Application readers admit current-user or root ownership on macOS/Linux and public read access to metadata/catalogues, rejecting group/world writable inputs, foreign owners, indirect paths and special files. Runtime contained-link rules remain unchanged.
 Reading the catalogue grants no plugin installation, activation or permissions. Instance data, selections, locks and service records retain private current-user custody through separate readers.
-Exact interpreter, release, compatibility and selected-storage checks still apply; root ownership is not download authentication or release qualification.
-Host administrators remain within the existing trust boundary. Personal in-app replacement continues to refuse shared/package application paths.
-Package updates, active-runtime preservation and removal remain separate; this read boundary grants no startup, pairing, maintenance or effect authority and adds no kernel service or companion.
+Exact interpreter, release, compatibility and selected-storage checks still apply; root ownership is not download authentication or release qualification. Host administrators remain within the existing trust boundary. The read boundary grants no startup, pairing, maintenance or effect authority; normal updates retain the separate custody above.
 
 ### Application acquisition (2026-10-14 amendment)
 
@@ -291,7 +288,7 @@ compromise remain outside the local-personal threat boundary.
 - One binding per origin/installation loses independent browser-profile keys, provenance, quotas and revocation.
 - Minting authority on ordinary open conflates duplicate invocation with an explicit trust decision.
 - Rebuilding composition on authority changes mistakes ephemeral credential identity for durable view ownership.
-- Local-transfer-only bundles do not meet public acquisition needs; a separate application TUF root adds freshness and rotation beyond the initial explicit-version profile.
+- Local-transfer-only bundles do not meet public acquisition needs; a separate application TUF root adds freshness and rotation beyond the initial explicit-version profile. Manual prepare/update/resume fails ordinary package-manager expectations; retained immutable generations avoid in-place replacement but still require retention and schema coordination.
 
 ## Consequences
 

@@ -5790,14 +5790,14 @@ owner approval before product implementation. Homebrew, Chocolatey, native login
 and reboot checks, actual application integration and public qualification remain
 open; these ten observations do not substitute for them.
 
-## Normal application updates — revised proposal 2026-10-16
+## Normal application updates — approved design 2026-10-16
 
-**Status: proposed; not architecture authority.** The owner clarified that normal
-updates must work from **Check for updates → Update** and ordinary Homebrew,
+**Status: owner-approved design; implementation and qualification remain pending.**
+The owner approved this revised design on 2026-10-16. Architecture authority is the
+coordinated accepted amendment to ADR-162 and ADR-175 recorded in the ADR register.
+Normal updates work from **Check for updates → Update** and ordinary Homebrew,
 Chocolatey, APT and DNF commands. The earlier separate **Prepare for update**
 workflow is withdrawn. A running background service alone must not block updates.
-The owner's clarification establishes the intended experience; it is not approval
-of the earlier shared-custody mechanism or its manual preparation tradeoff.
 
 ### Intended experience
 
@@ -5819,7 +5819,7 @@ Updates do not grant new plugin permissions, model access, pairing or effect
 replay. Background update checking is distinct from unattended installation;
 this proposal does not silently enable automatic downloads or scheduled updates.
 
-### Proposed coordination boundary
+### Approved coordination boundary
 
 The recommended implementation coordinates a normal stop/replace/restart using
 the owning installer. A package-wide guard prevents mixed application bytes;
@@ -5881,22 +5881,22 @@ A user-visible preparation command is not the mechanism for obtaining custody.
    If a consumer cannot settle or its removal is uncertain, report that condition
    without pretending the application is fully uninstalled. Private data remains.
 
-The shared guard and minimal inventory remain candidate mechanisms supported by
-the experiments below, not accepted architecture. The ordinary update command is
-what orchestrates them. All four package managers must be tested at the point
+The shared guard and minimal inventory are accepted boundaries; the experiments
+below do not establish a complete implementation. The ordinary update command
+orchestrates them. All four package managers must be tested at the point
 that actually prevents file replacement; warning-only hooks are insufficient.
 No resident privileged daemon, setuid helper or kernel abstraction is proposed.
 If native manager hooks cannot provide the required coordination, revisit the
 mechanism rather than making users perform manual preparatory steps.
 
-### Required decision and focused next proof
+### Recorded decision and focused next proof
 
-This is a bounded coordinated amendment to ADR-162's exact startup selection,
-shared-package custody and manual re-registration/resume rules, and ADR-175's
-separate maintenance confirmation for the narrowly delegated compatible update.
-ADR-164's work/settlement authority remains governing. Acceptance must update the
-register, reciprocal precedence, security guidance and focused invariants; it
-qualifies no platform, repository or release. No new ADR number is proposed.
+The accepted coordinated amendment replaces ADR-162's manual re-registration/
+resume requirement and ADR-175's separate confirmation only for a narrowly
+delegated compatible update. ADR-164's work/settlement authority remains governing.
+The register, reciprocal precedence, security guidance and focused invariants
+record the approval; no platform, repository or release is qualified and no new
+ADR identity or normative companion is introduced.
 
 The next disposable product proof is one idle background instance updated through
 an ordinary package command and automatically restarted at the same origin.
