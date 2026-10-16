@@ -751,6 +751,8 @@ class MySQLStructuredContentTests(StructuredContentContract, unittest.TestCase):
         native = initialize_fixture(self)
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.constraint_error = pymysql.IntegrityError
+        self.check_constraint_error = pymysql.OperationalError
+        self.check_constraint_code = 3819
         self.provider = MySQLConversationProofProvider(native.runtime, native.identity.store_id)
 
     def body_count(self, object_id):

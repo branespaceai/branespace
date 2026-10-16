@@ -131,3 +131,38 @@ ALTER TABLE conversation_pending_inputs ADD CONSTRAINT pending_input_content_fk
     FOREIGN KEY(input_id,command_object_id)
     REFERENCES structured_content_references(brane_id,object_id)
 /
+
+-- Steering is an exact relational command, not a JSON read model.
+CREATE TABLE personal_steering_commands (
+    object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,
+    command_text CLOB NOT NULL,
+    surface_present NUMBER(1) NOT NULL CHECK (surface_present IN (0,1)),
+    authority_scope VARCHAR2(512 BYTE) CHECK (LENGTHB(authority_scope) BETWEEN 1 AND 512),
+    shell_origin VARCHAR2(2048 BYTE) CHECK (LENGTHB(shell_origin) BETWEEN 1 AND 2048),
+    presenter_session_id VARCHAR2(36 BYTE) CHECK (LENGTHB(presenter_session_id)=36),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    CHECK (
+        (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL)
+        OR (surface_present=1 AND authority_scope IS NOT NULL AND shell_origin IS NOT NULL
+            AND presenter_session_id IS NOT NULL)
+    )
+)
+/
+CREATE TRIGGER personal_steering_text_bound BEFORE INSERT OR UPDATE ON personal_steering_commands
+FOR EACH ROW
+DECLARE
+    text_length PLS_INTEGER;
+    text_bytes PLS_INTEGER := 0;
+BEGIN
+    text_length := DBMS_LOB.GETLENGTH(:NEW.command_text);
+    IF text_length NOT BETWEEN 1 AND 16384 OR DBMS_LOB.INSTR(:NEW.command_text,CHR(0))>0 THEN
+        RAISE_APPLICATION_ERROR(-20025,'Steering text exceeds its bound');
+    END IF;
+    FOR part_index IN 0..TRUNC((text_length-1)/2000) LOOP
+        text_bytes := text_bytes + LENGTHB(DBMS_LOB.SUBSTR(:NEW.command_text,2000,1+part_index*2000));
+    END LOOP;
+    IF text_bytes>16384 THEN
+        RAISE_APPLICATION_ERROR(-20025,'Steering text exceeds its byte bound');
+    END IF;
+END;
+/

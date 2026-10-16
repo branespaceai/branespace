@@ -114,3 +114,20 @@ CREATE INDEX managed_input_attachments_artifact_version_id_idx ON managed_input_
 ALTER TABLE conversation_pending_inputs ADD CONSTRAINT pending_input_content_fk
     FOREIGN KEY(input_id,command_object_id)
     REFERENCES structured_content_references(brane_id,object_id);
+
+-- Steering is an exact relational command, not a JSON read model.
+CREATE TABLE personal_steering_commands (
+    object_id VARCHAR(64) COLLATE "C" PRIMARY KEY NOT NULL,
+    command_text TEXT NOT NULL,
+    surface_present INTEGER NOT NULL CHECK (surface_present IN (0,1)),
+    authority_scope VARCHAR(512) COLLATE "C" CHECK (octet_length(authority_scope) BETWEEN 1 AND 512),
+    shell_origin VARCHAR(2048) COLLATE "C" CHECK (octet_length(shell_origin) BETWEEN 1 AND 2048),
+    presenter_session_id VARCHAR(36) COLLATE "C" CHECK (octet_length(presenter_session_id)=36),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    CHECK (
+        (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL)
+        OR (surface_present=1 AND authority_scope IS NOT NULL AND shell_origin IS NOT NULL
+            AND presenter_session_id IS NOT NULL)
+    ),
+    CHECK (octet_length(command_text) BETWEEN 1 AND 16384)
+);

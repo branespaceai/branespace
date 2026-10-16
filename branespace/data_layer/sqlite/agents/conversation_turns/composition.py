@@ -439,6 +439,7 @@ class SQLiteConversationSession:
             deletions=self.deletions,
             managed_inputs=self.pending_inputs,
             content=self.structured_content,
+            require_readable=self.require_coherent_read,
             expected_history=expected_history,
         )
         self.permissions = SQLitePermissionGrantStore(connection)

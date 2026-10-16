@@ -18,6 +18,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInput,
     PendingInputConflict,
 )
+from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.tools.agent.authority.scopes import (
@@ -73,10 +74,14 @@ class PendingInputs:
             raise PendingInputConflict("Pending input content requires the caller's snapshot.")
         if store.get(record.input_id) != record:
             raise PendingInputConflict("Pending input changed before content access.")
+        if record.mode == "steer":
+            return store.steering_command(record).payload()
         return read_command(content, record)
 
     @staticmethod
     def _content(command):
+        if command.get("family") == "steer":
+            SteeringInputCommand.from_payload(command)
         raw = canonical_json_bytes(command)
         if len(raw) > 2_000_000:
             raise PendingInputConflict("Pending input exceeds its size limit.")

@@ -107,3 +107,20 @@ CREATE INDEX captured_artifact_versions_content_object_id_idx ON captured_artifa
 CREATE INDEX managed_input_commands_profile_revision_idx ON managed_input_commands(profile_revision);
 
 CREATE INDEX managed_input_attachments_artifact_version_id_idx ON managed_input_attachments(artifact_version_id);
+
+-- Steering is an exact relational command, not a JSON read model.
+CREATE TABLE personal_steering_commands (
+    object_id TEXT PRIMARY KEY NOT NULL,
+    command_text TEXT NOT NULL,
+    surface_present INTEGER NOT NULL CHECK (surface_present IN (0,1)),
+    authority_scope TEXT CHECK (length(CAST(authority_scope AS BLOB)) BETWEEN 1 AND 512),
+    shell_origin TEXT CHECK (length(CAST(shell_origin AS BLOB)) BETWEEN 1 AND 2048),
+    presenter_session_id TEXT CHECK (length(CAST(presenter_session_id AS BLOB))=36),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    CHECK (
+        (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL)
+        OR (surface_present=1 AND authority_scope IS NOT NULL AND shell_origin IS NOT NULL
+            AND presenter_session_id IS NOT NULL)
+    ),
+    CHECK (length(CAST(command_text AS BLOB)) BETWEEN 1 AND 16384)
+);

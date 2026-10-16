@@ -4,12 +4,13 @@ import json
 from contextlib import contextmanager
 from copy import copy
 from functools import wraps
-from itertools import chain, groupby
+from itertools import groupby
 from threading import get_ident
 from uuid import UUID, uuid4, uuid5
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.postgresql.agents.inputs.personal_queries import _candidate_inputs, _rows
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
 from branespace.kernel.domain.agents.routing.attempts import (
@@ -109,6 +110,7 @@ class PostgreSQLPersonalPendingInputStore:
         deletions,
         managed_inputs,
         content,
+        require_readable,
         expected_history=None,
     ):
         self._connection, self._transactions = connection, transactions
@@ -116,7 +118,14 @@ class PostgreSQLPersonalPendingInputStore:
         self._identities, self._ownership, self._history = identities, ownership, history
         self._events, self._branes, self._relations = events, branes, relations
         self._intake, self._deletions, self._managed = intake, deletions, managed_inputs
+        from branespace.data_layer.postgresql.agents.inputs.steering import (
+            PostgreSQLSteeringInputContentStore,
+        )
+
         self._content = content
+        self._steering = PostgreSQLSteeringInputContentStore(
+            connection, transactions, content=content, require_readable=require_readable
+        )
         self._expected_history = expected_history
         self._principal_scope = self._scope = None
         self._operation_admission = None
@@ -171,6 +180,7 @@ class PostgreSQLPersonalPendingInputStore:
             self._deletions,
             self._managed,
             self._content,
+            self._steering,
         ):
             if (
                 participant._connection is not self._connection
@@ -557,6 +567,16 @@ class PostgreSQLPersonalPendingInputStore:
             return self.control(session_id)
 
     @_native_operation
+    def steering_command(self, record):
+        from branespace.kernel.domain.substrate.objects import ObjectId
+
+        if record.mode != "steer" or self.get(record.input_id) != record:
+            raise PendingInputConflict("Captured steering input is unavailable.")
+        return self._steering.read(
+            brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
+        )
+
+    @_native_operation
     def put(self, record, *, previous=None, content=None):
         self._owner(record.session_id)
         require_personal_input_change(record, previous)
@@ -582,12 +602,15 @@ class PostgreSQLPersonalPendingInputStore:
                 )
                 self._create_relation(record.input_id, "conversation", record.session_id, event.id)
             if content is not None:
-                self._content.publish(
-                    brane_id=record.input_id,
-                    schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-                    content=content,
-                    scope=self._scope,
-                )
+                if record.mode == "steer":
+                    self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+                else:
+                    self._content.publish(
+                        brane_id=record.input_id,
+                        schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+                        content=content,
+                        scope=self._scope,
+                    )
             if previous is None or record.command_object_id != previous.command_object_id:
                 self._create_relation(
                     record.input_id,
@@ -919,56 +942,3 @@ def _route_facts(events):
         return require_routing_attempt_facts(events)
     except TypeError, ValueError, RoutingAttemptConflict:
         raise PendingInputConflict("Personal route lineage is unavailable.") from None
-
-
-def _rows(cursor):
-    while batch := cursor.fetchmany(100):
-        yield from batch
-
-
-def _candidate_inputs(connection, *, session_id=None, active=True):
-    # Terminal omission needs the same lifecycle proof as a direct read. Select
-    # all canonical session memberships so a moved head cannot hide its origin.
-    query = (
-        "WITH facts AS MATERIALIZED (SELECT events.*, payload_json::jsonb->>'input_id' "
-        'COLLATE "C" AS candidate_input_id '
-        "FROM events WHERE event_type = %s), candidates AS ("
-        "SELECT candidate_input_id AS input_id FROM facts WHERE 1 = 1"
-    )
-    arguments = [INPUT_EVENT]
-    if session_id is not None:
-        query += " AND payload_json::jsonb->>'session_id' COLLATE \"C\" = %s"
-        arguments.append(session_id)
-    query += " UNION SELECT input_id FROM conversation_pending_inputs"
-    if session_id is not None:
-        query += " WHERE session_id = %s"
-        arguments.append(session_id)
-    query += (
-        ") SELECT c.input_id AS candidate_id, p.latest_event_id AS projected_event_id, "
-        + ", ".join("p." + field + " AS projected_" + field for field in _FIELDS)
-        + ", e.* FROM candidates c LEFT JOIN facts e ON e.candidate_input_id = c.input_id "
-        "LEFT JOIN conversation_pending_inputs p ON p.input_id = c.input_id "
-        "ORDER BY c.input_id NULLS FIRST, e.sequence"
-    )
-    with connection.cursor(name="personal_inputs_" + uuid4().hex) as cursor:
-        cursor.execute(query, arguments)
-        for identity, grouped in groupby(_rows(cursor), key=lambda row: row["candidate_id"]):
-            first = next(grouped)
-            if (
-                active
-                and first["projected_state"] in {"completed", "removed"}
-                and first["source"] == INPUT_SOURCE
-                and first["actor_id"] == "local.node.operator"
-            ):
-                record = PendingInput(**{field: first["projected_" + field] for field in _FIELDS})
-
-                events = (event_from_row(row) for row in chain((first,), grouped))
-                _, latest = require_personal_input_facts(record, events)
-                if (
-                    first["projected_event_id"] != latest.id
-                    or record.input_id != identity
-                    or (session_id is not None and record.session_id != session_id)
-                ):
-                    raise PendingInputConflict("Personal input inventory is unavailable.")
-                continue
-            yield identity

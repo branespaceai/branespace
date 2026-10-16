@@ -487,6 +487,64 @@ These are disposable conformance checks, not native recovery qualification.
 SQL Server native execution, the complete fresh-instance workflow and final
 recovery-profile reconciliation remain outstanding. The dev home is unchanged.
 
+## Normalized steering command checkpoint — 2026-10-17
+
+Steering updates now use typed relational content in all five selected adapters.
+The existing personal-input port reads text and the optional presenter surface
+from native columns under the caller's snapshot. It reconstructs and verifies the
+captured content identity without reading the retained JSON representation.
+Absent and empty surfaces remain distinct; Unicode is bounded by UTF-8 bytes.
+Native keys and constraints bind the normalized command to its retained content,
+while input ownership, exact revision, turn targeting and lifecycle stay with the
+existing personal-input owner. The pending-input writer publishes both records
+under its existing savepoint; ordinary/function/routing and scheduled command
+fields remain separate unfinished work.
+
+The closest real-interface check runs the existing hosted worker/model/tool loop
+with deterministic local providers. It enqueues steering, catches an injected
+failure after content publication, verifies that no input/event survived, retries
+that proved-aborted local transaction, edits the pending update and delivers the
+edited text at the next model boundary. Both edit and model-context reads reject
+any attempt to read JSON. A late update remains held rather than replayed.
+The fixture's old hook targeted a method the current worker no longer calls; the
+test now hooks the current caller-owned transaction and requires two invocations.
+The failed-insert fixture also uses distinct content per attempt so an existing
+idempotent body cannot skip the injected insert failure.
+
+Focused commands use the main checkout's Python 3.14 with `-B -m unittest` and `-v`:
+
+- `tests.unit.agents.sessions.test_steering_content` and the three SQLite cases
+  below passed eight checks in 1.730 seconds. Log:
+  `/private/tmp/brane-steering-relational-sqlite-2.log`.
+- `tests.integration.substrate.objects.test_object_store.<Engine>StructuredContentTests`:
+  `test_steering_reads_native_fields_with_exact_unicode_and_surface`,
+  `test_steering_native_constraints_and_captured_digest_are_enforced`, and
+  `test_steering_rollback_and_last_reference_cleanup_are_atomic` passed on
+  SQLite, PostgreSQL, Oracle and MySQL. They cover missing normalized rows despite
+  intact JSON, native FK/shape/byte constraints, corrupted fields, rollback,
+  shared-content retention and last-reference cleanup. Logs:
+  `/private/tmp/brane-steering-relational-postgresql.log`,
+  `/private/tmp/brane-steering-relational-oracle-2.log`,
+  `/private/tmp/brane-steering-relational-mysql.log` and
+  `/private/tmp/brane-steering-relational-mysql-checks.log`.
+  Native errors are asserted before public session teardown translates them.
+  MySQL CHECK violations require its specific `3819` OperationalError; FK failures
+  use IntegrityError. Oracle runtime grants now admit the new table explicitly.
+- The two steering delivery/late-update cases in
+  `tests.integration.agents.pending_inputs.test_steering.SteeringTests` passed,
+  as did 63 selected-storage/import architecture checks. Logs:
+  `/private/tmp/brane-steering-relational-boundaries.log` and
+  `/private/tmp/brane-steering-relational-worker-final.log`; the latter resolves
+  the first run's delivery-fixture failure. Nine focused ADR checks passed in
+  `/private/tmp/brane-native-vector-provisioning-adr-final.log`.
+
+Review covered exact ownership/currentness, no JSON fallback, bounded reads,
+savepoint participation, native grants and deletion. The default structural
+checker passed 26 affected source parent scopes. SQL Server has the same typed
+implementation and fresh schema but no native execution evidence on this host.
+These checks are R&D evidence; no live dev restart/reset, release qualification
+or canonical recovery-profile repin occurred.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas

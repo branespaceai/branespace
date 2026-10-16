@@ -122,6 +122,7 @@ class MySQLPersonalPendingInputStore:
         deletions,
         managed_inputs,
         content,
+        require_readable,
         expected_history=None,
     ):
         self._connection, self._transactions = (connection, transactions)
@@ -129,7 +130,14 @@ class MySQLPersonalPendingInputStore:
         self._identities, self._ownership, self._history = (identities, ownership, history)
         self._events, self._branes, self._relations = (events, branes, relations)
         self._intake, self._deletions, self._managed = (intake, deletions, managed_inputs)
+        from branespace.data_layer.mysql.agents.inputs.steering import (
+            MySQLSteeringInputContentStore,
+        )
+
         self._content = content
+        self._steering = MySQLSteeringInputContentStore(
+            connection, transactions, content=content, require_readable=require_readable
+        )
         self._expected_history = expected_history
         self._principal_scope = self._scope = None
         self._operation_admission = None
@@ -180,6 +188,7 @@ class MySQLPersonalPendingInputStore:
             self._deletions,
             self._managed,
             self._content,
+            self._steering,
         ):
             if (
                 participant._connection is not self._connection
@@ -582,6 +591,16 @@ class MySQLPersonalPendingInputStore:
             return self.control(session_id)
 
     @_native_operation
+    def steering_command(self, record):
+        from branespace.kernel.domain.substrate.objects import ObjectId
+
+        if record.mode != "steer" or self.get(record.input_id) != record:
+            raise PendingInputConflict("Captured steering input is unavailable.")
+        return self._steering.read(
+            brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
+        )
+
+    @_native_operation
     def put(self, record, *, previous=None, content=None):
         self._owner(record.session_id)
         require_personal_input_change(record, previous)
@@ -607,12 +626,15 @@ class MySQLPersonalPendingInputStore:
                 )
                 self._create_relation(record.input_id, "conversation", record.session_id, event.id)
             if content is not None:
-                self._content.publish(
-                    brane_id=record.input_id,
-                    schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-                    content=content,
-                    scope=self._scope,
-                )
+                if record.mode == "steer":
+                    self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+                else:
+                    self._content.publish(
+                        brane_id=record.input_id,
+                        schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+                        content=content,
+                        scope=self._scope,
+                    )
             if previous is None or record.command_object_id != previous.command_object_id:
                 self._create_relation(
                     record.input_id,

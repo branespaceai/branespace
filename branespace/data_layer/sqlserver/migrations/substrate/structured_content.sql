@@ -116,3 +116,21 @@ ALTER TABLE conversation_pending_inputs ADD CONSTRAINT pending_input_content_fk
     FOREIGN KEY(input_id,command_object_id)
     REFERENCES structured_content_references(brane_id,object_id)
 /
+
+-- Steering is an exact relational command, not a JSON read model.
+CREATE TABLE personal_steering_commands (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL,
+    command_text NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    surface_present INTEGER NOT NULL CHECK (surface_present IN (0,1)),
+    authority_scope NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),authority_scope COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 512),
+    shell_origin NVARCHAR(2048) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),shell_origin COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 2048),
+    presenter_session_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),presenter_session_id COLLATE Latin1_General_100_BIN2_UTF8))=36),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    CHECK (
+        (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL)
+        OR (surface_present=1 AND authority_scope IS NOT NULL AND shell_origin IS NOT NULL
+            AND presenter_session_id IS NOT NULL)
+    ),
+    CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),command_text COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 16384)
+)
+/

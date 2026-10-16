@@ -57,6 +57,140 @@ def create_managed_command(session, scope, *, text="Synthetic queued command"):
 
 
 class StructuredContentContract:
+    def publish_steering(self, command, *, parent=None):
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        with self.provider.session() as session, session.transaction() as scope:
+            if parent is None:
+                parent = self.create_brane(session, scope, "core.conversation.pending_input.v1")
+            stored = session.personal_inputs._steering.publish(
+                brane_id=parent, raw=canonical_json_bytes(command.payload()), scope=scope
+            )
+        return parent, stored
+
+    def read_steering(self, parent, stored):
+        from unittest.mock import patch
+
+        with (
+            self.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+            patch.object(
+                session.structured_content, "read", side_effect=AssertionError("JSON read")
+            ),
+        ):
+            return session.personal_inputs._steering.read(
+                brane_id=parent, object_id=stored.object_id
+            )
+
+    def test_steering_reads_native_fields_with_exact_unicode_and_surface(self):
+        from branespace.kernel.domain.agents.sessions.steering_input_content import (
+            SteeringInputCommand,
+        )
+
+        for command in (
+            SteeringInputCommand("  Use metric units.\n"),
+            SteeringInputCommand("🧠" * 4096, surface_present=True),
+            SteeringInputCommand(
+                "Keep this context.", True, "test:steering", "http://127.0.0.1:5173", str(uuid4())
+            ),
+        ):
+            with self.subTest(surface=command.surface_present):
+                parent, stored = self.publish_steering(command)
+                self.assertEqual(self.read_steering(parent, stored), command)
+                self.assertEqual(self.publish_steering(command, parent=parent), (parent, stored))
+        self.assertFalse((self.home / "objects").exists())
+        # Intact JSON must not conceal missing relational fields.
+        with self.provider.session() as session, session.transaction():
+            self.native_delete(
+                session, "personal_steering_commands", "object_id", stored.object_id.value
+            )
+        with self.assertRaises(ObjectStoreIntegrityError):
+            self.read_steering(parent, stored)
+
+    def test_steering_native_constraints_and_captured_digest_are_enforced(self):
+        from branespace.kernel.domain.agents.sessions.steering_input_content import (
+            SteeringInputCommand,
+        )
+
+        command = SteeringInputCommand("Original exact text.")
+        parent, stored = self.publish_steering(command)
+        for column, value in (
+            ("object_id", "f" * 64),
+            ("surface_present", 2),
+            ("shell_origin", "http://127.0.0.1:5173"),
+            ("command_text", "x" * 16385),
+            ("command_text", "🧠" * 4097),
+        ):
+            error_type = (
+                self.constraint_error
+                if column == "object_id"
+                else getattr(self, "check_constraint_error", self.constraint_error)
+            )
+            with (
+                self.subTest(column=column),
+                self.provider.session() as session,
+                self.assertRaises(error_type) as failure,
+                session.transaction(),
+            ):
+                self.native_update(
+                    session,
+                    "personal_steering_commands",
+                    column,
+                    value,
+                    "object_id",
+                    stored.object_id.value,
+                )
+            if column != "object_id" and hasattr(self, "check_constraint_code"):
+                self.assertEqual(failure.exception.args[0], self.check_constraint_code)
+        with self.provider.session() as session, session.transaction():
+            self.native_update(
+                session,
+                "personal_steering_commands",
+                "command_text",
+                "Changed text.",
+                "object_id",
+                stored.object_id.value,
+            )
+        with self.assertRaises(ObjectStoreIntegrityError):
+            self.read_steering(parent, stored)
+
+    def test_steering_rollback_and_last_reference_cleanup_are_atomic(self):
+        from branespace.kernel.domain.agents.sessions.steering_input_content import (
+            SteeringInputCommand,
+        )
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        command = SteeringInputCommand("Rollback this steering command.")
+        with (
+            self.assertRaises(LookupError),
+            self.provider.session() as session,
+            session.transaction() as scope,
+        ):
+            parent = self.create_brane(session, scope, "core.conversation.pending_input.v1")
+            aborted = session.personal_inputs._steering.publish(
+                brane_id=parent, raw=canonical_json_bytes(command.payload()), scope=scope
+            )
+            raise LookupError("synthetic abort")
+        self.assertEqual(self.body_count(aborted.object_id), 0)
+        first, stored = self.publish_steering(command)
+        second, duplicate = self.publish_steering(command)
+        self.assertEqual(stored, duplicate)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(brane_id=first, scope=scope)
+        with (
+            self.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+            self.assertRaises(ObjectNotFoundError),
+        ):
+            session.personal_inputs._steering.read(brane_id=first, object_id=stored.object_id)
+        self.assertEqual(self.read_steering(second, stored), command)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(brane_id=second, scope=scope)
+        self.assertEqual(self.body_count(stored.object_id), 0)
+        # Recreating identical content challenges dependent-row cleanup.
+        recreated_parent, recreated = self.publish_steering(command)
+        self.assertEqual(self.read_steering(recreated_parent, recreated), command)
+
     def personal_queue_fixture(self):
         from datetime import UTC, datetime
 

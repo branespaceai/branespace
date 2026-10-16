@@ -4,6 +4,7 @@ from contextlib import AbstractContextManager
 from typing import Protocol
 
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
@@ -15,6 +16,9 @@ class PersonalPendingInputReader(Protocol):
     def latest_turn(self, session_id: str): ...
     def get_turn(self, turn_id: str): ...
     def routing_since_control(self, session_id: str): ...
+    def steering_command(self, record: PendingInput) -> SteeringInputCommand:
+        """Read exact captured steering fields from the caller's selected snapshot."""
+        ...
 
 
 class BoundPersonalPendingInputs(PersonalPendingInputReader, Protocol):
