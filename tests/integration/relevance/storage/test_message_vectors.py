@@ -409,6 +409,41 @@ class MessageVectorContract:
         self.publish(job, space, vectors)
         self.assertEqual(self.read(job), vectors)
 
+    def test_models_and_dimensions_coexist_without_cross_space_reuse(self):
+        publications = []
+        source = None
+        for model_id, dimensions in (("model-a", 768), ("model-b", 1536), ("model-c", 1536)):
+            space = ModelEmbeddingVectorSpace.from_payload(
+                {**vector_space(dimensions).payload, "model_id": model_id}
+            )
+            job, _, vectors, _ = self.fixture(count=1, space=space)
+            source = vectors[0] if source is None else source
+            # Index the same immutable source in each exact embedding space.
+            vector = replace(
+                vectors[0], message_id=source.message_id, content_object_id=source.content_object_id
+            )
+            self.publish(job, space, (vector,))
+            publications.append((job, space, vector))
+            other_model = ModelEmbeddingVectorSpace.from_payload(
+                {**space.payload, "model_id": "different-" + model_id}
+            )
+            # Equal lengths do not make two models' spaces interchangeable.
+            with self.assertRaises(MessageVectorStorageError):
+                self.publish(job, other_model, (vector,))
+            with self.assertRaises(MessageVectorStorageError):
+                self.publish(
+                    job, space, (replace(vector, vector_f32le=vector.vector_f32le[:-4]),)
+                )
+            # Honor the existing one-building-Job rule before selecting another
+            # space. Retained vectors coexist; this does not grant query access.
+            self.retire_fixture_job(job)
+        self.assertEqual(len({space.digest for _, space, _ in publications}), 3)
+        for job, space, vector in publications:
+            with self.subTest(model=space.model_id, dimensions=space.dimensions):
+                self.assertEqual(self.read(job), (vector,))
+                self.assertEqual(len(vector.vector_f32le), space.dimensions * 4)
+        self.assertFalse((self.home / "data" / "plugins").exists())
+
     def test_descriptor_preserves_the_full_unicode_contract(self):
         base = vector_space()
         space = ModelEmbeddingVectorSpace.from_payload(

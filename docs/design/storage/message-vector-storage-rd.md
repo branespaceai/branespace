@@ -68,6 +68,34 @@ videos continue to belong in the file store. Native ANN types, indexes and query
 operators are still outstanding; a binary vector column alone does not establish
 Oracle/PostgreSQL/MySQL/SQL Server ANN support or performance.
 
+## Model-dependent dimensions
+
+Installation DDL does not select an embedding model or fix every vector to one
+width. Each exact `ModelEmbeddingVectorSpace` descriptor includes dimensions,
+model/provider identity, revision, preprocessing and normalization. The Job
+references that descriptor. Binary-vector insert guards require exactly
+`4 * dimensions` bytes; typed validation additionally checks the expected space
+and numerical values. Equal dimensions alone never authorize another model's
+vectors. Changing a model requires another exact space and the existing indexing
+lifecycle; it does not relabel earlier rows.
+
+This solves variable-width persistence for the current bounded float32 contract,
+not native ANN layout. Oracle documents a flexible `VECTOR(*, FLOAT32)` column,
+but a vector index requires the indexed column's values to share one dimension
+count; see [column declarations](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/create-tables-using-vector-data-type.html)
+and [index restrictions](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/guidelines-using-vector-indexes.html).
+PostgreSQL's pgvector also permits unparameterized vector storage while requiring
+uniform dimensions in an index, with expression/partial indexing available; see
+[its dimensionality guidance](https://github.com/pgvector/pgvector#can-i-store-vectors-with-different-dimensions-in-the-same-column).
+
+Consequently, adding one native vector column to the current mixed-space table
+is not a complete indexed-search implementation. Native adapters still need
+space-scoped layout/index lifecycle, supported engine/dimension checks, and tests
+of query plans, model changes and recovery. These are unfinished implementation
+obligations under ADR-175, not claims of a deployed native search design. DDL and
+index management remain trusted storage-adapter responsibilities; embedding
+plugins do not gain SQL or schema-management access.
+
 ## Focused native evidence
 
 The shared test contract is
@@ -119,6 +147,26 @@ Changed Python files pass Ruff and parsing. The skill's unchanged structure poli
 passed all affected parent scopes; its report is
 `/private/tmp/brane-message-vector-structure.json`. These are conformance checks,
 not exhaustive product testing or release qualification.
+
+An additional focused case,
+`test_models_and_dimensions_coexist_without_cross_space_reuse`, passes on SQLite,
+PostgreSQL, Oracle and MySQL. It retains one immutable message in three spaces:
+768 dimensions, 1,536 dimensions, and a different model with 1,536 dimensions.
+Reopening preserves all three exact vectors; a mismatched model or vector width
+is rejected while its Job is active. Each build is then closed through its owner
+before opening another, preserving the one-building-Job invariant. Retained
+storage reads do not claim authorization to query a retired generation. The first
+fixture attempt incorrectly opened concurrent builds; the existing unique guard
+rejected it, and the fixture was corrected without changing production behavior.
+
+The native command suffixes are the same as above, narrowed to each class's
+`.test_models_and_dimensions_coexist_without_cross_space_reuse` method. MySQL uses
+`/private/tmp/run_mysql_generations_2gb.py` with that full test name and the
+disposable 2 GiB fixture established by the generation-publication checks. Logs
+are `/private/tmp/brane-vector-multiple-spaces-{sqlite,postgresql,oracle,mysql}.log`.
+SQL Server's corresponding case is present but has not been executed. Ruff,
+parsing, diff and affected-scope structure/link checks cover this test/doc update;
+product suites and release gates were not repeated.
 
 ## Outstanding before dev cutover
 
