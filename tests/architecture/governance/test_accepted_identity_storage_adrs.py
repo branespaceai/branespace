@@ -786,6 +786,10 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
                 "122",
                 "126",
                 "143",
+                "150",
+                "156",
+                "158",
+                "161",
                 "162",
             },
         }
@@ -794,7 +798,10 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
                 text = records[number]
                 self.assertEqual(adr_status(text), "Accepted")
                 self.assertEqual(adr_declared_amendment_targets(text), targets)
-                self.assertLess(len(text.splitlines()), 300)
+                # ADR-175 now also owns the explicit instance-wide placement
+                # correction. Keep its bounded amendment below 350 lines;
+                # the other two decisions retain their original budgets.
+                self.assertLess(len(text.splitlines()), 350 if number == "175" else 300)
                 self.assertNotIn("Normative companion:", markdown_section(text, "Status"))
                 self.assertIn(f"ADR-{number}", spine)
                 for target in targets:

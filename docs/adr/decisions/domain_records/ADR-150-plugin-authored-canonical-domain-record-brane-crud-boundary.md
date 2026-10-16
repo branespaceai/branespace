@@ -6,6 +6,11 @@ Date: 2026-08-29
 
 Accepted
 
+Amended by ADR-175 on 2026-10-16: structured instance-owned record payloads reside
+in the selected database, retaining their exact content/version identities.
+Physical attachments remain in a file store. Record schema ownership, canonical
+events, mutations and explicit external-authority selection remain unchanged.
+
 Amended in place on 2026-10-04 with owner approval, coordinated with
 ADR-153/154/159: core-local source identity excludes configuration revision.
 Settings history and compare-and-set remain distinct from dataset authority.

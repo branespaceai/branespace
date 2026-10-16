@@ -56,6 +56,11 @@ qualification does not cover today's source. See the current
   established by the current R&D evidence.
 
 Implemented adapters and managed access do not constitute release qualification.
+The current source still separates Memory/relevance databases and structured
+message/record payloads from selected Core storage. The
+[storage ownership audit](docs/design/storage/ownership-audit.md) records these
+gaps and the required correction. Physical artifact files intentionally remain
+outside relational storage.
 Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
 [cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)
 for their actual evidence limits. There is no public support SLA. See the

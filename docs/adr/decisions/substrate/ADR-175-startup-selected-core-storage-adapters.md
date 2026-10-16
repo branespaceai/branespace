@@ -22,8 +22,11 @@ Clarified on 2026-10-12: native setup inspection may exercise the selected
 adapter's credential probe with transient input before vault creation.
 Amended on 2026-10-12 by owner approval: explicit personal loopback TCP;
 verified TLS otherwise, with normal driver trust or an imported public CA.
+Amended on 2026-10-16 by explicit owner instruction: one selected database holds
+all instance-owned relational data, including plugin-private content and vectors;
+physical files retain separate file-store custody. Logical ownership is unchanged.
 Owner authorized implementation on 2026-10-05. Acceptance qualifies no engine, artifact or deployment.
-Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-143, ADR-162
+Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162
 Builds on ADR-003, ADR-173 and ADR-174.
 
 ## Admission Gate
@@ -260,11 +263,46 @@ alone are not isolation. ID retains its own authentication storage implementatio
 Core adapter support does not prove ID supports the same engine. OIDC remains the
 application boundary, without cross-owner SQL joins, foreign keys or transactions.
 
-Objects, local vaults and plugin-private databases remain separate custody and
-consistency domains unless their own accepted owner explicitly changes them.
-Core rollback cannot undo a committed plugin-private or external operation.
-Backup/restore must identify all required domains, retain uncertain effects and
-fence recognized restored history; selecting remote SQL does not move the home.
+### One instance database and a separate file store
+
+One selected database holds all instance-owned relational data. This includes
+message bodies, structured business documents, Memory propositions and revisions,
+embedding vectors, index generations, tombstones, operation receipts, checkpoints
+and plugin migration records. SQLite selection uses one instance database too.
+Plugin-private means logical ownership and scoped access, not a second database.
+This replaces the former separate-database allowance in ADR-013/121/156/158/161
+and the filesystem-only placement of structured content under ADR-150.
+
+The selected storage adapter owns native schema, constraints, transactions and
+vector persistence/search implementation through bounded owner contracts. Feature
+plugins retain their schemas' meaning, retention, ranking and business behavior.
+Physical co-location grants no raw Core SQL, cross-plugin read or generic shared
+writer. Legacy private-SQL facets must not simply be retargeted at the Core DB.
+Same-database source/version, space, history and generation references require
+enforced integrity; current authorization, deletion and projection freshness
+checks remain necessary. Co-location alone neither merges transactions nor changes
+the existing model-dispatch, receipt, promotion or uncertain-outcome state machines.
+
+PDFs, images, videos, uploads and generated file bytes remain in a dedicated file
+store, with identities, metadata, relationships and lifecycle in the database.
+Local directories are the current implementation; a separately selected remote
+file store may implement the same boundary later. File publication/deletion and
+DB commits still need explicit reconciliation. No large-file BLOB requirement or
+cloud file-store implementation follows from this amendment.
+
+Bootstrap bindings, credentials/vaults, native device keys, executables, locks and
+rebuildable caches remain explicit separate infrastructure custody. They must not
+hide an application record or effect ledger. An explicitly selected external
+business authority or integration keeps its own data; ordinary database selection
+does not select one, mirror it or authorize additional model disclosure.
+
+Each adapter must establish its version and required feature eligibility. Missing
+vector support or an unavailable selected database never permits a hidden SQLite
+fallback. Migration preserves identities, exact vectors, tombstones and uncertain
+effects, verifies references before cutover and does not replay or re-embed work.
+Backup/restore identifies database, physical files and independent trust custody;
+recognized restored history remains fenced. This decision authorizes correction,
+not a claim that existing split-store installations already conform.
 
 ### Package boundary and precedence
 
@@ -284,9 +322,9 @@ it does not become the home of provider-specific integrations.
 - ADR-010 explicit grants are canonical Core policy persisted by the selected
   admitted adapter. Its local authority, exact tuple and lifecycle, CLI-only
   generic mutation, registered risk source and fixed recovery remain unchanged.
-- ADR-013 still confines ordinary plugin migrations to their private stores.
-  Startup infrastructure migrations are a separate privileged Core owner, not
-  permission for ordinary plugin SQL to access shared Core tables.
+- ADR-013 confines ordinary plugin changes to their logically owned data through
+  admitted storage contracts. Infrastructure migrations own native DB changes;
+  ordinary plugin SQL gains no access to shared Core or other-plugin tables.
 - ADR-016's normal DB-backed activation/loading lifecycle remains unchanged for
   feature plugins. Exact host-admitted startup storage code uses the separate
   pre-Core lifecycle above and cannot be disabled through ordinary activation.

@@ -6,6 +6,13 @@ Date: 2026-07-17
 
 Accepted
 
+Amended by ADR-175 on 2026-10-16: private Memory content, vectors, generations,
+mutations and recovery records reside in the selected instance database. Privacy
+is a logical contract boundary, not separate SQLite custody. Native persistence
+belongs to the selected adapter; Memory behavior, grants and effect semantics
+remain owned here. The earlier physical private-database requirements yield to
+this amendment without making Memory public or granting cross-plugin SQL.
+
 Accepted on 2026-07-17.
 
 Amended by ADR-175 on 2026-10-09 only to persist Core Job authorization,

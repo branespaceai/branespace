@@ -6,6 +6,13 @@ from pathlib import Path
 
 from branespace.app.server.features.governance.computer_delegation_policy import endpoint
 from branespace.app.services.governance.computer_delegation_policy import service
+from tests.support.architecture.adr_corpus import (
+    ADR_DIRECTORY,
+    adr_declared_amendment_targets,
+    adr_records,
+    adr_status,
+    markdown_section,
+)
 from tests.support.architecture.import_references import imported_module_names
 
 
@@ -255,3 +262,43 @@ class ProviderFailureStorageCompositionTests(unittest.TestCase):
         self.assertIs(signature(reader).parameters["storage_provider"].default, Parameter.empty)
         with self.assertRaises(TypeError):
             reader(storage_provider=None)
+
+
+class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
+    def setUp(self):
+        self.records = {number: text for number, _, text in adr_records()}
+        self.storage = " ".join(self.records["175"].split())
+
+    def test_single_database_policy_is_accepted_and_reciprocal(self):
+        self.assertEqual(adr_status(self.records["175"]), "Accepted")
+        targets = adr_declared_amendment_targets(self.records["175"])
+        for number in ("013", "121", "150", "156", "158", "161"):
+            with self.subTest(adr=number):
+                self.assertIn(number, targets)
+                status = markdown_section(self.records[number], "Status")
+                self.assertIn("Amended by ADR-175 on 2026-10-16", status)
+                self.assertEqual(adr_status(self.records[number]), "Accepted")
+
+    def test_relational_placement_is_not_a_file_blob_or_shared_sql_requirement(self):
+        for clause in (
+            "One selected database holds all instance-owned relational data",
+            "SQLite selection uses one instance database too",
+            "Plugin-private means logical ownership and scoped access, not a second database",
+            "message bodies, structured business documents",
+            "embedding vectors, index generations, tombstones, operation receipts",
+            "PDFs, images, videos, uploads and generated file bytes remain in a dedicated file store",
+            "Physical co-location grants no raw Core SQL",
+            "current authorization, deletion and projection freshness checks remain necessary",
+            "does not replay or re-embed work",
+            "never permits a hidden SQLite fallback",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, self.storage)
+
+    def test_register_does_not_claim_existing_installations_conform(self):
+        register = (ADR_DIRECTORY / "README.md").read_text()
+        spine = " ".join(markdown_section(register, "Current Decision Spine").split())
+        self.assertIn("owner-directed 2026-10-16 amendment", spine)
+        self.assertIn("Existing implementations require explicit correction", spine)
+        self.assertIn("no new number or normative companion is introduced", spine)
+        self.assertNotIn("Normative companion:", markdown_section(self.records["175"], "Status"))

@@ -634,7 +634,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   canonical relations, universal confidence, presentation access, or Agent
   context authority. Multimodal material uses its separate exact embedding
   contract and grant; the text-only `model.embed.v1` scope is never widened.
-- Host-local relevance recovery assumes the exact migration-current
+- The owner-approved ADR-175 storage correction requires one selected database
+  for instance-owned relational data, including logically private Memory and
+  relevance records. Physical artifact bytes remain separately stored files.
+  Existing split-store implementations do not yet satisfy this boundary. Moving
+  data must preserve exact identities, current grants, tombstones and unresolved
+  effect receipts; it grants no cross-plugin SQL, model disclosure or replay.
+  Database backups still do not include physical files, vaults or independent
+  history-admission custody unless those domains are explicitly captured too.
+- Current split-store host-local relevance recovery assumes the exact migration-current
   provider-private projection database remains intact. Deleting, replacing,
   restoring, or rolling back that database can destroy dispatch and receipt
   proof; recovery across such storage rollback is unsupported, and Branespace

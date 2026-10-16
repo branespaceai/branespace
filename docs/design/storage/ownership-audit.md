@@ -1,0 +1,165 @@
+# Instance storage ownership audit — 2026-10-16
+
+R&D investigation, not release qualification or architecture authority. The owner
+requires one selected database for instance-owned relational data. Physical
+uploads, PDFs, images, videos and generated files remain in a dedicated file store;
+that store may gain an explicitly selected remote implementation later.
+
+**Finding: the current implementation does not satisfy that requirement.**
+The split includes Memory content and structured application content, not just
+embeddings. No data loss or unauthorized disclosure was established by this audit.
+Existing application-level checks do not substitute for database constraints or a
+complete, coordinated recovery boundary.
+
+## Scope and method
+
+Source baseline: Core `0ab3ceef`, official plugins `83ed19c311438909c342f33d98fb4c680670a855`
+plus their current working tree. The plugin checkout has unrelated edits and new
+skills; inventory findings describe inspected local source, not published release
+contents. These edits were not changed. The source catalog contains 13 repo-local
+and 52 non-fixture external manifests; only two declare private SQL migrations.
+
+The investigation enumerated native database openers, plugin migration declarations,
+file-write/open calls, object-store construction, browser persistence, adapter
+factories and backup boundaries. A Python AST pass parsed 2,952 Core and 247
+external-plugin Python files without syntax failures after excluding tools,
+scripts and test directories. Follow-up searches included executable helper and
+skill sources, JavaScript/TypeScript storage calls, and the plugin-local/external
+authority declarations. This is source tracing, not a proof about arbitrary
+third-party programs launched by a skill or every runtime branch.
+
+The developer home's file/schema inventory was read without reading message,
+Memory, attachment, credential or vector values. It contained two private SQLite
+databases and 45 content-object files (3,499,221 bytes). Both private databases
+contained their expected migration and feature tables. No migration, network/model
+call, grant, replay, deletion or service restart was performed for this audit.
+
+## Current placement
+
+Paths in the table are relative to the Branespace home unless stated otherwise.
+
+| State | Current persistence | Consequence and required correction |
+| --- | --- | --- |
+| Events, branes, relations, ownership, permissions, settings, profiles, sessions, Jobs, Runs, Moves and Core coordination records | Selected adapter: SQLite, PostgreSQL, Oracle, SQL Server or MySQL | Correct placement; preserve owner contracts and atomic invariants. Some content referenced by these records is elsewhere, as below. |
+| Canonical message bodies | JSON content objects under `objects/sha256/`; graph and indexed message metadata in selected DB | Message content is structured application data. Move its durable payload into selected storage while retaining exact content identity and message/version relationships. It is not an uploaded physical file. |
+| Core-local domain-record documents, including CRM/ERP local mode | JSON content objects under `objects/sha256/`; record graph, current row and summary/semantic projections in selected DB | Complete business documents depend on the local object directory. Move structured record payloads into selected storage without changing declared record authority or version identities. |
+| Uploads, generated images/videos, PDFs and other physical artifacts | File bytes under `objects/`; graph, ownership and references in selected DB | This is the owner's intended separation. Keep files outside relational rows; retain authoritative metadata and relationships in the DB. Backup and deletion must coordinate both stores. |
+| Local Vector relevance | `data/plugins/ai.branespace.relevance.local_vector/plugin.sqlite3` | Vectors, generations, document claims, tombstones, operation/batch receipts, recovery outcomes and retirement records must move together into selected storage. Moving only vectors leaves an ownership split. |
+| Local Vector Memory | `data/plugins/ai.branespace.memory.local_vector/plugin.sqlite3` | Retained proposition text, revisions, vectors, observation dedupe, generations, mutations, rebuild state and forget records must move together. This is user content, not a disposable cache. |
+| Ordinary plugin migration ledger | Each declared plugin's `plugin.sqlite3` | Activation unconditionally opens the per-plugin SQLite path, independently of Core selection. Replace this generic source of future splits, not just today's two consumers. Legacy private-SQL facets cannot be pointed at Core with unrestricted SQL. |
+| Plugin-local canonical-record authority | Accepted contract permits another plugin-private database; no current production manifest in this catalog selects that mode | Close the latent extension path as well. Logical plugin ownership must not imply another physical instance database. |
+| CRM/ERP explicitly selected external mode | Their declared external service authority; default mode is Core-local | An explicit integration is distinct from hidden local persistence. Retain the declared authority boundary; never silently mirror it into the instance DB or switch modes. |
+| Skill-owned operation state | Adobe PDF, Mailopoly and Zoom keep local durable receipts/reviews/recovery state; the untracked Higgsfield source does so too | These ledgers are another relational split, sometimes outside the instance home. Move instance-owned operation records behind the selected storage boundary; preserve unresolved outcomes and do not retry effects during migration. Downloaded result files remain files. |
+| Signal/WhatsApp linked-device state | Per-OS-user application-support directories outside the home; helper-managed key/session files | Explicit endpoint identity/credential custody, not ordinary message storage. Separate secrets/native protocol requirements from instance-owned routing or operation records; document location and portability. Do not assert this is covered by a database backup. |
+| Skill/CLI credential stores | Some skills use OS vaults or native CLI custody; some scripts use private credential files | Do not move secret values into ordinary relational settings. Bring instance integrations under the existing credential-reference/vault contract; external CLI/native identity ownership remains explicit. No credentials were inspected. |
+| Agent operation workspaces | `agent-session-workspaces/<turn>/inputs`, `work`, `outputs`; run logs below `runs` | Physical working inputs/outputs and process diagnostics. They are not an alternative conversation/operation ledger. Published output identity and lifecycle remain in selected storage; residual workspace files require retention/cleanup rules. |
+| Browser persistence | IndexedDB binding keys/reattachment state; localStorage appearance/selection preferences and bounded operation identifiers | Device-local authentication and presentation/recovery hints. Inspected journals exclude prompts and artifact bytes; they are not authoritative operation outcomes. Server reconciliation must remain possible from selected storage. |
+| Startup, service, trust and recovery files | `config/`, installed service records, acquired plugin artifacts/TUF metadata, locks, enrolled history/backup admission files | Necessary boot/execution/trust custody exists before the DB is open, or independently detects its rollback. Keep it explicit and content-free; it is not a second application database. |
+| Operational reporting failure marker | Empty `operational-status-unavailable` file | A conservative local health veto when a durable failure report could not be written; it contains no failure record or business data. |
+
+## All five adapters are affected
+
+| Selected engine | Core relational records | Memory/relevance private store | Canonical message/business-document payload | Physical artifact bytes |
+| --- | --- | --- | --- | --- |
+| SQLite | Selected Core SQLite file | Separate plugin SQLite files | Local object files | Local file store |
+| PostgreSQL | Selected PostgreSQL database | Separate plugin SQLite files | Local object files | Local file store |
+| Oracle | Selected Oracle database/namespace | Separate plugin SQLite files | Local object files | Local file store |
+| SQL Server | Selected SQL Server database/namespace | Separate plugin SQLite files | Local object files | Local file store |
+| MySQL | Selected MySQL database | Separate plugin SQLite files | Local object files | Local file store |
+
+The split is in common application composition and plugin infrastructure, not an
+Oracle-specific adapter defect. Native connection scanning found the five expected
+engine implementations and the explicit private SQLite entry points; it found no
+sixth embedded database implementation in inspected Core source. That does not
+prove that dependencies or external tools never persist their own state.
+
+The managed HTTP service also composes the local file store. Its current supported
+profile defers Memory/relevance, so this audit does not claim those features work
+remotely. A future HTTP client must access server-owned content through authenticated
+APIs; pointing a server at Oracle must not require a client's local SQLite file.
+
+## Evidence map
+
+- Selected factories and their current finite contract:
+  [selection](../../../branespace/app/runtime/storage/selection.py),
+  [factory contract](../../../branespace/plugin_api/infrastructure/core_storage_v1.py).
+  The contract supplies Core repositories but no provider-independent private
+  corpus persistence facility.
+- [Plugin activation](../../../branespace/app/services/extensions/management/lifecycle/commands.py)
+  calls `plugin_database_path`, `connect_plugin_database`, and `run_plugin_migrations`.
+  [SQLite migration custody](../../../branespace/data_layer/sqlite/extensions/plugins/migrations.py)
+  determines the per-plugin physical file and owns its migration ledger.
+- [Memory database preparation](../../../branespace/app/services/memory/provider_databases/commands.py)
+  imports the SQLite controller directly. The
+  [Memory schema](../../../../branespace_plugins/memory/migrations/001_memory.sql)
+  stores retained text and vectors; its
+  [manager schema](../../../../branespace_plugins/memory/migrations/003_memory_manager.sql)
+  stores logical deletion and idempotency records.
+- [Relevance context preparation](../../../branespace/app/services/relevance/runtime/database.py)
+  seals a private SQLite file. The
+  [relevance schema](../../../../branespace_plugins/relevance.local_vector/migrations/001_local_vector_relevance.sql)
+  includes vector bytes and exact recovery evidence. Its foreign keys link private
+  generations/operations, not the selected Core message or record tables.
+- [Message content writes](../../../branespace/app/services/agents/conversations/messages/message_graph.py)
+  use `store_text_blocks_content` and `LocalObjectStore`. The
+  [domain-record commands](../../../branespace/app/services/extensions/domain_records/commands.py)
+  write canonical JSON to the same file store. Hash checking and canonical source
+  validation are present; they are not cross-database foreign keys.
+- [Artifact import](../../../branespace/app/services/artifacts/commands.py) and
+  [managed service composition](../../../branespace/app/runtime/managed_service/composition.py)
+  also use the local file store. This part remains appropriate for physical files.
+- [Local snapshot inspection](../../../branespace/data_layer/sqlite/database/snapshot_inspection.py)
+  knows about Core and plugin SQLite files. The
+  [managed backup format](../../../branespace/app/runtime/storage/backup_archive.py)
+  explicitly pairs a native DB archive with an object manifest. Database-only
+  restore cannot be advertised as a complete physical-file restore.
+- Representative additional durable local records:
+  [Adobe PDF](../../../../branespace_plugins/skill.adobe_pdf/skills/adobe-pdf/adobe_pdf.py),
+  [Mailopoly](../../../../branespace_plugins/skill.mailopoly/skills/mailopoly/mailopoly_store.py),
+  [Zoom](../../../../branespace_plugins/skill.zoom/skills/zoom/zoom_store.py),
+  [Higgsfield working-tree source](../../../../branespace_plugins/skill.higgsfield/skills/higgsfield/hf_store.py).
+- Native endpoint custody:
+  [Signal](../../../../branespace_plugins/channel.signal/signal_channel/devices.py),
+  [WhatsApp](../../../../branespace_plugins/channel.whatsapp/whatsapp_helper/auth_state.mjs).
+  Browser custody:
+  [bindings](../../../shell/web/src/browserBindings/browserBindingStore.ts),
+  [artifact journal](../../../shell/web/src/host/workspace/managed/artifactJournal.ts).
+
+## Integrity and migration obligations
+
+1. Every instance-owned relational record, including plugin-private records, uses
+   the selected database. SQLite selection means one instance database, not one
+   SQLite database per plugin. Namespaces preserve logical ownership.
+2. Persist stable target identities, versions, tenant/space, history and generation
+   together with vector rows. Enforce valid references and relational constraints
+   through the owning storage adapter; retain fresh authorization and deletion
+   checks. Physical co-location alone does not create integrity.
+3. Native nearest-neighbor support is an adapter capability with tested version,
+   extension/edition, dimension and distance requirements. An unsupported target
+   must be reported; it cannot authorize a hidden SQLite fallback.
+4. Preserve complete Memory/relevance records, exact vector descriptors and
+   unresolved dispatch receipts. A migration must not relabel vectors, re-embed
+   data, resend a message, or rerun an external operation.
+5. Copy and validate while writers are stopped or fenced. Record migration
+   progress and cutover in selected storage. Retain the old material as protected
+   recovery input until verified; after cutover it is not another live database.
+6. For physical files, the database owns metadata and reference/lifecycle state,
+   while the file-store adapter owns byte publication, verification and deletion.
+   A database transaction cannot atomically commit a filesystem or future S3/R2
+   write. Preserve explicit publication/reconciliation and uncertain outcomes.
+7. Test database-only recovery for relational state, and database-plus-file-store
+   recovery for the whole instance. Include deletion/tombstones, history fencing,
+   missing files, interrupted copy, isolation and duplicate-effect prevention.
+
+## Completion evidence still required
+
+This audit closes the initial ownership inventory, not the correction. At this
+baseline none of the five adapters implements the unified boundary end to end.
+The correction needs focused fresh-instance and migrated-instance tests on each
+engine, followed by a disposable integrated workflow. Static scans or existing
+Core-adapter conformance results cannot establish that outcome.
+
+Keep native credentials, external integrations and physical files in the documented
+recovery inventory. No blanket claim that all data lives in one database should
+hide those intentional boundaries. No source changes, release repins or exhaustive
+product suites were part of the read-only inventory.

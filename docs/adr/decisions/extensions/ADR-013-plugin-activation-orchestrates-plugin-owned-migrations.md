@@ -6,6 +6,11 @@ Date: 2026-06-18
 
 Accepted
 
+Amended by ADR-175 on 2026-10-16: instance-owned plugin relational state and its
+migration ledger belong to the selected instance database. This supersedes the
+separate SQLite-file requirement below, not logical isolation or activation
+ordering. Legacy SQL facets are not authority to execute against shared tables.
+
 Amended by ADR-175 on 2026-10-05 for startup infrastructure storage is a separate privileged Core owner; ordinary plugin migrations remain confined to private stores.
 
 Amended by ADR-121 on 2026-07-17 and 2026-07-18 to admit a bounded

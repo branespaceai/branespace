@@ -201,8 +201,8 @@ and exact-version retrieval under the same current service/resource authority,
 without admitting Agent attachments or sharing local material on context join.
 [ADR-175](decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md)
 owns independently admitted startup storage, SQLite as bundled default and
-engine-independent persistence invariants. Feature activation and plugin-private
-stores remain separate. Its coordinated ADR-010 clarification persists explicit
+engine-independent persistence invariants. Feature activation and logical plugin
+ownership remain separate. Its coordinated ADR-010 clarification persists explicit
 grants through the selected Core adapter without changing local grant authority,
 tuple, lifecycle, registered risk or fixed recovery. Its native pre-Core setup
 profile has distinct temporary authority and recoverable owned OS-vault credential
@@ -228,6 +228,18 @@ the host still creates references and owns vault custody and recovery.
 Its 2026-10-12 transport amendment admits explicit personal loopback TCP,
 verified TLS otherwise, driver/system trust and bounded public CA import;
 managed/network downgrades remain forbidden.
+Its owner-directed 2026-10-16 amendment requires one selected database for all
+instance-owned relational state, including Memory and relevance vectors, private
+operation ledgers and structured message/business content. Physical file bytes
+remain in the file store; their metadata and relationships remain in the DB.
+ADR-013/121/150/156/158/161 retain logical ownership and effect/authority semantics,
+but no longer require separate plugin SQLite files. Missing backend capabilities
+never authorize fallback. Existing implementations require explicit correction.
+The admission review found concrete Memory/relevance and message/record consumers,
+durable placement and recovery consequences, and the alternatives of retaining
+split stores or using one database with logical isolation. The owner chose the
+latter. ADR-175 already owns selected persistence, so this is a bounded amendment;
+no identity retires, no new number or normative companion is introduced.
 
 The 2026-10-05 admission review found three independent decisions: person/resource
 authority, managed deployment ownership and startup persistence trust. Folding
@@ -1030,8 +1042,9 @@ one distinct Memory-aware agent profile, a typed provider-owned content-free
 model target/options query over exact non-secret connection settings, and one
 Memory-specific read-only active-generation pin facet before final binding and
 during exact revectorization start, Job acquisition, and restart reacquisition.
-ADR-175 applies selected Core persistence to that Job authorization and its
-acquisition/cutover custody; provider-private corpus custody remains under ADR-121.
+ADR-175 applies selected persistence to that Job authorization and acquisition/
+cutover custody; its 2026-10-16 amendment also places the private corpus in the
+same database. ADR-121 retains logical corpus ownership, privacy and behavior.
 Its 2026-09-11 amendment separates provider-declared embedding semantics from
 executable provenance. Exact historical descriptors survive artifact-only
 updates when successful activation evidence, verified stages and all semantic

@@ -6,6 +6,12 @@ Date: 2026-09-04
 
 Accepted
 
+Amended by ADR-175 on 2026-10-16: an instance-owned plugin-local dataset uses the
+selected instance database with logical plugin isolation, including its vectors
+and work records. Separate private SQLite custody is no longer a placement rule.
+Selecting remote Core infrastructure does not select an external business-data
+authority. Existing record lifecycle, grants and external-mode semantics remain.
+
 Accepted on 2026-09-04 after the owner required an application plugin to offer
 an internal local or connection-backed remote database without misclassifying
 the local database as Core-owned or granting it remote authority.

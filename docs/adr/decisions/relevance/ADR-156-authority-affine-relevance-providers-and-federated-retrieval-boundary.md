@@ -6,6 +6,11 @@ Date: 2026-09-04
 
 Accepted
 
+Amended by ADR-175 on 2026-10-16: instance-owned vectors and projection records
+reside beside their source records in the selected database. Host-local projection
+does not imply a local SQLite file. Native search/storage belongs to that adapter;
+provider-owned ranking, scoped disclosure and explicit external authority remain.
+
 Accepted on 2026-09-04 for local/LAN/remote conversation relevance without mandatory host indexes or embeddings.
 Amended by ADR-167 on 2026-09-25/28: proved rejection differs from uncertainty;
 same-scope host-local read-only recovery restores availability, never old outcomes or replay authority.

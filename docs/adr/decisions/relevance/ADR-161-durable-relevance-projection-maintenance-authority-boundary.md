@@ -6,6 +6,12 @@ Date: 2026-09-04
 
 Accepted
 
+Amended by ADR-175 on 2026-10-16: instance-owned projection vectors, generations,
+tombstones, receipts and recovery records use the selected database with logical
+owner isolation. Separate private SQLite files are no longer the storage boundary.
+Maintenance grants, model effects, checkpoints, promotion and uncertainty retain
+their existing semantics; changing location does not authorize replay or rebuild.
+
 Amended by ADR-167 on 2026-09-17 for registered recovery through the existing
 host-local owner. Private workers, read-only status, authority and uncertainty fences remain.
 
