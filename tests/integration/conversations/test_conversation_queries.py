@@ -622,9 +622,20 @@ class ConversationQueryTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
-            from branespace.kernel.domain.substrate.objects import ObjectId
 
-            LocalObjectStore(root=app_home / "objects").delete(ObjectId(created.content_object_id))
+            # An identical legacy file cannot repair a missing database reference.
+            from branespace.kernel.domain.substrate.message_content import (
+                message_content_bytes_from_text,
+            )
+
+            LocalObjectStore(root=app_home / "objects").put(
+                message_content_bytes_from_text("missing object text")
+            )
+            provider = SQLiteConversationStorageProvider(database_path(app_home))
+            with provider.session() as session, session.transaction() as scope:
+                session.structured_content.remove_references(
+                    brane_id=created.message_id, scope=scope
+                )
 
             result = inspect_message(
                 home=app_home,
@@ -640,7 +651,7 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertNotIn("missing object text", str(result))
 
     def test_invalid_content_bytes_do_not_echo_raw_bytes(self) -> None:
-        invalid_bytes = b"not-json-content"
+        invalid_bytes = b'{"wrong_schema":"not-json-content"}'
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             created = create_text_message(
@@ -665,6 +676,12 @@ class ConversationQueryTests(unittest.TestCase):
                     content_object_id=invalid_object.object_id.value,
                     content_size_bytes=invalid_object.size_bytes,
                     actor_id=None,
+                )
+                session.structured_content.publish(
+                    brane_id=invalid_message.message_id,
+                    schema_id="core.message.content.v1",
+                    content=invalid_bytes,
+                    scope=scope,
                 )
 
             result = inspect_message(

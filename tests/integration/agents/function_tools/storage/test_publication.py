@@ -8,6 +8,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
 )
@@ -28,7 +29,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
     execute_function_tool_cli_turn,
     fail_unpublished_function_tool_turn,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AgentSessionTurnState,
@@ -85,13 +85,13 @@ class SelectedPublicationContract(SelectedWorkerFixture):
             rows = storage.function_tool_turns.by_id(terminal.turn_id)
             self.assertEqual(rows.turn, terminal)
             self.assertIsNotNone(storage.branes.get_brane(terminal.output_message_id))
+            content = message_content_payload_from_bytes(
+                MessageContentReader(storage.structured_content, terminal.output_message_id).get(
+                    ObjectId(terminal.output_content_object_id)
+                )
+            )
         self.assertEqual(len(self.source.requests()), 1)
         self.assertEqual(len(self.completed_events()), 1)
-        content = message_content_payload_from_bytes(
-            LocalObjectStore(root=self.home / "objects").get(
-                ObjectId(terminal.output_content_object_id)
-            )
-        )
         expected = json.loads(self.source.control.read_text())["assistant_text"]
         self.assertEqual([block["text"] for block in content["blocks"]], [expected])
         (snapshot,) = hub.snapshot(session_id=terminal.conversation_id, after_by_turn={})
@@ -212,7 +212,7 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         with (
             patch(
                 "branespace.app.services.agents.sessions.personal.sequential_completion."
-                "store_text_blocks_content"
+                "prepare_text_blocks_content"
             ) as stored,
             self.assertRaises(AgentSessionError),
         ):
@@ -243,7 +243,7 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         )
         with patch(
             "branespace.app.services.agents.sessions.personal.sequential_completion."
-            "store_text_blocks_content"
+            "prepare_text_blocks_content"
         ) as stored:
             terminal = self.sessions.complete_sequential_turn(**values)
         stored.assert_not_called()

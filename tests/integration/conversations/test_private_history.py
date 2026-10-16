@@ -17,6 +17,7 @@ from branespace.app.server.application.managed import ManagedConversationApplica
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.managed.runtime_contracts import RegisteredManagedContracts
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
@@ -342,7 +343,9 @@ class PrivateHistoryContract:
                 scope=scope,
             )
         with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("unauthorized object read")
+            MessageContentReader,
+            "inspect_metadata",
+            side_effect=AssertionError("unauthorized object read"),
         ):
             self.subject = "bob"
             self.assertEqual(self.get().status_code, 404)
@@ -364,7 +367,9 @@ class PrivateHistoryContract:
                 self.endpoint._authentication, "verify", side_effect=revoke_after_verification
             ),
             patch.object(
-                self.objects, "inspect_metadata", side_effect=AssertionError("revoked object read")
+                MessageContentReader,
+                "inspect_metadata",
+                side_effect=AssertionError("revoked object read"),
             ),
         ):
             response = self.get(**{"If-None-Match": "*"})
@@ -381,7 +386,9 @@ class PrivateHistoryContract:
         self.assertGreater(current.stamp.generation, self.handle.stamp.generation)
 
         with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("stale object read")
+            MessageContentReader,
+            "inspect_metadata",
+            side_effect=AssertionError("stale object read"),
         ):
             denied = self.get(**{"If-None-Match": "*"})
             self.assertEqual(denied.status_code, 503, denied.text)
@@ -403,7 +410,9 @@ class PrivateHistoryContract:
         with (
             patch.object(self.endpoint, "_clock", return_value=admission.NOW.timestamp() + 61),
             patch.object(
-                self.objects, "inspect_metadata", side_effect=AssertionError("expired object read")
+                MessageContentReader,
+                "inspect_metadata",
+                side_effect=AssertionError("expired object read"),
             ),
         ):
             response = self.get(**{"If-None-Match": "*"})
@@ -417,27 +426,33 @@ class PrivateHistoryContract:
             session._connection.execute("DELETE FROM scoped_permission_grants")
         self.assertEqual(self.get().status_code, 200)
 
-    def test_missing_custody_or_draining_namespace_never_reads_content(self):
+    def test_database_history_does_not_need_file_custody_but_drain_blocks_reads(self):
         self.endpoint._objects = None
-        self.assertEqual(self.get().status_code, 503)
-        self.endpoint._objects = self.objects
+        response = self.get()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()["turns"][0]["submitted_text_blocks"], ["Synthetic private text"]
+        )
         self.namespace.drain()
         with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("drained read")
+            MessageContentReader, "inspect_metadata", side_effect=AssertionError("drained read")
         ):
             self.assertEqual(self.get().status_code, 503)
 
     def test_oversized_object_rejects_before_content_read(self):
-        inspect = self.objects.inspect_metadata
+        inspect = MessageContentReader.inspect_metadata
         with (
             patch.object(
-                self.objects,
+                MessageContentReader,
                 "inspect_metadata",
-                side_effect=lambda value: replace(
-                    inspect(value), size_bytes=AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT + 1
+                new=lambda reader, value: replace(
+                    inspect(reader, value),
+                    size_bytes=AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT + 1,
                 ),
             ),
-            patch.object(self.objects, "get_bounded", side_effect=AssertionError("oversized read")),
+            patch.object(
+                MessageContentReader, "get_bounded", side_effect=AssertionError("oversized read")
+            ),
         ):
             self.assertEqual(self.get().status_code, 503)
 
@@ -452,7 +467,7 @@ class PrivateHistoryContract:
                 (self.completed.submitted_content_object_id, self.completed.turn_id),
             )
         with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("unproven object")
+            MessageContentReader, "inspect_metadata", side_effect=AssertionError("unproven object")
         ):
             self.assertEqual(self.get().status_code, 503)
 
@@ -464,7 +479,9 @@ class PrivateHistoryContract:
                 (CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,),
             )
         with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("unproven relation")
+            MessageContentReader,
+            "inspect_metadata",
+            side_effect=AssertionError("unproven relation"),
         ):
             self.assertEqual(self.get().status_code, 503)
 
@@ -478,7 +495,7 @@ class PrivateHistoryContract:
                 (self.completed.turn_id,),
             )
         with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("hidden history")
+            MessageContentReader, "inspect_metadata", side_effect=AssertionError("hidden history")
         ):
             self.assertEqual(self.get().status_code, 503)
 
@@ -490,7 +507,9 @@ class PrivateHistoryContract:
                 (self.completed.turn_id,),
             )
         with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("missing projection")
+            MessageContentReader,
+            "inspect_metadata",
+            side_effect=AssertionError("missing projection"),
         ):
             self.assertEqual(self.get().status_code, 503)
 
@@ -518,18 +537,17 @@ class ContextualPrivateHistoryContract:
         accepted = execution.accept_contextual()
         result = execution.execute_contextual(accepted)
         self.assertEqual(execution.client.complete(result)["state"], "completed")
-        objects = LocalObjectStore(root=execution.home / "objects")
-        inspect = objects.inspect_metadata
+        inspect = MessageContentReader.inspect_metadata
 
-        def inspect_message(object_id):
+        def inspect_message(reader, object_id):
             self.assertNotEqual(str(object_id), execution.attachment.content_object_id)
-            return inspect(object_id)
+            return inspect(reader, object_id)
 
         with (
             execution.provider.session() as session,
             execution.handle.admission(session),
             session.transactions.transaction() as scope,
-            patch.object(objects, "inspect_metadata", side_effect=inspect_message),
+            patch.object(MessageContentReader, "inspect_metadata", inspect_message),
         ):
             page = read_private_history_in_transaction(
                 session=session,
@@ -538,7 +556,6 @@ class ContextualPrivateHistoryContract:
                 conversation_id=execution.conversation,
                 store_id=execution.handle.stamp.store_id,
                 history_id=execution.handle.stamp.history_id,
-                objects=objects,
             )
         self.assertEqual(len(page.turns), 1)
         self.assertEqual(page.turns[0].state, "completed")

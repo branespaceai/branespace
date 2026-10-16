@@ -31,9 +31,10 @@ from branespace.app.runtime.storage import managed_restore
 from branespace.app.runtime.storage.managed import select_managed_core_storage
 from branespace.app.server.application.managed import ManagedConversationApplication
 from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
 )
-from branespace.app.services.agents.runs.managed.turns import brane_registry
+from branespace.app.services.agents.runs.managed.turns import brane_registry, node_registry
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
     create_private_conversation_in_transaction,
 )
@@ -44,7 +45,12 @@ from branespace.bootstrap.adapters.object_store.local.store import LocalObjectSt
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.storage.history import HistoryAnchorLease
 from branespace.data_layer.postgresql.database.connection import open_connection
+from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
+    ManagedPendingInputCapture,
+)
+from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
 from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.governance.managed_identity import NodeAuthorityScope
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.surfaces.http.application.managed import create_managed_asgi_app
 from branespace.surfaces.http.features.governance.managed_access.contracts import (
@@ -375,8 +381,20 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
         self.member = self.command("identity", "provision", "--subject", "alice")
         self.scope = PrincipalScope(self.member["principal_id"], self.member["private_space_id"])
         self.objects = LocalObjectStore(root=self.home / "objects")
-        self.content = b"synthetic retained private message"
+        # Pending commands still use physical custody until their separate import
+        # slice. Retain this fixture's file-publication recovery coverage.
+        self.content = json.dumps(
+            {
+                "preset_id": "preset_" + "a" * 32,
+                "preset_revision": "rev_" + "a" * 32,
+                "text_blocks": ["synthetic retained pending input"],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
         self.body = self.objects.put(self.content)
+        self.message_content = prepare_text_blocks_content(("Synthetic retained private message",))
+        selected = self.selected()
         with self.writer() as (session, scope):
             conversation, _ = create_private_conversation_in_transaction(
                 session=session,
@@ -387,14 +405,45 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
                 idempotency_key=str(uuid4()),
             )
             self.conversation_id = conversation.conversation_id
-            record_message_graph_in_current_transaction(
+            self.message = record_message_graph_in_current_transaction(
                 registry=brane_registry(session),
                 scope=scope,
                 conversation_id=self.conversation_id,
-                content_object_id=self.body.object_id.value,
-                content_size_bytes=len(self.content),
+                content=self.message_content,
+                content_store=session.structured_content,
                 actor_id=self.scope.principal_id,
             )
+            authority = NodeAuthorityScope(
+                selected.identity.store_id,
+                selected.history_binding.admission.history_id,
+                payload["issuer"]["context_id"],
+                self.scope,
+            )
+            node = node_registry(session).enroll(
+                authority,
+                credential_id=str(uuid4()),
+                verifier_digest="b" * 64,
+                actor_id="local.node.operator",
+                scope=scope,
+            )
+            pending = PendingInput(
+                str(uuid4()),
+                self.conversation_id,
+                "queue",
+                1,
+                "pending",
+                1,
+                self.body.object_id.value,
+                "d" * 64,
+            )
+            capture = ManagedPendingInputCapture(
+                pending.input_id,
+                self.conversation_id,
+                authority,
+                node.node_id,
+                node.enrollment_event_id,
+            )
+            session.pending_inputs.create(pending, capture, scope=scope)
         self.sentinel = "cohost_id_" + uuid4().hex
         with open_connection(self.fixture.operator) as connection:
             connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.sentinel)))

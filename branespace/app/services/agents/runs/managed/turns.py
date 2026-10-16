@@ -10,8 +10,8 @@ from datetime import datetime
 from pathlib import Path
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
-    store_text_blocks_content,
 )
 from branespace.app.services.agents.runs.core.lifecycle import (
     AgentRunLifecycle,
@@ -355,7 +355,7 @@ def accept_managed_turn_in_transaction(
         raise ManagedTurnUnavailable("Conversation already has active execution.")
     registry = brane_registry(session)
     actor = authority.principal_scope.principal_id
-    stored = store_text_blocks_content(app_home, text_blocks)
+    stored = prepare_text_blocks_content(text_blocks)
     turn_brane = registry.create_brane_in_current_transaction(
         scope=scope,
         brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE,
@@ -365,8 +365,8 @@ def accept_managed_turn_in_transaction(
         registry=registry,
         scope=scope,
         conversation_id=conversation_id,
-        content_object_id=stored.object_id.value,
-        content_size_bytes=stored.size_bytes,
+        content=stored,
+        content_store=session.structured_content,
         actor_id=actor,
     )
     for relation_type, participants in (

@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.substrate.branes import (
@@ -416,7 +415,7 @@ def _window_from_descending_entries(
 ) -> LocalMainConversationWindowResult:
     visible_entries = tuple(entries[:limit])
     chronological_entries = tuple(reversed(visible_entries))
-    object_store = LocalObjectStore(root=app_home / "objects")
+    object_store = session.structured_content
     messages = tuple(
         conversation_window_message(
             entry,

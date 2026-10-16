@@ -6,6 +6,7 @@ from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
+    StoredObject,
     require_content_read_limit,
     require_structured_content_reference,
     structured_content_identity,
@@ -97,6 +98,20 @@ class OracleStructuredContentStore:
         if existing[0] > max_bytes:
             return None
         return verified_structured_content(object_id, *existing)
+
+    def inspect_reference(self, *, brane_id, schema_id, object_id):
+        self._require_readable()
+        require_structured_content_reference(brane_id, schema_id)
+        existing = row(
+            self._connection,
+            "SELECT o.size_bytes FROM structured_content_objects o "
+            "JOIN structured_content_references r ON r.object_id=o.object_id "
+            "WHERE r.brane_id=:1 AND r.schema_id=:2 AND r.object_id=:3",
+            (brane_id, schema_id, object_id.value),
+        )
+        if existing is None:
+            raise ObjectNotFoundError("Referenced structured content is unavailable.")
+        return StoredObject(object_id, existing["size_bytes"])
 
     def remove_references(self, *, brane_id, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)

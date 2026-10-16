@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
 )
 from branespace.app.services.agents.runs.managed.turns import brane_registry, node_registry
@@ -89,8 +90,8 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
             registry=brane_registry(session),
             scope=scope,
             conversation_id=conversation,
-            content_object_id="a" * 64,
-            content_size_bytes=42,
+            content=prepare_text_blocks_content(("Synthetic shared message",)),
+            content_store=session.structured_content,
             actor_id=self.member.principal_scope.principal_id,
         )
 
@@ -123,15 +124,7 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
     def test_known_message_and_input_objects_map_to_exact_private_resources(self):
         self.assertEqual(
             self.capture(),
-            tuple(
-                sorted(
-                    (
-                        (self.conversation, "a" * 64),
-                        (self.conversation, "c" * 64),
-                        (self.other, "a" * 64),
-                    )
-                )
-            ),
+            tuple(sorted(((self.conversation, "c" * 64),))),
         )
 
     def test_missing_canonical_private_owner_denies_object_capture(self):
@@ -226,10 +219,8 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
         self.assertEqual(
             set(self.capture()),
             {
-                (self.conversation, "a" * 64),
                 (self.conversation, "c" * 64),
                 (self.conversation, "e" * 64),
-                (self.other, "a" * 64),
             },
         )
 

@@ -3,9 +3,9 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.extensions.domain_records import (
     ActivatedDomainRecordType,
 )
@@ -16,7 +16,6 @@ from branespace.app.services.extensions.domain_records.dtos import (
 from branespace.app.services.extensions.domain_records.semantic_authorities import (
     EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
@@ -204,11 +203,15 @@ def _validate_focus_page(
             raise ValueError("focus page continuation coordinate is invalid.")
 
 
-def _materialize_focus_page(
-    app_home: Path,
+def _materialize_focus_page(access, records):
+    with access.message_content(records) as objects:
+        return _materialize_focus_page_in_snapshot(objects, records)
+
+
+def _materialize_focus_page_in_snapshot(
+    objects,
     records: tuple[SpatialSemanticCandidateRecord, ...],
 ) -> tuple[_FocusItem, ...]:
-    objects = LocalObjectStore(root=app_home / "objects")
     items: list[_FocusItem] = []
     for record in records:
         for message_id, content_object_id in (
@@ -216,7 +219,7 @@ def _materialize_focus_page(
             (record.output_message_id, record.output_content_object_id),
         ):
             try:
-                text = _read_text(objects, content_object_id)
+                text = _read_text(MessageContentReader(objects, message_id), content_object_id)
                 encoded = text.encode("utf-8", errors="strict")
             except (
                 OSError,
@@ -297,7 +300,7 @@ def _record_watermark(snapshot: DomainRecordSemanticSnapshot) -> str:
     return snapshot.corpus_watermark or EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK
 
 
-def _read_text(objects: LocalObjectStore, content_object_id: str) -> str:
+def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
     content = objects.get_bounded(
         ObjectId(content_object_id),
         max_bytes=MAX_SPATIAL_CONTENT_OBJECT_BYTES,

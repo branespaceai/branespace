@@ -5,7 +5,6 @@ from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
 )
 from branespace.app.services.agents.sessions.personal.projections import candidate
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 
 
 def routing_context(*, home, execution, record, profile, binding):
@@ -34,7 +33,7 @@ def routing_context(*, home, execution, record, profile, binding):
         source, _ = _materialize_bounded_conversation_history(
             branes=session.branes,
             relations=session.relations,
-            objects=LocalObjectStore(root=home / "objects"),
+            objects=session.structured_content,
             conversation_id=record.session_id,
             candidates=candidates,
         )

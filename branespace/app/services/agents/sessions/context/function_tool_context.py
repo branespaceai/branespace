@@ -36,7 +36,6 @@ from branespace.app.services.agents.tools.authority.execution_facts import (
     function_tool_context_scope,
 )
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.context_selection import (
     context_selection_event_payload,
 )
@@ -345,7 +344,9 @@ def _select_personal_context(
         require_function_tool_context_authority(
             None, profile=profile, binding=binding, memory=memory, storage=storage
         )
-        blocks, error = _read_text_blocks(profile.home, claimed.submitted_content_object_id)
+        blocks, error = _read_text_blocks(
+            storage, claimed.submitted_message_id, claimed.submitted_content_object_id
+        )
         if error is not None or not blocks:
             raise FunctionToolTurnContextUnavailable()
         _require_submitted_input(
@@ -547,7 +548,7 @@ def _history(connection, home, turn, *, storage):
     return _materialize_bounded_conversation_history(
         branes=branes,
         relations=relations,
-        objects=LocalObjectStore(root=home / "objects"),
+        objects=storage.structured_content,
         conversation_id=turn.conversation_id,
         candidates=candidates,
     )

@@ -13,6 +13,88 @@ from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 class StructuredContentContract:
+    def test_message_graph_publishes_body_in_same_database_without_files(self):
+        from branespace.app.services.agents.conversations.messages.content import (
+            MessageContentReader,
+        )
+        from branespace.app.services.agents.conversations.messages.message_graph import (
+            prepare_text_blocks_content,
+            record_message_graph_in_current_transaction,
+        )
+        from branespace.app.services.agents.conversations.messages.storage import registry_for
+
+        prepared = prepare_text_blocks_content(("Ostrava 🌦️", "Synthetic second block"))
+        with self.provider.session() as session, session.transaction() as scope:
+            conversation = self.create_brane(session, scope, "core.conversation")
+            record = record_message_graph_in_current_transaction(
+                registry=registry_for(session),
+                scope=scope,
+                conversation_id=conversation,
+                content=prepared,
+                content_store=session.structured_content,
+                actor_id=None,
+            )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            reader = MessageContentReader(session.structured_content, record.message_id)
+            self.assertEqual(
+                reader.inspect_metadata(prepared.object_id).size_bytes, prepared.size_bytes
+            )
+            self.assertEqual(reader.get(prepared.object_id), prepared.content)
+            self.assertIsNotNone(session.relations.get_relation(record.message_content_relation_id))
+            with self.assertRaises(ObjectNotFoundError):
+                MessageContentReader(session.structured_content, conversation).get(
+                    prepared.object_id
+                )
+        self.assertFalse((self.home / "objects").exists())
+
+    def test_message_graph_abort_leaves_no_body_or_reference(self):
+        from branespace.app.services.agents.conversations.messages.message_graph import (
+            prepare_text_blocks_content,
+            record_message_graph_in_current_transaction,
+        )
+        from branespace.app.services.agents.conversations.messages.storage import registry_for
+
+        content = prepare_text_blocks_content(("Rollback " + str(uuid4()),))
+        with (
+            self.assertRaises(LookupError),
+            self.provider.session() as session,
+            session.transaction() as scope,
+        ):
+            conversation = self.create_brane(session, scope, "core.conversation")
+            record = record_message_graph_in_current_transaction(
+                registry=registry_for(session),
+                scope=scope,
+                conversation_id=conversation,
+                content=content,
+                content_store=session.structured_content,
+                actor_id=None,
+            )
+            raise LookupError("synthetic after-publication abort")
+        self.assertEqual(self.body_count(content.object_id), 0)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.branes.get_brane(record.message_id))
+            self.assertIsNone(session.relations.get_relation(record.message_content_relation_id))
+
+    def test_reference_metadata_requires_exact_parent_schema_and_snapshot(self):
+        brane, stored = self.publish()
+        with self.provider.session(readonly=True) as session:
+            with self.assertRaises(TransactionScopeError):
+                session.structured_content.inspect_reference(
+                    brane_id=brane, schema_id="message.v1", object_id=stored.object_id
+                )
+            with session.read_snapshot():
+                self.assertEqual(
+                    session.structured_content.inspect_reference(
+                        brane_id=brane, schema_id="message.v1", object_id=stored.object_id
+                    ),
+                    stored,
+                )
+                for parent, schema in ((str(uuid4()), "message.v1"), (brane, "other.v1")):
+                    with self.assertRaises(ObjectNotFoundError):
+                        session.structured_content.inspect_reference(
+                            brane_id=parent, schema_id=schema, object_id=stored.object_id
+                        )
+
     def create_brane(self, session, scope, kind="core.message"):
         return (
             BraneRegistryService(

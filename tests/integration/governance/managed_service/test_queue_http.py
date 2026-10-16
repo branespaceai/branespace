@@ -185,8 +185,8 @@ class QueueHttpContract:
     def terminal(self, turn_id, state, *, assignment=None):
         """Publish only the real turn-owner boundary needed by queue reconciliation."""
         from branespace.app.services.agents.conversations.messages.message_graph import (
+            prepare_text_blocks_content,
             record_message_graph_in_current_transaction,
-            store_text_blocks_content,
         )
         from branespace.kernel.domain.agents.sessions.session_turns import (
             AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -203,7 +203,7 @@ class QueueHttpContract:
             current = session.turns.get(turn_id)
             output = {"output_message_id": None, "output_content_object_id": None}
             if state == "completed":
-                stored = store_text_blocks_content(self.home, ("Synthetic queue fixture output",))
+                stored = prepare_text_blocks_content(("Synthetic queue fixture output",))
                 message = record_message_graph_in_current_transaction(
                     registry=BraneRegistryService(
                         branes=session.branes,
@@ -213,8 +213,8 @@ class QueueHttpContract:
                     ),
                     scope=scope,
                     conversation_id=self.conversation,
-                    content_object_id=stored.object_id.value,
-                    content_size_bytes=stored.size_bytes,
+                    content=stored,
+                    content_store=session.structured_content,
                     actor_id=self.memberships["alice"].principal_scope.principal_id,
                 )
                 output = {

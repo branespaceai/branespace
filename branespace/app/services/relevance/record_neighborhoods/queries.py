@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.extensions.domain_records import (
     ActivatedDomainRecordType,
     DomainRecordCatalogUnavailable,
@@ -75,7 +76,6 @@ from branespace.app.services.relevance.spatial_neighborhoods import (
 from branespace.app.services.relevance.spatial_neighborhoods.candidates import (
     SpatialCandidateAccess,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
@@ -577,43 +577,49 @@ class SpatialSemanticRecordNeighborhoodService:
         self,
         records: tuple[SpatialSemanticCandidateRecord, ...],
     ) -> tuple[tuple[_FocusItem, ...], bool]:
-        objects = LocalObjectStore(root=self._app_home / "objects")
-        items: list[_FocusItem] = []
-        aggregate = 0
-        truncated = False
-        for record in records:
-            try:
-                pair = (
-                    _FocusItem(
-                        source_message_id=record.submitted_message_id,
-                        text=_read_text(objects, record.submitted_content_object_id),
-                    ),
-                    _FocusItem(
-                        source_message_id=record.output_message_id,
-                        text=_read_text(objects, record.output_content_object_id),
-                    ),
-                )
-            except (
-                OSError,
-                ObjectIdValidationError,
-                ObjectNotFoundError,
-                ObjectStoreIntegrityError,
-                MessageContentValidationError,
-                UnicodeError,
-                ValueError,
-            ):
-                truncated = True
-                continue
-            pair_bytes = sum(len(item.text.encode("utf-8")) for item in pair)
-            if (
-                len(items) + len(pair) > MAX_SPATIAL_RECORD_FOCUS_ITEMS
-                or aggregate + pair_bytes > MAX_SPATIAL_RECORD_FOCUS_TEXT_BYTES
-            ):
-                truncated = True
-                break
-            items.extend(pair)
-            aggregate += pair_bytes
-        return tuple(items), truncated
+        with self._storage.message_content(records) as objects:
+            items: list[_FocusItem] = []
+            aggregate = 0
+            truncated = False
+            for record in records:
+                try:
+                    pair = (
+                        _FocusItem(
+                            source_message_id=record.submitted_message_id,
+                            text=_read_text(
+                                MessageContentReader(objects, record.submitted_message_id),
+                                record.submitted_content_object_id,
+                            ),
+                        ),
+                        _FocusItem(
+                            source_message_id=record.output_message_id,
+                            text=_read_text(
+                                MessageContentReader(objects, record.output_message_id),
+                                record.output_content_object_id,
+                            ),
+                        ),
+                    )
+                except (
+                    OSError,
+                    ObjectIdValidationError,
+                    ObjectNotFoundError,
+                    ObjectStoreIntegrityError,
+                    MessageContentValidationError,
+                    UnicodeError,
+                    ValueError,
+                ):
+                    truncated = True
+                    continue
+                pair_bytes = sum(len(item.text.encode("utf-8")) for item in pair)
+                if (
+                    len(items) + len(pair) > MAX_SPATIAL_RECORD_FOCUS_ITEMS
+                    or aggregate + pair_bytes > MAX_SPATIAL_RECORD_FOCUS_TEXT_BYTES
+                ):
+                    truncated = True
+                    break
+                items.extend(pair)
+                aggregate += pair_bytes
+            return tuple(items), truncated
 
     def _inputs_are_current(
         self,
@@ -927,7 +933,7 @@ class SpatialSemanticRecordNeighborhoodService:
         )
 
 
-def _read_text(objects: LocalObjectStore, content_object_id: str) -> str:
+def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
     content = objects.get_bounded(
         ObjectId(content_object_id),
         max_bytes=MAX_SPATIAL_CONTENT_OBJECT_BYTES,

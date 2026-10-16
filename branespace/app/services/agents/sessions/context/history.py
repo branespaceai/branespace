@@ -16,6 +16,7 @@ from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
@@ -24,7 +25,6 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionError,
     AgentSessionUnavailable,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.history import (
     ConversationHistoryTurnCandidate,
 )
@@ -52,6 +52,7 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectStoreIntegrityError,
 )
 from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.objects import StructuredContentStore
 from branespace.kernel.ports.substrate.relations import RelationStore
 
 __all__: tuple[str, ...] = ()
@@ -61,7 +62,7 @@ def _materialize_bounded_conversation_history(
     *,
     branes: BraneStore,
     relations: RelationStore,
-    objects: LocalObjectStore,
+    objects: StructuredContentStore,
     conversation_id: str,
     candidates: Sequence[ConversationHistoryTurnCandidate],
 ) -> tuple[AgentRunConversationHistorySource, list[Mapping[str, Any]]]:
@@ -92,12 +93,18 @@ def _materialize_bounded_conversation_history(
             conversation_id=conversation_id,
             candidate=candidate,
         )
+        message_ids = [candidate.submitted_message_id]
         object_ids = [candidate.submitted_content_object_id]
         if candidate.output_content_object_id is not None:
             object_ids.append(candidate.output_content_object_id)
+            message_ids.append(candidate.output_message_id)
         try:
             selected_objects = tuple(ObjectId(value) for value in object_ids)
-            metadata = tuple(objects.inspect_metadata(value) for value in selected_objects)
+            readers = tuple(MessageContentReader(objects, identity) for identity in message_ids)
+            metadata = tuple(
+                reader.inspect_metadata(value)
+                for reader, value in zip(readers, selected_objects, strict=True)
+            )
         except (ValueError, OSError, ObjectNotFoundError, ObjectStoreIntegrityError) as exc:
             raise AgentSessionUnavailable(
                 "a selected conversation history object is unavailable."
@@ -121,8 +128,8 @@ def _materialize_bounded_conversation_history(
             break
         try:
             messages = []
-            for object_id, item in zip(selected_objects, metadata, strict=True):
-                content = objects.get_bounded(object_id, max_bytes=item.size_bytes)
+            for reader, object_id, item in zip(readers, selected_objects, metadata, strict=True):
+                content = reader.get_bounded(object_id, max_bytes=item.size_bytes)
                 if content is None:
                     raise AgentSessionUnavailable(
                         "a selected conversation history object changed during materialization."

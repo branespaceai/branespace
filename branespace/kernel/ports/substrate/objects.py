@@ -50,6 +50,12 @@ class StructuredContentStore(Protocol):
         """Exact referenced content; None means it exceeds the caller's bound."""
         ...
 
+    def inspect_reference(
+        self, *, brane_id: str, schema_id: str, object_id: ObjectId
+    ) -> StoredObject:
+        """Reference-scoped metadata for bounded reads; does not verify body bytes."""
+        ...
+
     def remove_references(self, *, brane_id: str, scope: TransactionScope) -> None:
         """Owner-authorized deletion; remove a body only after its last reference.
 

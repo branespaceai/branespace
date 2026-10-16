@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.branes import (
     Brane,
@@ -18,7 +18,6 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
-    StoredObject,
 )
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageProvider,
@@ -75,14 +74,6 @@ class _ContextObjectByteBudget:
             return CONTENT_BYTE_BUDGET_EXCEEDED_STATE
         self.remaining_bytes -= size_bytes
         return None
-
-
-class _MetadataOnlyContextObjectStore:
-    def __init__(self, object_store: LocalObjectStore) -> None:
-        self._object_store = object_store
-
-    def inspect(self, object_id: ObjectId) -> StoredObject:
-        return self._object_store.inspect_metadata(object_id)
 
 
 def preview_context_for_conversation(
@@ -172,8 +163,6 @@ def preview_context_for_conversation(
                 )
 
             candidate_entries = entries[:normalized_message_limit]
-            object_store = LocalObjectStore(root=app_home / "objects")
-            metadata_object_store = _MetadataOnlyContextObjectStore(object_store)
             object_byte_budget = _ContextObjectByteBudget(
                 remaining_bytes=min(
                     MAX_CONTEXT_CANDIDATE_OBJECT_BYTES,
@@ -185,8 +174,6 @@ def preview_context_for_conversation(
                     entry,
                     session=session,
                     conversation_id=conversation_id,
-                    object_store=object_store,
-                    metadata_object_store=metadata_object_store,
                     object_byte_budget=object_byte_budget,
                 )
                 for entry in candidate_entries
@@ -265,22 +252,20 @@ def context_candidate_from_entry(
     *,
     session: ConversationStorageSession,
     conversation_id: str,
-    object_store: LocalObjectStore,
-    metadata_object_store: _MetadataOnlyContextObjectStore,
     object_byte_budget: _ContextObjectByteBudget,
 ) -> ContextPreviewMessageResult:
     message = conversation_window_message(
         entry,
         session=session,
         conversation_id=conversation_id,
-        object_store=metadata_object_store,  # type: ignore[arg-type]
+        object_store=session.structured_content,
         include_content=False,
     )
     if len(message.content_objects) == 1:
         content_objects = (
             bounded_context_content_result(
                 message.content_objects[0],
-                object_store=object_store,
+                object_store=MessageContentReader(session.structured_content, message.message_id),
                 object_byte_budget=object_byte_budget,
             ),
         )
@@ -455,7 +440,7 @@ def context_content_result(
 def bounded_context_content_result(
     content: MessageContentObjectResult,
     *,
-    object_store: LocalObjectStore,
+    object_store: MessageContentReader,
     object_byte_budget: _ContextObjectByteBudget,
 ) -> ContextPreviewContentResult:
     if (

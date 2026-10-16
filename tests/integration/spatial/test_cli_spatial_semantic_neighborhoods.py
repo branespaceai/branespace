@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations.messages.message_graph import (
-    store_text_blocks_content,
+    prepare_text_blocks_content,
 )
 from branespace.app.services.agents.conversations.messages.storage import registry_for
 from branespace.app.services.agents.sessions import AgentSessionService
@@ -90,7 +90,8 @@ class SelectedSpatialCliContract:
                 authority_scope="spatial-native",
                 idempotency_key=str(uuid4()),
             ).session.session_id
-        content = store_text_blocks_content(self.home, (text,)).object_id.value
+        prepared = prepare_text_blocks_content((text,))
+        content = prepared.object_id.value
         with self.provider.session() as session, session.transaction() as scope:
             graph = registry_for(session)
             turn = graph.create_brane_in_current_transaction(
@@ -98,6 +99,12 @@ class SelectedSpatialCliContract:
             )
             message = graph.create_brane_in_current_transaction(
                 scope=scope, brane_type="core.message", actor_id=None
+            )
+            session.structured_content.publish(
+                brane_id=message.id,
+                schema_id="core.message.content.v1",
+                content=prepared.content,
+                scope=scope,
             )
             selection = AgentSessionTurnSelection(
                 "preset_" + "a" * 32,
@@ -169,6 +176,12 @@ class SelectedSpatialCliContract:
             )
             output = graph.create_brane_in_current_transaction(
                 scope=scope, brane_type="core.message", actor_id=None
+            )
+            session.structured_content.publish(
+                brane_id=output.id,
+                schema_id="core.message.content.v1",
+                content=prepared.content,
+                scope=scope,
             )
             invocation = str(uuid4())
             terminal = dict(

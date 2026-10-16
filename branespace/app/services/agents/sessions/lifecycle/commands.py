@@ -566,6 +566,7 @@ class AgentSessionService:
             self,
             complete_turn_in_current_transaction,
             lineage=True,
+            publishes_message=True,
             claimed=claimed,
             generation_id=generation_id,
             response_payload=response_payload,
@@ -765,9 +766,6 @@ class AgentSessionService:
             self._execution, readonly=True, profiles=(record.execution_profile,)
         ) as context:
             return turn_view(self, context, record)
-
-    def _read_text_blocks(self, object_id: str) -> tuple[tuple[str, ...], str | None]:
-        return queries._read_text_blocks(self._app_home, object_id)
 
     def _require_ready(self) -> None:
         from branespace.app.services.agents.sessions.personal.storage import (

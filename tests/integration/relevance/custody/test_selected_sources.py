@@ -13,6 +13,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
 from branespace.app.services.agents.sessions.lifecycle.private_mutations import (
     mutate_owned_conversation_in_transaction,
 )
@@ -32,7 +33,10 @@ from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID as AUTHORITY,
 )
 from branespace.kernel.domain.substrate.feedback import FeedbackCommand, FeedbackReference
-from branespace.kernel.domain.substrate.message_content import message_content_bytes_from_text
+from branespace.kernel.domain.substrate.message_content import (
+    MESSAGE_CONTENT_SCHEMA_ID,
+    message_content_bytes_from_text,
+)
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.feedback import FeedbackUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -380,9 +384,9 @@ class SelectedSourcesContract:
         self, conversation, *, text="Private synthetic message", role="user", rollback=False
     ):
         message_id = str(uuid4())
-        content = self.objects.put(message_content_bytes_from_text(text))
+        content = PreparedMessageContent(message_content_bytes_from_text(text))
         prefix, suffix = ("submitted", "accepted") if role == "user" else ("output", "completed")
-        with self.storage.session() as session, session.transaction():
+        with self.storage.session() as session, session.transaction() as scope:
             event = session.events.append(
                 event_type="kernel.conversation.turn." + suffix,
                 source="kernel.conversation.runtime",
@@ -398,6 +402,12 @@ class SelectedSourcesContract:
                 brane_id=message_id,
                 brane_type="core.message",
                 source_event_id=event.id,
+            )
+            session.structured_content.publish(
+                brane_id=message_id,
+                schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                content=content.content,
+                scope=scope,
             )
             if rollback:
                 raise RuntimeError("abort")

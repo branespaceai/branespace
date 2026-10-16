@@ -193,7 +193,7 @@ class ConversationCommandTests(unittest.TestCase):
                 [path for path in (app_home / "objects").rglob("*") if path.is_file()]
             )
 
-        self.assertEqual(object_file_count, 1)
+        self.assertEqual(object_file_count, 0)
 
     def test_create_text_message_writes_content_object_and_generic_graph_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -211,8 +211,8 @@ class ConversationCommandTests(unittest.TestCase):
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-            object_store = LocalObjectStore(root=app_home / "objects")
-            content_bytes = object_store.get(ObjectId(result.content_object_id))
+            content_bytes = read_content(app_home, result)
+            self.assertFalse(any(p.is_file() for p in (app_home / "objects").rglob("*")))
             branes = read_branes(database_path(app_home), limit=10)
             conversation_relations = read_relations_for_target(
                 database_path(app_home),
@@ -361,21 +361,31 @@ class ConversationCommandTests(unittest.TestCase):
 
         self.assertEqual([path for path in object_files if path.is_file()], [])
 
-    def test_create_text_message_leaves_content_object_when_graph_write_fails(
+    def test_create_text_message_rolls_back_content_with_graph(
         self,
     ) -> None:
         text = "residual content after graph failure"
-        content_bytes = message_content_bytes_from_text(text)
-        content_object_id = ObjectId.from_bytes(message_content_bytes_from_text(text))
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             before_branes = read_branes(database_path(app_home), limit=10)
             before_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
 
+            from branespace.data_layer.sqlite.substrate.content.store import (
+                SQLiteStructuredContentStore,
+            )
+
+            original = SQLiteStructuredContentStore.publish
+
+            def fail_after_publish(store, **kwargs):
+                original(store, **kwargs)
+                raise BraneValidationError("forced failure after content insert")
+
             with (
-                patch(
-                    "branespace.app.services.agents.conversations.messages.commands._record_message_graph_in_current_transaction",
-                    side_effect=BraneValidationError("forced relation failure."),
+                patch.object(
+                    SQLiteStructuredContentStore,
+                    "publish",
+                    autospec=True,
+                    side_effect=fail_after_publish,
                 ),
                 self.assertRaisesRegex(
                     ConversationCommandError,
@@ -390,11 +400,23 @@ class ConversationCommandTests(unittest.TestCase):
                     storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
-            object_store = LocalObjectStore(root=app_home / "objects")
             branes = read_branes(database_path(app_home), limit=10)
             events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
 
-            self.assertEqual(object_store.get(content_object_id), content_bytes)
+            with closing(connect_database(database_path(app_home))) as connection:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM structured_content_objects"
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM structured_content_references"
+                    ).fetchone()[0],
+                    0,
+                )
+            self.assertFalse(any(p.is_file() for p in (app_home / "objects").rglob("*")))
             self.assertEqual(branes, before_branes)
             self.assertEqual(events, before_events)
             self.assertNotIn(text, str(raised.exception))
@@ -414,7 +436,7 @@ class ConversationCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.agents.conversations.messages.commands._record_message_graph_in_current_transaction",
+                    "branespace.app.services.agents.conversations.messages.commands.record_message_graph_in_current_transaction",
                     side_effect=BraneValidationError("forced relation failure."),
                 ),
                 self.assertRaisesRegex(
@@ -450,9 +472,7 @@ class ConversationCommandTests(unittest.TestCase):
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-            content_bytes = LocalObjectStore(root=app_home / "objects").get(
-                ObjectId(result.content_object_id)
-            )
+            content_bytes = read_content(app_home, result)
 
         self.assertEqual(
             content_bytes,
@@ -515,3 +535,13 @@ def append_fixture_event(app_home: Path, event_type: str) -> Event:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def read_content(home, result):
+    from branespace.app.services.agents.conversations.messages.content import MessageContentReader
+
+    provider = SQLiteConversationStorageProvider(database_path(home))
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        return MessageContentReader(session.structured_content, result.message_id).get(
+            ObjectId(result.content_object_id)
+        )

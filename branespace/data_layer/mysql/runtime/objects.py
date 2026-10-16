@@ -26,6 +26,10 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.message_content import (
+    MESSAGE_CONTENT_SCHEMA_ID,
+    message_content_payload_from_bytes,
+)
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.branes.identity_facts import (
@@ -144,15 +148,16 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
     events = MySQLEventStore(connection, transactions)
     relations = MySQLRelationStore(connection, transactions)
     ownership = MySQLResourceOwnershipStore(connection, transactions)
+    content_store = MySQLStructuredContentStore(
+        connection, transactions, require_readable=snapshot.require_active
+    )
     record_objects = capture_record_object_relations(
         snapshot,
         branes=branes,
         events=events,
         relations=relations,
         ownership=ownership,
-        content_store=MySQLStructuredContentStore(
-            connection, transactions, require_readable=snapshot.require_active
-        ),
+        content_store=content_store,
         limit=MAX_OBJECT_REFERENCES,
     )
     rows = native_rows(
@@ -324,7 +329,23 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             and event.actor_id != owners[conversation_id].principal_id
         ):
             raise CoreStorageUnavailable("Backup input content belongs to another authority.")
-        roster.add((conversation_id, object_id))
+        if relation.relation_type == _MESSAGE_CONTENT:
+            try:
+                raw = content_store.read(
+                    brane_id=message.id,
+                    schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                    object_id=ObjectId(object_id),
+                    max_bytes=2**31 - 1,
+                )
+                if raw is None:
+                    raise ValueError
+                message_content_payload_from_bytes(raw)
+            except OSError, ValueError:
+                raise CoreStorageUnavailable(
+                    "Backup message database content is unavailable."
+                ) from None
+        else:
+            roster.add((conversation_id, object_id))
     if seen_record_relations != set(record_objects):
         raise CoreStorageUnavailable("Backup record content relation is unavailable.")
     live_messages = native_rows(

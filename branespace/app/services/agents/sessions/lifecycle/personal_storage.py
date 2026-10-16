@@ -11,6 +11,7 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
     create_owned_conversation_in_transaction,
 )
+from branespace.app.services.agents.sessions.projections.queries import _summary
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -43,7 +44,7 @@ def require_personal_scope(session: ConversationStorageSession) -> PrincipalScop
     return PrincipalScope(identity.principal_id, identity.private_space_id)
 
 
-def create_personal_conversation(
+def create_personal_session_summary(
     *,
     home: Path,
     provider: ConversationStorageProvider,
@@ -56,7 +57,7 @@ def create_personal_conversation(
     _POLICY.require_allowed(CommandRequest(AGENT_SESSION_CREATE_COMMAND, origin, actor_id=actor_id))
     with provider.session() as session, session.transaction() as transaction_scope:
         principal_scope = require_personal_scope(session)
-        return create_owned_conversation_in_transaction(
+        record, duplicate = create_owned_conversation_in_transaction(
             session=session,
             transaction_scope=transaction_scope,
             principal_scope=principal_scope,
@@ -66,6 +67,7 @@ def create_personal_conversation(
             actor_id=actor_id,
             origin=origin,
         )
+        return _summary(session, record), duplicate
 
 
 def require_private_turn_in_session(storage, record):

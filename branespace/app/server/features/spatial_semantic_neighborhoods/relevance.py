@@ -24,9 +24,11 @@ from branespace.app.services.relevance.spatial_neighborhoods.pagination import (
     SpatialSemanticPageSnapshot,
     SpatialSemanticProviderCoordinate,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
-from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
+from branespace.kernel.domain.substrate.message_content import (
+    MESSAGE_CONTENT_SCHEMA_ID,
+    message_content_payload_from_bytes,
+)
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
@@ -199,8 +201,11 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                         if message_id in nodes:
                             continue
                         event = source.events.get_event_at_sequence(message.source_event_sequence)
-                        raw = LocalObjectStore(root=self._home / "objects").get_bounded(
-                            ObjectId(message.content_object_id), max_bytes=1_048_576
+                        raw = source.session.structured_content.read(
+                            brane_id=message_id,
+                            schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                            object_id=ObjectId(message.content_object_id),
+                            max_bytes=1_048_576,
                         )
                         if raw is None or event is None:
                             raise SpatialSemanticNeighborhoodEndpointUnavailable

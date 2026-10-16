@@ -3,10 +3,9 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
     MAX_SPATIAL_CONTENT_OBJECT_BYTES,
     MAX_SPATIAL_PREVIEW_CHARACTERS,
@@ -48,15 +47,19 @@ class _MaterializedItem:
         }
 
 
-def materialize_records(
-    app_home: Path,
+def materialize_records(access, records, **bounds):
+    with access.message_content(records) as objects:
+        return materialize_records_in_snapshot(objects, records, **bounds)
+
+
+def materialize_records_in_snapshot(
+    objects,
     records: tuple[SpatialSemanticCandidateRecord, ...],
     *,
     is_focus: bool,
     maximum_items: int,
     maximum_text_bytes: int,
 ) -> tuple[tuple[_MaterializedItem, ...], bool]:
-    objects = LocalObjectStore(root=app_home / "objects")
     items: list[_MaterializedItem] = []
     aggregate = 0
     truncated = False
@@ -69,7 +72,10 @@ def materialize_records(
                     session_id=record.session_id,
                     turn_id=record.turn_id,
                     role="user",
-                    text=_read_text(objects, record.submitted_content_object_id),
+                    text=_read_text(
+                        MessageContentReader(objects, record.submitted_message_id),
+                        record.submitted_content_object_id,
+                    ),
                     created_at=record.submitted_at,
                     event_sequence=record.accepted_event_sequence,
                     session_title=record.session_title,
@@ -82,7 +88,10 @@ def materialize_records(
                     session_id=record.session_id,
                     turn_id=record.turn_id,
                     role="assistant",
-                    text=_read_text(objects, record.output_content_object_id),
+                    text=_read_text(
+                        MessageContentReader(objects, record.output_message_id),
+                        record.output_content_object_id,
+                    ),
                     created_at=record.output_at,
                     event_sequence=record.completed_event_sequence,
                     session_title=record.session_title,
@@ -109,7 +118,7 @@ def materialize_records(
     return tuple(items), truncated
 
 
-def _read_text(objects: LocalObjectStore, content_object_id: str) -> str:
+def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
     content = objects.get_bounded(
         ObjectId(content_object_id),
         max_bytes=MAX_SPATIAL_CONTENT_OBJECT_BYTES,

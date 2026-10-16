@@ -421,8 +421,8 @@ class SelectedConversationCliContract:
         from datetime import UTC, datetime
 
         from branespace.app.services.agents.conversations.messages.message_graph import (
-            _record_message_graph_in_current_transaction,
-            store_text_blocks_content,
+            prepare_text_blocks_content,
+            record_message_graph_in_current_transaction,
         )
         from branespace.app.services.agents.conversations.messages.storage import registry_for
         from branespace.app.services.agents.sessions.lifecycle.private_storage import (
@@ -467,13 +467,13 @@ class SelectedConversationCliContract:
                 origin="managed.http",
                 actor_id=principal.id,
             )
-            obj = store_text_blocks_content(self.home, ("foreign private content",))
-            message = _record_message_graph_in_current_transaction(
+            obj = prepare_text_blocks_content(("foreign private content",))
+            message = record_message_graph_in_current_transaction(
                 registry=registry,
                 scope=scope,
                 conversation_id=conversation.conversation_id,
-                content_object_id=obj.object_id.value,
-                content_size_bytes=obj.size_bytes,
+                content=obj,
+                content_store=session.structured_content,
                 actor_id=principal.id,
             )
         return principal.id, conversation.conversation_id, message

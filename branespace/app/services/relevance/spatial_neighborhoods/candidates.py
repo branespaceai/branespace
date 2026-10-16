@@ -118,6 +118,16 @@ class SpatialCandidateAccess:
                     _require_message_facts(session, record)
             return result
 
+    @contextmanager
+    def message_content(self, records):
+        """Authorize one bounded materialization page in a coherent snapshot."""
+        with self._session() as (session, principal):
+            for record in records:
+                if session.conversations.get_private_session(record.session_id, principal) is None:
+                    raise ResourceAuthorityError("Spatial conversation is unavailable.")
+                _require_message_facts(session, record)
+            yield session.structured_content
+
     def require_disclosure(self, nodes=(), *, focus_session_id=None):
         """Recheck current ownership before releasing cached success or failure content."""
         with self._session() as (session, principal):

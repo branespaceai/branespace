@@ -17,6 +17,7 @@ from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
     AppRelevanceMessageNeighborhoodEndpoint,
 )
+from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
     create_private_conversation_in_transaction,
 )
@@ -34,7 +35,6 @@ from branespace.app.services.relevance.query.preparation import (
     RelevancePreparationUnavailable,
 )
 from branespace.app.services.relevance.sources.query_access import RelevanceQuerySourceAccess
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -50,7 +50,10 @@ from branespace.data_layer.sqlite.relevance.projections.message_source import (
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.feedback import FeedbackCommand, FeedbackReference
-from branespace.kernel.domain.substrate.message_content import message_content_bytes_from_text
+from branespace.kernel.domain.substrate.message_content import (
+    MESSAGE_CONTENT_SCHEMA_ID,
+    message_content_bytes_from_text,
+)
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEndpointCursorStale,
@@ -72,8 +75,6 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
         initialize_selected_core(self.home)
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
-        (self.home / "objects").mkdir(exist_ok=True)
-        self.objects = LocalObjectStore(root=self.home / "objects")
         provider = sqlite_storage_provider(self.home)
         with provider.session() as session, session.transaction() as scope:
             owner = session.local_identity.read()
@@ -98,17 +99,34 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
 
     def message(self, conversation, text="Hello", role="user"):
         message = identity()
-        content = self.objects.put(message_content_bytes_from_text(text))
+        content = PreparedMessageContent(message_content_bytes_from_text(text))
         prefix, event = ("submitted", "accepted") if role == "user" else ("output", "completed")
-        self.event(
-            "kernel.conversation.turn." + event,
-            {
-                "conversation_id": conversation,
-                "turn_id": identity(),
-                prefix + "_message_id": message,
-                prefix + "_content_object_id": content.object_id.value,
-            },
-        )
+        with (
+            sqlite_storage_provider(self.home).session() as session,
+            session.transaction() as scope,
+        ):
+            fact = session.events.append(
+                event_type="kernel.conversation.turn." + event,
+                source="kernel.conversation.runtime",
+                actor_id="test",
+                payload={
+                    "conversation_id": conversation,
+                    "turn_id": identity(),
+                    prefix + "_message_id": message,
+                    prefix + "_content_object_id": content.object_id.value,
+                },
+            )
+            session.branes.create_brane(
+                brane_id=message,
+                brane_type="core.message",
+                source_event_id=fact.id,
+            )
+            session.structured_content.publish(
+                brane_id=message,
+                schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                content=content.content,
+                scope=scope,
+            )
         return SQLiteMessageRelevanceSource(self.connection).get(message)
 
     def source_access(self):

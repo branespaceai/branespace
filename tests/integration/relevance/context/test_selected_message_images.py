@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
     _output_artifact_event_payload,
     _record_output_artifact_graphs,
@@ -24,7 +25,10 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST,
     MODEL_EMBED_MULTIMODAL_CONTRACT_ID,
 )
-from branespace.kernel.domain.substrate.message_content import message_content_bytes_from_text
+from branespace.kernel.domain.substrate.message_content import (
+    MESSAGE_CONTENT_SCHEMA_ID,
+    message_content_bytes_from_text,
+)
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.contract.models.embedding.test_model_multimodal_embedding_contract import resolved_target
@@ -115,7 +119,7 @@ class SelectedMessageImageContract:
     def generated_message(self, *, conversation=None, principal=None):
         raw = base64.b64decode(image_material()["data_base64_chunks"][0])
         image = self.objects.put(raw)
-        text = self.objects.put(message_content_bytes_from_text("A synthetic red image."))
+        text = PreparedMessageContent(message_content_bytes_from_text("A synthetic red image."))
         message = str(uuid4())
         with self.storage.session() as session, session.transaction() as scope:
             registry = self.graph(session)
@@ -146,6 +150,12 @@ class SelectedMessageImageContract:
             )
             session.branes.create_brane(
                 brane_id=message, brane_type="core.message", source_event_id=event.id
+            )
+            session.structured_content.publish(
+                brane_id=message,
+                schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                content=text.content,
+                scope=scope,
             )
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             change = next(

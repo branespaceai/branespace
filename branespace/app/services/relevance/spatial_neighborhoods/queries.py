@@ -215,7 +215,7 @@ class SpatialSemanticNeighborhoodService:
             )
 
         focus_items, focus_truncated = materialize_records(
-            self._app_home,
+            self._storage,
             snapshot.focus_records,
             is_focus=True,
             maximum_items=MAX_SPATIAL_FOCUS_ITEMS,
@@ -232,7 +232,7 @@ class SpatialSemanticNeighborhoodService:
                 truncated=True,
             )
         candidate_items, candidates_truncated = materialize_records(
-            self._app_home,
+            self._storage,
             snapshot.candidate_records,
             is_focus=False,
             maximum_items=MAX_SPATIAL_CANDIDATE_ITEMS,
@@ -767,14 +767,14 @@ class SpatialSemanticNeighborhoodService:
             if current.focus_archived or current != snapshot:
                 return False
             current_focus, current_focus_truncated = materialize_records(
-                self._app_home,
+                self._storage,
                 current.focus_records,
                 is_focus=True,
                 maximum_items=MAX_SPATIAL_FOCUS_ITEMS,
                 maximum_text_bytes=MAX_SPATIAL_FOCUS_TEXT_BYTES,
             )
             current_candidates, current_candidates_truncated = materialize_records(
-                self._app_home,
+                self._storage,
                 current.candidate_records,
                 is_focus=False,
                 maximum_items=MAX_SPATIAL_CANDIDATE_ITEMS,

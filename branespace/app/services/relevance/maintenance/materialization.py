@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.domain_records.dtos import DomainRecordRelevanceSource
 from branespace.app.services.extensions.domain_records.queries import (
@@ -16,7 +18,6 @@ from branespace.app.services.extensions.domain_records.queries import (
 from branespace.app.services.models.provider_options.embedding_metadata import (
     supports_image_documents,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.domain_records.changes import (
     DomainRecordRelevanceChange,
@@ -35,6 +36,7 @@ from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
 
+from ..persistence.projections import projection_storage_snapshot
 from ..sources.canonical import is_message_source
 from ..sources.materialization import (
     RelevanceMaterializationState,
@@ -120,46 +122,58 @@ def materialize_relevance_host_projection_batch(
     aggregate_bytes = 0
     aggregate_raster_bytes = aggregate_pixels = 0
     through_revision = expected - 1
-    for change in changes:
-        require_current()
-        if change.corpus_revision != expected:
-            raise RelevanceHostProjectionMaintenanceUnavailable(
-                "relevance change feed is not contiguous"
-            )
-        expected += 1
-        event_items, event_tombstones, event_bytes = _materialize_change(
-            app_home=home,
-            plugin_source_roots=roots,
-            prepared=prepared,
-            change=change,
-            require_current=require_current,
-            record_storage=record_storage,
-            source_storage=source_storage,
-        )
-        rasters = [item["document_material"] for item in event_items if "document_material" in item]
-        raster_bytes = sum(block["size_bytes"] for block in rasters)
-        pixels = sum(block["width_pixels"] * block["height_pixels"] for block in rasters)
-        exceeds = (
-            len(items) + len(event_items) > max_items
-            or len(tombstones) + len(event_tombstones)
-            > MAX_RELEVANCE_HOST_PROJECTION_BATCH_TOMBSTONES
-            or aggregate_bytes + event_bytes > max_bytes
-            or aggregate_raster_bytes + raster_bytes
-            > MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES
-            or aggregate_pixels + pixels > MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS
-        )
-        if exceeds:
-            if through_revision < changes[0].corpus_revision:
+    # Text-only batches keep one coherent database snapshot. Image decoding
+    # retains the separate before/after file-custody checks outside that snapshot.
+    message_snapshot = (
+        projection_storage_snapshot(storage=source_storage)
+        if is_message_source(prepared.source) and not multimodal
+        else nullcontext()
+    )
+    with message_snapshot as snapshot:
+        for change in changes:
+            require_current()
+            if change.corpus_revision != expected:
                 raise RelevanceHostProjectionMaintenanceUnavailable(
-                    "one relevance mutation exceeds the sealed batch bounds"
+                    "relevance change feed is not contiguous"
                 )
-            break
-        items.extend(event_items)
-        tombstones.extend(event_tombstones)
-        aggregate_bytes += event_bytes
-        aggregate_raster_bytes += raster_bytes
-        aggregate_pixels += pixels
-        through_revision = change.corpus_revision
+            expected += 1
+            event_items, event_tombstones, event_bytes = _materialize_change(
+                app_home=home,
+                plugin_source_roots=roots,
+                prepared=prepared,
+                change=change,
+                require_current=require_current,
+                record_storage=record_storage,
+                source_storage=source_storage,
+                message_storage=None if snapshot is None else snapshot.source,
+            )
+            rasters = [
+                item["document_material"] for item in event_items if "document_material" in item
+            ]
+            raster_bytes = sum(block["size_bytes"] for block in rasters)
+            pixels = sum(block["width_pixels"] * block["height_pixels"] for block in rasters)
+            exceeds = (
+                len(items) + len(event_items) > max_items
+                or len(tombstones) + len(event_tombstones)
+                > MAX_RELEVANCE_HOST_PROJECTION_BATCH_TOMBSTONES
+                or aggregate_bytes + event_bytes > max_bytes
+                or aggregate_raster_bytes + raster_bytes
+                > MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES
+                or aggregate_pixels + pixels
+                > MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS
+            )
+            if exceeds:
+                if through_revision < changes[0].corpus_revision:
+                    raise RelevanceHostProjectionMaintenanceUnavailable(
+                        "one relevance mutation exceeds the sealed batch bounds"
+                    )
+                break
+            items.extend(event_items)
+            tombstones.extend(event_tombstones)
+            aggregate_bytes += event_bytes
+            aggregate_raster_bytes += raster_bytes
+            aggregate_pixels += pixels
+            through_revision = change.corpus_revision
     if through_revision < changes[0].corpus_revision:
         raise RelevanceHostProjectionMaintenanceUnavailable(
             "relevance projection batch made no progress"
@@ -190,13 +204,20 @@ def _materialize_change(
     require_current: Callable[[], None],
     record_storage=None,
     source_storage=None,
+    message_storage=None,
 ) -> tuple[
     tuple[Mapping[str, Any], ...],
     tuple[Mapping[str, Any], ...],
     int,
 ]:
     if isinstance(change, MessageRelevanceChange):
-        return _materialize_message(app_home, prepared, change, source_storage=source_storage)
+        return _materialize_message(
+            app_home,
+            prepared,
+            change,
+            source_storage=source_storage,
+            message_storage=message_storage,
+        )
     payload = _event_payload(change)
     if payload["declaring_plugin_id"] != prepared.source.source_plugin_id:
         return (), (), 0
@@ -319,12 +340,22 @@ def _materialize_change(
     return tuple(items), tuple(tombstones), aggregate_bytes
 
 
+def _read_message_content(storage, source):
+    storage.require_message_material_authority(source)
+    if storage.messages.get(source.message_id) != source:
+        raise RelevanceHostProjectionMaintenanceUnavailable("Message source changed")
+    return MessageContentReader(storage.session.structured_content, source.message_id).get_bounded(
+        ObjectId(source.content_object_id), max_bytes=1_048_576
+    )
+
+
 def _materialize_message(
     app_home: Path,
     prepared: PreparedRelevanceHostProjection,
     change: MessageRelevanceChange,
     *,
     source_storage=None,
+    message_storage=None,
 ) -> tuple[tuple[Mapping[str, Any], ...], tuple[Mapping[str, Any], ...], int]:
     source = change.source
     if source.changed_event_sequence > change.event_sequence:
@@ -332,9 +363,11 @@ def _materialize_message(
     items, tombstones = [], []
     text = ""
     if source.eligible:
-        raw = LocalObjectStore(root=app_home / "objects").get_bounded(
-            ObjectId(source.content_object_id), max_bytes=1_048_576
-        )
+        if message_storage is None:
+            with projection_storage_snapshot(storage=source_storage) as snapshot:
+                raw = _read_message_content(snapshot.source, source)
+        else:
+            raw = _read_message_content(message_storage, source)
         if raw is None:
             raise RelevanceHostProjectionMaintenanceUnavailable("message content is unavailable")
         content = message_content_payload_from_bytes(raw)

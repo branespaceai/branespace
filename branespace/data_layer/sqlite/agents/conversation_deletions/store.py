@@ -236,6 +236,10 @@ class SQLiteAgentSessionDeletionStore:
             ((relation_id,) for relation_id in relation_ids),
         )
         self._connection.executemany(
+            "DELETE FROM structured_content_references WHERE brane_id = ?",
+            ((brane_id,) for brane_id in (*input_ids, *message_ids, *turn_ids, session_id)),
+        )
+        self._connection.executemany(
             "DELETE FROM branes WHERE id = ?",
             ((brane_id,) for brane_id in (*input_ids, *message_ids, *turn_ids, session_id)),
         )

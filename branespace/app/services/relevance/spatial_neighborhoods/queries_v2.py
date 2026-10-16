@@ -297,7 +297,7 @@ class SpatialSemanticNeighborhoodV2Service:
             while page is not None:
                 self._require_query_current(revision, selection, deadline=deadline)
                 materialized, _excluded = _materialize_records(
-                    app_home=self._app_home,
+                    access=self._storage,
                     records=page.records,
                     is_focus=True,
                     maximum_items=MAX_SPATIAL_V2_FOCUS_BATCH_ITEMS,
@@ -364,7 +364,7 @@ class SpatialSemanticNeighborhoodV2Service:
                     "semantic candidate facts changed during ranking."
                 )
             candidate_items, candidate_excluded = _materialize_records(
-                app_home=self._app_home,
+                access=self._storage,
                 records=candidate_snapshot.candidate_records,
                 is_focus=False,
                 maximum_items=MAX_SPATIAL_CANDIDATE_ITEMS,
@@ -575,7 +575,7 @@ class SpatialSemanticNeighborhoodV2Service:
                 if not remaining.intersection(candidate_ids):
                     continue
                 items, _excluded = _materialize_records(
-                    app_home=self._app_home,
+                    access=self._storage,
                     records=(record,),
                     is_focus=True,
                     maximum_items=2,

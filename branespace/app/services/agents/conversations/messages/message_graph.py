@@ -4,7 +4,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.governance.identity import (
     LocalIdentityUnavailable,
     ResourceAuthorityError,
@@ -22,8 +21,8 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
 )
 from branespace.kernel.domain.substrate.objects import (
+    ObjectNotFoundError,
     ObjectStoreIntegrityError,
-    StoredObject,
 )
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageError,
@@ -31,6 +30,7 @@ from branespace.kernel.ports.agents.conversation_storage import (
 )
 from branespace.kernel.ports.substrate.branes import BraneReadError
 from branespace.kernel.ports.substrate.events import EventReadError
+from branespace.kernel.ports.substrate.objects import StructuredContentStore
 from branespace.kernel.ports.substrate.relations import RelationReadError
 from branespace.kernel.ports.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import (
@@ -49,9 +49,12 @@ from ..contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
+from .content import PreparedMessageContent
 from .storage import owned_message_parent, registry_for, require_owned_conversation
 
 MESSAGE_GRAPH_OPERATION_ERRORS = (
+    ObjectNotFoundError,
+    ObjectStoreIntegrityError,
     BraneValidationError,
     EventValidationError,
     TransactionError,
@@ -97,13 +100,13 @@ def record_text_blocks_message_for_conversation(
             session.history.require_current(expected_history, scope=scope)
             registry = registry_for(session)
             require_owned_conversation(session, conversation_id)
-            stored_object = store_text_blocks_content(app_home, text_blocks)
-            record = _record_message_graph_in_current_transaction(
+            stored_object = prepare_text_blocks_content(text_blocks)
+            record = record_message_graph_in_current_transaction(
                 registry=registry,
                 scope=scope,
                 conversation_id=conversation_id,
-                content_object_id=stored_object.object_id.value,
-                content_size_bytes=stored_object.size_bytes,
+                content=stored_object,
+                content_store=session.structured_content,
                 actor_id=actor_id,
             )
     except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
@@ -131,13 +134,13 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
             session.history.require_current(expected_history, scope=scope)
             registry = registry_for(session)
             require_owned_conversation(session, conversation_id)
-            stored_object = store_text_blocks_content(app_home, text_blocks)
-            record = _record_message_graph_in_current_transaction(
+            stored_object = prepare_text_blocks_content(text_blocks)
+            record = record_message_graph_in_current_transaction(
                 registry=registry,
                 scope=scope,
                 conversation_id=conversation_id,
-                content_object_id=stored_object.object_id.value,
-                content_size_bytes=stored_object.size_bytes,
+                content=stored_object,
+                content_store=session.structured_content,
                 actor_id=actor_id,
             )
             try:
@@ -184,13 +187,13 @@ def record_text_blocks_message_with_capability_invocation_relation_for_conversat
             if session.events.get_event(expected_trace.id) != expected_trace:
                 raise MessageGraphWriteError("capability invocation trace is no longer current.")
             registry = registry_for(session)
-            stored_object = store_text_blocks_content(app_home, text_blocks)
-            record = _record_message_graph_in_current_transaction(
+            stored_object = prepare_text_blocks_content(text_blocks)
+            record = record_message_graph_in_current_transaction(
                 registry=registry,
                 scope=scope,
                 conversation_id=conversation_id,
-                content_object_id=stored_object.object_id.value,
-                content_size_bytes=stored_object.size_bytes,
+                content=stored_object,
+                content_store=session.structured_content,
                 actor_id=actor_id,
             )
             provenance_relation = _record_message_event_relation_in_current_transaction(
@@ -242,24 +245,12 @@ def record_text_blocks_message_with_capability_invocation_relation_for_conversat
     return record, provenance_relation.id
 
 
-def store_text_blocks_content(app_home: Path, text_blocks: Sequence[str]) -> StoredObject:
-    """Publish content under the caller's graph write transaction to fence deletion."""
-
+def prepare_text_blocks_content(text_blocks: Sequence[str]) -> PreparedMessageContent:
+    """Validate bytes in memory; the graph writer publishes them transactionally."""
     try:
-        content_bytes = message_content_bytes_from_text_blocks(tuple(text_blocks))
+        return PreparedMessageContent(message_content_bytes_from_text_blocks(tuple(text_blocks)))
     except MessageContentValidationError:
         raise MessageGraphWriteError("message content is invalid.") from None
-
-    object_store = LocalObjectStore(root=app_home / "objects")
-    try:
-        stored_object = object_store.put(content_bytes)
-    except (
-        OSError,
-        ObjectStoreIntegrityError,
-    ):
-        raise MessageGraphWriteError("message content object could not be stored.") from None
-
-    return stored_object
 
 
 def record_message_graph_in_current_transaction(
@@ -267,20 +258,30 @@ def record_message_graph_in_current_transaction(
     registry: BraneRegistryService,
     scope: TransactionScope,
     conversation_id: str,
-    content_object_id: str,
-    content_size_bytes: int,
+    content: PreparedMessageContent,
+    content_store: StructuredContentStore,
     actor_id: str | None,
 ) -> MessageGraphRecord:
-    """Record one object-backed message inside the caller's exact transaction."""
-
-    return _record_message_graph_in_current_transaction(
+    """Message graph and exact body share the caller's selected database writer."""
+    if type(content) is not PreparedMessageContent:
+        raise MessageGraphWriteError("message content is invalid.")
+    record = _record_message_graph_in_current_transaction(
         registry=registry,
         scope=scope,
         conversation_id=conversation_id,
-        content_object_id=content_object_id,
-        content_size_bytes=content_size_bytes,
+        content_object_id=content.object_id.value,
+        content_size_bytes=content.size_bytes,
         actor_id=actor_id,
     )
+    stored = content_store.publish(
+        brane_id=record.message_id,
+        schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+        content=content.content,
+        scope=scope,
+    )
+    if stored.object_id != content.object_id or stored.size_bytes != content.size_bytes:
+        raise ObjectStoreIntegrityError("Message publication identity differs.")
+    return record
 
 
 def _record_message_graph_in_current_transaction(

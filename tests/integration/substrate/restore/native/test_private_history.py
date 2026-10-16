@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.managed.operation import read_managed_operation
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
 from branespace.app.services.agents.sessions.projections.private_history import (
@@ -66,7 +67,6 @@ class PostgreSQLRestoredPrivateHistoryTests(unittest.TestCase):
                     conversation_id=self.conversation,
                     store_id=self.current.identity.store_id,
                     history_id=self.current.history_id,
-                    objects=self.objects,
                 )
                 | overrides
             )
@@ -90,7 +90,9 @@ class PostgreSQLRestoredPrivateHistoryTests(unittest.TestCase):
     def test_old_or_foreign_request_history_is_rejected_before_object_access(self):
         self.restore_history()
         with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("unadmitted object read")
+            MessageContentReader,
+            "inspect_metadata",
+            side_effect=AssertionError("unadmitted object read"),
         ):
             for target in (
                 {"history_id": self.old_history.history_id},

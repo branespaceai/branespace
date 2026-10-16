@@ -7,9 +7,9 @@ from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
 from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
     record_message_model_invocation_relations_in_current_transaction,
-    store_text_blocks_content,
 )
 from branespace.app.services.agents.runs.core.context import (
     AgentRunBoundModelAttemptResult,
@@ -134,13 +134,13 @@ def complete_managed_engine_in_transaction(
             attempt=attempt,
         )
         state, reason = AgentSessionTurnState.COMPLETED, "completed"
-        stored = store_text_blocks_content(app_home, result.provider_result.text_outputs)
+        stored = prepare_text_blocks_content(result.provider_result.text_outputs)
         output = record_message_graph_in_current_transaction(
             registry=brane_registry(session),
             scope=scope,
             conversation_id=operation.turn.conversation_id,
-            content_object_id=stored.object_id.value,
-            content_size_bytes=stored.size_bytes,
+            content=stored,
+            content_store=session.structured_content,
             actor_id=operation.facts.agent_provider_plugin_id,
         )
         _output_relations(session, scope, operation, output.message_id)

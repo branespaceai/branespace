@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.identity import (
     LocalIdentityUnavailable,
@@ -35,6 +35,7 @@ from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageSession,
 )
 from branespace.kernel.ports.substrate.branes import BraneReadError
+from branespace.kernel.ports.substrate.objects import StructuredContentStore
 from branespace.kernel.ports.substrate.relations import (
     RelationAdjacencyEntry,
     RelationReadError,
@@ -175,7 +176,7 @@ def inspect_message(
             results = session.relations.read_results_for_target(
                 target_type="brane", target_id=message_id, limit=MAX_CONVERSATION_LIMIT
             )
-            objects = LocalObjectStore(root=app_home / "objects")
+            objects = session.structured_content
             contents = tuple(
                 _checked_content_object(
                     result,
@@ -242,7 +243,7 @@ def window_conversation_messages(
                 limit=limit + 1,
             )
             visible = entries[:limit]
-            objects = LocalObjectStore(root=app_home / "objects")
+            objects = session.structured_content
             messages = tuple(
                 conversation_window_message(
                     entry,
@@ -368,7 +369,7 @@ def conversation_window_message(
     *,
     session: ConversationStorageSession,
     conversation_id: str,
-    object_store: LocalObjectStore,
+    object_store: StructuredContentStore,
     include_content: bool,
 ) -> ConversationWindowMessageResult:
     if entry.peer_role != "message" or entry.peer_target_type != RelationTargetType.BRANE.value:
@@ -538,7 +539,7 @@ def conversation_window_relation_error(
 
 def message_content_object(
     relation: Relation,
-    object_store: LocalObjectStore,
+    object_store: StructuredContentStore,
     *,
     message_id: str,
     include_content: bool,
@@ -584,7 +585,8 @@ def message_content_object(
         )
 
     try:
-        stored_object = object_store.inspect(object_id)
+        reader = MessageContentReader(object_store, message_id)
+        stored_object = reader.inspect_metadata(object_id)
     except ObjectNotFoundError:
         return content_result(
             relation,
@@ -612,7 +614,7 @@ def message_content_object(
         )
 
     try:
-        payload = message_content_payload_from_bytes(object_store.get(object_id))
+        payload = message_content_payload_from_bytes(reader.get(object_id))
     except ObjectNotFoundError:
         return content_result(
             relation,
@@ -651,7 +653,7 @@ def message_content_object(
 
 def message_content_object_from_read_result(
     result: RelationReadResult,
-    object_store: LocalObjectStore,
+    object_store: StructuredContentStore,
     *,
     message_id: str,
     include_content: bool,

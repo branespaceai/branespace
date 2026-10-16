@@ -8,15 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.server.features.agents.agent_sessions import AgentSessionWorker
-from branespace.app.services.agents.conversations.messages.message_graph import (
-    MessageGraphWriteError,
-)
 from branespace.app.services.agents.sessions import (
     AgentSessionOutcomeUnknown,
     AgentSessionUnavailable,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.substrate.content.store import SQLiteStructuredContentStore
 from branespace.kernel.domain.agents.sessions.session_turns import new_worker_generation_id
+from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     _SuccessfulAgentRunCommand,
@@ -58,12 +57,16 @@ class ModelTurnPublicationTests(unittest.TestCase):
                 generation_id=generation,
             )
             complete = service.complete_turn
+            publish = SQLiteStructuredContentStore.publish
+
+            def fail_after_body_insert(store, **kwargs):
+                publish(store, **kwargs)
+                raise ObjectStoreIntegrityError("injected database body publication failure")
 
             def completion(**kwargs):
                 if failure == "store_failure":
-                    with patch(
-                        "branespace.app.services.agents.sessions.personal.completion.store_text_blocks_content",
-                        side_effect=MessageGraphWriteError("injected object publication failure"),
+                    with patch.object(
+                        SQLiteStructuredContentStore, "publish", fail_after_body_insert
                     ):
                         return complete(**kwargs)
                 if failure == "committed_unknown":
@@ -96,8 +99,12 @@ class ModelTurnPublicationTests(unittest.TestCase):
                     "SELECT COUNT(*) FROM relations WHERE relation_type = ?",
                     ("core.message.used_as_model_invocation_input",),
                 ).fetchone()[0]
+                body_count = connection.execute(
+                    "SELECT COUNT(*) FROM structured_content_references"
+                ).fetchone()[0]
             self.assertEqual(run_state, "completed")
             self.assertEqual(lineage, 1)
+            self.assertEqual(body_count, 2 if expected_state == "completed" else 1)
             next_turn = service.submit_turn(
                 session_id=submitted.session_id,
                 preset_id=preset_id,

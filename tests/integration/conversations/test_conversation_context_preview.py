@@ -20,7 +20,7 @@ from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationStorageProvider,
@@ -30,6 +30,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.content.store import SQLiteStructuredContentStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, read_events_after
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -41,6 +42,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
+from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.conversations.relations import attach_extra_text_content_object
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
@@ -298,14 +300,9 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
-            object_path = (
-                app_home
-                / "objects"
-                / "sha256"
-                / created.content_object_id[:2]
-                / created.content_object_id
+            corrupt_content(
+                app_home, created.content_object_id, b'{"text":"corrupt secret preview bytes"}'
             )
-            object_path.write_bytes(b"corrupt secret preview bytes")
 
             result = preview_context_for_conversation(
                 home=app_home,
@@ -335,15 +332,8 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
-            object_path = (
-                app_home
-                / "objects"
-                / "sha256"
-                / created.content_object_id[:2]
-                / created.content_object_id
-            )
-            oversized_bytes = b"raw-sensitive-oversized-content"
-            object_path.write_bytes(oversized_bytes)
+            oversized_bytes = raw_message_content_bytes("raw-sensitive-oversized-content")
+            corrupt_content(app_home, created.content_object_id, oversized_bytes)
 
             with (
                 patch.object(
@@ -357,7 +347,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     len(oversized_bytes) * 2,
                 ),
                 patch.object(Path, "read_bytes", side_effect=AssertionError("unbounded read")),
-                patch.object(LocalObjectStore, "get_bounded") as bounded_read,
+                patch.object(MessageContentReader, "get_bounded") as bounded_read,
             ):
                 result = preview_context_for_conversation(
                     home=app_home,
@@ -500,7 +490,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             observed_object_ids: list[str] = []
-            original_get_bounded = LocalObjectStore.get_bounded
+            original_get_bounded = MessageContentReader.get_bounded
 
             def recording_get_bounded(store, object_id, *, max_bytes):
                 observed_object_ids.append(object_id.value)
@@ -517,7 +507,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     "MAX_CONTEXT_CANDIDATE_OBJECT_BYTES",
                     appended.content_size_bytes,
                 ),
-                patch.object(LocalObjectStore, "get_bounded", new=recording_get_bounded),
+                patch.object(MessageContentReader, "get_bounded", new=recording_get_bounded),
             ):
                 result = preview_context_for_conversation(
                     home=app_home,
@@ -626,7 +616,7 @@ def append_raw_content_message(
     conversation_id: str,
     content_bytes: bytes,
 ) -> tuple[str, str]:
-    stored_object = LocalObjectStore(root=app_home / "objects").put(content_bytes)
+    stored_object = StoredObject(ObjectId.from_bytes(content_bytes), len(content_bytes))
     with closing(connect_database(database_path(app_home))) as connection:
         transactions = SQLiteUnitOfWork(connection)
         registry = BraneRegistryService(
@@ -679,8 +669,27 @@ def append_raw_content_message(
                 ),
                 actor_id="test",
             )
+            SQLiteStructuredContentStore(
+                connection, transactions, require_readable=lambda: None
+            ).publish(
+                brane_id=message.id,
+                schema_id="core.message.content.v1",
+                content=content_bytes,
+                scope=scope,
+            )
     return message.id, stored_object.object_id.value
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def corrupt_content(home, object_id, raw):
+    """Simulate native corruption only in a disposable fixture."""
+    with closing(connect_database(database_path(home))) as connection:
+        connection.execute("DROP TRIGGER structured_content_object_no_update")
+        connection.execute(
+            "UPDATE structured_content_objects SET payload_text=?,size_bytes=? WHERE object_id=?",
+            (raw.decode(), len(raw), object_id),
+        )
+        connection.commit()

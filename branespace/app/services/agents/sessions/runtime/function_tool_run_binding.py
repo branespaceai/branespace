@@ -14,13 +14,13 @@ from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_private_turn_in_session,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
@@ -274,9 +274,9 @@ def _require_submitted_input(
         ):
             raise ValueError
     expected = message_content_bytes_from_text_blocks(text_blocks)
-    content = LocalObjectStore(root=home / "objects").get_bounded(
-        ObjectId(turn.submitted_content_object_id), max_bytes=len(expected)
-    )
+    content = MessageContentReader(
+        storage.structured_content, turn.submitted_message_id
+    ).get_bounded(ObjectId(turn.submitted_content_object_id), max_bytes=len(expected))
     if content != expected:
         raise ValueError
 

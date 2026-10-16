@@ -116,12 +116,14 @@ def turn_view(service, context, record):
         candidate=candidate(record),
     )
     submitted, submitted_error = _read_text_blocks(
-        service.app_home, record.submitted_content_object_id
+        context.session, record.submitted_message_id, record.submitted_content_object_id
     )
     output, output_error = (
         ((), None)
         if record.output_content_object_id is None
-        else _read_text_blocks(service.app_home, record.output_content_object_id)
+        else _read_text_blocks(
+            context.session, record.output_message_id, record.output_content_object_id
+        )
     )
     # Optional observations never fall back to another selected destination.
     return materialize_turn_view(
@@ -179,7 +181,7 @@ def get_session(service, *, session_id, after_sequence, normalized_limit):
         )
         principal = context.principal_scope
         result = AgentSessionView(
-            summary=_summary(service.app_home, record),
+            summary=_summary(context.session, record),
             turns=(),
             has_more=len(rows) > normalized_limit,
             next_cursor=page[-1].accepted_event_sequence if page else after_sequence,

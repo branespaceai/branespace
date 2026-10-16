@@ -425,7 +425,6 @@ class ManagedConversationApplication:
                 before_sequence=before_sequence,
                 store_id=store_id,
                 history_id=history_id,
-                objects=self._objects,
             ),
         )
 

@@ -11,8 +11,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
-    store_text_blocks_content,
 )
 from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
 from branespace.app.services.agents.runs.sequential.preparation.initial import persistence
@@ -219,7 +219,7 @@ def create_turn(test, selection, profile, blocks, *, conversation_id=None, claim
             actor_id=ACTOR,
             origin="local.cli",
         ).session.session_id
-    content = store_text_blocks_content(test.home, blocks)
+    content = prepare_text_blocks_content(blocks)
     with test.provider.session() as session, session.transaction() as scope:
         graph = BraneRegistryService(
             branes=session.branes,
@@ -231,8 +231,8 @@ def create_turn(test, selection, profile, blocks, *, conversation_id=None, claim
             registry=graph,
             scope=scope,
             conversation_id=conversation,
-            content_object_id=content.object_id.value,
-            content_size_bytes=content.size_bytes,
+            content=content,
+            content_store=session.structured_content,
             actor_id=ACTOR,
         )
         turn = graph.create_brane_in_current_transaction(

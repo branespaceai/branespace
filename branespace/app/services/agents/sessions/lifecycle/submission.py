@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
     MessageGraphWriteError,
-    store_text_blocks_content,
+    prepare_text_blocks_content,
 )
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
@@ -728,7 +728,7 @@ def _submit_turn(
 
                 # Publish under the same writer fence as content deletion.
                 try:
-                    stored_input = store_text_blocks_content(service._app_home, text_blocks)
+                    stored_input = prepare_text_blocks_content(text_blocks)
                 except MessageGraphWriteError as exc:
                     raise AgentSessionConflict(str(exc)) from exc
                 from branespace.app.services.agents.sessions.personal.acceptance import (
@@ -736,6 +736,7 @@ def _submit_turn(
                 )
 
                 record = record_queued_turn(
+                    content_store=storage.structured_content,
                     registry=registry,
                     transaction_scope=transaction_scope,
                     events=events,

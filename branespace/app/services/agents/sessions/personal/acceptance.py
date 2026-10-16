@@ -25,6 +25,7 @@ from branespace.kernel.domain.substrate.branes import RelationTargetType
 def record_queued_turn(
     *,
     registry,
+    content_store,
     transaction_scope,
     events,
     turns,
@@ -50,8 +51,8 @@ def record_queued_turn(
         registry=registry,
         scope=transaction_scope,
         conversation_id=session_id,
-        content_object_id=stored_input.object_id.value,
-        content_size_bytes=stored_input.size_bytes,
+        content=stored_input,
+        content_store=content_store,
         actor_id=actor_id,
     )
     _create_relation(

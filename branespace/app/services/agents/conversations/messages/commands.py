@@ -50,8 +50,8 @@ from ..contracts.identities import (
 )
 from .message_graph import (
     MessageGraphWriteError,
-    _record_message_graph_in_current_transaction,
-    store_text_blocks_content,
+    prepare_text_blocks_content,
+    record_message_graph_in_current_transaction,
 )
 from .storage import create_owned_conversation, registry_for, require_owned_conversation
 
@@ -143,13 +143,13 @@ def create_text_message(
     try:
         with storage_provider.session() as session, session.transaction() as scope:
             conversation = create_owned_conversation(session, scope, actor_id=actor_id)
-            stored_object = store_text_blocks_content(app_home, (text,))
-            record = _record_message_graph_in_current_transaction(
+            stored_object = prepare_text_blocks_content((text,))
+            record = record_message_graph_in_current_transaction(
                 registry=registry_for(session),
                 scope=scope,
                 conversation_id=conversation.id,
-                content_object_id=stored_object.object_id.value,
-                content_size_bytes=stored_object.size_bytes,
+                content=stored_object,
+                content_store=session.structured_content,
                 actor_id=actor_id,
             )
     except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
@@ -305,13 +305,13 @@ def _record_text_message_for_conversation(
         with storage_provider.session() as session, session.transaction() as scope:
             session.require_participants(scope)
             require_owned_conversation(session, conversation_id)
-            stored_object = store_text_blocks_content(app_home, (text,))
-            record = _record_message_graph_in_current_transaction(
+            stored_object = prepare_text_blocks_content((text,))
+            record = record_message_graph_in_current_transaction(
                 registry=registry_for(session),
                 scope=scope,
                 conversation_id=conversation_id,
-                content_object_id=stored_object.object_id.value,
-                content_size_bytes=stored_object.size_bytes,
+                content=stored_object,
+                content_store=session.structured_content,
                 actor_id=actor_id,
             )
     except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:

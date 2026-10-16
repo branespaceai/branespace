@@ -408,7 +408,7 @@ class SelectedConstructionContract(SelectedConstructionFixture):
             patch.object(completion, "sequential_turn_session", changed),
             patch(
                 "branespace.app.services.agents.sessions.personal.sequential_completion."
-                "store_text_blocks_content"
+                "prepare_text_blocks_content"
             ) as store,
             patch.object(
                 flow,

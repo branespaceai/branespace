@@ -146,7 +146,7 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
         before = self.h.events.list_events()
         with patch.object(
             submission,
-            "store_text_blocks_content",
+            "prepare_text_blocks_content",
             side_effect=AssertionError("Invalid custody reached content storage"),
         ) as store:
             for index, change in enumerate(changes):
@@ -157,7 +157,7 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
 
     def test_profile_change_between_initial_and_prewrite_check_rejects_acceptance(self):
         roles, _ = self.f.web_roles()
-        original = submission.store_text_blocks_content
+        original = submission.prepare_text_blocks_content
         after_change = []
 
         def changed(*args, **values):
@@ -169,7 +169,7 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
             return stored
 
         with (
-            patch.object(submission, "store_text_blocks_content", side_effect=changed) as store,
+            patch.object(submission, "prepare_text_blocks_content", side_effect=changed) as store,
             self.assertRaises(AgentSessionConflict),
         ):
             self.f.submit_web(roles)

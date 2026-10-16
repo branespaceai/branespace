@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.sessions.contracts.dtos import (
     AgentSessionSummary,
     AgentSessionTurnSelectionView,
@@ -20,7 +21,6 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
     SESSION_CONTENT_MAX_BYTES,
     SESSION_TITLE_MAX_CHARACTERS,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES,
 )
@@ -103,6 +103,7 @@ def list_sessions(
             records = session.conversations.list_private_sessions(
                 principal_scope, limit=normalized_limit, include_archived=include_archived
             )
+            return tuple(_summary(session, record) for record in records)
     except (
         ConversationStorageError,
         ResourceAuthorityError,
@@ -110,13 +111,12 @@ def list_sessions(
         *_SESSION_READ_ERRORS,
     ) as exc:
         raise AgentSessionUnavailable("durable sessions could not be read.") from exc
-    return tuple(_summary(app_home, record) for record in records)
 
 
-def _summary(app_home: Path, record: AgentSessionRecord) -> AgentSessionSummary:
+def _summary(session, record: AgentSessionRecord) -> AgentSessionSummary:
     return AgentSessionSummary(
         session_id=record.conversation_id,
-        title=_session_title(app_home, record),
+        title=_session_title(session, record),
         created_at=record.created_at,
         updated_at=record.updated_at,
         turn_count=record.turn_count,
@@ -133,13 +133,18 @@ def _summary(app_home: Path, record: AgentSessionRecord) -> AgentSessionSummary:
     )
 
 
-def _session_title(app_home: Path, record: AgentSessionRecord) -> str:
+def _session_title(session, record: AgentSessionRecord) -> str:
     if record.title_override is not None:
         return record.title_override
     object_id = record.first_submitted_content_object_id
     if object_id is None:
         return "New session"
-    blocks, error = _read_text_blocks(app_home, object_id)
+    first = session.turns.list_for_conversation(
+        conversation_id=record.conversation_id, limit=1, after_sequence=None
+    )
+    if len(first) != 1 or first[0].submitted_content_object_id != object_id:
+        return "Agent session"
+    blocks, error = _read_text_blocks(session, first[0].submitted_message_id, object_id)
     if error is not None or not blocks:
         return "Agent session"
     compact = " ".join(" ".join(block.split()) for block in blocks).strip()
@@ -191,12 +196,14 @@ def _turn_view(
     if usage is None:
         usage = {}
     submitted_blocks, submitted_error = _read_text_blocks(
-        app_home, record.submitted_content_object_id
+        context.session, record.submitted_message_id, record.submitted_content_object_id
     )
     if record.output_content_object_id is None:
         output_blocks, output_error = (), None
     else:
-        output_blocks, output_error = _read_text_blocks(app_home, record.output_content_object_id)
+        output_blocks, output_error = _read_text_blocks(
+            context.session, record.output_message_id, record.output_content_object_id
+        )
     output_artifacts, output_artifacts_error = _read_output_artifacts(context.session, record)
     acquired_artifacts, acquired_artifacts_error = _read_acquired_artifacts(
         app_home, record, context=context
@@ -277,9 +284,11 @@ def _read_output_artifacts(
     return artifacts, None
 
 
-def _read_text_blocks(app_home: Path, object_id: str) -> tuple[tuple[str, ...], str | None]:
+def _read_text_blocks(
+    session, message_id: str, object_id: str
+) -> tuple[tuple[str, ...], str | None]:
     try:
-        content = LocalObjectStore(root=app_home / "objects").get_bounded(
+        content = MessageContentReader(session.structured_content, message_id).get_bounded(
             ObjectId(object_id),
             max_bytes=SESSION_CONTENT_MAX_BYTES,
         )

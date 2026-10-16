@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.core.context import BoundModelControllerSnapshot
 from branespace.app.services.agents.runs.core.model_child import (
     append_model_intent_in_current_transaction,
@@ -177,6 +178,15 @@ class PrivateDeletionContract:
 
     def test_cleanup_preserves_content_referenced_by_independent_resource_graph(self):
         with self.provider.session() as session, session.transaction() as scope:
+            body = MessageContentReader(
+                session.structured_content, self.turn.submitted_message_id
+            ).get(ObjectId(self.turn.submitted_content_object_id))
+            session.structured_content.publish(
+                brane_id=self.other.private_space_id,
+                schema_id="core.message.content.v1",
+                content=body,
+                scope=scope,
+            )
             BraneRegistryService(
                 branes=session.branes,
                 relations=session.relations,
@@ -200,7 +210,14 @@ class PrivateDeletionContract:
             )
         self.delete()
         self.assertEqual(self.cleanup(), 0)
-        self.assertTrue(self.objects.exists(ObjectId(self.turn.submitted_content_object_id)))
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                MessageContentReader(session.structured_content, self.other.private_space_id).get(
+                    ObjectId(self.turn.submitted_content_object_id)
+                ),
+                body,
+            )
+        self.assertFalse(self.objects.exists(ObjectId(self.turn.submitted_content_object_id)))
         self.assertFalse(self.objects.exists(ObjectId(self.turn.output_content_object_id)))
 
     def test_cleanup_interruption_is_durable_and_duplicate_resumes(self):

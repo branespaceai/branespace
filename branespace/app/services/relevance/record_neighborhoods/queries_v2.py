@@ -641,7 +641,7 @@ class SpatialSemanticRecordNeighborhoodV2Service:
         page: SpatialSemanticFocusPage | None = first_page
         while page is not None:
             self._require_query_current(revision, selection, deadline=deadline)
-            materialized = _materialize_focus_page(self._app_home, page.records)
+            materialized = _materialize_focus_page(self._storage, page.records)
             self._require_query_deadline(deadline)
             for item in materialized:
                 item_bytes = len(item.text.encode("utf-8"))
@@ -772,7 +772,7 @@ class SpatialSemanticRecordNeighborhoodV2Service:
             )
             if page is None or page.focus_archived:
                 break
-            materialized = _materialize_focus_page(self._app_home, page.records)
+            materialized = _materialize_focus_page(self._storage, page.records)
             self._require_query_deadline(deadline)
             for item in materialized:
                 if item.source_message_id in remaining:

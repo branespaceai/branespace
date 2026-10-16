@@ -3,10 +3,9 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_session_title,
@@ -233,15 +232,19 @@ def _validate_focus_page_record(
     )
 
 
-def _materialize_records(
+def _materialize_records(*, access, records, **bounds):
+    with access.message_content(records) as objects:
+        return _materialize_records_in_snapshot(objects=objects, records=records, **bounds)
+
+
+def _materialize_records_in_snapshot(
     *,
-    app_home: Path,
+    objects,
     records: tuple[SpatialSemanticCandidateRecord, ...],
     is_focus: bool,
     maximum_items: int,
     maximum_text_bytes: int,
 ) -> tuple[tuple[_MaterializedMessage, ...], bool]:
-    objects = LocalObjectStore(root=app_home / "objects")
     items: list[_MaterializedMessage] = []
     aggregate = 0
     excluded = False
@@ -269,7 +272,7 @@ def _materialize_records(
                     session_id=record.session_id,
                     turn_id=record.turn_id,
                     role=role,
-                    text=_read_text(objects, object_id),
+                    text=_read_text(MessageContentReader(objects, message_id), object_id),
                     created_at=created_at,
                     event_sequence=event_sequence,
                     session_title=record.session_title,
@@ -320,7 +323,7 @@ def _focus_batches(
     return tuple(batches)
 
 
-def _read_text(objects: LocalObjectStore, content_object_id: str) -> str:
+def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
     content = objects.get_bounded(
         ObjectId(content_object_id),
         max_bytes=MAX_SPATIAL_V2_CONTENT_OBJECT_BYTES,

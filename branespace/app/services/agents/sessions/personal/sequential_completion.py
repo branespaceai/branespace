@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
     MessageGraphWriteError,
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
-    store_text_blocks_content,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
@@ -204,8 +204,7 @@ def publish_sequential_output_in_current_transaction(
     _require_current_claim(current, claimed=claimed, generation_id=generation_id)
     ownership, principal_scope = artifact_authority() if artifact_drafts else (None, None)
     try:
-        stored_output = store_text_blocks_content(
-            app_home,
+        stored_output = prepare_text_blocks_content(
             tuple(block["text"] for block in output_blocks),
         )
     except MessageGraphWriteError as exc:
@@ -221,8 +220,8 @@ def publish_sequential_output_in_current_transaction(
         registry=registry,
         scope=scope,
         conversation_id=claimed.conversation_id,
-        content_object_id=stored_output.object_id.value,
-        content_size_bytes=stored_output.size_bytes,
+        content=stored_output,
+        content_store=context.session.structured_content,
         actor_id=actor_id,
     )
     output_artifacts = _record_output_artifact_graphs(

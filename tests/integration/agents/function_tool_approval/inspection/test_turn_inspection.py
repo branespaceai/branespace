@@ -18,8 +18,8 @@ from uuid import uuid4
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
-    store_text_blocks_content,
 )
 from branespace.app.services.agents.conversations.messages.storage import registry_for
 from branespace.app.services.agents.runs.function_tools.inspection.receipts import (
@@ -406,11 +406,12 @@ def queued_and_running_turn(
             authority_scope=f"app_home:{home}",
             idempotency_key=str(uuid4()),
         ).session.session_id
-    content = None if text_blocks is None else store_text_blocks_content(home, text_blocks)
+    content = None if text_blocks is None else prepare_text_blocks_content(text_blocks)
     content_id = "0" * 64 if content is None else content.object_id.value
     with closing(connect_existing_database(database_path(home))) as connection:
         transactions, events = SQLiteUnitOfWork(connection), SQLiteEventStore(connection)
-        registry = registry_for(sqlite_session(connection, transactions))
+        fixture_session = sqlite_session(connection, transactions)
+        registry = registry_for(fixture_session)
         store = SQLiteAgentSessionTurnStore(connection)
         with transactions.transaction() as scope:
 
@@ -433,8 +434,8 @@ def queued_and_running_turn(
                     registry=registry,
                     scope=scope,
                     conversation_id=conversation.id,
-                    content_object_id=content_id,
-                    content_size_bytes=content.size_bytes,
+                    content=content,
+                    content_store=fixture_session.structured_content,
                     actor_id=ACTOR,
                 ).message_id
             )

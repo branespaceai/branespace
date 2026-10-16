@@ -20,7 +20,6 @@ from branespace.app.services.agents.sessions.personal.storage import (
     personal_operation,
     personal_turn_session,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_uses_conversation_history,
 )
@@ -82,7 +81,7 @@ def read_bounded_conversation_history(
         source, selected_turns = _materialize_bounded_conversation_history(
             branes=context.session.branes,
             relations=context.session.relations,
-            objects=LocalObjectStore(root=service.app_home / "objects"),
+            objects=context.session.structured_content,
             conversation_id=claimed.conversation_id,
             candidates=tuple(candidate(record) for record in records),
         )

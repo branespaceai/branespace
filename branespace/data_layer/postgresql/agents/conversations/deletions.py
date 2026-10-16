@@ -226,6 +226,10 @@ class PostgreSQLAgentSessionDeletionStore:
             ((relation_id,) for relation_id in relation_ids),
         )
         self._executemany(
+            "DELETE FROM structured_content_references WHERE brane_id = %s",
+            ((brane_id,) for brane_id in (*input_ids, *message_ids, *turn_ids, session_id)),
+        )
+        self._executemany(
             "DELETE FROM branes WHERE id = %s",
             ((brane_id,) for brane_id in (*input_ids, *message_ids, *turn_ids, session_id)),
         )

@@ -451,7 +451,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
         ]
         with (
             patch(
-                "branespace.app.services.agents.sessions.lifecycle.submission.store_text_blocks_content"
+                "branespace.app.services.agents.sessions.lifecycle.submission.prepare_text_blocks_content"
             ) as content,
             patch.object(type(self.service._execution.provider), "session") as storage_session,
         ):
@@ -465,7 +465,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
 
     def test_selected_filters_require_trusted_web_before_content_storage(self):
         with patch(
-            "branespace.app.services.agents.sessions.lifecycle.submission.store_text_blocks_content"
+            "branespace.app.services.agents.sessions.lifecycle.submission.prepare_text_blocks_content"
         ) as content:
             for operators in ([], ["operator.first"]):
                 with (

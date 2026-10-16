@@ -156,11 +156,13 @@ class SelectedPersonalBoundaryContract:
         )
         with (
             patch.object(
-                submission, "store_text_blocks_content", side_effect=AssertionError("object write")
+                submission,
+                "prepare_text_blocks_content",
+                side_effect=AssertionError("object write"),
             ),
             patch.object(
                 legacy_submission,
-                "store_text_blocks_content",
+                "prepare_text_blocks_content",
                 side_effect=AssertionError("legacy object write"),
             ),
         ):

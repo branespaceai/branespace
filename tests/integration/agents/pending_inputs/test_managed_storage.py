@@ -7,6 +7,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
 )
 from branespace.app.services.agents.runs.managed.turns import brane_registry, node_registry
@@ -634,13 +635,13 @@ class ManagedQueueStorageContract:
                 session.turns.latest_for_conversation(self.conversation)
 
     def _message(self, session, scope):
-        stored = LocalObjectStore(root=self.home / "objects").put(b"Synthetic fixture text")
+        stored = prepare_text_blocks_content(("Synthetic fixture text",))
         return record_message_graph_in_current_transaction(
             registry=brane_registry(session),
             scope=scope,
             conversation_id=self.conversation,
-            content_object_id=stored.object_id.value,
-            content_size_bytes=stored.size_bytes,
+            content=stored,
+            content_store=session.structured_content,
             actor_id=self.registered.agent_provider_plugin_id,
         )
 

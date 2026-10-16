@@ -14,7 +14,6 @@ from branespace.app.server.features.spatial_semantic_neighborhoods.relevance imp
     AppRelevanceMessageNeighborhoodEndpoint,
 )
 from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
@@ -195,13 +194,14 @@ class SelectedMessagePagesContract:
             content_ids = {
                 session.relevance_messages.get(item).content_object_id for item in self.targets
             }
-        read = LocalObjectStore.get_bounded
+            content_store_type = type(session.structured_content)
+        read = content_store_type.read
         snapshot = RelevanceSourceStorage.snapshot
         materialized = []
         interventions = []
 
-        def observe_read(store, object_id, **values):
-            raw = read(store, object_id, **values)
+        def observe_read(store, *, object_id, **values):
+            raw = read(store, object_id=object_id, **values)
             if object_id.value in content_ids:
                 materialized.append(object_id)
             return raw
@@ -217,7 +217,7 @@ class SelectedMessagePagesContract:
                 interventions.append(True)
 
         with (
-            patch.object(LocalObjectStore, "get_bounded", observe_read),
+            patch.object(content_store_type, "read", observe_read),
             patch.object(RelevanceSourceStorage, "snapshot", revoke_after_materialization),
         ):
             self.assert_withheld(cursor, 503)

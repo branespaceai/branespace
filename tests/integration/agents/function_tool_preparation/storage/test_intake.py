@@ -12,6 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
@@ -41,7 +42,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt, RoutingTarget
 from branespace.kernel.domain.substrate.message_content import (
@@ -365,7 +365,7 @@ class IntakeContract(fixture.ProfileFixture):
         self.assertEqual(cancelled.turn.state, "cancellation_requested")
         self.assertTrue(self.sessions.cancel_turn(**arguments).duplicate)
         with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
+            MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")
         ) as read:
             with self.assertRaises(context.FunctionToolTurnContextUnavailable):
                 self.prepare_context()
@@ -436,7 +436,7 @@ class IntakeContract(fixture.ProfileFixture):
             before = self.events()
             with patch.object(
                 intake_owner,
-                "store_text_blocks_content",
+                "prepare_text_blocks_content",
                 side_effect=AssertionError("private content"),
             ) as write:
                 with self.assertRaises(AgentSessionUnavailable):
@@ -456,7 +456,9 @@ class IntakeContract(fixture.ProfileFixture):
             )
         before = self.events()
         with patch.object(
-            intake_owner, "store_text_blocks_content", side_effect=AssertionError("private content")
+            intake_owner,
+            "prepare_text_blocks_content",
+            side_effect=AssertionError("private content"),
         ) as write:
             with self.assertRaises(AgentSessionError):
                 submit_function_tool_cli_turn(**self.intake)
@@ -482,7 +484,7 @@ class IntakeContract(fixture.ProfileFixture):
     def test_invalid_attachment_inputs_are_rejected_before_content_write(self):
         self.arrange_intake()
         before = self.events()
-        with patch.object(intake_owner, "store_text_blocks_content") as store:
+        with patch.object(intake_owner, "prepare_text_blocks_content") as store:
             for attachments, confirmed in ((None, False), ((), 0), ((), True), ((object(),), True)):
                 with (
                     self.subTest(attachments=attachments, confirmed=confirmed),
@@ -516,7 +518,7 @@ class IntakeContract(fixture.ProfileFixture):
 
         with (
             patch.object(intake_owner, "personal_turn_session", change_profile),
-            patch.object(intake_owner, "store_text_blocks_content") as store,
+            patch.object(intake_owner, "prepare_text_blocks_content") as store,
             self.assertRaises(AgentSessionConflict),
         ):
             submit_function_tool_cli_turn(**self.intake)
@@ -604,7 +606,7 @@ class IntakeContract(fixture.ProfileFixture):
     def test_web_presenter_loss_inside_writer_rolls_back_acceptance(self):
         self.arrange_intake()
         store, claim = (
-            intake_owner.store_text_blocks_content,
+            intake_owner.prepare_text_blocks_content,
             submission.claim_turn_in_current_transaction,
         )
         for stage in ("content", "claim"):
@@ -629,7 +631,7 @@ class IntakeContract(fixture.ProfileFixture):
 
                 before = self.events()
                 with (
-                    patch.object(intake_owner, "store_text_blocks_content", lose_after_content),
+                    patch.object(intake_owner, "prepare_text_blocks_content", lose_after_content),
                     patch.object(submission, "claim_turn_in_current_transaction", lose_after_claim),
                     self.assertRaises(AgentSessionError),
                 ):
@@ -650,7 +652,7 @@ class IntakeContract(fixture.ProfileFixture):
         foreign, _ = self.web_roles()
         before = self.events()
         with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
+            MessageContentReader, "get_bounded", side_effect=AssertionError("private bytes")
         ) as read:
             with self.assertRaises(context.FunctionToolTurnContextUnavailable):
                 self.prepare_web_context(foreign, claimed)

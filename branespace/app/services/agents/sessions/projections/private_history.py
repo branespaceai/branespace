@@ -52,14 +52,13 @@ def read_private_history_in_transaction(
     conversation_id,
     store_id,
     history_id,
-    objects,
     before_sequence=None,
 ) -> PrivateConversationHistory:
     """No current effect grant or provider activation is required to read history.
 
     Membership, namespace admission and DTO materialization share the caller's
-    transaction. Objects are the explicitly supplied service custody; this API
-    accepts no client path, arbitrary object ID or plugin-private file request.
+    transaction. Bodies come from exact parent references in the selected
+    database; this API accepts no client path or arbitrary object ID.
     """
     record = get_private_conversation_in_transaction(
         session=session,
@@ -69,8 +68,6 @@ def read_private_history_in_transaction(
     )
     if record is None:
         raise AgentSessionNotFound("agent session was not found.")
-    if objects is None:
-        raise AgentSessionUnavailable("Service conversation object custody is unavailable.")
     turns = session.turns.history_before(
         conversation_id=conversation_id,
         before_sequence=before_sequence,
@@ -134,7 +131,7 @@ def read_private_history_in_transaction(
     materialized, selected = _materialize_bounded_conversation_history(
         branes=session.branes,
         relations=session.relations,
-        objects=objects,
+        objects=session.structured_content,
         conversation_id=conversation_id,
         candidates=candidates,
     )

@@ -343,7 +343,6 @@ class RetainedExclusionTests(unittest.TestCase):
                     conversation_id=self.deleted,
                     store_id=current.identity.store_id,
                     history_id=current.history_id,
-                    objects=object(),
                 )
             with (
                 patch.object(

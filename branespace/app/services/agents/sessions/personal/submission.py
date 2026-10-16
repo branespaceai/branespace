@@ -1,7 +1,7 @@
 """Selected direct personal admission with the existing canonical turn contract."""
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
-    store_text_blocks_content,
+    prepare_text_blocks_content,
 )
 from branespace.app.services.agents.routing.storage import (
     require_routing_admission,
@@ -241,8 +241,9 @@ def submit_turn(
         if session.turns.active_for_conversation(session_id) is not None:
             raise AgentSessionBusy("this session already has a queued or running turn.")
         require_attachments(service, context, attachments)
-        stored_input = store_text_blocks_content(service.app_home, text_blocks)
+        stored_input = prepare_text_blocks_content(text_blocks)
         record = record_queued_turn(
+            content_store=session.structured_content,
             registry=context.registry,
             transaction_scope=transaction_scope,
             events=session.events,

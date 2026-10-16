@@ -9,8 +9,8 @@ from typing import Any
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
     MessageGraphWriteError,
+    prepare_text_blocks_content,
     record_message_graph_in_current_transaction,
-    store_text_blocks_content,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
@@ -61,6 +61,7 @@ def complete_turn_in_current_transaction(
     events,
     turns,
     registry,
+    content_store,
     scope,
     lineage_participants,
     app_home: Path,
@@ -160,8 +161,7 @@ def complete_turn_in_current_transaction(
         actor_id=current.selection.agent_provider_plugin_id,
     )
     try:
-        stored_output = store_text_blocks_content(
-            app_home,
+        stored_output = prepare_text_blocks_content(
             response.text_outputs,
         )
     except MessageGraphWriteError as exc:
@@ -175,8 +175,8 @@ def complete_turn_in_current_transaction(
         registry=registry,
         scope=scope,
         conversation_id=claimed.conversation_id,
-        content_object_id=stored_output.object_id.value,
-        content_size_bytes=stored_output.size_bytes,
+        content=stored_output,
+        content_store=content_store,
         actor_id=actor_id,
     )
     output_artifacts = _record_output_artifact_graphs(

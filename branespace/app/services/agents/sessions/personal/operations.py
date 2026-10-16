@@ -105,7 +105,14 @@ def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs)
 
 
 def run_turn_phase(
-    service, phase, *, lineage=False, sequential=False, expected_history=None, **kwargs
+    service,
+    phase,
+    *,
+    lineage=False,
+    publishes_message=False,
+    sequential=False,
+    expected_history=None,
+    **kwargs,
 ):
     from branespace.app.services.agents.sessions.personal.sequential_completion import (
         sequential_turn_session,
@@ -133,6 +140,8 @@ def run_turn_phase(
         if kwargs.get("response_payload", {}).get("artifacts"):
             kwargs["artifact_ownership"] = session.ownership
             kwargs["artifact_principal_scope"] = context.principal_scope
+        if publishes_message:
+            kwargs["content_store"] = session.structured_content
         if lineage:
             kwargs["lineage_participants"] = ModelLineageParticipants(
                 idempotency=session.idempotency,

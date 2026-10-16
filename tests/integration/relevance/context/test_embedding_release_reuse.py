@@ -23,16 +23,19 @@ from fastapi.testclient import TestClient
 
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.server.application.main import create_server_app
+from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.relevance.maintenance.worker_protocol import (
     validate_relevance_host_projection_worker_recovery,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.substrate.message_content import message_content_bytes_from_text
+from branespace.kernel.domain.substrate.message_content import (
+    MESSAGE_CONTENT_SCHEMA_ID,
+    message_content_bytes_from_text,
+)
 from tests.integration.relevance.maintenance.test_service import _unknown_effect_outcome
 from tests.support.models import embedding_provider as embedding
 from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT
@@ -101,7 +104,6 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
             expected_revision=None,
             command_origin="local.cli",
         )
-        self.objects = LocalObjectStore(root=self.home / "objects")
         sessions = AgentSessionService(app_home=self.home, plugin_source_roots=(self.catalog,))
         self.focus, self.other = (
             sessions.create_session(
@@ -133,18 +135,35 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
                 payload=payload,
             )
 
-    def message(self, session, text):
+    def message(self, conversation, text):
         identity = str(uuid4())
-        content = self.objects.put(message_content_bytes_from_text(text))
-        self.event(
-            "kernel.conversation.turn.accepted",
-            {
-                "conversation_id": session,
-                "turn_id": str(uuid4()),
-                "submitted_message_id": identity,
-                "submitted_content_object_id": content.object_id.value,
-            },
-        )
+        content = PreparedMessageContent(message_content_bytes_from_text(text))
+        with (
+            sqlite_storage_provider(self.home).session() as session,
+            session.transaction() as scope,
+        ):
+            event = session.events.append(
+                event_type="kernel.conversation.turn.accepted",
+                actor_id="local.node.operator",
+                source="kernel.conversation.runtime",
+                payload={
+                    "conversation_id": conversation,
+                    "turn_id": str(uuid4()),
+                    "submitted_message_id": identity,
+                    "submitted_content_object_id": content.object_id.value,
+                },
+            )
+            session.branes.create_brane(
+                brane_id=identity,
+                brane_type="core.message",
+                source_event_id=event.id,
+            )
+            session.structured_content.publish(
+                brane_id=identity,
+                schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                content=content.content,
+                scope=scope,
+            )
         return identity
 
     def mount(self):

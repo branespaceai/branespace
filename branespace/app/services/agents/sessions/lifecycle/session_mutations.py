@@ -30,7 +30,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
 )
 
-from .personal_storage import create_personal_conversation, require_personal_scope
+from .personal_storage import create_personal_session_summary, require_personal_scope
 from .storage import local_conversation_storage
 
 
@@ -47,7 +47,7 @@ def create_session(
 ) -> AgentSessionCreateResult:
     if _remote_control is None and origin != "remote.channel":
         try:
-            record, duplicate = create_personal_conversation(
+            summary, duplicate = create_personal_session_summary(
                 home=app_home,
                 provider=(
                     local_conversation_storage(app_home)
@@ -70,7 +70,7 @@ def create_session(
             *_SESSION_OPERATION_ERRORS,
         ) as exc:
             raise AgentSessionUnavailable("durable session could not be created.") from exc
-        return AgentSessionCreateResult(session=_summary(app_home, record), duplicate=duplicate)
+        return AgentSessionCreateResult(session=summary, duplicate=duplicate)
     from branespace.app.services.governance.remote_channels.control import _ChannelControlAdmission
     from branespace.app.services.governance.remote_channels.queries import _authority_from_session
 
@@ -124,8 +124,9 @@ def create_session(
                         message_id=_remote_control.message.external_id,
                         scope=scope,
                     )
+                summary = _summary(storage, record)
             committed = True
-        return AgentSessionCreateResult(session=_summary(app_home, record), duplicate=duplicate)
+        return AgentSessionCreateResult(session=summary, duplicate=duplicate)
     except TransactionOutcomeUnknownError as exc:
         raise AgentSessionOutcomeUnknown(
             "session creation outcome is unknown; inspect sessions before retrying."
@@ -251,6 +252,7 @@ def _mutate_session_metadata(
                 actor_id=actor_id,
                 origin=origin,
             )
+            summary = _summary(session, updated)
     except AgentSessionError:
         raise
     except TransactionOutcomeUnknownError as exc:
@@ -259,4 +261,4 @@ def _mutate_session_metadata(
         ) from exc
     except (ConversationStorageError, ResourceAuthorityError, *_SESSION_OPERATION_ERRORS) as exc:
         raise AgentSessionUnavailable("session metadata could not be changed.") from exc
-    return AgentSessionMutationResult(session=_summary(app_home, updated), duplicate=duplicate)
+    return AgentSessionMutationResult(session=summary, duplicate=duplicate)
