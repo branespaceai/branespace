@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import tempfile
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -15,7 +16,12 @@ class DesktopServiceError(RuntimeError):
 
 
 def directory(path: Path, *, private: bool = False, create: bool = False) -> None:
-    """Reject indirect paths; only the final directory may be created here."""
+    """Reject indirect paths; POSIX creation is limited to the final directory."""
+    if sys.platform == "win32":
+        from .windows import private_directory
+
+        private_directory(path, create=create)
+        return
     if not path.is_absolute() or path == path.parent:
         raise DesktopServiceError("unsafe_service_path")
     for parent in reversed(path.parents):
@@ -37,6 +43,10 @@ def directory(path: Path, *, private: bool = False, create: bool = False) -> Non
 
 
 def read_bytes(path: Path) -> bytes:
+    if sys.platform == "win32":
+        from .windows import read_bytes as read_windows
+
+        return read_windows(path)
     directory(path.parent)
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     try:
@@ -59,6 +69,11 @@ def read_bytes(path: Path) -> bytes:
 
 
 def write_bytes(path: Path, raw: bytes, *, replace: bool = False) -> None:
+    if sys.platform == "win32":
+        from .windows import write_bytes as write_windows
+
+        write_windows(path, raw, replace=replace)
+        return
     if len(raw) > 64 * 1024:
         raise DesktopServiceError("invalid_service_file")
     directory(path.parent)
@@ -117,6 +132,12 @@ def json_bytes(value: dict[str, object]) -> bytes:
 
 @contextmanager
 def locked(path: Path):
+    if sys.platform == "win32":
+        from .windows import locked as locked_windows
+
+        with locked_windows(path):
+            yield
+        return
     import fcntl
 
     directory(path.parent, private=True)

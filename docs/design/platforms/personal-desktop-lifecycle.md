@@ -4957,6 +4957,59 @@ still requires macOS/Linux paths and service registration, independently of thes
 file readers. Full application assembly, real browser onboarding, login/reboot,
 package delivery and provider-aware maintenance remain open.
 
+## Windows private service records and locks, 2026-10-16 R&D
+
+The isolated Windows desktop work now dispatches operational file access through
+existing native bootstrap custody. `desktop/files.py` preserves its POSIX path
+and selects `desktop/windows.py` on Windows. New private directories and files
+have the protected current-user/Administrators DACL; existing permissions are
+validated, never repaired. Retained no-reparse ancestors, local NTFS admission,
+64 KiB record limits, exact no-clobber registration, native atomic replacement
+and exclusive native locks preserve the personal-service boundary. Missing
+records remain distinguishable from unsafe existing records. Publication
+uncertainty is reported without retry, and a caller exception after lock
+acquisition retains its original meaning.
+
+Focused native verification used the prepared Python 3.14.8 under `CodexBuddy`.
+A checksum-verified source overlay left the installed Core wheel unchanged and
+confirmed all three installed bootstrap custody dependencies matched the source
+manifest before execution. The twelve cases passed in 0.655 seconds: five portable
+failure/dispatch cases and seven native cases. Native coverage includes exact
+registration, replacement, malformed/oversized records, rejected file/directory
+ACLs, hard links, alternate streams, concurrent writers, junction ancestors,
+interprocess lock contention and retained directory/lock names. The existing
+runner also persisted its stopped state and recovery-attention latch using
+native records; its supervisor session was stubbed in that component test.
+
+- Payload SHA-256: `9b750dce0a4c7ffa1c38251add8b78713b22d0680d191de1fa88465355960f9a`.
+- Source-manifest SHA-256: `a5f3de8136db75c0f30d6fc88a751ebeba5789c5aa40d603cd53e2ab2a1b1f62`.
+- Remote disposable output: `branespace-rnd/service-custody-probe-9b750dce/results.json`
+  and `test-output.txt` beneath the test account profile.
+- Local focused command: `.venv/bin/python -B -m unittest
+  tests.unit.app.desktop.test_windows tests.unit.app.desktop.test_selection
+  tests.unit.app.desktop.test_management tests.unit.app.desktop.test_runner -q`:
+  38 cases, 31 passed and seven native-only skips. Ruff and the skill structure
+  check passed; both affected source/test directories contain fifteen entries.
+
+A separate disposable Task Scheduler experiment established that this
+non-administrator can create, inspect and remove a task for its own account with
+an interactive token and the least-privilege run level, without storing a
+password. Registered XML retained the exact current-user SID. The first COM
+property comparison in the probe reported a mismatch; inspection of the persisted
+XML and current token confirmed the identities match. The task did not execute
+in the existing Administrator desktop session containing a `Run as CodexBuddy`
+shell. It was disabled and removed. A separate full `CodexBuddy` desktop login
+is needed for the login-task execution rehearsal.
+
+Microsoft documents [current-user task registration](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)
+and the [interactive token's logged-on-user requirement](https://learn.microsoft.com/en-us/windows/win32/taskschd/principal-logontype).
+Its [hard-termination setting](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-allowhardterminate)
+also means scheduler termination cannot substitute for Branespace's existing
+cooperative settlement path. The Windows task adapter, quiet launcher, login/
+reboot recovery, full release admission and browser onboarding remain unfinished.
+These component checks do not qualify a Windows application or enable Windows
+service commands, and the primary dev checkout remains unchanged.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
