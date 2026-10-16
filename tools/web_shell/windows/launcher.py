@@ -1,4 +1,4 @@
-"""Prepare the unsigned Windows x64 service launcher on a Linux MinGW builder.
+"""Prepare the unsigned Windows x64 service or desktop launcher on a Linux MinGW builder.
 
 This is a disposable R&D build, not application assembly, signing or release
 qualification. It downloads nothing and neither installs nor executes the image.
@@ -29,7 +29,7 @@ _SOURCES = (
     "BranespaceService.manifest",
 )
 _TOOLS = {name: "/usr/bin/x86_64-w64-mingw32-" + name for name in ("gcc", "windres", "objdump")}
-_IMAGE = "BranespaceService.exe"
+_ENTRYPOINTS = {"service": "BranespaceService", "desktop": "Branespace"}
 _IMPORTS = {"kernel32.dll", "msvcrt.dll", "shell32.dll"}
 
 
@@ -76,8 +76,12 @@ def _manifest_bytes(image: bytes, optional: int, sections: int, section_count: i
     return at_rva(data_rva, data_size)
 
 
-def inspect_image(image: bytes, *, manifest: bytes, imports_report: bytes) -> dict:
+def inspect_image(
+    image: bytes, *, manifest: bytes, imports_report: bytes, entrypoint: str = "service"
+) -> dict:
     """Check this preparation profile; this is not an Authenticode verifier."""
+    if entrypoint not in _ENTRYPOINTS:
+        raise ReleaseValidationError("Unknown Windows launcher entrypoint")
     if not 256 <= len(image) <= 16 * 1024 * 1024 or image[:2] != b"MZ":
         raise ReleaseValidationError("Windows launcher is not a bounded PE image")
     pe = _unpack(image, 0x3C, "<I")[0]
@@ -116,6 +120,12 @@ def inspect_image(image: bytes, *, manifest: bytes, imports_report: bytes) -> di
             or levels[0].attrib != {"level": "asInvoker", "uiAccess": "false"}
             or len(identities) != 1
             or identities[0].get("processorArchitecture") != "amd64"
+            or identities[0].get("name")
+            != (
+                "Branespace.Desktop.RnD"
+                if entrypoint == "desktop"
+                else "Branespace.PersonalService.RnD"
+            )
         ):
             raise ValueError("unsupported manifest")
         report = imports_report.decode("ascii")
@@ -124,7 +134,11 @@ def inspect_image(image: bytes, *, manifest: bytes, imports_report: bytes) -> di
             "Windows launcher manifest or import report is invalid"
         ) from error
     libraries = re.findall(r"^\s*DLL Name:\s*(\S+)\s*$", report, re.MULTILINE)
-    if len(libraries) != 3 or {name.lower() for name in libraries} != _IMPORTS:
+    expected_imports = _IMPORTS | ({"user32.dll"} if entrypoint == "desktop" else set())
+    if (
+        len(libraries) != len(expected_imports)
+        or {name.lower() for name in libraries} != expected_imports
+    ):
         raise ReleaseValidationError("Windows launcher has unexpected native dependencies")
     return {
         "architecture": "x86_64",
@@ -142,9 +156,25 @@ def _write_json(path: Path, value: object) -> None:
     path.chmod(0o600)
 
 
-def prepare_launcher(*, workspace: Path, output: Path) -> dict:
+def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "service") -> dict:
     if platform.system() != "Linux":
         raise ReleaseValidationError("Prepare the Windows launcher on a Linux MinGW builder")
+    if entrypoint not in _ENTRYPOINTS:
+        raise ReleaseValidationError("Unknown Windows launcher entrypoint")
+    stem = _ENTRYPOINTS[entrypoint]
+    image_name = stem + ".exe"
+    source_names = (
+        _SOURCES
+        if entrypoint == "service"
+        else (
+            "launcher.py",
+            "Branespace.c",
+            "arguments.h",
+            "desktop_arguments.h",
+            "Branespace.rc",
+            "Branespace.manifest",
+        )
+    )
     source = Path(__file__).resolve().parent
     for path in (workspace, output):
         if path != canonical_absent_output(path, forbidden_roots=(source,)):
@@ -154,7 +184,7 @@ def prepare_launcher(*, workspace: Path, output: Path) -> dict:
     if output.is_relative_to(workspace) or workspace.is_relative_to(output):
         raise ReleaseValidationError("Launcher workspace and output must be separate")
     captured = {
-        name: read_regular_input(source / name, label="launcher source") for name in _SOURCES
+        name: read_regular_input(source / name, label="launcher source") for name in source_names
     }
     if any(len(raw) > 65536 for raw in captured.values()):
         raise ReleaseValidationError("Launcher source exceeds its preparation bound")
@@ -174,7 +204,7 @@ def prepare_launcher(*, workspace: Path, output: Path) -> dict:
                 raise ReleaseValidationError("Compiler version report exceeds its bound")
             versions[name] = {"path": command, "version": version}
         run_step(
-            [_TOOLS["windres"], "BranespaceService.rc", "-O", "coff", "-o", "manifest.o"],
+            [_TOOLS["windres"], stem + ".rc", "-O", "coff", "-o", "manifest.o"],
             workspace=workspace,
             label="compile-resource",
             timeout=60,
@@ -191,27 +221,31 @@ def prepare_launcher(*, workspace: Path, output: Path) -> dict:
                 "-static-libgcc",
                 "-municode",
                 "-mwindows",
-                "BranespaceService.c",
+                stem + ".c",
                 "manifest.o",
                 "-lshell32",
+                *(["-luser32"] if entrypoint == "desktop" else []),
                 "-Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp",
                 "-o",
-                _IMAGE,
+                image_name,
             ],
             workspace=workspace,
             label="compile-launcher",
             timeout=120,
         )
         report = run_step(
-            [_TOOLS["objdump"], "-p", _IMAGE],
+            [_TOOLS["objdump"], "-p", image_name],
             workspace=workspace,
             label="inspect-image",
             timeout=30,
         )
-        image = read_regular_input(workspace / _IMAGE, label="compiled Windows launcher")
-        inspection = inspect_image(image, manifest=captured[_SOURCES[-1]], imports_report=report)
+        image = read_regular_input(workspace / image_name, label="compiled Windows launcher")
+        inspection = inspect_image(
+            image, manifest=captured[source_names[-1]], imports_report=report, entrypoint=entrypoint
+        )
         record = {
-            "schema": "branespace.windows_service_launcher_preparation.v1",
+            "schema": f"branespace.windows_{entrypoint}_launcher_preparation.v1",
+            "entrypoint": entrypoint,
             "release_qualified": False,
             "publication_eligible": False,
             "signed": False,
@@ -221,7 +255,7 @@ def prepare_launcher(*, workspace: Path, output: Path) -> dict:
             },
             "toolchain": versions,
             "image": {
-                "name": _IMAGE,
+                "name": image_name,
                 "sha256": hashlib.sha256(image).hexdigest(),
                 "bytes": len(image),
             },
@@ -233,8 +267,8 @@ def prepare_launcher(*, workspace: Path, output: Path) -> dict:
             ],
         }
         stage = Path(tempfile.mkdtemp(prefix=".windows-launcher-", dir=output.parent))
-        (stage / _IMAGE).write_bytes(image)
-        (stage / _IMAGE).chmod(0o600)
+        (stage / image_name).write_bytes(image)
+        (stage / image_name).chmod(0o600)
         _write_json(stage / "preparation.json", record)
         _write_json(workspace / "progress.json", {"phase": "publish", "state": "running"})
         publish_directory_no_replace(stage, output)
@@ -248,11 +282,14 @@ def prepare_launcher(*, workspace: Path, output: Path) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--entrypoint", choices=tuple(_ENTRYPOINTS), default="service")
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        record = prepare_launcher(workspace=args.workspace, output=args.output)
+        record = prepare_launcher(
+            workspace=args.workspace, output=args.output, entrypoint=args.entrypoint
+        )
     except OSError, ValueError, ReleaseValidationError:
         parser.exit(
             1, "Launcher preparation was not confirmed; preserve the workspace and any output.\n"

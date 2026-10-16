@@ -1,4 +1,6 @@
-# Windows personal-service launcher candidate
+# Windows native launcher candidates
+
+## Personal-service entry
 
 This is an **unqualified R&D candidate**. The Windows task adapter now derives
 this launcher from the selected application's `runtime/python.exe` and passes
@@ -200,3 +202,63 @@ retaining the 8 KiB reply bound and finite deadline. Local adaptation tests and
 Linux Tk regression tests pass. Native Windows pipe, window, complete app,
 onboarding, task handoff and login/reboot checks are still pending; this is not
 an operational or qualified Windows distribution.
+
+
+## Graphical application entry
+
+`Branespace.exe` is the separate R&D entry for the existing native window. It
+belongs at `application/bin/Branespace.exe` beside the service launcher. It
+resolves `runtime/pythonw.exe` and `desktop/desktop_ui.py` from that fixed layout,
+then invokes only:
+
+```text
+runtime/pythonw.exe -I -B desktop/desktop_ui.py --resources application [--home instance]
+```
+
+The actual arguments are absolute paths. The launcher accepts no arguments or
+one `--home` value; it does not accept another executable, script, resource root
+or shell command. Drive-local application paths, Unicode, spaces and trailing
+backslashes are handled by the bounded argument encoder. Unsupported layouts,
+extra options and overlong commands fail without truncation. Core commands from
+the window continue to use `python.exe`; startup/task selection is unchanged.
+
+Prepare this separate executable on the same Linux MinGW builder:
+
+```sh
+python -B -m tools.web_shell.windows.launcher \
+  --entrypoint desktop \
+  --workspace /tmp/branespace-launcher-rnd/desktop-build \
+  --output /tmp/branespace-launcher-rnd/desktop-prepared
+```
+
+The builder captures six exact source inputs and requires the desktop manifest
+identity plus the original system imports and `USER32.dll`. The native entry
+requests `asInvoker` and uses the same explicit NUL handle list and atomic
+kill-on-close job assignment as the separate service entry. A failed launch
+presents a fixed Windows message box without exposing paths or process output.
+Parent-loss cleanup is not graceful Core settlement or sandboxing. Native tests
+must still prove normal window exit, foreground shutdown and background task
+handoff with this wrapper.
+
+On 2026-10-16 the actual offline build produced an unsigned 130,797-byte image:
+`f292e438d9a3b67fc6d53b45caaaceef2f025a44d743aeb4f2cdc44fc967ad97`.
+Its preparation-record SHA-256 was
+`10fd16acb8b85372a95dbeb3f061b5289bf552b12236bfd27681b51fe74707b9`.
+The service executable rebuilt through the updated command remained byte-for-byte
+identical to the previously native-tested service image. Its new record digest
+is `2db175ce26f8ae3c2527f7bea2bac14c27ece99a4e0b2c804001cd6f285d6aba`;
+the changed builder source and explicit entrypoint field explain the record change.
+
+The focused launcher command above discovers 19 tests: 14 passed with 5 Windows
+cases skipped on macOS; 12 passed with 7 skipped on the offline Linux builder,
+which lacks a host `cc`. The macOS run compiled and executed the actual desktop
+argument header, including layout, Unicode, quoting and capacity failures. The
+MinGW build compiled the actual Win32 entry but did not execute it. Disposable
+sources, images, compiler logs and records remain under
+`/private/tmp/branespace-windows-desktop-launcher-20261016/native`.
+
+The native window preparer above still copies only the shared UI; it does not
+copy this executable or install a Start menu shortcut. Complete application
+assembly must place both launchers in `bin` before a native integrated rehearsal.
+No Windows GUI execution, signing, installation, task/login or reboot result is
+claimed for this new entry. This remains R&D, not a released Windows download.

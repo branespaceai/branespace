@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +48,29 @@ class WindowsLauncherImageTests(unittest.TestCase):
         self.assertEqual(result["requested_execution_level"], "asInvoker")
         self.assertIs(result["ui_access"], False)
         self.assertEqual(result["manifest_sha256"], hashlib.sha256(MANIFEST).hexdigest())
+
+    def test_desktop_image_requires_its_own_manifest_and_user32_dependency(self):
+        manifest = (SOURCE / "Branespace.manifest").read_bytes()
+        report = IMPORTS + b"DLL Name: USER32.dll\n"
+        result = launcher.inspect_image(
+            fixture_image(manifest), manifest=manifest, imports_report=report, entrypoint="desktop"
+        )
+        self.assertEqual(result["subsystem"], "windows_gui")
+        self.assertIn("USER32.dll", result["imports"])
+        for entrypoint, candidate, dependencies in (
+            ("desktop", MANIFEST, report),
+            ("service", manifest, report),
+            ("desktop", manifest, IMPORTS),
+            ("desktop", manifest, report + b"DLL Name: unexpected.dll\n"),
+            ("unknown", manifest, report),
+        ):
+            with self.subTest(entrypoint=entrypoint), self.assertRaises(ReleaseValidationError):
+                launcher.inspect_image(
+                    fixture_image(candidate),
+                    manifest=candidate,
+                    imports_report=dependencies,
+                    entrypoint=entrypoint,
+                )
 
     def test_rejects_wrong_headers_flags_and_extra_directories(self):
         cases = (
@@ -170,6 +195,36 @@ class WindowsLauncherPreparationTests(unittest.TestCase):
         )
         self.assertTrue(all(Path(c[0][0]).is_absolute() and c[2] <= 120 for c in self.calls))
 
+    def test_desktop_build_captures_its_exact_entry_and_keeps_service_separate(self):
+        manifest = (SOURCE / "Branespace.manifest").read_bytes()
+        commands = []
+
+        def run(command, **options):
+            commands.append(command)
+            if options["label"].endswith("-version"):
+                return b"fixture compiler version\n"
+            if options["label"] == "compile-launcher":
+                (self.workspace / "Branespace.exe").write_bytes(fixture_image(manifest))
+            return (
+                IMPORTS + b"DLL Name: USER32.dll\n" if options["label"] == "inspect-image" else b""
+            )
+
+        with (
+            patch.object(launcher.platform, "system", return_value="Linux"),
+            patch.object(launcher, "run_step", side_effect=run),
+        ):
+            record = launcher.prepare_launcher(
+                workspace=self.workspace, output=self.output, entrypoint="desktop"
+            )
+        self.assertEqual(record["entrypoint"], "desktop")
+        self.assertEqual(record["schema"], "branespace.windows_desktop_launcher_preparation.v1")
+        self.assertEqual(record["image"]["name"], "Branespace.exe")
+        self.assertIn("desktop_arguments.h", record["sources"])
+        self.assertNotIn("BranespaceService.c", record["sources"])
+        self.assertEqual((self.output / "Branespace.exe").read_bytes(), fixture_image(manifest))
+        compiler = next(command for command in commands if "Branespace.c" in command)
+        self.assertIn("-luser32", compiler)
+
     def test_existing_result_is_never_overwritten(self):
         self.output.mkdir()
         (self.output / "keep").write_text("retained")
@@ -223,6 +278,32 @@ class WindowsLauncherPreparationTests(unittest.TestCase):
         self.assertEqual(list(self.output.iterdir()), [self.output / "keep"])
         self.assertEqual((self.output / "keep").read_text(), "concurrent output")
         self.assertTrue((self.workspace / "failure.json").is_file())
+
+
+class WindowsDesktopArgumentsTests(unittest.TestCase):
+    @unittest.skipUnless(
+        os.name == "posix" and shutil.which("cc"), "A local C compiler is required"
+    )
+    def test_actual_desktop_command_has_fixed_layout_and_bounded_quoted_arguments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "desktop-arguments"
+            command = [
+                shutil.which("cc"),
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wconversion",
+                "-I",
+                str(SOURCE),
+                str(Path(__file__).with_name("desktop_arguments.c")),
+                "-o",
+                str(binary),
+            ]
+            compiled = subprocess.run(command, capture_output=True, timeout=30)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            checked = subprocess.run([str(binary)], capture_output=True, timeout=5)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
 
 
 if __name__ == "__main__":

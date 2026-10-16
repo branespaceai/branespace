@@ -6065,3 +6065,67 @@ the full suite. The affected native/window/test directories pass the structure
 checker (largest changed source: 931 lines). The already oversized test inventory
 is now 1,693 lines and remains unresolved; no exception or repository-wide
 structural compliance is claimed. No release qualification was run.
+
+
+## Windows graphical application entry — 2026-10-16 R&D
+
+A fixed `application/bin/Branespace.exe` entry is now implemented and cross-built
+for the shared native window. It derives the bundled `pythonw.exe`, shared UI
+script and resource root from its own location, accepting only an optional
+instance path. It does not create a shortcut, register a task, initialize a home,
+choose storage, grant access or authenticate a publisher. Full application
+assembly and native execution remain separate unfinished steps.
+
+The service entry and its argument encoder were left unchanged. The builder
+now has two closed entrypoint choices with distinct source capture, manifest
+identity, output name and import checks. Both retain bounded compiler deadlines,
+new-output publication and retained progress/failure evidence. The GUI entry adds
+only the system USER32 import for a fixed startup-error dialog. It waits for its
+window child and uses atomic job assignment for parent-loss cleanup; normal Core
+Stop remains cooperative. Whether closing the complete Windows window preserves
+its registered background service still needs native integration testing.
+
+Actual offline MinGW preparation succeeded for both entries. The desktop image
+is 130,797 bytes, SHA-256
+`f292e438d9a3b67fc6d53b45caaaceef2f025a44d743aeb4f2cdc44fc967ad97`.
+Its record digest is
+`10fd16acb8b85372a95dbeb3f061b5289bf552b12236bfd27681b51fe74707b9`.
+The rebuilt service image remains byte-for-byte identical to the native-tested
+`dbd21a940d9d70cd6bc80af65c034d59aacc8f56c439f1af6cd5ce794d3a1f37` image.
+The new service record is
+`2db175ce26f8ae3c2527f7bea2bac14c27ece99a4e0b2c804001cd6f285d6aba`.
+These records describe unsigned disposable preparations, not a compatibility
+lock, complete dependency inventory, application package or canonical evidence.
+
+Focused verification:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_launcher_build tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -q
+```
+
+On macOS, 19 tests were discovered: **14 passed and 5 Windows cases skipped**.
+The actual C argument helper was compiled and run against fixed-layout,
+Unicode/space/quote/trailing-slash and capacity failures. The offline Linux
+builder discovered the same 19 tests: **12 passed and 7 skipped**, because it
+has no host `cc` in addition to lacking Windows. Its cross-compiler did compile
+both actual Windows entries. The existing service native results are retained;
+the new desktop image has not executed on Windows.
+
+The R&D sources, compiled images, preparation records and compiler logs are under
+`/private/tmp/branespace-windows-desktop-launcher-20261016/native`. The owned
+network-isolated builder was stopped. Jump Desktop still returned
+`cgWindowNotFound`; no VM, application, service or live dev home was changed.
+Native GUI launch/exit, full app assembly/onboarding, service handoff and
+login/reboot remain open. No update authority, package replacement, dependency
+repin, release artifact or qualification was added by this entrypoint work.
+
+The focused `tests.architecture.application.test_desktop_service_boundary` module
+also passed all 9 tests. Ruff lint/format and `git diff --check` passed. Inventory
+validation loaded 19,195 cases across 1,651 modules without executing the full
+suite. The affected Windows source and delivery-test directories pass the skill's
+read-only physical-line/layout checker; the largest changed source is 310 lines.
+The pre-existing 1,693-line `tools/repository/test-tiers.toml` still exceeds the
+1,000-line limit, without growing in this change. No exemption or whole-repository
+compliance is claimed. Final review covered fixed child paths, argument bounds,
+handle/job lifetime, source capture and unchanged service bytes; native window
+and background-service composition remain unverified, not inferred from tests.
