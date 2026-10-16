@@ -5183,6 +5183,163 @@ format checking, `git diff --check` and the skill structure checks passed for
 exclusions. Computer-use still reported the Mac locked after the latest Windows
 availability message, so no Windows login-task execution result is claimed.
 
+## Linux application repository trust — proposed 2026-10-16
+
+**Status: proposed; owner approval is required before product implementation.**
+This is a bounded extension of ADR-162's existing application-acquisition rule,
+not a new numbered ADR, a package-update decision or release qualification.
+ADR-126 continues to own exact Core/Shell/plugin compatibility. ADR-175 continues
+to own storage selection and maintenance.
+
+The concrete consumer is the requested Linux install script plus ordinary APT
+and DNF installation. The current R&D commands preserve package payloads, but
+neither a bare SHA-256 beside a download nor the Registry's plugin signature
+establishes authority for an operating-system application package.
+
+Proposed decision:
+
+1. Use the operating system's native repository verification with a dedicated,
+   owner-controlled OpenPGP application-release identity. Keep that signing key
+   outside Cloudflare, outside the plugin Registry signer and outside build/test
+   output. Staging and production have distinct keys, feeds and explicit pinned
+   fingerprints. R&D fixture keys are never eligible as production roots.
+2. HTTPS from the official website is the initial bootstrap trust, as in the
+   approved macOS script. The inspected bootstrap pins the selected channel's
+   public-key fingerprint, scopes its repository configuration and installs only
+   the explicit requested version for the detected supported architecture.
+   Serving the script and its pin together does not protect against compromise
+   of that initial website/bootstrap. Key replacement requires an explicit
+   operator-controlled configuration change; a downloaded feed cannot nominate
+   its own replacement trust root.
+3. APT must authenticate a signed `InRelease`/`Release`, its package-index hashes
+   and the selected package hash, using a repository-scoped `Signed-By` keyring.
+   Require signed expiry metadata and retain native expiry checks. An install
+   helper must fail a required repository refresh instead of treating stale
+   cached metadata as a successful fresh acquisition. Do not use `trusted=yes`,
+   `--allow-unauthenticated` or disabled expiry/signature checks.
+4. DNF must verify both signed repository metadata and RPM package signatures,
+   with the channel key selected explicitly and no insecure or unavailable-feed
+   fallback. These are separate checks; package signatures alone cannot authorize
+   a substituted index. Native cache-refresh settings do not promise cryptographic
+   freshness or rollback prevention. The initial profile selects an explicit
+   version and makes no stronger replay/downgrade claim.
+5. Publication verifies the requested package identity/architecture, exact bytes
+   and full release selection before signing metadata. Publish immutable package
+   objects and digest-named indexes before the signed catalog that references
+   them. Use the already separate application-release R2 storage and Site delivery
+   boundary; Workers serve public bytes and never receive signing keys. A partial
+   publication must not make a missing or different package installable. Existing
+   object coordinates cannot be overwritten with different bytes.
+6. Scope the application repository to Branespace package names. Package-manager
+   authority owns shared application files and normal OS dependency resolution.
+   Acquisition cannot grant Core privileges, choose a database, create an instance,
+   register startup, issue browser pairing, migrate data, replay an operation or
+   make private plugin code public. Normal native onboarding owns those steps.
+   Root-owned files do not replace installed-release verification.
+
+Mac acquisition retains its approved Developer ID/Gatekeeper rule. Windows
+publisher authentication, Homebrew/Chocolatey recipes, package-managed updates,
+active-runtime preservation, uninstall coordination, production keys, qualification
+and public publication remain explicit work in the full installation plan. This
+proposal does not mark any of those requirements complete.
+
+The alternative of relying on HTTPS plus adjacent checksums gives no independent
+protection after the feed is modified. Adding another custom signature format or
+application TUF service would duplicate APT/DNF's existing package chain for these
+two concrete consumers. Deferral would leave their requested installation paths
+unfinished. Native signatures with an operator-held key are the recommended
+bounded choice; signer compromise remains outside the protection they provide.
+
+Primary references: [APT's signed-archive chain and repository-scoped keys](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
+and [DNF's separate package and repository signature controls](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html#repo-gpgcheck).
+Native tests must cover valid acquisition, missing/wrong keys, altered catalogs,
+changed package bytes, signed expiry where supported, and refresh failure after
+an earlier valid cache. Passing those tests is R&D evidence, not approval or
+qualification. Adoption requires the ADR-162 amendment, register/precedence and
+security-policy updates plus focused executable boundary checks in the same change.
+
+## Native signed repository experiment — 2026-10-16
+
+**R&D only; this tests the preceding proposal without adopting it.** Existing
+unsigned packages from `cadd9b5b` were reused; no application rebuild, dependency
+repin, compatibility-lock change or production key was involved. Two disposable
+one-day RSA signing identities stayed inside the isolated AlmaLinux builder.
+Only public keys, public package fixtures and reports were transferred to the
+Debian/Fedora clients. Native commands used local `file://` repositories with
+both clients disconnected from Docker networks, no host mounts and no privileged
+container mode. The unrelated Oracle container and live dev home were untouched.
+
+The exact Debian input remained SHA-256
+`5a4c726a9715580d0be9b1e1b5bf5353a606c00067f2e349775422a3a767fd55`.
+A copy of the existing unsigned RPM was signed for this experiment, producing
+SHA-256 `79ad43f5690b96ee7884ed72ff9b6f72474a32083f48769e9d4940cc454e2c32`.
+The original unsigned RPM was preserved. These coordinates are disposable fixture
+identities, not published release coordinates.
+
+APT 3.0.3 on Debian 13 arm64 passed nine cases:
+
+- unsigned repository, wrong scoped key, missing key, altered `InRelease`, altered
+  compressed package index and expired signed metadata each failed `update` with
+  exit 100;
+- changed package bytes failed the signed index's SHA-256 comparison before
+  installation;
+- a valid cache followed by altered signed metadata failed the required refresh,
+  while the previous cache remained; no installation was attempted after failure;
+- valid signed metadata installed the explicit `branespace-rd=0.0.0~rd1` version;
+  `dpkg --verify branespace-rd` returned no differences; the installed CLI running
+  as UID 65534 reported `setup_required` without creating an instance; package
+  removal completed and removed the application files.
+
+The APT command used a per-case source, key and cache with `Signed-By` and
+`APT::Update::Error-Mode=any`. Both uncompressed and compressed package indexes
+were hashed by the signed Release. Signed `Valid-Until` was exercised without
+turning off native expiry checks. APT authenticates the repository-to-package
+hash chain; this test does not claim an individual Debian package signature.
+
+DNF 5.4.6.0 on Fedora 44 aarch64 passed nine corresponding cases:
+
+- absent metadata signature, wrong scoped metadata key, missing key, altered
+  signed metadata and changed primary index each failed with exit 1;
+- changed RPM bytes failed the signed index checksum; an unsigned RPM with
+  otherwise valid signed repository metadata independently failed the package
+  signature check before installation;
+- a valid cache followed by altered metadata failed the forced refresh, retained
+  the earlier cache and did not attempt installation;
+- valid acquisition installed the explicit
+  `branespace-rd-0.0.0-0.rd1.aarch64` package; `rpm -V branespace-rd` returned no
+  differences; the installed CLI under the second ordinary test user reported
+  `setup_required` without creating an instance; removal preserved the first
+  test user's existing instance bytes, owners and modes exactly.
+
+Each DNF case used a separate repository identity and cache. The native
+`--dump-repo-config` result confirmed `pkg_gpgcheck=1`, `repo_gpgcheck=1`,
+`skip_if_unavailable=0` and `includepkgs=branespace-rd`; operations used
+`--refresh`. The wrong-key metadata case failed even though the correct package
+signing key was already in the RPM database from the earlier local-file test.
+This exercises the distinction between metadata trust and RPM package trust.
+No cryptographic expiry or rollback prevention is claimed for DNF metadata.
+
+The standalone fixture commands and full per-case output are retained under
+`/private/tmp/branespace-native-repositories-20261016`, with `apt-reports` and
+`dnf-reports` holding the results. The exact scenario commands were:
+
+```sh
+/usr/local/bin/docker exec branespace-linux-package-command-deb-20261016 /var/tmp/branespace-linux-package-command-20261016/input/runtime/bin/python3.14 -B /var/tmp/branespace-native-repositories-20261016/test_apt.py
+/usr/local/bin/docker exec branespace-rpm-fedora-rd-20261016 /usr/bin/python3 -B /var/tmp/branespace-native-repositories-20261016/test_dnf.py
+```
+
+Both result files report `outcome=passed`, `release_qualified=false` and
+`publication_eligible=false`. The native rejection logs were inspected for the
+actual signature, key, expiry or checksum cause, not merely a nonzero exit.
+After report retention, all three owned experiment containers were stopped;
+Oracle remained running.
+
+These tests establish native feasibility only. They do not implement the product
+bootstrap or publication tool, test HTTPS/Cloudflare delivery, qualify a distro
+or architecture, establish production key custody, exercise active package
+updates, or replace the pending ADR approval. Product tests were not rerun for
+this documentation-only addition; scope and `git diff --check` were checked.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -5250,7 +5407,9 @@ availability message, so no Windows login-task execution result is claimed.
    Initial Debian package installation/removal and signed local-file RPM/DNF
    installation/removal pass. Both formats now have an unsigned R&D preparation
    command that verifies the actual archive payload. Active package replacement,
-   release recipes and signed repository publication remain separate.
+   release recipes and signed repository publication remain separate. Native signed
+   APT/DNF feed acquisition now passes the disposable positive and negative cases
+   above; product implementation awaits the repository-trust proposal's approval.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 
 The first profile starts after OS login. A continuously available headless instance
