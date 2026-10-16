@@ -2576,7 +2576,8 @@ components; its source/text corpus now passes the disposable verification below.
 Pillow's generic
 inventory is not sufficient to infer that every optional library was bundled.
 Psycopg's wheel includes ten native client-library images but only declares its
-top-level LGPL text; their component sources/notices need separate capture.
+top-level LGPL text; the source/notice capture below now accounts for those
+inputs, while native rebuilding, replacement and legal integration remain open.
 Cryptography's statically linked native dependencies and the Python installer's
 native libraries also require complete accounting. Pip's source/notice capture
 below now accounts for its declared vendors and identifies its native launchers;
@@ -2697,6 +2698,64 @@ These are private input-preparation results. License disposition, preferred-sour
 and rebuild obligations, integration into the complete release-legal profile,
 other embedded components and qualification remain open. No policy was accepted,
 release lock repinned, application rebuilt, package installed or product suite run.
+
+### Psycopg native-library inputs — 2026-10-16 R&D
+
+The selected Psycopg 3.3.6 inputs now have an inert source/notice capture. The
+macOS arm64 binary wheel SHA-256 is
+`5927b7ba63153cd8e9862987290a2b783a5c590daf2a4ef981700cc3569166d4`.
+Both wheel RECORD inventories verify. All 85 pure-Python package payload files
+match both the published source archive and the official release source at
+`a67654d1e7afbf9b3a619557838f62de1c790e7c`. Six binary-package support files match
+after the package renaming specified by upstream's conversion recipe.
+
+The two generated C files in the binary wheel differ from the C source archive.
+Both identify Cython 3.3.0, but build metadata and generated content differ; no
+source-equivalence assertion follows from those headers. The complete archives,
+both generated variants, 20 preferred-source `.pyx` files, six `.pxd` files and
+seven build/packaging inputs are retained. The PyPI C source archive alone lacks
+those `.pyx` inputs and is not treated as the complete preferred source.
+
+The exact release's [native-library recipe](https://github.com/psycopg/psycopg/blob/a67654d1e7afbf9b3a619557838f62de1c790e7c/tools/ci/build_libpq.sh)
+and packaging workflow identify these additional inputs:
+
+| Source retained | Observation from the selected wheel/runtime |
+| --- | --- |
+| PostgreSQL 18.6 | Existing disposable runtime reports build and runtime libpq version `180006`. |
+| OpenSSL 3.5.8 | Bundled libcrypto contains the corresponding version string. |
+| OpenLDAP 2.6.14 | Both LDAP library images contain corresponding build-source paths. |
+| MIT Kerberos 1.22.2 | All five Kerberos/com_err library images contain corresponding build-source paths. |
+
+These observations support the source mapping; they are not independently
+reproducible-build evidence. Upstream versioned HTTPS acquisitions retain hashes
+and GitHub tag resolutions without claiming signature authentication. Twenty
+notice documents are copied unchanged from the seven complete source archives;
+some describe source components not proven linked into this wheel. Capturing
+them does not by itself establish complete legal compliance.
+
+Static Mach-O inspection accounts for the two extension modules and ten bundled
+library images. Every non-system dependency resolves to that bundled inventory;
+the remaining dependencies are five explicit macOS system-library/framework
+paths. The initial inspector omitted the system Kerberos framework, rejected it,
+and retained that observation before adding its exact observed path. No Homebrew
+library path is admitted. The recipe's PostgreSQL GSS-default patch passes an
+exact-source dry run with fuzz disabled; original and patched source are retained.
+
+The private workspace `/private/tmp/branespace-psycopg-inputs-20261016` contains
+the acquisition records, archives, `native-images.json`, `source-inspection.json`,
+`patch-dry-run.json` and `capture-readback.json`. The source inspection passed:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-psycopg-inputs-20261016/inspect_sources.py
+```
+
+All 58 retained files passed hash readback. The source report SHA-256 is
+`ca43aa4b3b8fb0c01a533636584ad842374a6961a40645ed2453360db4d71ce5`.
+An import-only check used the already prepared disposable runtime without
+connecting to a database. Native source rebuilding, user-controlled replacement,
+license disposition and release-legal integration remain open. No upstream build
+script ran, product dependency changed, release artifact was rebuilt or product
+suite was run; this is input preparation rather than release qualification.
 
 ## Complete-runtime v2 lifecycle — disposable R&D checkpoint (2026-10-15)
 
