@@ -2577,8 +2577,10 @@ Pillow's generic
 inventory is not sufficient to infer that every optional library was bundled.
 Psycopg's wheel includes ten native client-library images but only declares its
 top-level LGPL text; their component sources/notices need separate capture.
-Cryptography's statically linked native dependencies, pip's vendored packages,
-and the Python installer's native libraries also require complete accounting.
+Cryptography's statically linked native dependencies and the Python installer's
+native libraries also require complete accounting. Pip's source/notice capture
+below now accounts for its declared vendors and identifies its native launchers;
+rebuild obligations and release-legal integration remain open.
 
 Primary references: [Psycopg's binary distribution model](https://www.psycopg.org/psycopg3/docs/basic/install.html#binary-installation),
 [Psycopg 3.3.6 license](https://github.com/psycopg/psycopg/blob/3.3.6/LICENSE.txt),
@@ -2640,6 +2642,61 @@ passed 51 focused tests. Ruff, formatting, scoped structural budgets and
 1,626 modules without executing the full suite. The new generator/CLI tests use
 disposable fixtures; the real 101-component corpus was checked independently
 against the exact wheel SBOM. Neither result is release qualification.
+
+### Pip vendored inputs — 2026-10-16 R&D
+
+The exact pip 26.1.1 wheel already selected for desktop preparation now has an
+inert source/notice capture. Its SHA-256 is
+`99cb1c2899893b075ff56e4ed0af55669a955b49ad7fb8d8603ecdaf4ed653fb`.
+All wheel RECORD entries verify. The 18 declarations in its `vendor.txt` map
+exactly to the bundled modules, with the explicit setuptools/`pkg_resources`
+name mapping. Its 284 component payload files and 22 notice documents match the
+published pip source archive byte for byte. This is payload provenance, not an
+independent assertion that every vendored version label or license is correct.
+
+The PyPI source archive omits vendoring patches. The official 26.1.1 GitHub tag
+resolved to commit `4432a371c6471e6a93c3eb39b3e9ab2b876b13b9`; its archive supplies
+nine patches and the build/vendoring configuration. All 287 shared vendor-tree
+files match the source archive. Five typing stubs occur only in GitHub; their
+exact omission agrees with the upstream build configuration's explicit `.pyi`
+exclusion. No changed shipped file or arbitrary omission was accepted. The
+source archives were retained with hashes after HTTPS acquisition from PyPI and
+the official repository; no signed-tag authentication is claimed. This follows
+[pip's documented vendoring inputs](https://pip.pypa.io/en/stable/development/vendoring-policy/).
+
+The platform-independent pip wheel also includes six distlib Windows PE launchers
+(two each for x86, x86-64 and arm64). They are inventoried as native binaries,
+not source-only files. All six exactly match the declared distlib 0.4.0 source
+archive, as does its license text. That complete archive and its seven launcher
+C/resource/project inputs are retained. None of those binaries was executed or
+rebuilt in this inspection; their presence is not Windows support evidence.
+
+The private workspace `/private/tmp/branespace-pip-vendoring-20261016` retains the
+versioned upstream metadata, three source archives, unchanged texts, patches,
+configuration, source files, `corpus-result.json` and `native-result.json`.
+The pip PyPI source SHA-256 is
+`d36762751d156a4ee895de8af39aa0abeeeb577f93a2eca6ab62467bbf0f8a78`;
+the matching GitHub archive SHA-256 is
+`41a912405bae8df0e93cc1870128d37ba21e321f050f00b909fc3398f9a159ad`;
+the distlib source SHA-256 is
+`feec40075be03a04501a973d81f633735b4b69f98b05450592310c0f401a4e0d`.
+
+The exact offline inspection commands were:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-pip-vendoring-20261016/inspect.py
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-pip-vendoring-20261016/inspect_native.py
+```
+
+Both passed. Ten negative checks rejected changed code/notices/native bytes,
+missing source/notices, undeclared components and unaccounted upstream files.
+Retained documents and build inputs passed independent hash readback. Initial
+source-tree mismatches were inspected before narrowing the comparison to the
+explicit upstream exclusion; the observation and original inspector are retained.
+These are private input-preparation results. License disposition, preferred-source
+and rebuild obligations, integration into the complete release-legal profile,
+other embedded components and qualification remain open. No policy was accepted,
+release lock repinned, application rebuilt, package installed or product suite run.
 
 ## Complete-runtime v2 lifecycle — disposable R&D checkpoint (2026-10-15)
 
