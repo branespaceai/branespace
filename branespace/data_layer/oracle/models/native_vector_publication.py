@@ -20,7 +20,7 @@ def publish_layout(connection, transactions, *, record, vector_space, vectors):
     transactions.require_writable(connection)
     if record.ranking_descriptor.index_kind_digest != INDEX_DIGEST:
         raise MessageVectorStorageError("Native vector index recipe differs.")
-    _require_prepared(connection, transactions, record, vector_space)
+    prepared_journal(connection, transactions, record, vector_space)
     table = layout_name(record.job_id)
     parameters = {"job": record.job_id, **{f"m{i}": v.message_id for i, v in enumerate(vectors)}}
     markers = ",".join(":m" + str(i) for i in range(len(vectors)))
@@ -46,7 +46,7 @@ def publish_layout(connection, transactions, *, record, vector_space, vectors):
     )
 
 
-def _require_prepared(connection, transactions, record, vector_space):
+def prepared_journal(connection, transactions, record, vector_space):
     retained = row(
         connection,
         "SELECT intent_event_id FROM relevance_native_vector_steps WHERE job_id=:job AND step='table'",
@@ -75,3 +75,4 @@ def _require_prepared(connection, transactions, record, vector_space):
     table, grant = journal.read("table"), journal.read("grant")
     if any(step is None or step["completion_event_id"] is None for step in (table, grant)):
         raise MessageVectorStorageError("Native vector preparation has not settled.")
+    return journal

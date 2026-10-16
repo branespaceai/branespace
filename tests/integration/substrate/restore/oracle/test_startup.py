@@ -165,7 +165,9 @@ class OracleFreshStartupTests(OracleRestoreFixture):
                 self.native.created_users.append(name)
                 cursor.execute(f"GRANT CREATE SESSION TO {name}")
                 self.native.grant_session_lock(cursor, name)
-            cursor.execute(f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE TO {names[0]}")
+            cursor.execute(
+                f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW TO {names[0]}"
+            )
         operator = replace(
             self.operator, user=names[0], namespace=names[0], password=lambda: passwords[0]
         )

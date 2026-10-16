@@ -400,6 +400,7 @@ class OracleConversationSession:
             connection,
             self.transactions,
             coordination=self.relevance_projections,
+            generations=self.relevance_generations,
             require_readable=self.require_coherent_read,
         )
         self.spatial_candidates = OracleSpatialCandidateReader(connection, ownership=self.ownership)

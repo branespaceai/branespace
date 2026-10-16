@@ -315,9 +315,9 @@ whole-product suites and release qualification were not run for this Oracle slic
 
 ### Remaining integration
 
-The provisioning port is deliberately not composed into normal startup or the
-embedding planner yet. The index exercise uses test-owned SQL; the typed native
-ANN query interface and its promotion/currentness admission remain unfinished.
+At this checkpoint, the provisioning port was not composed into normal startup
+or the embedding planner. The index exercise used test-owned SQL; the typed
+native ANN query interface and its promotion/currentness admission were unfinished.
 Dynamic-object backup/restore and retirement, managed namespace custody, and the remaining
 database adapters must be integrated and tested first. Existing strict recovery
 and general-maintenance catalogs reject these dynamic objects; they cannot
@@ -325,3 +325,134 @@ silently omit them from a backup or grant an unrecognized table. No canonical
 recovery profile, live development schema, plugin lock or release artifact was
 regenerated. The live Semantic Space path still requires its selected-database
 cutover and an end-to-end test.
+
+## Typed Oracle query checkpoint — 2026-10-17
+
+`MessageVectorStore.search_native` now accepts a typed request containing the
+captured generation, authorization digest, complete embedding space, float32
+query and candidate limit. It returns bounded message/content references, with
+no provider-independent relevance score. The internal port belongs to the
+selected database session; plugins receive neither this session nor SQL access.
+The ranking owner still owns candidate ranking, source/grant/freshness validation
+and result release. A captured generation is not permission to read its sources.
+
+Oracle requires the exact current promoted generation and READY publication,
+the same model space and descriptor, and completed native index construction.
+A coherent read snapshot or writer is required. Shared custody of the exact
+layout excludes its adapter-owned maintenance while a query is running. The
+adapter verifies the actual index recipe, then nominates at most 2,048 references
+with native cosine ANN. Source eligibility and exact content identity are joined
+before the candidate limit. This path issues no DDL and invokes no model.
+The other four adapters explicitly report that they have no admitted native ANN
+profile yet; they do not silently scan or open a separate SQLite database.
+
+### Restricted metadata and empty indexes
+
+Oracle does not expose full vector-index parameters through `ALL_INDEXES`.
+Its [metadata security model](https://docs.oracle.com/en/database/oracle/oracle-database/26/arpls/DBMS_METADATA.html)
+also prevents the ordinary runtime user from retrieving the owner's DDL directly.
+The adapter therefore creates one static, read-only, definer-rights view exposing
+definitions only for completed, Job-derived native indexes. Its function has no
+caller-supplied object name. Runtime receives SELECT on that view; the owner now
+also needs CREATE VIEW. Direct general metadata access remains denied, and adding
+write authority to the view causes runtime admission to fail.
+
+Recovery inspection fingerprints the view's full definition, definer/read-only
+properties and constraint. Oracle represents WITH READ ONLY using an enabled,
+not-validated constraint of [type O](https://docs.oracle.com/en/database/oracle/oracle-database/26/refrn/ALL_CONSTRAINTS.html).
+Only that exact static view receives this exception. Changed definitions alter
+the catalog digest; extra views are refused. This does not admit dynamic ANN
+tables to backup/restore, which remains separate unfinished work.
+
+The native exercise found that Oracle 23.26.3 rewrites an empty IVF index's
+catalog target to one partition. The immutable recipe now records this empty
+case explicitly. Admission accepts it only while the physical layout has no
+rows; populated layouts still require the target of eight. Wrong metrics,
+missing indexes and one-partition substitutions on populated layouts fail.
+An empty promoted generation can consequently return an empty candidate set
+without query-time provisioning or a substitute search backend.
+
+### Verification and remaining work
+
+The first typed real-interface case passed in 12.500 seconds, including native
+plan inspection, transactional source deletion, rollback and reopen. Its full
+storage call took 0.265 seconds for 128 synthetic 768-dimensional vectors. This
+small fixture does not establish production latency or recall. The actual plan
+contains the exact IVF centroid partitions; a hint alone is not treated as proof
+that Oracle selected the native index. Oracle documents the
+[vector index hints](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/vector-index-hints.html)
+used by the adapter.
+
+The first rejection run exposed empty-index normalization and the view's native
+constraint. After those corrections, the five edge-case scenarios passed in
+23.440 seconds. An earlier archive/reopen run also raised a generic storage error
+once, without preserving the driver code. The isolated query, preceding-index
+sequence and exact five-case rerun passed. The test helper now preserves native
+query-execution error codes; the earlier failure's cause has not been established. Initial
+failure evidence remains in `/private/tmp/brane-oracle-typed-query-guards.log`
+and `/private/tmp/brane-oracle-typed-query-edge-cases.log`; passing rerun evidence
+is in `/private/tmp/brane-oracle-typed-query-edge-cases-2.log`.
+
+The combined focused run exercised 33 scenarios. Twenty-five passed; eight
+reported errors during a period of listener refusals (`DPY-6000`/`ORA-12516`),
+including failed fixture cleanup. All eight passed in smaller reruns: six
+preparation/publication cases in 11.129 seconds, and fresh initialization plus
+exact vector/lexical recovery in 33.047 seconds. The two leftover disposable
+principals were identified through the fixture administrator's creation audit
+and removed after confirming they had no sessions. No product retry or database
+limit change was introduced. This gives passing evidence for 33 distinct
+scenarios across the focused runs, not a clean combined-run or release claim.
+
+The temporary runner grants CREATE VIEW to its fixture administrator with admin
+option, in addition to the existing test grants, and retains only test-user names
+for cleanup. The exact combined command was:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-query.py \
+  tests.integration.relevance.storage.test_native_vector_query.OracleNativeVectorQueryTests \
+  tests.integration.relevance.storage.test_native_vector_query.OracleVectorMetadataCatalogTests \
+  tests.integration.relevance.storage.test_native_vector_query.UnsupportedNativeVectorQueryTests \
+  tests.integration.relevance.storage.test_oracle_vector_indexes.OracleNativeVectorIndexTests \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests \
+  tests.integration.substrate.restore.oracle.test_startup.OracleFreshStartupTests.test_personal_initialization_is_immediately_readable_and_idempotent \
+  tests.integration.substrate.restore.oracle.test_vector_archive.OracleVectorArchiveTests.test_exact_vectors_and_lexical_terms_survive_native_replacement
+```
+
+The exact rerun commands were:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-query.py \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_late_native_publication_failure_rolls_back_base_rows_even_when_caught \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_lost_grant_acknowledgement_reconciles_without_repeating_any_ddl \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_lost_table_acknowledgement_reconciles_catalog_without_repeating_create \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_partial_grants_without_an_entered_grant_step_are_not_adopted \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_publication_rollback_native_keys_and_source_deletion_remain_one_transaction \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_unprepared_native_publication_rolls_back_without_ddl
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-query.py \
+  tests.integration.substrate.restore.oracle.test_startup.OracleFreshStartupTests.test_personal_initialization_is_immediately_readable_and_idempotent \
+  tests.integration.substrate.restore.oracle.test_vector_archive.OracleVectorArchiveTests.test_exact_vectors_and_lexical_terms_survive_native_replacement
+```
+
+Logs are `/private/tmp/brane-vector-query-focused-regression.log`,
+`/private/tmp/brane-vector-query-provisioning-rerun.log` and
+`/private/tmp/brane-vector-query-recovery-rerun.log`. The current typed-call
+measurement in the combined run was 0.1305 seconds. The three import/port
+boundary checks listed above passed in 3.487 seconds, recorded in
+`/private/tmp/brane-vector-query-boundaries.log`. The shared native population
+fixture was moved without changing its Python AST; module discovery now finds
+the ten query cases without also importing another test class.
+Ruff check, Ruff format check and Python parsing passed for all 20 changed
+Python files. The default structure checker passed all 16 affected directories
+(`/private/tmp/brane-vector-query-structure.json`), all nine local links in the
+two changed documents resolved, and `git diff --check` passed. Whole-product
+suites, other engines' native ANN suites and release qualification were not run.
+
+The live Semantic Space consumer still needs its selected-database cutover,
+bounded candidate hydration and end-to-end integration. Normal planner/startup
+composition, dynamic-object recovery/retirement and the remaining native database
+profiles are unfinished. The development home, existing plugin sources, canonical
+recovery profiles and release artifacts were not changed.

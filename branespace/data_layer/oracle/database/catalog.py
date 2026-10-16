@@ -55,6 +55,17 @@ def read_catalog(connection):
     )
     if owner["name"] != owner["ns"]:
         raise CoreStorageUnavailable("Oracle recovery requires the exact namespace owner.")
+    views = rows(
+        connection,
+        "SELECT view_name,text,bequeath,read_only FROM user_views ORDER BY view_name",
+    )
+    if (
+        len(views) != 1
+        or views[0]["view_name"] != "RELEVANCE_VECTOR_INDEX_METADATA"
+        or views[0]["bequeath"] != "DEFINER"
+        or views[0]["read_only"] != "Y"
+    ):
+        raise CoreStorageUnavailable("Oracle recovery has an unsupported view inventory.")
     tables = rows(
         connection,
         "SELECT table_name,temporary,partitioned,iot_type,nested,secondary FROM user_tables ORDER BY table_name",
@@ -100,14 +111,20 @@ def read_catalog(connection):
             "rely,index_name FROM user_constraints ORDER BY table_name,constraint_name"
         ),
     )
-    if any(
-        item["status"] != "ENABLED"
-        or item["validated"] != "VALIDATED"
-        or item["constraint_type"] not in {"P", "U", "R", "C"}
-        or item["r_owner"] not in {None, owner["name"]}
-        for item in constraints
-    ):
-        raise CoreStorageUnavailable("Oracle recovery constraints are not admitted.")
+    for item in constraints:
+        readonly_view = (
+            item["constraint_type"] == "O"
+            and item["table_name"] == "RELEVANCE_VECTOR_INDEX_METADATA"
+        )
+        # Oracle represents WITH READ ONLY as an enabled, not-validated
+        # constraint. That exception belongs only to this exact static view.
+        if (
+            item["status"] != "ENABLED"
+            or item["validated"] != ("NOT VALIDATED" if readonly_view else "VALIDATED")
+            or (not readonly_view and item["constraint_type"] not in {"P", "U", "R", "C"})
+            or item["r_owner"] not in {None, owner["name"]}
+        ):
+            raise CoreStorageUnavailable("Oracle recovery constraints are not admitted.")
     constraint_columns = rows(
         connection,
         (
@@ -190,7 +207,7 @@ def read_catalog(connection):
         "SELECT object_name,object_type,status,generated FROM user_objects ORDER BY object_type,object_name",
     )
     if any(
-        item["object_type"] not in {"TABLE", "INDEX", "SEQUENCE", "TRIGGER", "LOB"}
+        item["object_type"] not in {"TABLE", "INDEX", "SEQUENCE", "TRIGGER", "LOB", "VIEW"}
         or item["status"] != "VALID"
         for item in objects
     ):
@@ -248,6 +265,7 @@ def read_catalog(connection):
         identities=identities,
         lobs=lobs,
         objects=objects,
+        views=views,
     )
 
     def normalize(value):

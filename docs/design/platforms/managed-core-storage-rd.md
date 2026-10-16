@@ -108,10 +108,11 @@ identity database; ID remains an independently deployed OIDC issuer.
 
 A DBA provisions two dedicated uppercase accounts with names of at most 30
 characters. The owner has a sufficient tablespace quota and `CREATE SESSION`,
-`CREATE TABLE`, `CREATE TRIGGER`, and `CREATE SEQUENCE`. The separate runtime user
+`CREATE TABLE`, `CREATE TRIGGER`, `CREATE SEQUENCE`, and `CREATE VIEW`. The separate runtime user
 has `CREATE SESSION`, without ownership or system maintenance authority. Both
 need a DBA-provisioned `EXECUTE` grant on `SYS.DBMS_LOCK`. Initialization grants
-the runtime account its exact Core table privileges. Do not use `SYS` or `SYSTEM`
+the runtime account its exact Core table privileges and SELECT on the adapter's
+read-only native-index metadata view. Do not use `SYS` or `SYSTEM`
 as either Core account. The migration account is the dedicated schema owner;
 an existing populated schema cannot be adopted.
 

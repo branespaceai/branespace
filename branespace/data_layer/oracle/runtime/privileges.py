@@ -23,6 +23,7 @@ CORE_PROTECTED_TABLES = (
     "RELEVANCE_NATIVE_VECTOR_LAYOUTS",
 )
 MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
+CORE_READONLY_VIEWS = ("RELEVANCE_VECTOR_INDEX_METADATA",)
 
 
 def probe_initialization_credentials(operator, runtime):
@@ -53,7 +54,13 @@ def probe_initialization_credentials(operator, runtime):
             item["privilege"] for item in rows(connection, "SELECT privilege FROM session_privs")
         }
         if (
-            not {"CREATE SESSION", "CREATE TABLE", "CREATE TRIGGER", "CREATE SEQUENCE"}
+            not {
+                "CREATE SESSION",
+                "CREATE TABLE",
+                "CREATE TRIGGER",
+                "CREATE SEQUENCE",
+                "CREATE VIEW",
+            }
             <= privileges
         ):
             raise CoreStorageUnavailable("Oracle setup owner lacks required schema privileges.")
@@ -116,6 +123,11 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         if table not in protected:
             privileges = "SELECT, INSERT" if table == "EVENTS" else "SELECT, INSERT, UPDATE, DELETE"
         execute(connection, f'GRANT {privileges} ON "{table}" TO "{runtime.user}"')
+    views = {item["view_name"] for item in rows(connection, "SELECT view_name FROM user_views")}
+    if views != set(CORE_READONLY_VIEWS):
+        raise CoreStorageUnavailable("Oracle Core namespace has an unrecognized view inventory.")
+    for view in CORE_READONLY_VIEWS:
+        execute(connection, f'GRANT SELECT ON "{view}" TO "{runtime.user}"')
 
 
 def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
@@ -137,7 +149,7 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         "OR grantee IN (SELECT role FROM session_roles))",
         {"owner": runtime.namespace},
     )
-    protected = set(protected_tables)
+    protected = set(protected_tables) | set(CORE_READONLY_VIEWS)
     for grant in grants:
         # Oracle creates this PUBLIC grant on the USER object. It controls
         # invoker-rights inheritance, not object DDL/DML in the Core schema.

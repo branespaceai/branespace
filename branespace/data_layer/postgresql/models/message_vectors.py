@@ -18,6 +18,12 @@ from branespace.kernel.ports.relevance.message_vectors import MessageVectorStora
 
 
 class PostgreSQLMessageVectorStore:
+    def search_native(self, request):
+        self._require_readable()
+        raise MessageVectorStorageError(
+            "Selected storage has no admitted native message-vector search profile."
+        )
+
     def __init__(self, connection, transactions, *, coordination, require_readable):
         self._connection, self._transactions = connection, transactions
         self._coordination, self._require_readable = coordination, require_readable

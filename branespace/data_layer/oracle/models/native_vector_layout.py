@@ -21,6 +21,7 @@ INDEX_RECIPE = {
     "metric": "cosine",
     "algorithm": "ivf",
     "neighbor_partitions": 8,
+    "empty_catalog_partitions": 1,
     "target_accuracy": 95,
     "layout_version": 1,
 }

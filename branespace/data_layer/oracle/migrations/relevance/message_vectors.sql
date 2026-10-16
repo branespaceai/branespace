@@ -22,6 +22,16 @@ CREATE TABLE relevance_native_vector_steps (
     CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
 )
 /
+-- The restricted runtime can inspect only completed adapter-owned indexes.
+-- The owner evaluates metadata; no catalog-wide role, SQL argument or DDL is exposed.
+CREATE VIEW relevance_vector_index_metadata BEQUEATH DEFINER AS
+SELECT job_id,
+    DBMS_METADATA.GET_DDL('VECTOR_INDEX',
+        'BNV_' || SUBSTR(RAWTOHEX(STANDARD_HASH(job_id,'SHA256')),1,24) || '_A') AS definition
+FROM relevance_native_vector_steps
+WHERE step='index' AND completion_event_id IS NOT NULL
+WITH READ ONLY
+/
 CREATE TABLE relevance_text_vector_spaces (
     space_digest VARCHAR2(71 CHAR) PRIMARY KEY NOT NULL,
     provider_id VARCHAR2(255 CHAR) NOT NULL,

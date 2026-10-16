@@ -69,17 +69,38 @@ def inspect_index(connection, request):
         "SELECT DBMS_METADATA.GET_DDL('VECTOR_INDEX',:name) AS definition FROM dual",
         {"name": name},
     )["definition"]
-    owner = connection.username.upper()
+    require_index_recipe(
+        metadata,
+        connection.username.upper(),
+        request.job_id,
+        empty=row(connection, f'SELECT 1 FROM "{table}" FETCH FIRST 1 ROW ONLY') is None,
+    )
+    return True
+
+
+def require_index_recipe(metadata, owner, job_id, *, empty):
+    name, table = index_name(job_id), layout_name(job_id)
     expected_ddl = (
         f'CREATE VECTOR INDEX "{owner}"."{name}" ON "{owner}"."{table}" ("VECTOR_DATA") '
         "ORGANIZATION NEIGHBOR PARTITIONS WITH DISTANCE COSINE "
         f"WITH TARGET ACCURACY {INDEX_RECIPE['target_accuracy']} "
         f"PARAMETERS (TYPE IVF, NEIGHBOR PARTITIONS {INDEX_RECIPE['neighbor_partitions']}) PARALLEL 1"
     )
+    accepted = {"".join(expected_ddl.split())}
+    if empty:
+        # Oracle 23.26.3 rewrites the target to one partition for an empty
+        # table. Never admit that normalization for a populated generation.
+        accepted.add(
+            "".join(
+                expected_ddl.replace(
+                    f"NEIGHBOR PARTITIONS {INDEX_RECIPE['neighbor_partitions']}",
+                    f"NEIGHBOR PARTITIONS {INDEX_RECIPE['empty_catalog_partitions']}",
+                ).split()
+            )
+        )
     if (
         type(metadata) is not str
         or len(metadata.encode("utf-8")) > 16_384
-        or "".join(metadata.split()) != "".join(expected_ddl.split())
+        or "".join(metadata.split()) not in accepted
     ):
         raise NativeVectorLayoutUnavailable("Native vector index recipe differs from its intent.")
-    return True

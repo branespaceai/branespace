@@ -11,6 +11,9 @@ from typing import Protocol
 from uuid import UUID
 
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionBaseGeneration,
+)
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
@@ -68,7 +71,57 @@ class MessageVector:
             raise MessageVectorStorageError("Message lexical terms must be unique and ordered.")
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class MessageVectorSearch:
+    """Internal native nomination, pinned by the already-authorized query owner.
+
+    The generation is an exact promoted snapshot, not authority to query it.
+    Results carry no universal score; the ranking owner still reranks candidates.
+    """
+
+    generation: RelevanceHostProjectionBaseGeneration
+    authorization_digest: str
+    vector_space: ModelEmbeddingVectorSpace
+    query_f32le: bytes
+    limit: int = 64
+
+    def __post_init__(self):
+        if (
+            type(self.generation) is not RelevanceHostProjectionBaseGeneration
+            or type(self.authorization_digest) is not str
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", self.authorization_digest) is None
+            or type(self.vector_space) is not ModelEmbeddingVectorSpace
+            or type(self.query_f32le) is not bytes
+            or len(self.query_f32le) != self.vector_space.dimensions * 4
+            or type(self.limit) is not int
+            or not 1 <= self.limit <= 2048
+        ):
+            raise MessageVectorStorageError("Native message vector search is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
+class MessageVectorCandidate:
+    message_id: str
+    content_object_id: ObjectId
+
+    def __post_init__(self):
+        require_message_vector_id(self.message_id)
+        if type(self.content_object_id) is not ObjectId:
+            raise MessageVectorStorageError("Native message vector candidate is invalid.")
+
+
 class MessageVectorStore(Protocol):
+    def search_native(self, request: MessageVectorSearch) -> tuple[MessageVectorCandidate, ...]:
+        """Nominate at most 2,048 current source references in one coherent snapshot.
+
+        Require the exact current Core-promoted generation, ready publication,
+        exact space and completed admitted native index. Unsupported adapters or
+        changed/missing indexes fail explicitly; no scan, provisioning or model
+        call is a fallback. The query owner retains source/grant/freshness checks
+        and result release. This internal port is never given directly to plugins.
+        """
+        ...
+
     def publish(
         self,
         *,

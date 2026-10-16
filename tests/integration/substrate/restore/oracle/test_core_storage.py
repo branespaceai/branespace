@@ -73,7 +73,7 @@ class OraclePersonalSetupTests(unittest.TestCase):
                         created.append(name)
                         cursor.execute(f"GRANT CREATE SESSION TO {name}")
                     cursor.execute(
-                        f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE TO {owner_name}"
+                        f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW TO {owner_name}"
                     )
                 container = os.environ["BRANESPACE_TEST_ORACLE_SYSDBA_CONTAINER"]
                 result = subprocess.run(

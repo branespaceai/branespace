@@ -87,7 +87,9 @@ class OracleFixture:
                 cls.created_users.append(name)
                 cursor.execute(f"GRANT CREATE SESSION TO {name}")
                 cls.grant_session_lock(cursor, name)
-            cursor.execute(f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE TO {owner}")
+            cursor.execute(
+                f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW TO {owner}"
+            )
         cls.owner = OracleDestination(
             host="127.0.0.1",
             port=ready["port"],

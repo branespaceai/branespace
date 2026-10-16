@@ -9,24 +9,43 @@ from oracledb import DB_TYPE_VECTOR
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.native_vector_publication import publish_layout
+from branespace.data_layer.oracle.models.native_vector_query import search_candidates
 from branespace.data_layer.oracle.models.native_vector_values import from_native as _vector_bytes
 from branespace.data_layer.oracle.models.native_vector_values import to_native as _native_vector
 from branespace.data_layer.relevance_vectors.records import (
     SPACE_COLUMNS,
     lexical_terms_from_rows,
     message_from_row,
+    require_native_search,
     require_page,
     require_publication,
     space_from_row,
     space_values,
 )
-from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
+from branespace.kernel.ports.relevance.message_vectors import (
+    MessageVectorSearch,
+    MessageVectorStorageError,
+)
 
 
 class OracleMessageVectorStore:
-    def __init__(self, connection, transactions, *, coordination, require_readable):
+    def __init__(self, connection, transactions, *, coordination, generations, require_readable):
         self._connection, self._transactions = connection, transactions
         self._coordination, self._require_readable = coordination, require_readable
+        self._generations = generations
+
+    def search_native(self, request):
+        self._require_readable()
+        if type(request) is not MessageVectorSearch:
+            raise MessageVectorStorageError("Native message vector search is invalid.")
+        record = self._coordination.get(request.generation.job_id)
+        publication = self._generations.get(job_id=request.generation.job_id)
+        require_native_search(request, record, publication)
+        if self._coordination.get_promoted_for_route(record.maintenance_route_digest) != record:
+            raise MessageVectorStorageError(
+                "Selected message vector generation is no longer current."
+            )
+        return search_candidates(self._connection, self._transactions, request, record)
 
     def publish(self, *, job_id, vector_space, vectors, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)

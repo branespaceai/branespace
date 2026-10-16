@@ -16,9 +16,11 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageLexicalTerm,
     MessageVector,
+    MessageVectorSearch,
     MessageVectorStorageError,
     require_message_vector_id,
 )
+from branespace.kernel.ports.relevance.projection_generations import ProjectionPublicationState
 
 SPACE_COLUMNS = (
     "provider_id",
@@ -32,6 +34,38 @@ SPACE_COLUMNS = (
     "document_preprocessing_id",
     "normalization",
 )
+
+
+def require_native_search(request, record, publication):
+    if type(request) is not MessageVectorSearch:
+        raise MessageVectorStorageError("Native message vector search is invalid.")
+    space = request.vector_space
+    if (
+        record is None
+        or record.lifecycle_state is not RelevanceHostProjectionLifecycleState.PROMOTED
+        or record.authorization_digest != request.authorization_digest
+        or record.as_promoted_base_generation() != request.generation
+        or publication is None
+        or publication.job_id != record.job_id
+        or publication.state is not ProjectionPublicationState.READY
+        or publication.indexed_through_revision != request.generation.indexed_through_revision
+        or (publication.base_job_id is not None and not publication.inherited_state_materialized)
+    ):
+        raise MessageVectorStorageError("Exact promoted message vector generation is unavailable.")
+    facts, descriptor = record.authorization.payload, record.ranking_descriptor
+    if (
+        facts["source_authority_id"] != MESSAGE_SOURCE_AUTHORITY_ID
+        or facts["source_corpus_id"] != MESSAGE_SOURCE_CORPUS_ID
+        or facts["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID
+        or len(record.facet_set.declarations) != 1
+        or record.facet_set.declarations[0].facet_id != "message.text"
+        or descriptor.vector_space_digest != space.digest
+        or descriptor.dimensions != space.dimensions
+        or descriptor.normalization != space.payload["normalization"]
+        or descriptor.metric != "cosine"
+    ):
+        raise MessageVectorStorageError("Native message vector search space differs.")
+    require_vector_bytes(request.query_f32le, space)
 
 
 def require_publication(job_id, vector_space, vectors, record):

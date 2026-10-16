@@ -1,13 +1,9 @@
 """Actual online native builds, execution plans and interrupted-build recovery."""
 
 import json
-import math
 import os
-import random
-import struct
 import time
 import unittest
-from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -38,29 +34,6 @@ if ORACLE_AVAILABLE:
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleNativeVectorIndexTests(NativeOracleVectorFixture, unittest.TestCase):
-    def populated(self, *, count=16, dimensions=768):
-        request, original, _ = self.prepared_request(count=count, dimensions=dimensions)
-        self.provisioner.prepare_message_layout(request)
-        rng = random.Random(417)
-        vectors = []
-        for i, item in enumerate(original):
-            values = [rng.uniform(-0.01, 0.01) for _ in range(dimensions)]
-            values[i % 8] = 1
-            if i == 0:
-                values = [1.0] + [0.0] * (dimensions - 1)
-            norm = math.sqrt(sum(value * value for value in values))
-            vectors.append(
-                replace(
-                    item,
-                    vector_f32le=struct.pack(
-                        f"<{dimensions}f", *(value / norm for value in values)
-                    ),
-                )
-            )
-        for offset in range(0, count, 32):
-            self.publish(request, tuple(vectors[offset : offset + 32]))
-        return request, tuple(vectors)
-
     def index_step(self, request):
         return next((step for step in self.steps(request) if step["step"] == "index"), None)
 
