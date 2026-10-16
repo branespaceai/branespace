@@ -5340,6 +5340,84 @@ or architecture, establish production key custody, exercise active package
 updates, or replace the pending ADR approval. Product tests were not rerun for
 this documentation-only addition; scope and `git diff --check` were checked.
 
+## Windows console-free service entry candidate — 2026-10-16 R&D
+
+The Windows task candidate still executes its selected `python.exe` directly.
+Its `Hidden` task preference does not prove a console-free process launch.
+A separate native GUI-subsystem entry is now prepared under
+[`tools/web_shell/windows`](../../../tools/web_shell/windows/README.md), with
+focused probes under `tests/unit/release/web_shell_delivery`. It is **not wired
+into task registration, installed or natively verified**.
+
+This packaging experiment preserves the exact interpreter rather than treating
+`pythonw.exe` as interchangeable with the saved selection. The fixed entry is
+`bin/BranespaceService.exe`; it derives only `runtime/python.exe` from its own
+application position and accepts one instance-path argument. The child command
+is the existing isolated `shell service run` entry. It uses an explicit executable
+path, bounded Windows argument encoding and `CREATE_NO_WINDOW`, with only NUL
+standard handles inherited. An unnamed non-inheritable kill-on-close job is
+attached atomically during child creation. The wrapper waits and propagates the
+child status; abnormal wrapper loss is abrupt cleanup, not proof of graceful
+settlement. Core remains the owner of release/installation admission, runtime
+locks, recovery holds and normal cooperative shutdown.
+
+The C shim avoids adding a GUI framework, another Python process and interpreter
+identity normalization. It does add a small native build input. Debian's official
+MinGW-w64 GCC 14.2.0 and headers 12.0.0 were installed only in a new disposable
+container, which was disconnected from networks before compilation. Compilation
+ran as UID 65534 with `-Wall -Wextra -Werror -Wconversion`. The first compile
+reported a duplicate `UNICODE` definition; that diagnostic is retained and the
+source now guards compiler-provided definitions. The exact saved source then
+compiled cleanly, along with a synthetic child executable and native argument
+probe. No application, release lock or dependency repository was rebuilt/repinned.
+
+Inspection found x64 PE32+, GUI subsystem 2, NX/dynamic-base/high-entropy flags,
+an `asInvoker` manifest, and only Windows system DLL imports (`KERNEL32.dll`,
+`msvcrt.dll`, `SHELL32.dll`). The cross-compiled service candidate SHA-256 is
+`dbd21a940d9d70cd6bc80af65c034d59aacc8f56c439f1af6cd5ce794d3a1f37`.
+This is neither a signed application nor Windows compatibility evidence.
+The build commands are recorded in the source README and the disposable report
+under `/private/tmp/branespace-windows-quiet-launcher-20261016/checked`.
+
+The exact focused local command was:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -v
+```
+
+**Six tests: one passed and five native-only cases skipped.** The passing test
+compiles and executes the actual C argument encoder with eight golden cases,
+multiple arguments, terminal backslashes, embedded quotes, Unicode and buffer
+capacity guards. Five opt-in Windows cases are prepared for native parser checks,
+a console-attached positive control, the console-free child, explicit wait/exit
+status, launcher-loss cleanup of child/grandchild, and refused arguments or
+misplaced/missing application inputs. They replace `runtime/python.exe` with a
+synthetic probe only inside a disposable fixture tree; they do not execute Core,
+create an instance, register a task, alter IIS/SQL Server or grant permissions.
+
+The prepared native probe archive is
+`/private/tmp/branespace-windows-quiet-launcher-20261016/native-probe.zip`, SHA-256
+`996e51b6a863d137d557ff895765f3720a51b2cad401d41770eb85975be84266`.
+Its manifest binds all three executable hashes and the Python test source hash
+`46b2cb696c77d9d7a780819ebcb29b10776e3537246df4c0a435a7d30aa60b93`.
+Native execution is still unrun because computer controls reported the Mac locked.
+Before integration, verify native behavior, exact task-action binding and nested
+job composition with the real installed runner. The complete Windows application,
+GUI onboarding, signing, distribution legal closure, login/reboot and qualification
+remain open. This candidate does not change ADR-162 or the service authority.
+
+The challenge review checked executable selection, command-line ambiguity,
+handle inheritance, pre-execution job assignment, bounded encoding and the
+separation between abrupt cleanup and cooperative shutdown. Native normalization,
+job nesting under Task Scheduler and real runner settlement remain unproven.
+Ruff check/format checking and `git diff --check` passed. The skill structure
+check passed for the new source directory (five entries) and delivery tests
+(eight entries), with no exclusions; the twelve-line manifest and one-line
+resource file were also inspected manually. Parent directory limits still pass.
+The retained build manifest matches the saved C/header/resource sources, and
+its test-source hash matches the prepared archive. The disposable build container
+was stopped after its outputs were retained; the live dev checkout was unchanged.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
