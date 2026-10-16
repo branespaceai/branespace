@@ -528,6 +528,44 @@ class SelectedQueueContract:
 
 
 class SQLiteSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
+    def test_update_pause_preserves_prompt_until_background_handoff_and_restart(self):
+        self.prepare()
+        command = self.command("A queued prompt held for the update")
+        with self.client(self.provider) as harness:
+            harness.queue.start()
+            session_id = self.create(harness)
+            hold = harness.queue.pause_for_update()
+            before = self.request(harness, session_id, "POST", body=command, status=202)
+            harness.queue._poll_once()
+            self.assertTrue(harness.queue.update_pause_settled(hold))
+            self.assertEqual(self.request(harness, session_id), before)
+            self.assertEqual(self.calls(), [])
+            harness.queue.resume_after_update(hold)
+            deadline = time.monotonic() + 10
+            turn_id = None
+            while time.monotonic() < deadline:
+                turn_id = self.receipt(harness, session_id, command["input_id"])
+                if turn_id is not None:
+                    break
+                time.sleep(0.02)
+            self.assertIsNotNone(turn_id)
+            self.wait_for_turn(harness, session_id, turn_id)
+            hold = harness.queue.pause_for_update()
+            deadline = time.monotonic() + 5
+            while not harness.queue.update_pause_settled(hold) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(harness.queue.update_pause_settled(hold))
+            harness.queue.resume_after_update(hold)
+        with self.client(self.reopen()) as harness:
+            harness.queue.start()
+            harness.queue._poll_once()
+            self.assertEqual(self.receipt(harness, session_id, command["input_id"]), turn_id)
+            self.assertEqual(self.request(harness, session_id)["items"], [])
+            self.assertEqual(
+                harness.service.get_session(session_id=session_id).summary.turn_count, 1
+            )
+        self.assertEqual(len(self.calls()), 1)
+
     setUp = worker_fixture.runtime_fixture.SQLiteRuntimeStorageTests.setUp
     reopen = worker_fixture.native.SQLiteConversationStorageTests.reopen
 

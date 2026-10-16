@@ -6563,3 +6563,37 @@ selected-storage admission, replacement and restart remain to compose and
 rehearse. No complete updater, cross-platform qualification or release
 eligibility is claimed. All tests used disposable homes and synthetic providers;
 the live development instance was untouched.
+
+## Pending-message update hold — R&D 2026-10-16
+
+**Status: reversible background queue intake implemented; full update coordination
+and the tool/steering matrix remain incomplete.** The approved normal-update
+policy now has an owner-local pause before pending-message claim persistence.
+Unclaimed prompts retain their state, contents, order and user pause controls.
+An admitted handoff finishes while the update waits. Startup, polling, dispatch
+futures and unconfirmed durable handoffs remain busy; a lost acknowledgement or
+failed executor cannot silently become idle. Paused routing receipts can settle
+without claiming another prompt. Resume preserves review/uncertainty and never
+replays a handoff. Shutdown waits for startup/poll custody and stays irreversible.
+
+The actual background worker/HTTP/selected-SQLite scenario preserved a queued
+prompt during the pause, executed it once after release, and retained one model
+call and receipt after restart. Across focused checks, 38 distinct tests passed,
+including routing uncertainty, claim and response races, unavailable readback,
+existing queue/worker behavior and three architecture checks. Ruff, formatting,
+diff whitespace and both affected source/test structure scopes passed. Discovery
+validated 19,273 tests in 1,652 modules, including 14 new tests; exhaustive suites
+were not run. The existing test-tier inventory length violation remains unchanged.
+
+Four additional tool/steering regressions also fail with the immutable base
+pending owner (`b5e3d9b9`): two queued hosted-tool scenarios reach the selected
+intake's legacy-only refusal; two steering tests intercept the old callback
+instead of the current transaction-scoped hook. These findings remain unresolved
+and prevent a claim that the full queue/tool matrix passes. Exact commands,
+baseline comparison, timings and limitations are recorded in
+`/private/tmp/branespace-pending-update-evidence-20261016.md`.
+
+HTTP queue mutations and other channel/effect/maintenance owners still require
+coordinated admission before native package replacement, compatible storage
+admission and restart. This slice used disposable data and synthetic providers;
+it did not alter the live development instance or exercise Windows/native updates.
