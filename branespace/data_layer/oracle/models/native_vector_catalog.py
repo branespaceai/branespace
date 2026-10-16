@@ -1,6 +1,7 @@
 """Reconcile exact native definitions, not just object names or old receipts."""
 
 from branespace.data_layer.oracle.database.statements import row, rows
+from branespace.data_layer.oracle.models.native_vector_indexes import index_name, inspect_index
 from branespace.data_layer.oracle.models.native_vector_layout import layout_name
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
 
@@ -19,7 +20,7 @@ def _condition(value):
     )
 
 
-def inspect_layout(connection, request):
+def inspect_layout(connection, request, *, allow_index=False):
     """Return False only for absence; any partial/conflicting definition fails."""
     table = layout_name(request.job_id)
     objects = rows(
@@ -142,6 +143,11 @@ def inspect_layout(connection, request):
         in indexes
     )
     indexes = tuple(item for item in indexes if item["index_name"] != vector_lobs[0]["index_name"])
+    if allow_index and any(item["index_name"] == index_name(request.job_id) for item in indexes):
+        _require(inspect_index(connection, request))
+        indexes = tuple(
+            item for item in indexes if item["index_name"] != index_name(request.job_id)
+        )
     _require(
         indexes
         == (

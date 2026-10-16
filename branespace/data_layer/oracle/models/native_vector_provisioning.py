@@ -1,9 +1,15 @@
 """Bounded online Oracle DDL under separate operator and exact-object custody."""
 
+from contextlib import contextmanager
+
 from branespace.data_layer.oracle.database.connection import OracleDestination, open_connection
 from branespace.data_layer.oracle.database.locks import session_lock
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.models.native_vector_catalog import inspect_grants, inspect_layout
+from branespace.data_layer.oracle.models.native_vector_indexes import (
+    create_index_sql,
+    inspect_index,
+)
 from branespace.data_layer.oracle.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.oracle.models.native_vector_layout import (
     create_layout_sql,
@@ -20,6 +26,7 @@ from branespace.data_layer.oracle.runtime.provider_selection import require_sess
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.relevance.native_vector_layouts import (
+    NativeVectorIndexReceipt,
     NativeVectorLayoutReceipt,
     NativeVectorLayoutRequest,
     NativeVectorLayoutUnavailable,
@@ -59,6 +66,74 @@ class OracleNativeVectorLayoutProvisioner:
         self._operator, self._runtime, self._revision = operator, runtime, revision
 
     def prepare_message_layout(self, request):
+        with self._custody(request) as (connection, transactions, journal, require_current):
+            # The operator connection owns no content writer during DDL.
+            _step(
+                connection,
+                transactions,
+                journal,
+                "table",
+                require_current,
+                lambda: inspect_layout(
+                    connection, request, allow_index=journal.read("index") is not None
+                ),
+                create_layout_sql(request),
+            )
+            completion = _step(
+                connection,
+                transactions,
+                journal,
+                "grant",
+                require_current,
+                lambda: inspect_grants(connection, request, self._runtime.user),
+                f'GRANT SELECT, INSERT, DELETE ON "{layout_name(request.job_id)}" '
+                f'TO "{self._runtime.user}"',
+            )
+            return NativeVectorLayoutReceipt(request.job_id, journal.digest, completion)
+
+    def build_message_index(self, request):
+        with self._custody(request, building_index=True) as (
+            connection,
+            transactions,
+            journal,
+            require_current,
+        ):
+            with transactions.transaction():
+                require_current()
+                # The online-build profile is exercised on 23.26.3; older
+                # deployments must not enter this DDL and discover incompatibility later.
+                if tuple(int(value) for value in connection.version.split(".")[:3]) < (23, 26, 3):
+                    raise NativeVectorLayoutUnavailable(
+                        "Online IVF construction requires Oracle 23.26.3 or newer."
+                    )
+                for step in ("table", "grant"):
+                    retained = journal.read(step)
+                    if retained is None or retained["completion_event_id"] is None:
+                        raise NativeVectorLayoutUnavailable(
+                            "Native vector layout must be prepared before index construction."
+                        )
+                if not inspect_layout(
+                    connection, request, allow_index=journal.read("index") is not None
+                ):
+                    raise NativeVectorLayoutUnavailable("Native vector layout is missing.")
+                if not inspect_grants(connection, request, self._runtime.user):
+                    raise NativeVectorLayoutUnavailable("Native vector layout grants are missing.")
+            # A bounded operator call may outlive an HTTP request. Losing its
+            # acknowledgement never triggers an automatic rebuild or drop.
+            connection.call_timeout = 60_000
+            completion = _step(
+                connection,
+                transactions,
+                journal,
+                "index",
+                require_current,
+                lambda: inspect_index(connection, request),
+                create_index_sql(request),
+            )
+            return NativeVectorIndexReceipt(request.job_id, journal.digest, completion)
+
+    @contextmanager
+    def _custody(self, request, *, building_index=False):
         if type(request) is not NativeVectorLayoutRequest:
             raise NativeVectorLayoutUnavailable("Native vector preparation request is invalid.")
         namespace = self._operator.namespace
@@ -90,7 +165,9 @@ class OracleNativeVectorLayoutProvisioner:
                     expected_revision=self._revision,
                     transactions=transactions,
                 )
-                require_job(request, coordination.get(request.job_id))
+                require_job(
+                    request, coordination.get(request.job_id), allow_finalize=building_index
+                )
                 job = row(connection, "SELECT state FROM jobs WHERE id=:id", {"id": request.job_id})
                 if job is None or job["state"] not in ("queued", "running"):
                     raise NativeVectorLayoutUnavailable("Native vector preparation Job has ended.")
@@ -124,28 +201,7 @@ class OracleNativeVectorLayoutProvisioner:
                     request,
                     request_facts(request, self._revision, history, self._runtime.user),
                 )
-            # These DDL statements run on this dedicated operator connection,
-            # after intent commit and without holding the application writer.
-            _step(
-                connection,
-                transactions,
-                journal,
-                "table",
-                require_current,
-                lambda: inspect_layout(connection, request),
-                create_layout_sql(request),
-            )
-            completion = _step(
-                connection,
-                transactions,
-                journal,
-                "grant",
-                require_current,
-                lambda: inspect_grants(connection, request, self._runtime.user),
-                f'GRANT SELECT, INSERT, DELETE ON "{layout_name(request.job_id)}" '
-                f'TO "{self._runtime.user}"',
-            )
-            return NativeVectorLayoutReceipt(request.job_id, journal.digest, completion)
+            yield connection, transactions, journal, require_current
 
 
 def _step(connection, transactions, journal, step, require_current, inspect, statement):

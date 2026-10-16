@@ -4,6 +4,7 @@ from hashlib import sha256
 
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState,
+    RelevanceHostProjectionOperationKind,
 )
 from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,
@@ -32,7 +33,7 @@ def layout_name(job_id):
     return "BNV_" + sha256(job_id.encode("ascii")).hexdigest()[:24].upper()
 
 
-def require_job(request, record):
+def require_job(request, record, *, allow_finalize=False):
     if record is None:
         raise NativeVectorLayoutUnavailable("Native vector preparation Job is unavailable.")
     facts, descriptor = record.authorization.payload, record.ranking_descriptor
@@ -42,7 +43,14 @@ def require_job(request, record):
         or record.authorization_digest != request.authorization_digest
         or record.acquisition_generation != request.acquisition_generation
         or record.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE
-        or record.inflight_operation is not None
+        or (
+            record.inflight_operation is not None
+            and not (
+                allow_finalize
+                and record.inflight_operation.operation_kind
+                is RelevanceHostProjectionOperationKind.FINALIZE
+            )
+        )
         or facts["source_authority_id"] != MESSAGE_SOURCE_AUTHORITY_ID
         or facts["source_corpus_id"] != MESSAGE_SOURCE_CORPUS_ID
         or facts["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID

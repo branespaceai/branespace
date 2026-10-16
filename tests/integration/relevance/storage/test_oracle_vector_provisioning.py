@@ -5,17 +5,15 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 from branespace.kernel.ports.relevance.native_vector_layouts import (
-    NativeVectorLayoutRequest,
     NativeVectorLayoutUnavailable,
 )
 from tests.integration.relevance.maintenance._fixtures import NOW
-from tests.integration.relevance.storage.fixture import OracleVectorFixture
+from tests.integration.relevance.storage.native_oracle_fixture import NativeOracleVectorFixture
 from tests.integration.relevance.storage.test_message_vectors import (
-    MessageVectorContract,
     vector_space,
 )
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
@@ -27,8 +25,6 @@ if ORACLE_AVAILABLE:
     from branespace.data_layer.oracle.models import native_vector_provisioning as provisioning
     from branespace.data_layer.oracle.models.native_vector_catalog import inspect_layout
     from branespace.data_layer.oracle.models.native_vector_layout import (
-        INDEX_DIGEST,
-        INDEX_KIND,
         create_layout_sql,
         layout_name,
     )
@@ -37,56 +33,7 @@ if ORACLE_AVAILABLE:
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
-class OracleVectorProvisioningTests(OracleVectorFixture, unittest.TestCase):
-    fixture = MessageVectorContract.fixture
-
-    def retire_fixture_job(self, job_id):
-        with self.provider.session() as session, session.read_snapshot():
-            active = session.relevance_projections.get(job_id).lifecycle_state.value == "active"
-        if active:
-            MessageVectorContract.retire_fixture_job(self, job_id)
-
-    def setUp(self):
-        super().setUp()
-        self.revision = CoreStorageRevision(
-            self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest
-        )
-        self.provisioner = provisioning.OracleNativeVectorLayoutProvisioner(
-            self.owner, self.runtime, self.revision
-        )
-
-    def prepared_request(self, *, dimensions=768, space=None, native=True):
-        job, space, vectors, conversation = self.fixture(
-            dimensions=dimensions,
-            space=space,
-            index_kind=(INDEX_KIND, INDEX_DIGEST) if native else None,
-        )
-        with self.provider.session() as session, session.transaction():
-            record = session.relevance_projections.get(job)
-            acquired = session.relevance_projections.acquire(
-                job_id=job,
-                authorization_digest=record.authorization_digest,
-                expected_lifecycle_state=record.lifecycle_state,
-                expected_acquisition_generation=record.acquisition_generation,
-                now=NOW,
-            )
-        return (
-            NativeVectorLayoutRequest(
-                job, acquired.authorization_digest, acquired.acquisition_generation, space
-            ),
-            vectors,
-            conversation,
-        )
-
-    def steps(self, request):
-        with open_connection(self.owner) as connection:
-            return rows(
-                connection,
-                "SELECT step,intent_event_id,completion_event_id FROM relevance_native_vector_steps "
-                "WHERE job_id=:id ORDER BY step",
-                {"id": request.job_id},
-            )
-
+class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase):
     def lose_ack(self, request, prefix):
         def execute_then_lose(connection, statement):
             result = execute(connection, statement)
@@ -313,15 +260,6 @@ class OracleVectorProvisioningTests(OracleVectorFixture, unittest.TestCase):
         self.provisioner.prepare_message_layout(
             replace(request, acquisition_generation=updated[0].acquisition_generation)
         )
-
-    def publish(self, request, vectors):
-        with self.provider.session() as session, session.transaction() as scope:
-            session.message_vectors.publish(
-                job_id=request.job_id,
-                vector_space=request.vector_space,
-                vectors=vectors,
-                scope=scope,
-            )
 
     def test_unprepared_native_publication_rolls_back_without_ddl(self):
         request, vectors, _ = self.prepared_request()

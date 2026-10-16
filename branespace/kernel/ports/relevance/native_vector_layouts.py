@@ -49,6 +49,15 @@ class NativeVectorLayoutReceipt:
     completion_event_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class NativeVectorIndexReceipt:
+    """Physical index construction only; neither corpus readiness nor promotion."""
+
+    job_id: str
+    request_digest: str
+    completion_event_id: str
+
+
 class NativeVectorLayoutProvisioner(Protocol):
     """Captured selected adapter/operator, invoked by the host's maintenance owner.
 
@@ -59,3 +68,12 @@ class NativeVectorLayoutProvisioner(Protocol):
     def prepare_message_layout(
         self, request: NativeVectorLayoutRequest
     ) -> NativeVectorLayoutReceipt: ...
+
+    def build_message_index(self, request: NativeVectorLayoutRequest) -> NativeVectorIndexReceipt:
+        """Build/reconcile the exact admitted index on an already prepared layout.
+
+        The host owns the maintenance Job and its generation. This method calls
+        no embedding provider and does not publish a generation or mark it ready.
+        Lost DDL acknowledgement retains intent for exact native reconciliation.
+        """
+        ...

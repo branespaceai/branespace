@@ -219,11 +219,106 @@ resolve; nine existing sibling-plugin references use the original projects
 directory because this isolated worktree has no sibling plugin checkout.
 `git diff --check` passed. These are R&D checks, not release qualification.
 
+## Oracle online index checkpoint — 2026-10-17
+
+`build_message_index` now constructs the admitted cosine/float32 IVF index over
+the prepared native layout. It uses eight target neighbor partitions, target
+accuracy 95 and parallelism one. The minimum admitted version is 23.26.3 within
+Oracle's 23-series profile; that is the version exercised here.
+The adapter issues `CREATE VECTOR INDEX ... ONLINE` on its separate operator
+connection with a 60-second call timeout. A timeout retains uncertainty; it does
+not prove that the database stopped building the index.
+
+The index step shares the existing Job, canonical events, normalized preparation
+journal and maintenance locks. It requires verified table/grant completion,
+records intent before DDL, then verifies the actual native index before recording
+completion. Physical construction returns a distinct receipt and cannot promote
+the generation or settle the feature owner's finalization operation. An APPLY
+operation blocks construction; an exact FINALIZE operation is allowed.
+
+Catalog reconciliation checks the index type, subtype, table, column, validity,
+visibility and parallelism. The owner-scoped
+`DBMS_METADATA.GET_DDL('VECTOR_INDEX', ...)` result verifies its metric,
+algorithm, accuracy and target partition count. Generic `GET_DDL('INDEX', ...)`
+omits those vector settings and is insufficient. Returned DDL is inspected, never
+executed. No global catalog grants are added to runtime or production operator
+credentials. Actual cluster counts may differ from the requested target and are
+not confused with the retained recipe.
+
+The native exercise uses 128 synthetic 768-dimensional vectors published through
+the selected storage port, then searches through the ordinary runtime user. Its
+executed plan reads the exact IVF centroid partitions. Construction took
+0.6533 seconds, query execution/fetch took 0.0057 seconds, and all five nearest
+neighbors matched the exact comparison. These small-fixture measurements are
+R&D evidence, not a throughput or large-corpus latency guarantee. Removing the
+source reference removed the vector from ANN results in the same transaction;
+rollback restored it and committed deletion survived reopening.
+
+The writer test proves an independent runtime transaction can commit while the
+operator holds index custody and has committed build intent. It does not time
+concurrent writes against a long-running native CREATE statement. Oracle's
+[online IVF documentation](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/online-ivf-indexes.html)
+documents that engine behavior. The accepted initial recipe still does not
+allocate HNSW memory or silently replace another ranking descriptor.
+
+### Focused verification
+
+The disposable runner additionally grants execution-plan observation to its
+temporary operator only, and sets `BRANESPACE_TEST_ORACLE_INSPECT_PLANS=1`.
+The runtime keeps its restricted privileges. The exact commands were:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-indexes.py \
+  tests.integration.relevance.storage.test_oracle_vector_indexes.OracleNativeVectorIndexTests
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-indexes.py \
+  tests.integration.relevance.storage.test_oracle_vector_indexes.OracleNativeVectorIndexTests.test_online_index_uses_native_plan_and_survives_reopen_and_source_deletion
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-indexes.py \
+  tests.integration.relevance.storage.test_oracle_vector_indexes.OracleNativeVectorIndexTests.test_index_build_accepts_finalize_but_not_apply_and_does_not_promote \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-indexes.py \
+  tests.integration.relevance.storage.test_oracle_vector_indexes.OracleNativeVectorIndexTests.test_index_build_accepts_finalize_but_not_apply_and_does_not_promote
+```
+
+Seven index scenarios and the 14 existing preparation/publication scenarios have
+passing evidence across these focused runs. This includes lost acknowledgement,
+absent-after-entered refusal, changed metric/partition rejection, unopened-layout
+refusal, writer availability, native search/deletion and finalization isolation.
+
+The initial six-case index run passed five cases; the plan lookup incorrectly
+used the login user as the parsing schema. The runtime deliberately selects its
+owner namespace. The corrected test constrains both that schema and the actual
+runtime parsing user, then inspects the exact SQL child cursor. It passed in
+11.719 seconds. The 15-case regression run passed all 14 preparation cases;
+the new finalization test passed its assertions but failed fixture cleanup by
+leaving its operation in flight. Explicit test-owner settlement corrected cleanup;
+that case passed in 9.937 seconds. Production guards were unchanged for both
+fixture corrections. Logs retain the initial failures and the passing reruns:
+`/private/tmp/brane-oracle-vector-indexes-1.log`,
+`/private/tmp/brane-oracle-vector-index-plan-2.log`,
+`/private/tmp/brane-oracle-vector-lifecycle-regression.log` and
+`/private/tmp/brane-oracle-vector-finalize-2.log`.
+
+The three import/port checks listed in the preceding checkpoint passed again
+in 3.426 seconds (`/private/tmp/brane-vector-index-boundaries.log`). Ruff check,
+Ruff format check and Python parsing passed for all eight changed Python files.
+The default structure checker passed all five affected directories
+(`/private/tmp/brane-vector-index-structure.json`), all three local links in this
+document resolve, and `git diff --check` passed. Other database native suites,
+whole-product suites and release qualification were not run for this Oracle slice.
+
 ### Remaining integration
 
 The provisioning port is deliberately not composed into normal startup or the
-embedding planner yet. Native index construction/query admission, dynamic-object
-backup/restore and retirement, managed namespace custody, and the remaining
+embedding planner yet. The index exercise uses test-owned SQL; the typed native
+ANN query interface and its promotion/currentness admission remain unfinished.
+Dynamic-object backup/restore and retirement, managed namespace custody, and the remaining
 database adapters must be integrated and tested first. Existing strict recovery
 and general-maintenance catalogs reject these dynamic objects; they cannot
 silently omit them from a backup or grant an unrecognized table. No canonical

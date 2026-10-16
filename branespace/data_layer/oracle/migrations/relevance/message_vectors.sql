@@ -18,7 +18,7 @@ CREATE TABLE relevance_native_vector_steps (
     FOREIGN KEY(job_id) REFERENCES relevance_native_vector_layouts(job_id),
     FOREIGN KEY(intent_event_id) REFERENCES events(id),
     FOREIGN KEY(completion_event_id) REFERENCES events(id),
-    CHECK(step IN ('table','grant')),
+    CHECK(step IN ('table','grant','index')),
     CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
 )
 /
