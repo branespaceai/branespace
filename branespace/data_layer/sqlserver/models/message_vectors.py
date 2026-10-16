@@ -5,6 +5,7 @@ These bounded storage methods have no model, ranking, promotion or grant logic.
 
 from branespace.data_layer.relevance_vectors.records import (
     SPACE_COLUMNS,
+    lexical_terms_from_rows,
     message_from_row,
     require_page,
     require_publication,
@@ -73,7 +74,8 @@ class SQLServerMessageVectorStore:
             raise MessageVectorStorageError("Message vector generation conflicts.")
 
     def _retain_vectors(self, job_id, vectors, sources):
-        versions, publications = [], []
+        versions, publications, terms = [], [], []
+        existing_terms = self._read_terms(job_id, tuple(item.message_id for item in vectors))
         for item in vectors:
             existing = sources[item.message_id]
             if existing["stored_content_id"] is None:
@@ -82,8 +84,13 @@ class SQLServerMessageVectorStore:
                 raise MessageVectorStorageError("Message vector source version conflicts.")
             if existing["vector_data"] is None:
                 publications.append((job_id, item.message_id, item.vector_f32le))
+                terms.extend(
+                    (job_id, item.message_id, term.token, term.count) for term in item.lexical_terms
+                )
             elif bytes(existing["vector_data"]) != item.vector_f32le:
                 raise MessageVectorStorageError("Message vector bytes conflict.")
+            elif existing_terms.get(item.message_id, ()) != item.lexical_terms:
+                raise MessageVectorStorageError("Message lexical terms conflict.")
         self._execute_many(
             "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (%(1)s,%(2)s)",
             versions,
@@ -91,6 +98,26 @@ class SQLServerMessageVectorStore:
         self._execute_many(
             "INSERT INTO relevance_message_vectors(job_id,message_id,vector_data) VALUES (%(1)s,%(2)s,%(3)s)",
             publications,
+        )
+        self._execute_many(
+            "INSERT INTO relevance_message_lexical_terms(job_id,message_id,token,term_count) "
+            "VALUES (%(1)s,%(2)s,%(3)s,%(4)s)",
+            terms,
+        )
+
+    def _read_terms(self, job_id, message_ids):
+        if not message_ids:
+            return {}
+        markers = ",".join("%(" + str(i) + ")s" for i in range(2, len(message_ids) + 2))
+        return lexical_terms_from_rows(
+            self._rows(
+                "SELECT message_id,token,term_count FROM relevance_message_lexical_terms "
+                "WHERE job_id=%(1)s AND message_id IN ("
+                + markers
+                + ")"
+                + " ORDER BY message_id,token OFFSET 0 ROWS FETCH NEXT 65537 ROWS ONLY",
+                (job_id, *message_ids),
+            )
         )
 
     def read_page(self, *, job_id, after_message_id=None, limit=32):
@@ -115,7 +142,11 @@ class SQLServerMessageVectorStore:
             + "%(2)s ORDER BY v.message_id OFFSET 0 ROWS FETCH NEXT %(3)s ROWS ONLY",
             (job_id, after_message_id or "00000000-0000-0000-0000-000000000000", limit),
         )
-        return tuple(message_from_row(item, vector_space) for item in values)
+        terms = self._read_terms(job_id, tuple(item["message_id"] for item in values))
+        return tuple(
+            message_from_row(item, vector_space, terms.get(item["message_id"], ()))
+            for item in values
+        )
 
     def _row(self, statement, parameters):
         return row(self._connection, statement, parameters)

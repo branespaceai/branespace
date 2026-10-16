@@ -14,6 +14,7 @@ from branespace.kernel.domain.relevance.message_source import (
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.relevance.message_vectors import (
+    MessageLexicalTerm,
     MessageVector,
     MessageVectorStorageError,
     require_message_vector_id,
@@ -95,10 +96,20 @@ def space_from_row(row):
     return result
 
 
-def message_from_row(row, vector_space):
+def lexical_terms_from_rows(rows):
+    result = {}
+    for row in rows:
+        terms = result.setdefault(row["message_id"], [])
+        if len(terms) >= 2048:
+            raise MessageVectorStorageError("Stored message lexical terms exceed the bound.")
+        terms.append(MessageLexicalTerm(row["token"], row["term_count"]))
+    return {key: tuple(sorted(value, key=lambda item: item.token)) for key, value in result.items()}
+
+
+def message_from_row(row, vector_space, lexical_terms):
     raw = bytes(row["vector_data"])
     require_vector_bytes(raw, vector_space)
-    return MessageVector(row["message_id"], ObjectId(row["content_object_id"]), raw)
+    return MessageVector(row["message_id"], ObjectId(row["content_object_id"]), raw, lexical_terms)
 
 
 def require_page(job_id, after_message_id, limit):

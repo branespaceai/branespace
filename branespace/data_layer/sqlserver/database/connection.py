@@ -136,6 +136,7 @@ _MESSAGE_VECTOR_TABLES = frozenset(
         "relevance_message_vector_generations",
         "relevance_vector_message_versions",
         "relevance_message_vectors",
+        "relevance_message_lexical_terms",
         "relevance_projection_operation_journal",
         "relevance_projection_generations",
     )

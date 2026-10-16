@@ -30,6 +30,7 @@ from branespace.kernel.domain.relevance.message_source import (
 )
 from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
 from branespace.kernel.ports.relevance.message_vectors import (
+    MessageLexicalTerm,
     MessageVector,
     MessageVectorStorageError,
 )
@@ -157,6 +158,7 @@ class MessageVectorContract:
                         message.message_id,
                         prepared.object_id,
                         struct.pack("<" + str(dimensions) + "f", *values),
+                        (MessageLexicalTerm("u:" + format(number, "024x"), number + 1),),
                     )
                 )
             selected = job_metadata(space, facet_id)
@@ -240,6 +242,83 @@ class MessageVectorContract:
                     )
                 with self.assertRaises(MessageVectorStorageError):
                     session.message_vectors.read_page(job_id=job)
+
+    def test_lexical_empty_and_full_bound_round_trip(self):
+        job, space, vectors, _ = self.fixture()
+        terms = tuple(MessageLexicalTerm("b:" + format(i, "024x"), 32768) for i in range(2048))
+        expected = (replace(vectors[0], lexical_terms=()), replace(vectors[1], lexical_terms=terms))
+        self.publish(job, space, expected)
+        self.publish(job, space, expected)
+        self.assertEqual(self.read(job), expected)
+        with self.assertRaises(MessageVectorStorageError):
+            replace(vectors[0], lexical_terms=(*terms, MessageLexicalTerm("u:" + "f" * 24, 1)))
+
+    def test_lexical_conflict_does_not_publish_other_messages(self):
+        job, space, vectors, _ = self.fixture()
+        self.publish(job, space, (vectors[1],))
+        for terms in ((), (replace(vectors[1].lexical_terms[0], count=7),)):
+            with self.provider.session() as session, session.transaction() as scope:
+                with self.assertRaises(MessageVectorStorageError):
+                    session.message_vectors.publish(
+                        job_id=job,
+                        vector_space=space,
+                        vectors=(vectors[0], replace(vectors[1], lexical_terms=terms)),
+                        scope=scope,
+                    )
+                self.assertEqual(session.message_vectors.read_page(job_id=job), (vectors[1],))
+        self.assertEqual(self.read(job), (vectors[1],))
+
+    def test_lexical_write_failure_rolls_back_vectors_and_terms(self):
+        job, space, vectors, _ = self.fixture()
+        with self.provider.session() as session, session.transaction() as scope:
+            store = session.message_vectors
+            original = store._execute_many
+
+            def fail_after_terms(statement, values):
+                original(statement, values)
+                if statement.startswith("INSERT INTO relevance_message_lexical_terms("):
+                    raise OSError("Synthetic failure after lexical publication.")
+
+            with (
+                patch.object(store, "_execute_many", side_effect=fail_after_terms),
+                self.assertRaises(OSError),
+            ):
+                store.publish(job_id=job, vector_space=space, vectors=vectors, scope=scope)
+            with self.assertRaises(MessageVectorStorageError):
+                store.read_page(job_id=job)
+            self.assertEqual(store._read_terms(job, tuple(v.message_id for v in vectors)), {})
+        self.publish(job, space, vectors)
+        self.assertEqual(self.read(job), vectors)
+
+    def test_native_lexical_keys_tokens_and_counts_are_enforced(self):
+        job, space, vectors, _ = self.fixture()
+        self.publish(job, space, (vectors[0],))
+        token = "b:" + "0" * 24
+        failures = (
+            (str(uuid4()), vectors[0].message_id, token, 1),
+            (job, vectors[1].message_id, token, 1),
+            (job, vectors[0].message_id, vectors[0].lexical_terms[0].token, 1),
+            (job, vectors[0].message_id, token, 0),
+            (job, vectors[0].message_id, token, 32769),
+            (job, vectors[0].message_id, "x:" + "0" * 24, 1),
+            (job, vectors[0].message_id, "b:" + "G" * 24, 1),
+            (job, vectors[0].message_id, "b:" + "A" * 24, 1),
+            (job, vectors[0].message_id, "b:" + "0" * 23, 1),
+        )
+        for values in failures:
+            with (
+                self.provider.session() as session,
+                session.transaction(),
+                self.assertRaises(self.native_error),
+                session.message_vectors._atomic(),
+            ):
+                self._native_statement(
+                    session,
+                    "INSERT INTO relevance_message_lexical_terms(job_id,message_id,token,term_count) "
+                    "VALUES (?,?,?,?)",
+                    values,
+                )
+        self.assertEqual(self.read(job), (vectors[0],))
 
     def test_caught_late_conflict_rolls_back_earlier_batch_writes(self):
         job, space, vectors, _ = self.fixture()
@@ -365,6 +444,10 @@ class MessageVectorContract:
                 "UPDATE relevance_message_vectors SET vector_data=vector_data WHERE job_id=? AND message_id=?",
                 (job, vectors[0].message_id),
             ),
+            (
+                "UPDATE relevance_message_lexical_terms SET term_count=term_count WHERE job_id=? AND message_id=?",
+                (job, vectors[0].message_id),
+            ),
         ):
             with (
                 self.provider.session() as session,
@@ -396,6 +479,7 @@ class MessageVectorContract:
             session.structured_content.remove_references(
                 brane_id=vectors[0].message_id, scope=scope
             )
+            self.assertEqual(session.message_vectors._read_terms(job, (vectors[0].message_id,)), {})
         self.assertEqual(self.read(job), (vectors[1],))
 
     def test_writer_scope_and_read_snapshot_are_required(self):
@@ -469,6 +553,42 @@ class MessageVectorContract:
 
 class SQLiteMessageVectorTests(MessageVectorContract, SQLiteVectorFixture, unittest.TestCase):
     engine = "sqlite"
+
+    def test_lexical_representation_rejects_invalid_and_ambiguous_terms(self):
+        for token, count in (
+            ("u:" + "0" * 24, True),
+            ("u:" + "0" * 24, 1.0),
+            ("u:" + "0" * 24, 0),
+            ("u:" + "0" * 24, 32769),
+            ("u:" + "0" * 24 + "\n", 1),
+            ("u:" + "A" * 24, 1),
+            (None, 1),
+        ):
+            with self.assertRaises(MessageVectorStorageError):
+                MessageLexicalTerm(token, count)
+        _, _, vectors, _ = self.fixture(count=1)
+        first, second = (
+            MessageLexicalTerm("b:" + "0" * 24, 1),
+            MessageLexicalTerm("u:" + "0" * 24, 1),
+        )
+        for terms in ((first, first), (second, first), [first], (object(),)):
+            with self.assertRaises(MessageVectorStorageError):
+                replace(vectors[0], lexical_terms=terms)
+
+    def test_overfull_native_term_set_is_rejected_on_read(self):
+        job, space, vectors, _ = self.fixture(count=1)
+        vector = replace(vectors[0], lexical_terms=())
+        self.publish(job, space, (vector,))
+        with self.provider.session() as session, session.transaction():
+            session.message_vectors._execute_many(
+                "INSERT INTO relevance_message_lexical_terms(job_id,message_id,token,term_count) "
+                "VALUES (?,?,?,?)",
+                [(job, vector.message_id, "b:" + format(i, "024x"), 1) for i in range(2049)],
+            )
+        with self.assertRaises(MessageVectorStorageError):
+            self.read(job)
+        with self.assertRaises(MessageVectorStorageError):
+            self.publish(job, space, (vector,))
 
 
 class PostgreSQLMessageVectorTests(MessageVectorContract, PostgreSQLVectorFixture):

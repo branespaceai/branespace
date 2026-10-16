@@ -60,6 +60,19 @@ CREATE FUNCTION relevance_vector_dimensions() RETURNS trigger LANGUAGE plpgsql A
 
 CREATE TRIGGER relevance_vector_dimensions BEFORE INSERT ON relevance_message_vectors FOR EACH ROW EXECUTE FUNCTION relevance_vector_dimensions();
 
+CREATE TABLE relevance_message_lexical_terms (
+    job_id TEXT COLLATE "C" NOT NULL,
+    message_id TEXT COLLATE "C" NOT NULL,
+    token TEXT COLLATE "C" NOT NULL,
+    term_count INTEGER NOT NULL,
+    PRIMARY KEY (job_id,message_id,token),
+    FOREIGN KEY (job_id,message_id) REFERENCES relevance_message_vectors(job_id,message_id) ON DELETE CASCADE,
+    CHECK (length(token)=26 AND token ~ '^[ub]:[0-9a-f]{24}$'),
+    CHECK (term_count BETWEEN 1 AND 32768)
+);
+
+CREATE TRIGGER relevance_lexical_immutable BEFORE UPDATE ON relevance_message_lexical_terms FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
+
 -- Exact owner journal in selected storage; target/base descriptors belong to the parent Job.
 CREATE TABLE relevance_projection_operation_journal (
     operation_id TEXT COLLATE "C" NOT NULL PRIMARY KEY,

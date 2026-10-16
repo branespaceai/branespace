@@ -58,6 +58,20 @@ DECLARE matches NUMBER; BEGIN
 END;
 /
 
+CREATE TABLE relevance_message_lexical_terms (
+    job_id VARCHAR2(36 CHAR) NOT NULL,
+    message_id VARCHAR2(36 CHAR) NOT NULL,
+    token VARCHAR2(26 CHAR) NOT NULL,
+    term_count NUMBER(10) NOT NULL,
+    PRIMARY KEY (job_id,message_id,token),
+    FOREIGN KEY (job_id,message_id) REFERENCES relevance_message_vectors(job_id,message_id) ON DELETE CASCADE,
+    CHECK (LENGTH(token)=26 AND REGEXP_LIKE(token,'^[ub]:[0-9a-f]{24}$','c')),
+    CHECK (term_count BETWEEN 1 AND 32768)
+)
+/
+CREATE TRIGGER relevance_lexical_immutable BEFORE UPDATE ON relevance_message_lexical_terms BEGIN RAISE_APPLICATION_ERROR(-20024,'Vector projection facts are immutable'); END;
+/
+
 -- Exact owner journal in selected storage; target/base descriptors belong to the parent Job.
 CREATE TABLE relevance_projection_operation_journal (
     operation_id VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,

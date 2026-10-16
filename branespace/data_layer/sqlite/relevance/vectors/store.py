@@ -7,6 +7,7 @@ from contextlib import contextmanager
 
 from branespace.data_layer.relevance_vectors.records import (
     SPACE_COLUMNS,
+    lexical_terms_from_rows,
     message_from_row,
     require_page,
     require_publication,
@@ -74,7 +75,8 @@ class SQLiteMessageVectorStore:
             raise MessageVectorStorageError("Message vector generation conflicts.")
 
     def _retain_vectors(self, job_id, vectors, sources):
-        versions, publications = [], []
+        versions, publications, terms = [], [], []
+        existing_terms = self._read_terms(job_id, tuple(item.message_id for item in vectors))
         for item in vectors:
             existing = sources[item.message_id]
             if existing["stored_content_id"] is None:
@@ -83,8 +85,13 @@ class SQLiteMessageVectorStore:
                 raise MessageVectorStorageError("Message vector source version conflicts.")
             if existing["vector_data"] is None:
                 publications.append((job_id, item.message_id, item.vector_f32le))
+                terms.extend(
+                    (job_id, item.message_id, term.token, term.count) for term in item.lexical_terms
+                )
             elif bytes(existing["vector_data"]) != item.vector_f32le:
                 raise MessageVectorStorageError("Message vector bytes conflict.")
+            elif existing_terms.get(item.message_id, ()) != item.lexical_terms:
+                raise MessageVectorStorageError("Message lexical terms conflict.")
         self._execute_many(
             "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (?,?)",
             versions,
@@ -92,6 +99,24 @@ class SQLiteMessageVectorStore:
         self._execute_many(
             "INSERT INTO relevance_message_vectors(job_id,message_id,vector_data) VALUES (?,?,?)",
             publications,
+        )
+        self._execute_many(
+            "INSERT INTO relevance_message_lexical_terms(job_id,message_id,token,term_count) VALUES (?,?,?,?)",
+            terms,
+        )
+
+    def _read_terms(self, job_id, message_ids):
+        if not message_ids:
+            return {}
+        return lexical_terms_from_rows(
+            self._rows(
+                "SELECT message_id,token,term_count FROM relevance_message_lexical_terms "
+                "WHERE job_id=? AND message_id IN ("
+                + ",".join("?" for _ in message_ids)
+                + ")"
+                + " ORDER BY message_id,token LIMIT 65537",
+                (job_id, *message_ids),
+            )
         )
 
     def read_page(self, *, job_id, after_message_id=None, limit=32):
@@ -114,7 +139,11 @@ class SQLiteMessageVectorStore:
             "AND v.message_id" + comparison + "? ORDER BY v.message_id LIMIT ?",
             (job_id, after_message_id or "00000000-0000-0000-0000-000000000000", limit),
         )
-        return tuple(message_from_row(item, vector_space) for item in values)
+        terms = self._read_terms(job_id, tuple(item["message_id"] for item in values))
+        return tuple(
+            message_from_row(item, vector_space, terms.get(item["message_id"], ()))
+            for item in values
+        )
 
     def _row(self, statement, parameters):
         cursor = self._connection.execute(statement, parameters)

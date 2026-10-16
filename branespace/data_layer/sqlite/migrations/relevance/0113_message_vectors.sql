@@ -43,6 +43,19 @@ CREATE TABLE relevance_message_vectors (
 
 CREATE INDEX relevance_message_vector_source ON relevance_message_vectors(message_id);
 
+CREATE TABLE relevance_message_lexical_terms (
+    job_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    token TEXT NOT NULL,
+    term_count INTEGER NOT NULL,
+    PRIMARY KEY (job_id,message_id,token),
+    FOREIGN KEY (job_id,message_id) REFERENCES relevance_message_vectors(job_id,message_id) ON DELETE CASCADE,
+    CHECK (typeof(token)='text' AND length(token)=26 AND substr(token,1,2) IN ('u:','b:') AND substr(token,3) NOT GLOB '*[^0-9a-f]*'),
+    CHECK (typeof(term_count)='integer' AND term_count BETWEEN 1 AND 32768)
+);
+
+CREATE TRIGGER relevance_lexical_immutable BEFORE UPDATE ON relevance_message_lexical_terms BEGIN SELECT RAISE(ABORT,'Lexical projection facts are immutable'); END;
+
 CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_text_vector_spaces BEGIN SELECT RAISE(ABORT,'Vector projection facts are immutable'); END;
 
 CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_message_vector_generations BEGIN SELECT RAISE(ABORT,'Vector projection facts are immutable'); END;

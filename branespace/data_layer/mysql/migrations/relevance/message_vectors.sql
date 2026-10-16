@@ -59,6 +59,20 @@ BEGIN
 END
 /
 
+CREATE TABLE relevance_message_lexical_terms (
+    job_id VARCHAR(36) NOT NULL,
+    message_id VARCHAR(36) NOT NULL,
+    token VARCHAR(26) NOT NULL,
+    term_count INTEGER NOT NULL,
+    PRIMARY KEY (job_id,message_id,token),
+    FOREIGN KEY (job_id,message_id) REFERENCES relevance_message_vectors(job_id,message_id) ON DELETE CASCADE,
+    CHECK (CHAR_LENGTH(token)=26 AND REGEXP_LIKE(token,'^[ub]:[0-9a-f]{24}$','c')),
+    CHECK (term_count BETWEEN 1 AND 32768)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE TRIGGER relevance_lexical_immutable BEFORE UPDATE ON relevance_message_lexical_terms FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Vector projection facts are immutable'; END
+/
+
 -- Exact owner journal in selected storage; target/base descriptors belong to the parent Job.
 CREATE TABLE relevance_projection_operation_journal (
     operation_id VARCHAR(36) NOT NULL PRIMARY KEY,

@@ -240,6 +240,111 @@ server/feature admission and vector-aware current-version backup/restore remain
 unfinished. Recovery catalogs, serialization and profiles must recognize native
 vectors before this adapter is eligible for dev cutover or qualification.
 
+## Normalized lexical terms alongside message vectors
+
+The selected-storage message-vector port now retains the ranking owner's bounded
+hashed unigram/bigram counts as rows in `relevance_message_lexical_terms`. Its
+composite primary key is `(job_id, message_id, token)`; `term_count` depends on
+that key. A native composite foreign key references the vector publication and
+cascades when its source content is deleted. Token-format/count checks and an
+update guard apply in all five adapters. Empty term sets are valid. The adapter
+does not tokenize, select a model or change the ranking formula.
+
+Publication writes vectors and terms in the caller's transaction/savepoint.
+Idempotent publication compares both; a conflict or late lexical write failure
+rolls the whole batch back. Reads fetch one term set for the bounded page rather
+than issuing a query per vector. The port admits at most 2,048 terms per message;
+SQL caps the read at 65,537 rows (32 messages times 2,048, plus one overflow row),
+and decoding rejects an overfull message. Native constraints do not themselves
+enforce per-message cardinality; the adapter rejects such direct-database
+corruption rather than silently returning an incomplete term set.
+
+Focused R&D runs on 2026-10-16 used
+`/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B`, the worktree root
+as working directory, and the following exact suffixes:
+
+| Command suffix | Result |
+| --- | --- |
+| `-m unittest tests.integration.relevance.storage.test_message_vectors.SQLiteMessageVectorTests -v` | 17 passed in 9.8 s; two later SQLite-only boundary checks passed in the architecture rerun below. |
+| `/private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py tests.integration.relevance.storage.test_message_vectors.PostgreSQLMessageVectorTests` | 17 passed in 25.7 s against a disposable PostgreSQL 17 container. |
+| `/private/tmp/brane_oracle_vector_diagnostic.py tests.integration.relevance.storage.test_message_vectors.OracleMessageVectorTests` | 19 passed in 32.4 s against an isolated Oracle schema, with `PYTHONPATH` set to this worktree. |
+| `/private/tmp/run_mysql_generations_2gb.py tests.integration.relevance.storage.test_message_vectors.MySQLMessageVectorTests` | 17 passed in 99.1 s against a disposable MySQL 8.4 container. The runner's 90-second stack diagnostic fired; the run completed within its 120-second test deadline and cleaned up its container. This is correctness evidence, not a performance qualification. |
+
+Logs are `/private/tmp/brane-lexical-{sqlite,postgresql,oracle,mysql}.log`.
+Coverage includes maximum and empty term sets, exact readback, conflict handling,
+late-write rollback, native foreign keys/duplicates/token/count constraints,
+immutable updates, source filtering and cascading physical row deletion.
+
+`-m unittest tests.architecture.governance.test_policy_storage_composition tests.architecture.repository.test_import_and_core_boundaries tests.integration.relevance.storage.test_projection_journal.SQLiteProjectionJournalTests.test_vectors_and_receipt_share_commit_and_rollback tests.integration.relevance.storage.test_projection_generations.SQLiteProjectionGenerationTests.test_vectors_journal_and_progress_commit_or_roll_back_together -v`
+ran 64 checks. Storage composition and both atomic integration checks passed;
+eight import-guard fixture errors were sandbox write denials, not passing checks.
+The permission-enabled rerun used
+`-m unittest tests.architecture.repository.test_import_and_core_boundaries tests.integration.relevance.storage.test_message_vectors.SQLiteMessageVectorTests.test_lexical_representation_rejects_invalid_and_ambiguous_terms tests.integration.relevance.storage.test_message_vectors.SQLiteMessageVectorTests.test_overfull_native_term_set_is_rejected_on_read -v`:
+all 45 passed. Logs are `/private/tmp/brane-lexical-boundaries.log` and
+`/private/tmp/brane-lexical-boundaries-writeable.log`.
+
+Ruff check/format and diff whitespace checks passed. The unchanged structure
+checker passed all 17 affected parent scopes;
+`/private/tmp/brane-lexical-structure.json`. SQL Server native execution,
+current-version recovery, live plugin cutover, full integrated workflows and
+release qualification remain unrun. The existing private store is still active
+in the development instance; this slice alone does not remove that split.
+
+## Native ANN dimensionality: proposed provisioning boundary
+
+R&D design notes, not an accepted runtime schema authority or a claim of ANN
+implementation. Native vector storage and native ANN execution are distinct.
+The current typed message-vector page operation does not perform nearest-neighbor
+search. Binary float32 transport through a port does not imply that a database
+can create an ANN index over an arbitrary binary column.
+
+Dimensions are unknown when Branespace is released, but become known when an
+exact embedding model/configuration is selected. The proposed adapter lifecycle
+would validate that descriptor, provision storage for that embedding space, and
+build its native ANN index when the engine's data/resource prerequisites hold.
+The descriptor must identify the provider, model/revision, preprocessing,
+normalization, dimensions and metric; equal dimensions do not make two models'
+vectors comparable. A changed model/configuration builds a separate generation;
+it never silently pads, truncates or relabels existing vectors.
+
+The selected adapter should choose its physical representation. A shared native
+variable-width column can use an index restricted to one exact space where the
+engine supports that. A fixed-width engine can provision a vector child table
+with the selected dimension and native foreign keys to normalized source/space
+metadata. All tables and indexes remain in the same selected database. Stable
+logical ports must not expose dynamic table names or let embedding plugins issue
+DDL. Any extension-maintained ANN representation is a derived index over
+referentially constrained source rows, with tested transactional maintenance and
+deletion semantics; it is not a second source of truth.
+
+Current primary documentation establishes these important distinctions:
+
+| Adapter | Native representation and ANN constraint |
+| --- | --- |
+| Oracle | `VECTOR(*, FLOAT32)` stores varying dimensions; an HNSW index needs uniform indexed dimensions. Current documentation also describes conditional/function-based HNSW indexes, requiring online creation. The disposable probe above has not proved HNSW execution because the container has no vector memory allocated. |
+| PostgreSQL with pgvector | Unparameterized `vector` permits varying dimensions; expression/partial indexes can cast and restrict to one space. Float32 HNSW indexes have a 2,000-dimension limit. Storage capacity and index capacity differ. |
+| SQL Server | Native `VECTOR(n)` declares a fixed width. Float32 is limited to 1,998 dimensions. Native vector indexing remains preview on SQL Server 2025; hosted Azure products have different availability. The exact supported server build and index prerequisites must be admitted explicitly. |
+| MySQL | Native `VECTOR` storage does not establish portable ANN support. The 9.7 manual reserves `DISTANCE()` for HeatWave on OCI and MySQL AI, excluding ordinary Community and Commercial distributions. These products must not be treated as interchangeable capabilities. |
+| SQLite | ANN requires a selected extension. The SQLite project's Vec1 supports ANN through virtual tables, but is not part of this implementation or qualified packaging. Its encoding, dimension, training, deletion and recovery behavior must be tested before adoption. |
+
+Sources checked on 2026-10-16:
+[Oracle vector declarations](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/create-tables-using-vector-data-type.html),
+[Oracle HNSW syntax](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/hierarchical-navigable-small-world-index-syntax-and-parameters.html),
+[pgvector dimensions and partial indexes](https://github.com/pgvector/pgvector#can-i-store-vectors-with-different-dimensions-in-the-same-column),
+[SQL Server vector type](https://learn.microsoft.com/en-us/sql/t-sql/data-types/vector-data-type?view=sql-server-ver17),
+[SQL Server vector index availability](https://learn.microsoft.com/en-us/sql/t-sql/statements/create-vector-index-transact-sql?view=sql-server-ver17),
+[MySQL vector functions](https://dev.mysql.com/doc/refman/9.7/en/vector-functions.html),
+[SQLite Vec1](https://www.sqlite.org/vec1.html).
+
+Before implementation, specify how trusted storage maintenance provisions these
+objects without extending ordinary runtime/feature-plugin schema privileges,
+how interrupted builds are reconciled, and how query plans are verified against
+the exact space and generation. Capability checks must cover version, edition,
+extension, dimension, metric and required resources. An unsupported pairing must
+be reported during setup; silently switching its data to SQLite is forbidden.
+Choosing an extension, reduced precision or a different search algorithm is a
+separate explicit decision, not an automatic compatibility workaround.
+
 ## Outstanding before dev cutover
 
 The existing relevance plugin still uses its old private database path. This

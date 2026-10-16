@@ -58,6 +58,20 @@ AS BEGIN SET XACT_ABORT OFF;
 END
 /
 
+CREATE TABLE relevance_message_lexical_terms (
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    message_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    token NVARCHAR(26) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    term_count INTEGER NOT NULL,
+    PRIMARY KEY NONCLUSTERED (job_id,message_id,token),
+    FOREIGN KEY (job_id,message_id) REFERENCES relevance_message_vectors(job_id,message_id) ON DELETE CASCADE,
+    CHECK (DATALENGTH(token)=52 AND LEFT(token,2) IN ('u:','b:') AND RIGHT(token,24) NOT LIKE '%[^0-9a-f]%'),
+    CHECK (term_count BETWEEN 1 AND 32768)
+)
+/
+CREATE TRIGGER relevance_lexical_immutable ON relevance_message_lexical_terms AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Vector projection facts are immutable',1; END
+/
+
 -- Exact owner journal in selected storage; target/base descriptors belong to the parent Job.
 CREATE TABLE relevance_projection_operation_journal (
     operation_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL PRIMARY KEY NONCLUSTERED,
