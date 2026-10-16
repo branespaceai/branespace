@@ -3,6 +3,7 @@
 import re
 import struct
 import unittest
+from array import array
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -65,7 +66,10 @@ def job_metadata(space, facet_id="message.text"):
     original = metadata(1)
     payload = dict(original.payload)
     descriptor = replace(
-        original.ranking_descriptor, vector_space_digest=space.digest, dimensions=space.dimensions
+        original.ranking_descriptor,
+        vector_space_digest=space.digest,
+        dimensions=space.dimensions,
+        normalization=space.payload["normalization"],
     )
     facets = RelevanceHostProjectionFacetSet.from_declarations(
         source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
@@ -333,7 +337,11 @@ class MessageVectorContract:
                 self._native_statement(
                     session,
                     "INSERT INTO relevance_message_vectors(job_id,message_id,vector_data) VALUES (?,?,?)",
-                    (job, vectors[1].message_id, struct.pack("<2f", 1, 0)),
+                    (
+                        job,
+                        vectors[1].message_id,
+                        array("f", [1, 0]) if self.engine == "oracle" else struct.pack("<2f", 1, 0),
+                    ),
                 )
         self.assertEqual(self.read(job), (vectors[0],))
 
@@ -431,9 +439,7 @@ class MessageVectorContract:
             with self.assertRaises(MessageVectorStorageError):
                 self.publish(job, other_model, (vector,))
             with self.assertRaises(MessageVectorStorageError):
-                self.publish(
-                    job, space, (replace(vector, vector_f32le=vector.vector_f32le[:-4]),)
-                )
+                self.publish(job, space, (replace(vector, vector_f32le=vector.vector_f32le[:-4]),))
             # Honor the existing one-building-Job rule before selecting another
             # space. Retained vectors coexist; this does not grant query access.
             self.retire_fixture_job(job)
@@ -472,6 +478,45 @@ class PostgreSQLMessageVectorTests(MessageVectorContract, PostgreSQLVectorFixtur
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleMessageVectorTests(MessageVectorContract, OracleVectorFixture, unittest.TestCase):
     engine = "oracle"
+
+    def test_native_float32_preserves_extreme_values_and_signed_zero(self):
+        space = ModelEmbeddingVectorSpace.from_payload(
+            {**vector_space(8).payload, "normalization": "none"}
+        )
+        job, _, vectors, _ = self.fixture(count=1, space=space)
+        raw = struct.pack(
+            "<8I",
+            0x80000000,  # Negative zero.
+            0x3DCCCCCD,  # Float32 rounding of 0.1.
+            0x00000001,  # Smallest positive subnormal.
+            0x00800000,  # Smallest positive normal.
+            0x7F7FFFFF,  # Largest finite positive value.
+            0x80800000,
+            0xFF7FFFFF,
+            0x3F800000,
+        )
+        vector = replace(vectors[0], vector_f32le=raw)
+        self.publish(job, space, (vector,))
+        self.publish(job, space, (vector,))
+        self.assertEqual(self.read(job), (vector,))
+
+    def test_native_vector_dimensions_and_cosine_sql(self):
+        job, space, vectors, _ = self.fixture()
+        self.publish(job, space, vectors)
+        query = array("f", struct.unpack("<3f", vectors[0].vector_f32le))
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            rows = session.message_vectors._rows(
+                "SELECT message_id,VECTOR_DIMENSION_COUNT(vector_data) AS dimensions,"
+                "VECTOR_DIMENSION_FORMAT(vector_data) AS format,"
+                "VECTOR_DISTANCE(vector_data,:1,COSINE) AS distance "
+                "FROM relevance_message_vectors WHERE job_id=:2 ORDER BY distance,message_id",
+                (query, job),
+            )
+        self.assertEqual([row["message_id"] for row in rows], [item.message_id for item in vectors])
+        self.assertEqual([row["dimensions"] for row in rows], [3, 3])
+        self.assertEqual([row["format"] for row in rows], ["FLOAT32", "FLOAT32"])
+        self.assertAlmostEqual(rows[0]["distance"], 0.0)
+        self.assertAlmostEqual(rows[1]["distance"], 1.0)
 
 
 @unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)

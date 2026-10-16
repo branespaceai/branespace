@@ -50,8 +50,9 @@ Descriptor facts and source versions are retained once rather than repeated in
 every vector row. These tables are derived projections; they do not introduce
 canonical truth independent of the existing branes, events and typed Job owner.
 Native update guards prevent relabeling a stored descriptor, generation, source
-version or vector. A native insert guard enforces byte length against the Job's
-descriptor dimension. The typed writer additionally rejects non-finite, zero and
+version or vector. A native insert guard enforces the Job's descriptor dimension:
+Oracle checks `VECTOR_DIMENSION_COUNT`, and the other adapters check byte length.
+The typed writer additionally rejects non-finite, zero and
 incorrectly normalized values. Finite/unit-norm validation is not claimed as a
 native SQL constraint.
 
@@ -61,29 +62,36 @@ Removing the structured-content reference cascades to the message-vector version
 and its vectors in the same transaction. Archiving a source hides its vectors
 without changing their bytes; restoration exposes retained eligible rows again.
 
-The initial representation preserves exact IEEE float32 little-endian bytes,
+The storage contract preserves exact IEEE float32 little-endian bytes,
 bounded to 8,192 dimensions per vector and 32 vectors per operation. These small
 numerical values belong in the selected DB. Physical uploads, PDFs, images and
-videos continue to belong in the file store. Native ANN types, indexes and query
-operators are still outstanding; a binary vector column alone does not establish
-Oracle/PostgreSQL/MySQL/SQL Server ANN support or performance.
+videos continue to belong in the file store. Oracle now uses a native
+`VECTOR(*, FLOAT32)` column behind this contract; the other adapters still use
+binary columns. Native ANN indexing and application query integration remain
+outstanding. Storage and exact SQL distance checks do not establish ANN support
+or performance.
 
 ## Model-dependent dimensions
 
 Installation DDL does not select an embedding model or fix every vector to one
 width. Each exact `ModelEmbeddingVectorSpace` descriptor includes dimensions,
 model/provider identity, revision, preprocessing and normalization. The Job
-references that descriptor. Binary-vector insert guards require exactly
-`4 * dimensions` bytes; typed validation additionally checks the expected space
+references that descriptor. Oracle's native insert guard compares the actual
+vector dimension count to it; binary-vector insert guards require exactly
+`4 * dimensions` bytes. Typed validation additionally checks the expected space
 and numerical values. Equal dimensions alone never authorize another model's
 vectors. Changing a model requires another exact space and the existing indexing
 lifecycle; it does not relabel earlier rows.
 
 This solves variable-width persistence for the current bounded float32 contract,
-not native ANN layout. Oracle documents a flexible `VECTOR(*, FLOAT32)` column,
-but a vector index requires the indexed column's values to share one dimension
-count; see [column declarations](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/create-tables-using-vector-data-type.html)
-and [index restrictions](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/guidelines-using-vector-indexes.html).
+not native ANN layout. Oracle's flexible `VECTOR(*, FLOAT32)` column accepts the
+tested widths without DDL changes; see
+[column declarations](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/create-tables-using-vector-data-type.html).
+A direct HNSW index over mixed dimensions fails with `ORA-51902`. The current
+[HNSW syntax reference](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/hierarchical-navigable-small-world-index-syntax-and-parameters.html)
+also documents conditional function-based indexes with `ONLINE`, which could
+isolate compatible rows. That mechanism has not yet passed index creation in
+the disposable fixture and is not an implemented layout choice.
 PostgreSQL's pgvector also permits unparameterized vector storage while requiring
 uniform dimensions in an index, with expression/partial indexing available; see
 [its dimensionality guidance](https://github.com/pgvector/pgvector#can-i-store-vectors-with-different-dimensions-in-the-same-column).
@@ -167,6 +175,70 @@ are `/private/tmp/brane-vector-multiple-spaces-{sqlite,postgresql,oracle,mysql}.
 SQL Server's corresponding case is present but has not been executed. Ruff,
 parsing, diff and affected-scope structure/link checks cover this test/doc update;
 product suites and release gates were not repeated.
+
+### Oracle native-vector follow-up
+
+The Oracle adapter now binds `array('f')` values directly to native
+`VECTOR(*, FLOAT32)` storage. Conversion stays inside the Oracle data layer;
+the port still carries exact little-endian float32 bytes. Native reads validate
+the returned type and restore that byte encoding. Native dimensions replace the
+earlier BLOB-length guard. No feature plugin receives SQL or schema access, and
+no temporary BLOB is needed for vector publication. Driver behavior follows
+[the native vector binding interface](https://python-oracledb.readthedocs.io/en/latest/user_guide/vector_data_type.html).
+
+A disposable probe on Oracle `23.26.3.0.0`, python-oracledb `26.0.1`, confirmed
+native round trips at 768 and 1,536 dimensions and exact cosine SQL top-three
+results at both widths. A direct mixed-dimension HNSW index failed with
+`ORA-51902`. Uniform and conditional HNSW creation failed with `ORA-51962`:
+the existing container has `vector_memory_size=0`. No server setting was changed.
+The probe removed its temporary schema. The final log is
+`/private/tmp/brane-oracle-native-vector-probe-final.log`; its earlier positional
+bind error is retained in `/private/tmp/brane-oracle-native-vector-probe.log`.
+The corrected query uses a named bind when referencing the query vector twice.
+
+Two Oracle-specific regressions check native dimension/format and exact cosine
+SQL, plus exact float32 preservation including signed zero, subnormal values,
+rounding and the largest finite values. The initial precision fixture retained
+the wrong normalization in its Job descriptor; the existing guard correctly
+rejected it before storage. The fixture now copies the full selected descriptor's
+normalization. Evidence is retained in
+`/private/tmp/brane-oracle-native-vector-contract.log` and the passing precision
+rerun in `/private/tmp/brane-oracle-native-vector-precision.log`.
+
+The final instrumented native run passed all 15 Oracle message-vector cases
+in 16.5 seconds. It used
+`/private/tmp/brane_oracle_vector_diagnostic.py` followed by
+`tests.integration.relevance.storage.test_message_vectors.OracleMessageVectorTests`,
+with the same Python and worktree `PYTHONPATH` as above. The wrapper records only
+native operation names and error codes around connection setup, then invokes the
+existing disposable Oracle runner. No diagnostic exception was recorded in this
+passing run; `/private/tmp/brane-oracle-native-vector-diagnostic.log`.
+
+The journal's `test_vectors_and_receipt_share_commit_and_rollback` and the
+generation store's
+`test_vectors_journal_and_progress_commit_or_roll_back_together` also passed on
+Oracle. That combined 17-test run is **not a passing run overall**: the vector
+class encountered a connection-setup failure after its large-vector publication,
+followed by cleanup and one-building-Job failures. Its native cause was masked
+by the existing connection error boundary and did not recur with instrumentation.
+The container had not restarted or been OOM-killed, and its recent output
+contained no native error code. The unexplained intermittent connection failure
+is retained in `/private/tmp/brane-oracle-native-vector-final.log`; no production
+retry, timeout or connection policy was changed to conceal it.
+
+`-m unittest tests.architecture.governance.test_policy_storage_composition
+tests.integration.relevance.storage.test_message_vectors.SQLiteMessageVectorTests.test_native_keys_and_dimensions_reject_orphan_or_mismatched_rows -v`
+passed 20 checks; `/private/tmp/brane-native-vector-boundaries.log`. Ruff check
+and format checks, Python parsing, diff whitespace checks and document local-link
+checks passed. The unchanged structure policy passed the four affected parent
+scopes; `/private/tmp/brane-oracle-native-vector-structure.json`. Other engines'
+native suites and exhaustive/release checks were not repeated for this Oracle
+representation change.
+
+These changes target fresh R&D schemas only. Native ANN query plans, supported
+server/feature admission and vector-aware current-version backup/restore remain
+unfinished. Recovery catalogs, serialization and profiles must recognize native
+vectors before this adapter is eligible for dev cutover or qualification.
 
 ## Outstanding before dev cutover
 

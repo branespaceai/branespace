@@ -3,7 +3,10 @@
 These bounded storage methods have no model, ranking, promotion or grant logic.
 """
 
-from oracledb import DB_TYPE_BLOB
+import sys
+from array import array
+
+from oracledb import DB_TYPE_VECTOR
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.relevance_vectors.records import (
@@ -15,6 +18,25 @@ from branespace.data_layer.relevance_vectors.records import (
     space_values,
 )
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
+
+
+def _native_vector(raw):
+    value = array("f")
+    if value.itemsize != 4:
+        raise MessageVectorStorageError("Native vector representation is unavailable.")
+    value.frombytes(raw)
+    if sys.byteorder != "little":
+        value.byteswap()
+    return value
+
+
+def _vector_bytes(value):
+    if type(value) is not array or value.typecode != "f" or value.itemsize != 4:
+        raise MessageVectorStorageError("Stored native vector representation differs.")
+    if sys.byteorder != "little":
+        value = array("f", value)
+        value.byteswap()
+    return value.tobytes()
 
 
 class OracleMessageVectorStore:
@@ -83,8 +105,8 @@ class OracleMessageVectorStore:
             elif existing["stored_content_id"] != item.content_object_id.value:
                 raise MessageVectorStorageError("Message vector source version conflicts.")
             if existing["vector_data"] is None:
-                publications.append((job_id, item.message_id, item.vector_f32le))
-            elif bytes(existing["vector_data"]) != item.vector_f32le:
+                publications.append((job_id, item.message_id, _native_vector(item.vector_f32le)))
+            elif _vector_bytes(existing["vector_data"]) != item.vector_f32le:
                 raise MessageVectorStorageError("Message vector bytes conflict.")
         self._execute_many(
             "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (:1,:2)",
@@ -117,7 +139,12 @@ class OracleMessageVectorStore:
             + ":2 ORDER BY v.message_id OFFSET 0 ROWS FETCH NEXT :3 ROWS ONLY",
             (job_id, after_message_id or "00000000-0000-0000-0000-000000000000", limit),
         )
-        return tuple(message_from_row(item, vector_space) for item in values)
+        return tuple(
+            message_from_row(
+                {**item, "vector_data": _vector_bytes(item["vector_data"])}, vector_space
+            )
+            for item in values
+        )
 
     def _row(self, statement, parameters):
         return row(self._connection, statement, parameters)
@@ -130,25 +157,13 @@ class OracleMessageVectorStore:
 
     def _execute_many(self, statement, values):
         if values:
-            # Retain exact vector bytes through temporary BLOB locators. Direct
-            # array byte binding (even with BLOB input sizing) lost the native
-            # connection at the 32 KiB limit in the disposable Oracle fixture.
-            # These bounded temporary values expire with their references and
-            # the owning connection; no retry follows an uncertain write.
-            parameters = [
-                tuple(
-                    self._connection.createlob(DB_TYPE_BLOB, value)
-                    if type(value) is bytes
-                    else value
-                    for value in record
-                )
-                for record in values
-            ]
+            # Bind native float32 vectors directly, including the maximum-width
+            # batch. No intermediate JSON, LOB or model-dependent schema is used.
             with self._connection.cursor() as cursor:
                 cursor.setinputsizes(
-                    *(DB_TYPE_BLOB if type(value) is bytes else None for value in values[0])
+                    *(DB_TYPE_VECTOR if type(value) is array else None for value in values[0])
                 )
-                cursor.executemany(statement, parameters)
+                cursor.executemany(statement, values)
 
     def _atomic(self):
         return self._transactions.savepoint()

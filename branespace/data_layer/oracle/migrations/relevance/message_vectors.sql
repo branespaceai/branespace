@@ -35,7 +35,7 @@ CREATE TABLE relevance_vector_message_versions (
 CREATE TABLE relevance_message_vectors (
     job_id VARCHAR2(36 CHAR) NOT NULL,
     message_id VARCHAR2(36 CHAR) NOT NULL,
-    vector_data BLOB NOT NULL,
+    vector_data VECTOR(*, FLOAT32) NOT NULL,
     PRIMARY KEY (job_id,message_id),
     FOREIGN KEY (job_id) REFERENCES relevance_message_vector_generations(job_id),
     FOREIGN KEY (message_id) REFERENCES relevance_vector_message_versions(message_id) ON DELETE CASCADE
@@ -53,7 +53,7 @@ CREATE TRIGGER relevance_vector_immutable_3 BEFORE UPDATE ON relevance_message_v
 /
 CREATE TRIGGER relevance_vector_dimensions BEFORE INSERT ON relevance_message_vectors FOR EACH ROW
 DECLARE matches NUMBER; BEGIN
-    SELECT COUNT(*) INTO matches FROM relevance_message_vector_generations g JOIN relevance_text_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=:NEW.job_id AND DBMS_LOB.GETLENGTH(:NEW.vector_data)=s.dimensions*4;
+    SELECT COUNT(*) INTO matches FROM relevance_message_vector_generations g JOIN relevance_text_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=:NEW.job_id AND VECTOR_DIMENSION_COUNT(:NEW.vector_data)=s.dimensions;
     IF matches<>1 THEN RAISE_APPLICATION_ERROR(-20024,'Vector dimensions differ'); END IF;
 END;
 /
