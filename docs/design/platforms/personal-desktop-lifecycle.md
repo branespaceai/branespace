@@ -6419,3 +6419,63 @@ its structural remediation remains unresolved. No exemption or repository-wide
 compliance is claimed. Final review covered log bounds, attempt reservation,
 closed environment, native call flags, exact-handle cleanup and source-only probe
 capture. Native testing is a blocking prerequisite to integrating this runner.
+
+## Linux x86-64 portable ODBC input — 2026-10-16 R&D
+
+The Linux ODBC preparer now accepts an explicit `--architecture x86_64` alongside
+the unchanged default ARM64 selection. Each target fixes its upstream wheel name
+and digest, extension name, ELF machine, native dependencies, symbol requirements
+and compiler flags. Host or wheel metadata cannot silently select another policy.
+The x86-64 recipe uses baseline `-march=x86-64 -mtune=generic`; foreign ELF files,
+unreviewed dependencies/search paths and an increased ABI floor remain rejected.
+
+The pinned [pyodbc 5.3.0 upstream wheel](https://pypi.org/project/pyodbc/5.3.0/)
+has SHA-256 `08b2439500e212625471d32f8fde418075a5ddec556e095e5a4ba56d61df2dc6`.
+The existing exact unixODBC 2.3.14 source pin and complete source/license payloads
+are preserved. The measured manager imports GLIBC 2.2.5, 2.3, 2.3.2, 2.14 and 2.17;
+the extension's imports remain unchanged after adding `$ORIGIN/pyodbc.libs`.
+No application release lock, dependent repository or public artifact was repinned.
+
+The complete changed CLI passed offline as UID 65534 on emulated Linux x86-64,
+with AlmaLinux 8/glibc 2.28 and the previously prepared CPython 3.14.8 base.
+The original configure probe exceeded its 120-second budget while still advancing
+through libtool configuration. Its logs are retained. The successful probe and
+product run used a four-minute configure budget; compilation remains bounded at
+four minutes. The replacement disposable builder uses an init process to reap
+orphaned build children, has no network or host mounts, and installs nothing on
+the host. This is preparation evidence, not native-machine qualification.
+
+The derived wheel SHA-256 is
+`40535c4c2ccd64f0dc9479d2a40bc578aa7774e5fc462f44339d38cc99168c74`.
+Its full RECORD passed validation. A fresh extracted copy was moved to a path
+with spaces, with both its original prefix and build prefix made unavailable.
+An isolated Python subprocess imported pyodbc 5.3.0 and `/proc/self/maps` confirmed
+that it loaded exactly the relocated bundled `pyodbc.libs/libodbc.so.2`.
+Driver enumeration returned an empty list; no SQL Server driver, credentials,
+database connection or instance was installed or created.
+
+Focused commands:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.linux_runtime.test_odbc_wheel -v
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-linux-x64-odbc-20261016/product_rehearsal.py
+docker exec --user 65534:65534 branespace-linux-x64-odbc-init-20261016 /tmp/odbc-probe/runtime/bin/python3.14 -I -B /tmp/odbc-probe/relocation_probe.py
+```
+
+All 19 focused tests passed, including both target profiles and rejection cases.
+Ruff lint/format, diff whitespace and the scoped structure checks for
+`tools/web_shell/linux` and `tests/unit/release/linux_runtime` passed. Final review
+covered explicit target selection, native dependency bounds, preserved wheel
+validation and source notices, exact runtime loading and unchanged ARM64 defaults.
+No complete product suite or release qualification ran; the ARM64 native build
+was not repeated. Full x86-64 Tcl/Tk and dependency closure, application assembly,
+installation/service behavior, physical-host testing and legal-policy completion
+remain separate work.
+
+Inputs, source hashes, both probe attempts, CLI logs, the preparation receipt,
+derived wheel and relocation result are retained under
+`/private/tmp/branespace-linux-x64-odbc-20261016`. The task-owned builders were
+stopped after evidence capture; the live development Core and user databases were
+untouched. Normal updater implementation remains governed by the separately
+recorded owner-approved ADR-162/175 amendment; this dependency preparation does
+not establish automatic update behavior.
