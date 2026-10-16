@@ -1,6 +1,7 @@
 """Real Local Vector retrieval through selected Core storage and the HTTP surface."""
 
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -90,6 +91,59 @@ class SelectedRetrievalContract:
             headers=AUTHORIZATION,
             json={"focus_session_id": self.focus, "max_results": 8},
         )
+
+    def test_query_reuses_maintenance_session_without_retaining_authorization(self):
+        from branespace.app.services.relevance.runtime import query_binding
+
+        self.prepare_index()
+        self.authorize_query()
+        observed = {}
+        original = query_binding.require_relevance_host_projection_maintenance_authorization
+
+        def validate(**kwargs):
+            observed.setdefault(threading.get_ident(), []).append(kwargs["storage"].source.session)
+            return original(**kwargs)
+
+        with patch.object(
+            query_binding, "require_relevance_host_projection_maintenance_authorization", validate
+        ):
+            response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["results"], response.text)
+        # Keep references so closed session objects cannot recycle their identity.
+        worker_checks = max(observed.values(), key=len)
+        self.assertGreater(len(worker_checks), 2)
+        self.assertEqual(len({id(session) for session in worker_checks}), 1)
+        # A later query gets its own worker scope rather than a retained session.
+        later = self.query()
+        self.assertEqual(later.status_code, 200, later.text)
+        self.assertTrue(later.json()["results"], later.text)
+
+    def test_maintenance_revocation_between_transactions_blocks_further_reads(self):
+        from branespace.data_layer.sqlite.relevance.projections.provider_database import (
+            RelevanceProviderDatabaseMode,
+            SQLiteRelevanceProviderDatabaseController,
+        )
+
+        self.prepare_index()
+        self.authorize_query()
+        completed = []
+        original = SQLiteRelevanceProviderDatabaseController.with_transaction
+
+        def read(controller, work):
+            result = original(controller, work)
+            if controller.mode is RelevanceProviderDatabaseMode.READ:
+                completed.append(controller)
+                if len(completed) == 1:
+                    self.revoke(self.maintenance_authorization)
+            return result
+
+        with patch.object(SQLiteRelevanceProviderDatabaseController, "with_transaction", read):
+            response = self.query()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(len(completed), 1)
+        self.assertNotIn("results", response.json())
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
     def test_real_query_returns_indexed_private_target(self):
         self.prepare_index()

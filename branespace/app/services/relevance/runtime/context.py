@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from threading import Lock, get_ident
 from typing import Any
@@ -560,6 +560,7 @@ class RelevanceQueryLocalExecutionBinding:
     ]
     revalidate_currentness: Callable[[], None]
     revalidate_recovery_currentness: Callable[[], None] | None = None
+    invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext
 
     def __post_init__(self) -> None:
         if (
@@ -568,6 +569,7 @@ class RelevanceQueryLocalExecutionBinding:
             or not callable(self.open_provider_database)
             or not callable(self.embed_query)
             or not callable(self.revalidate_currentness)
+            or not callable(self.invocation_read_scope)
             or (
                 self.revalidate_recovery_currentness is not None
                 and not callable(self.revalidate_recovery_currentness)

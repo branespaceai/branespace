@@ -372,7 +372,12 @@ def _invoke_in_mounted_scope(
             RelevanceQueryInvocationReason.MOUNTED_RUNTIME_UNAVAILABLE,
         )
     try:
-        with invocation_read_scope():
+        with (
+            invocation_read_scope(),
+            nullcontext()
+            if local_execution_binding is None
+            else local_execution_binding.invocation_read_scope(),
+        ):
             invocation = operation_scope._run_while_active(
                 lambda: _invoke_while_mounted(
                     app_home=app_home,

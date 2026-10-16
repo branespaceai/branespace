@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -253,6 +254,7 @@ def prepare_relevance_host_local_query_execution_binding(
     revalidate_operation_authority: Callable[[], None],
     revalidate_release_currentness: Callable[[], None],
     revalidate_recovery_currentness: Callable[[], None] | None = None,
+    invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext,
     vault: SecretVault | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
 ) -> RelevanceQueryLocalExecutionBinding:
@@ -346,6 +348,7 @@ def prepare_relevance_host_local_query_execution_binding(
             embed_query=embed_query,
             revalidate_currentness=revalidate_release_currentness,
             revalidate_recovery_currentness=revalidate_recovery_currentness,
+            invocation_read_scope=invocation_read_scope,
         )
     except RelevanceHostLocalExecutionUnavailable:
         raise

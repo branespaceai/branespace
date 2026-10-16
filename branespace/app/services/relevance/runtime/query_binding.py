@@ -13,6 +13,7 @@ from ..maintenance.authorization import (
     require_relevance_host_projection_maintenance_authorization,
 )
 from ..maintenance.planner_protocol import RelevanceHostProjectionPlannerPhase
+from ..persistence.query_reads import RelevanceQueryStorageReads
 from ..query.local_execution import (
     RelevanceHostLocalExecutionUnavailable,
     prepare_relevance_host_local_query_execution_binding,
@@ -60,8 +61,10 @@ def resolve_query_binding(
             ),
         )
 
+        reads = RelevanceQueryStorageReads(lambda: resolver._storage.open(readonly=True))
+
         def revalidate_operation_authority() -> None:
-            with resolver._storage.open(readonly=True) as storage, storage.snapshot():
+            with reads.snapshot() as storage:
                 require_relevance_host_projection_maintenance_authorization(
                     authority_scope=maintenance_scope,
                     storage=storage,
@@ -117,6 +120,7 @@ def resolve_query_binding(
             revalidate_operation_authority=revalidate_operation_authority,
             revalidate_release_currentness=revalidate_release_currentness,
             revalidate_recovery_currentness=revalidate_local_dependencies,
+            invocation_read_scope=reads.scope,
             _mounted_runtime=resolver._mounted_runtime,
             vault=resolver._vault,
         )
