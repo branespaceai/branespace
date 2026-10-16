@@ -1,4 +1,4 @@
-"""Current-user macOS/Linux startup and recovery entrypoints."""
+"""Current-user desktop startup and recovery entrypoints."""
 
 from __future__ import annotations
 
@@ -16,7 +16,10 @@ from branespace.bootstrap.home.paths import resolve_home
 
 _MESSAGES = {
     "macos_user_required": "This service requires a signed-in macOS user. Do not use sudo.",
-    "desktop_user_required": "This service requires a signed-in macOS or Linux user. Do not use sudo.",
+    "desktop_user_required": (
+        "This service requires an unelevated macOS, Linux or Windows user. "
+        "Do not use sudo or Run as administrator."
+    ),
     "service_config_home_unsupported": "This Linux service currently requires the default ~/.config location.",
     "interactive_setup_required": "Complete the installed application's database setup and browser pairing first.",
     "installation_changed": "The instance identity changed. Remove and explicitly register its service again.",
@@ -57,7 +60,8 @@ def register_service_parsers(
     from branespace.app.cli.commands.common.web_shell import add_release_arguments
 
     parser = commands.add_parser(
-        "service", help="Manage macOS/Linux background startup for an installed personal instance."
+        "service",
+        help="Manage personal desktop background startup for an installed personal instance.",
     )
     actions = parser.add_subparsers(dest="service_action", required=True)
     install = actions.add_parser(

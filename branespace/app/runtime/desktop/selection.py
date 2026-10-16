@@ -40,6 +40,7 @@ class ServicePaths:
     home: Path
     user_home: Path
     platform: str = "darwin"
+    local_state_home: Path | None = None
 
     @property
     def label(self) -> str:
@@ -48,6 +49,10 @@ class ServicePaths:
 
     @property
     def directory(self) -> Path:
+        if self.platform == "win32":
+            if self.local_state_home is None:
+                raise DesktopServiceError("desktop_user_required")
+            return self.local_state_home / "branespace/desktop" / self.label
         if self.platform == "linux":
             return self.user_home / ".local/state/branespace/desktop" / self.label
         return self.user_home / "Library/Application Support/branespace/desktop" / self.label
@@ -73,6 +78,9 @@ class ServicePaths:
         return self.user_home / ".config/systemd/user" / (self.label + ".service")
 
     def prepare(self) -> None:
+        if self.platform == "win32":
+            directory(self.directory, private=True, create=True)
+            return
         directory(self.user_home)
         parents = (
             (".local", ".local/state", ".local/state/branespace", ".config", ".config/systemd")
@@ -93,6 +101,11 @@ class ServicePaths:
 def paths_for(home: Path, *, macos_only: bool = False) -> ServicePaths:
     if macos_only and sys.platform != "darwin":
         raise DesktopServiceError("macos_user_required")
+    if sys.platform == "win32":
+        from .windows import user_paths
+
+        user, local = user_paths()
+        return ServicePaths(absolute(str(home)), user, "win32", local)
     if sys.platform not in {"darwin", "linux"} or os.getuid() == 0:
         raise DesktopServiceError("desktop_user_required")
     user_home = Path.home().resolve()

@@ -5013,6 +5013,70 @@ reboot recovery, full release admission and browser onboarding remain unfinished
 These component checks do not qualify a Windows application or enable Windows
 service commands, and the primary dev checkout remains unchanged.
 
+## Windows login-task candidate, 2026-10-16 R&D
+
+The isolated `codex/windows-desktop-inputs-rnd` branch now has a Task Scheduler
+adapter connected to the existing personal desktop lifecycle. It is a candidate
+awaiting native verification, not an established Windows installation path. The
+primary development checkout and live home are unchanged.
+
+The candidate uses the OS-resolved current-user profile and local app-data
+folders, not environment aliases. Registration uses the local Task Scheduler COM
+API through a fixed PowerShell script; bounded variable input is JSON on stdin.
+It creates an exact per-instance task without replacing an existing task, with a
+current-user interactive token, least-privilege execution, protected owner/system/
+Administrators DACL, one login trigger and the selected interpreter/arguments.
+Changed task definitions or ownership are rejected. The OS retry limit is two
+restarts, one minute apart; the existing runner retains its attention latch and
+all release, instance and pairing prerequisites. No password is stored.
+
+Stop sends the existing native shutdown operation once, waits for exclusive
+runner-lock custody, then cancels queued OS retries and requires an observed
+settled task. Lost mutation responses preserve uncertainty. Removal preserves
+instance data and retains the lock directory. Windows operational-file deletion
+now validates and deletes the same retained native handle with sharing denied;
+unsafe ACLs, hard links, alternate streams or active writers cannot fall through
+to a path-based unlink. These native deletion cases are authored but not yet run.
+
+Microsoft's [known folder identities](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)
+provide the profile/local-data locations. Task Scheduler supports the
+[one-minute minimum restart interval](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-restartinterval)
+and a [bounded restart count](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-restartcount).
+Its [exec-action environment expansion](https://learn.microsoft.com/en-us/windows/win32/taskschd/execaction)
+is why the adapter rejects percent-bearing action paths rather than letting the
+selected literal path change at login.
+
+Focused local verification:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.app.desktop.test_windows tests.unit.app.desktop.test_selection tests.unit.app.desktop.test_management tests.unit.app.desktop.test_runner tests.architecture.application.test_desktop_service_boundary -q
+```
+
+**62 cases: 51 passed, 11 native-only cases skipped**, in 0.153 seconds. Portable
+checks cover path resolution, inert command arguments, closed failures, no
+mutation retries, graceful-stop ordering, startup-not-ready timeout, unsettled OS
+stop and removal proof, in addition to existing lifecycle/selection/architecture
+checks. Ruff check/format checking and `git diff --check` passed. The skill
+structure checker passed for `app/runtime/desktop`, `tests/unit/app/desktop`,
+`bootstrap/windows` and `app/cli/commands/desktop`, with no exclusions.
+
+A checksum-verified, exact-source disposable overlay is prepared for the existing
+Python 3.14.8 test runtime. It verifies the installed native dependency baseline
+before loading the candidate modules. Its two opt-in Scheduler cases create and
+remove unique tasks without starting Core; one deliberately changes its own task
+definition and checks that publication/start/stop/removal refuse it. The Mac
+locked before this candidate could be transferred, so these are **unrun tests**.
+No new native result, login-startup proof or release qualification is claimed.
+
+The challenge pass identified two separate remaining prerequisites: a real
+CodexBuddy desktop login is needed for interactive-token execution, and Task
+Scheduler's `Hidden` setting alone does not establish a console-free launcher.
+Actual task XML normalization/ACL readback, native removal, task execution,
+quiet launch, real Core settlement and login/reboot recovery still need empirical
+checks. The existing signed application/release and provider-aware maintenance
+work remains separate. No exhaustive verifier, compatibility repin, final app
+build or canonical evidence was run.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

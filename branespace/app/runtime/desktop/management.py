@@ -11,14 +11,17 @@ from branespace.app.runtime.web_shell.control import (
 )
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
-from .files import DesktopServiceError, is_locked, locked, read_bytes
+from .files import DesktopServiceError, is_locked, locked, remove_file
 from .launchd import LaunchAgent
 from .runner import UPDATE_REVIEW_PENDING, read_state, record
 from .selection import ServicePaths, load, save, select
 from .systemd import SystemdUserService
+from .windows import WindowsUserTask
 
 
-def manager(paths: ServicePaths) -> LaunchAgent | SystemdUserService:
+def manager(paths: ServicePaths) -> LaunchAgent | SystemdUserService | WindowsUserTask:
+    if paths.platform == "win32":
+        return WindowsUserTask(paths)
     return SystemdUserService(paths) if paths.platform == "linux" else LaunchAgent(paths)
 
 
@@ -57,7 +60,9 @@ def start(paths: ServicePaths) -> dict[str, object]:
         return _start(paths, manager(paths))
 
 
-def _start(paths: ServicePaths, agent: LaunchAgent | SystemdUserService) -> dict[str, object]:
+def _start(
+    paths: ServicePaths, agent: LaunchAgent | SystemdUserService | WindowsUserTask
+) -> dict[str, object]:
     selection = load(paths)
     selection.verify_release()
     agent.require_definition(selection)
@@ -138,8 +143,4 @@ def remove(paths: ServicePaths) -> None:
         # Keep the lock directory so a concurrent native caller cannot create a
         # different lock inode. No Core home, installed artifact or binding is removed.
         for path in (paths.selection, paths.state):
-            try:
-                read_bytes(path)
-            except FileNotFoundError:
-                continue
-            path.unlink()
+            remove_file(path)

@@ -106,6 +106,19 @@ def write_bytes(path: Path, raw: bytes, *, replace: bool = False) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+def remove_file(path: Path) -> None:
+    if sys.platform == "win32":
+        from .windows import remove_file as remove_windows
+
+        remove_windows(path)
+        return
+    try:
+        read_bytes(path)
+    except FileNotFoundError:
+        return
+    path.unlink()
+
+
 def read_json(path: Path) -> dict[str, object]:
     def unique(items):
         result = {}

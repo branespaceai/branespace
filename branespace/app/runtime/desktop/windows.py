@@ -69,6 +69,14 @@ def write_bytes(path: Path, raw: bytes, *, replace: bool = False) -> None:
         _file_error(error, "unsafe_service_file")
 
 
+def remove_file(path: Path) -> None:
+    try:
+        with retained_directory(path.parent) as directory:
+            directory.remove(path.name, _MAX_BYTES)
+    except (CoreStorageUnavailable, OSError) as error:
+        _file_error(error, "unsafe_service_file")
+
+
 @contextmanager
 def locked(path: Path):
     with ExitStack() as stack:
@@ -83,3 +91,376 @@ def locked(path: Path):
         # Exceptions from the caller's operation retain their own meaning;
         # only lock acquisition failures are classified as custody failures.
         yield
+
+
+# Task Scheduler is a Windows component. This fixed script uses its local COM
+# API; the only variable inputs arrive as bounded JSON on stdin, never as code.
+_TASK_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$failure = 'service_operation_unverified'
+try {
+  $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $owner = $identity.User.Value
+  $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+  if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    $failure = 'desktop_user_required'; throw 'closed'
+  }
+  $scheduler = New-Object -ComObject 'Schedule.Service'
+  $scheduler.Connect()
+  $folder = $scheduler.GetFolder('\')
+  $definition = $scheduler.NewTask(0)
+  $definition.RegistrationInfo.Author = $owner
+  $definition.RegistrationInfo.Description = 'Branespace personal instance'
+  $definition.RegistrationInfo.URI = '\' + $request.name
+  $definition.Principal.UserId = $owner
+  $definition.Principal.LogonType = 3
+  $definition.Principal.RunLevel = 0
+  $settings = $definition.Settings
+  $settings.Enabled = $true
+  $settings.AllowDemandStart = $true
+  $settings.AllowHardTerminate = $false
+  $settings.DisallowStartIfOnBatteries = $false
+  $settings.StopIfGoingOnBatteries = $false
+  $settings.ExecutionTimeLimit = 'PT0S'
+  $settings.MultipleInstances = 2
+  $settings.RestartInterval = 'PT1M'
+  $settings.RestartCount = 2
+  $settings.Hidden = $true
+  $settings.StartWhenAvailable = $false
+  $settings.WakeToRun = $false
+  $settings.RunOnlyIfIdle = $false
+  $settings.RunOnlyIfNetworkAvailable = $false
+  $settings.IdleSettings.StopOnIdleEnd = $false
+  $trigger = $definition.Triggers.Create(9)
+  $trigger.UserId = $owner
+  $trigger.Enabled = $true
+  $action = $definition.Actions.Create(0)
+  $action.Path = $request.interpreter
+  $action.Arguments = $request.arguments
+  $action.WorkingDirectory = $request.working_directory
+
+  function IsMissing($errorRecord) {
+    $cause = $errorRecord.Exception
+    while ($null -ne $cause.InnerException) { $cause = $cause.InnerException }
+    return $cause.HResult -eq -2147024894
+  }
+  function CanonicalXml([string]$xml) {
+    if ($xml.Length -gt 65536) { throw 'closed' }
+    $copy = $scheduler.NewTask(0)
+    $copy.XmlText = $xml
+    # Enabled is an inspectable OS preference, not a different executable.
+    $copy.Settings.Enabled = $true
+    $document = [Xml.XmlDocument]::new()
+    $document.PreserveWhitespace = $false
+    $document.XmlResolver = $null
+    $document.LoadXml($copy.XmlText)
+    return $document.DocumentElement.OuterXml
+  }
+  function RequireTask($task) {
+    $script:failure = 'registration_changed'
+    if ((CanonicalXml $task.Xml) -cne (CanonicalXml $definition.XmlText)) { throw 'closed' }
+    $security = [Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(5))
+    if ($security.Owner.Value -ne $owner -or
+        -not $security.ControlFlags.HasFlag([Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -or
+        $null -eq $security.DiscretionaryAcl -or $security.DiscretionaryAcl.Count -ne 3) { throw 'closed' }
+    $seen = @{}
+    foreach ($ace in $security.DiscretionaryAcl) {
+      $sid = $ace.SecurityIdentifier.Value
+      if ($ace -isnot [Security.AccessControl.CommonAce] -or
+          $ace.AceQualifier -ne [Security.AccessControl.AceQualifier]::AccessAllowed -or
+          $ace.AceFlags -ne [Security.AccessControl.AceFlags]::None -or
+          $ace.AccessMask -ne 2032127 -or $seen.ContainsKey($sid) -or
+          $sid -notin @($owner, 'S-1-5-18', 'S-1-5-32-544')) { throw 'closed' }
+      $seen[$sid] = $true
+    }
+    $script:failure = 'service_operation_unverified'
+  }
+  $task = $null
+  try { $task = $folder.GetTask($request.name) } catch { if (-not (IsMissing $_)) { throw } }
+  if ($null -eq $task -and $request.operation -eq 'publish') {
+    $security = 'O:' + $owner + 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;' + $owner + ')'
+    # TASK_CREATE, never CREATE_OR_UPDATE: an existing task is not overwritten.
+    $task = $folder.RegisterTaskDefinition($request.name, $definition, 2, $owner, $null, 3, $security)
+  }
+  if ($null -eq $task) {
+    if ($request.operation -ne 'inspect') { $failure = 'registration_changed'; throw 'closed' }
+    $result = @{registered=$false; enabled=$false; state=0; instances=0}
+  } else {
+    RequireTask $task
+    switch ($request.operation) {
+      'inspect' { }
+      'publish' { }
+      'start' {
+        if (-not $task.Enabled -or $task.State -notin @(1,3) -or $task.GetInstances(0).Count -ne 0) {
+          $failure = 'service_start_unverified'; throw 'closed'
+        }
+        $null = $task.Run($null)
+      }
+      'cancel' { $task.Stop(0) }
+      'remove' {
+        if ($task.State -in @(2,4) -or $task.GetInstances(0).Count -ne 0) {
+          $failure = 'service_stop_unverified'; throw 'closed'
+        }
+        $task.Enabled = $false
+        $folder.DeleteTask($request.name, 0)
+        $missing = $false
+        try { $null = $folder.GetTask($request.name) } catch { if (IsMissing $_) { $missing=$true } else { throw } }
+        if (-not $missing) { throw 'closed' }
+        $task = $null
+      }
+      default { throw 'closed' }
+    }
+    if ($null -eq $task) {
+      $result = @{registered=$false; enabled=$false; state=0; instances=0}
+    } else {
+      RequireTask $task
+      $result = @{registered=$true; enabled=[bool]$task.Enabled; state=[int]$task.State;
+                  instances=[int]$task.GetInstances(0).Count}
+    }
+  }
+  [Console]::Out.WriteLine(($result | ConvertTo-Json -Compress))
+} catch {
+  [Console]::Out.WriteLine((@{error=$failure} | ConvertTo-Json -Compress))
+  exit 1
+}
+"""
+
+
+def _native_paths() -> tuple[Path, Path, Path]:
+    """OS-derived paths for this unelevated process user, not environment aliases."""
+    import ctypes as c
+    from uuid import UUID
+
+    try:
+        shell = c.WinDLL("shell32", use_last_error=True)
+        kernel = c.WinDLL("kernel32", use_last_error=True)
+        ole = c.WinDLL("ole32", use_last_error=True)
+        shell.IsUserAnAdmin.argtypes = []
+        shell.IsUserAnAdmin.restype = c.c_int32
+        if shell.IsUserAnAdmin():
+            raise DesktopServiceError("desktop_user_required")
+        shell.SHGetKnownFolderPath.argtypes = [
+            c.c_void_p,
+            c.c_uint32,
+            c.c_void_p,
+            c.POINTER(c.c_void_p),
+        ]
+        shell.SHGetKnownFolderPath.restype = c.c_int32
+        ole.CoTaskMemFree.argtypes = [c.c_void_p]
+        ole.CoTaskMemFree.restype = None
+        folders = []
+        for identity in (
+            "5e6c858f-0e22-4760-9afe-ea3317b67173",  # FOLDERID_Profile
+            "f1b32785-6fba-4fcf-9d55-7b8e7f157091",  # FOLDERID_LocalAppData
+        ):
+            guid = c.create_string_buffer(UUID(identity).bytes_le)
+            value = c.c_void_p()
+            try:
+                if shell.SHGetKnownFolderPath(guid, 0, None, c.byref(value)) != 0 or not value:
+                    raise OSError("Windows user folder unavailable")
+                text = c.wstring_at(value)
+                if not 0 < len(text) <= 4096 or not Path(text).is_absolute():
+                    raise OSError("Windows user folder unavailable")
+                folders.append(Path(text))
+            finally:
+                if value:
+                    ole.CoTaskMemFree(value)
+        kernel.GetSystemDirectoryW.argtypes = [c.c_wchar_p, c.c_uint32]
+        kernel.GetSystemDirectoryW.restype = c.c_uint32
+        buffer = c.create_unicode_buffer(32768)
+        length = kernel.GetSystemDirectoryW(buffer, len(buffer))
+        if not 0 < length < len(buffer):
+            raise OSError("Windows system folder unavailable")
+        return folders[0], folders[1], Path(buffer.value)
+    except (OSError, AttributeError) as error:
+        raise DesktopServiceError("desktop_user_required") from error
+
+
+def user_paths() -> tuple[Path, Path]:
+    user, local, _system = _native_paths()
+    return user, local
+
+
+def _task_request(paths, operation: str, selection) -> dict[str, object]:
+    import base64
+    import json
+    import subprocess
+
+    if paths.platform != "win32" or operation not in {
+        "inspect",
+        "publish",
+        "start",
+        "cancel",
+        "remove",
+    }:
+        raise DesktopServiceError("service_operation_unverified")
+    user, local, system = _native_paths()
+    if user != paths.user_home or local != paths.local_state_home:
+        raise DesktopServiceError("registration_changed")
+    payload = {
+        "name": paths.label,
+        "operation": operation,
+        "interpreter": str(selection.interpreter),
+        "arguments": subprocess.list2cmdline(
+            ["-I", "-B", "-m", "branespace", "shell", "service", "run", "--home", str(paths.home)]
+        ),
+        "working_directory": str(user),
+    }
+    # Task Scheduler expands environment references in exec-action fields.
+    # Do not allow a literal selected path to turn into another path on login.
+    if any("%" in payload[key] for key in ("interpreter", "arguments", "working_directory")):
+        raise DesktopServiceError("invalid_selection")
+    raw = json.dumps(payload, ensure_ascii=True)
+    if len(raw) > 32768:
+        raise DesktopServiceError("invalid_selection")
+    command = [
+        str(system / "WindowsPowerShell/v1.0/powershell.exe"),
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        base64.b64encode(_TASK_SCRIPT.encode("utf-16-le")).decode("ascii"),
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            input=raw,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            timeout=15,
+            check=False,
+            creationflags=0x08000000,
+        )
+        if len(result.stdout) > 4096:
+            raise ValueError("Task result exceeds the closed envelope")
+        value = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        raise DesktopServiceError("service_operation_unverified") from error
+    if (
+        type(value) is dict
+        and set(value) == {"error"}
+        and type(value["error"]) is str
+        and value["error"]
+        in {
+            "desktop_user_required",
+            "registration_changed",
+            "service_start_unverified",
+            "service_stop_unverified",
+            "service_operation_unverified",
+        }
+    ):
+        raise DesktopServiceError(value["error"])
+    if (
+        result.returncode != 0
+        or type(value) is not dict
+        or set(value) != {"registered", "enabled", "state", "instances"}
+        or type(value["registered"]) is not bool
+        or type(value["enabled"]) is not bool
+        or type(value["state"]) is not int
+        or value["state"] not in range(5)
+        or type(value["instances"]) is not int
+        or not 0 <= value["instances"] <= 1
+        or (not value["registered"] and (value["enabled"] or value["state"] or value["instances"]))
+    ):
+        raise DesktopServiceError("service_operation_unverified")
+    return value
+
+
+class WindowsUserTask:
+    """Exact current-user login registration; Core remains the shutdown owner."""
+
+    def __init__(self, paths):
+        self.paths = paths
+
+    def _request(self, operation: str, selection=None) -> dict[str, object]:
+        from .selection import load
+
+        return _task_request(
+            self.paths, operation, selection if selection is not None else load(self.paths)
+        )
+
+    def require_definition(self, selection) -> None:
+        if not self._request("inspect", selection)["registered"]:
+            raise DesktopServiceError("registration_changed")
+
+    def registered(self) -> bool:
+        return self._request("inspect")["registered"]
+
+    def enabled(self) -> bool:
+        return self._request("inspect")["enabled"]
+
+    def publish(self, selection) -> None:
+        result = self._request("publish", selection)
+        if not result["registered"] or not result["enabled"]:
+            raise DesktopServiceError("registration_changed")
+
+    def start(self) -> None:
+        if not self._request("start")["registered"]:
+            raise DesktopServiceError("service_start_unverified")
+
+    def stop(self) -> None:
+        import time
+
+        from branespace.app.runtime.web_shell.control import (
+            WebShellControlError,
+            WebShellControlRequest,
+            WebShellControlUnavailableError,
+            request_installed_runtime_control,
+        )
+
+        from .files import locked as service_lock
+
+        deadline = time.monotonic() + 240
+        shutdown_sent = False
+        while True:
+            with ExitStack() as stack:
+                try:
+                    stack.enter_context(service_lock(self.paths.directory / "runner.lock"))
+                except DesktopServiceError as error:
+                    if str(error) != "service_busy":
+                        raise
+                else:
+                    # Hold startup exclusion before asking the OS to cancel any
+                    # queued retry. No owner can enter Core while this is held.
+                    self._request("cancel")
+                    while True:
+                        state = self._request("inspect")
+                        if state["state"] not in {2, 4} and state["instances"] == 0:
+                            return
+                        if time.monotonic() >= deadline:
+                            raise DesktopServiceError("service_stop_unverified")
+                        time.sleep(0.2)
+            if not shutdown_sent:
+                try:
+                    status = request_installed_runtime_control(
+                        self.paths.home, WebShellControlRequest.create("status")
+                    )
+                except WebShellControlUnavailableError:
+                    pass  # Read-only readiness observation while startup settles.
+                except WebShellControlError as error:
+                    raise DesktopServiceError("service_stop_unverified") from error
+                else:
+                    if status.state != "ok":
+                        raise DesktopServiceError("service_stop_unverified")
+                    try:
+                        result = request_installed_runtime_control(
+                            self.paths.home, WebShellControlRequest.create("shutdown")
+                        )
+                        if result.state != "ok":
+                            raise DesktopServiceError("service_stop_unverified")
+                    except WebShellControlError as error:
+                        # Acceptance may already have stopped the runtime. Do not
+                        # resend a mutation whose response was lost.
+                        raise DesktopServiceError("service_stop_unverified") from error
+                    shutdown_sent = True
+            if time.monotonic() >= deadline:
+                raise DesktopServiceError("service_stop_unverified")
+            time.sleep(0.2)
+
+    def remove(self) -> None:
+        if self._request("remove")["registered"]:
+            raise DesktopServiceError("service_operation_unverified")

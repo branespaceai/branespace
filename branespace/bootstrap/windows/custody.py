@@ -161,6 +161,28 @@ class WindowsBootstrapDirectory:
                     raise CoreStorageUnavailable(_ERROR)
             return contents
 
+    def remove(self, filename: str, max_bytes: int) -> None:
+        """Delete only the retained private file; a failed deletion is not retried."""
+        self.require()
+        _component(filename)
+        try:
+            handle = self.api.open(
+                self.handle, filename, directory=False, removable=True, exclusive=True
+            )
+        except FileNotFoundError:
+            return
+        with ExitStack() as stack:
+            stack.callback(self.api.close, handle)
+            facts = _private(self.api, handle)
+            if facts.directory or not 0 < facts.size <= max_bytes:
+                raise CoreStorageUnavailable(_ERROR)
+            # Validation and disposition use this exact native handle while
+            # write/delete sharing is denied.
+            self.api.delete(handle)
+        self.flush()
+        if self.read(filename, max_bytes) is not None:
+            raise CoreStorageUnavailable(_ERROR)
+
     def publish(
         self, filename: str, contents: bytes, max_bytes: int, *, replace: bool = True
     ) -> None:
