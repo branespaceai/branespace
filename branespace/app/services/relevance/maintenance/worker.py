@@ -69,6 +69,8 @@ class RelevanceHostProjectionMaintenanceWorker:
         self._wake = Event()
         self._stop = Event()
         self._thread: Thread | None = None
+        self._update_pause: object | None = None
+        self._callback_active = False
         self._cycles_completed = 0
         self._attempts_completed = 0
         self._failures_observed = 0
@@ -97,6 +99,50 @@ class RelevanceHostProjectionMaintenanceWorker:
         """Request prompt reconciliation without waiting for projection work."""
 
         self._wake.set()
+
+    def pause_for_update(self) -> object:
+        """Fence new background callbacks without interrupting admitted work.
+
+        The opaque handle owns this worker's pause only. It does not establish
+        instance-wide update readiness or cover direct maintenance commands.
+        """
+
+        with self._lock:
+            self._require_update_owner()
+            if self._update_pause is not None:
+                raise RelevanceMaintenanceWorkerUnavailable(
+                    "relevance maintenance already has an update pause."
+                )
+            self._update_pause = hold = object()
+        self._wake.set()
+        return hold
+
+    def update_pause_settled(self, hold: object) -> bool:
+        with self._lock:
+            self._require_update_pause(hold)
+            return not self._callback_active
+
+    def resume_after_update(self, hold: object) -> None:
+        """Release the exact pause after a postponed update; never restart."""
+
+        with self._lock:
+            self._require_update_pause(hold)
+            self._update_pause = None
+        self._wake.set()
+
+    def _require_update_owner(self) -> None:
+        # All callers hold the admission lock. Shutdown always wins over pause.
+        if self._stop.is_set() or (self._thread is not None and not self._thread.is_alive()):
+            raise RelevanceMaintenanceWorkerUnavailable(
+                "relevance maintenance update owner is unavailable."
+            )
+
+    def _require_update_pause(self, hold: object) -> None:
+        self._require_update_owner()
+        if hold is None or hold is not self._update_pause:
+            raise RelevanceMaintenanceWorkerUnavailable(
+                "relevance maintenance update pause is unavailable."
+            )
 
     def begin_shutdown(self) -> None:
         """Fence subsequent callbacks without interrupting an admitted attempt."""
@@ -157,13 +203,10 @@ class RelevanceHostProjectionMaintenanceWorker:
             self._wake.clear()
 
     def _cycle(self) -> bool:
-        # Admission and shutdown share a lock, but callbacks run outside it so
-        # a slow provider cannot block the nonblocking admission fence.
-        with self._lock:
-            if self._stop.is_set():
-                return False
         try:
-            self._reconcile()
+            admitted, _ = self._callback(self._reconcile)
+            if not admitted:
+                return False
         except Exception:
             with self._lock:
                 self._failures_observed += 1
@@ -174,10 +217,9 @@ class RelevanceHostProjectionMaintenanceWorker:
         more_work = False
         try:
             while attempts < self._max_attempts_per_cycle:
-                with self._lock:
-                    if self._stop.is_set():
-                        break
-                more_work = self._run_once()
+                admitted, more_work = self._callback(self._run_once)
+                if not admitted:
+                    break
                 if type(more_work) is not bool:
                     raise RelevanceMaintenanceWorkerUnavailable(
                         "relevance maintenance run-once result is unavailable."
@@ -194,6 +236,19 @@ class RelevanceHostProjectionMaintenanceWorker:
                 self._attempts_completed += attempts
                 self._cycles_completed += 1
         return attempts == self._max_attempts_per_cycle and more_work
+
+    def _callback[T](self, callback: Callable[[], T]) -> tuple[bool, T | None]:
+        # Admission and update/shutdown fences share a lock. Provider work runs
+        # outside it so acquiring a pause cannot wait on a slow provider.
+        with self._lock:
+            if self._stop.is_set() or self._update_pause is not None:
+                return False, None
+            self._callback_active = True
+        try:
+            return True, callback()
+        finally:
+            with self._lock:
+                self._callback_active = False
 
 
 __all__ = (

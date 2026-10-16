@@ -102,6 +102,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "setup.py",
                 "storage.py",
                 "submission_context.py",
+                "target_authority.py",
             },
             Path("app/services/agents/routing_profiles"): {
                 "__init__.py",

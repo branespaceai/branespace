@@ -255,6 +255,128 @@ class RelevanceHostProjectionMaintenanceWorkerTests(unittest.TestCase):
         self.assertGreaterEqual(worker.snapshot.cycles_completed, 2)
         self.assertEqual(worker.snapshot.failures_observed, 1)
 
+    def test_update_pause_settles_admitted_work_and_resumes_without_restart(self):
+        for phase in ("reconcile", "run_once"):
+            with self.subTest(phase=phase):
+                self._assert_update_pause_settles(phase)
+
+    def _assert_update_pause_settles(self, phase):
+        entered, release, resumed = threading.Event(), threading.Event(), threading.Event()
+        calls = []
+
+        def callback(name):
+            calls.append(name)
+            if name == phase and not entered.is_set():
+                entered.set()
+                if not release.wait(2):
+                    raise AssertionError("admitted callback was not released")
+            elif name == phase:
+                resumed.set()
+
+        worker = RelevanceHostProjectionMaintenanceWorker(
+            reconcile=lambda: callback("reconcile"),
+            run_once=lambda: callback("run_once") or False,
+            poll_interval_seconds=1,
+        )
+        try:
+            worker.start()
+            self.assertTrue(entered.wait(1))
+            hold = worker.pause_for_update()
+            self.assertFalse(worker.update_pause_settled(hold))
+            worker.wake()
+            self.assertFalse(resumed.wait(0.02))
+            release.set()
+            self._wait_for(lambda: worker.update_pause_settled(hold))
+            before = list(calls)
+            for _ in range(3):
+                worker.wake()
+            time.sleep(0.03)
+            self.assertEqual(calls, before)
+            self.assertTrue(worker.snapshot.running)
+            worker.resume_after_update(hold)
+            self.assertTrue(resumed.wait(1))
+            self.assertEqual(worker.snapshot.failures_observed, 0)
+        finally:
+            release.set()
+            worker.stop(timeout_seconds=1)
+
+    def test_update_pause_is_owned_and_stale_handles_cannot_resume_a_later_pause(self):
+        first = RelevanceHostProjectionMaintenanceWorker(
+            reconcile=lambda: None, run_once=lambda: False
+        )
+        second = RelevanceHostProjectionMaintenanceWorker(
+            reconcile=lambda: None, run_once=lambda: False
+        )
+        hold = first.pause_for_update()
+        other = second.pause_for_update()
+        self.assertTrue(first.update_pause_settled(hold))
+        for invalid in (None, object(), other):
+            with self.subTest(invalid=type(invalid).__name__):
+                with self.assertRaises(RelevanceMaintenanceWorkerUnavailable):
+                    first.resume_after_update(invalid)
+                with self.assertRaises(RelevanceMaintenanceWorkerUnavailable):
+                    first.update_pause_settled(invalid)
+        with self.assertRaises(RelevanceMaintenanceWorkerUnavailable):
+            first.pause_for_update()
+        first.resume_after_update(hold)
+        later = first.pause_for_update()
+        with self.assertRaises(RelevanceMaintenanceWorkerUnavailable):
+            first.resume_after_update(hold)
+        self.assertTrue(first.update_pause_settled(later))
+        first.resume_after_update(later)
+        second.resume_after_update(other)
+
+    def test_update_pause_can_fence_startup_but_cannot_reverse_shutdown(self):
+        ran = threading.Event()
+        worker = RelevanceHostProjectionMaintenanceWorker(reconcile=ran.set, run_once=lambda: False)
+        hold = worker.pause_for_update()
+        try:
+            worker.start()
+            worker.wake()
+            self.assertFalse(ran.wait(0.03))
+            self.assertTrue(worker.update_pause_settled(hold))
+            worker.begin_shutdown()
+            for operation in (
+                lambda: worker.resume_after_update(hold),
+                lambda: worker.update_pause_settled(hold),
+                worker.pause_for_update,
+            ):
+                with self.assertRaises(RelevanceMaintenanceWorkerUnavailable):
+                    operation()
+            worker.wake()
+        finally:
+            worker.stop(timeout_seconds=1)
+        self.assertFalse(ran.is_set())
+        with self.assertRaises(RelevanceMaintenanceWorkerUnavailable):
+            worker.start()
+
+    def test_failure_of_paused_inflight_work_is_retained_without_retry(self):
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        def attempt():
+            calls.append("attempt")
+            entered.set()
+            if not release.wait(2):
+                raise AssertionError("test callback was not released")
+            raise RuntimeError("fixture uncertain provider outcome")
+
+        worker = RelevanceHostProjectionMaintenanceWorker(reconcile=lambda: None, run_once=attempt)
+        try:
+            worker.start()
+            self.assertTrue(entered.wait(1))
+            hold = worker.pause_for_update()
+            release.set()
+            self._wait_for(lambda: worker.update_pause_settled(hold))
+            self._wait_for(lambda: worker.snapshot.failures_observed == 1)
+            worker.wake()
+            time.sleep(0.03)
+            self.assertEqual(calls, ["attempt"])
+            self.assertEqual(worker.snapshot.attempts_completed, 0)
+        finally:
+            release.set()
+            worker.stop(timeout_seconds=1)
+
     @staticmethod
     def _wait_for(predicate: object) -> None:
         deadline = time.monotonic() + 1

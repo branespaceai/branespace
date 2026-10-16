@@ -6479,3 +6479,49 @@ stopped after evidence capture; the live development Core and user databases wer
 untouched. Normal updater implementation remains governed by the separately
 recorded owner-approved ADR-162/175 amendment; this dependency preparation does
 not establish automatic update behavior.
+
+
+## Reversible background update holds — R&D 2026-10-16
+
+**Status: two owner-local slices implemented and tested; whole-instance update
+coordination remains incomplete.** This implements part of the approved normal
+update design under ADR-162/175. It adds no separate user preparation step.
+
+The relevance maintenance worker can now pause new callbacks while an admitted
+callback settles. Releasing the exact pause resumes the same worker. The scheduler
+can pause new claims while its admitted startup, clock work, dispatch futures,
+conversations and presentation owners settle. Idle paused ticks leave storage and
+due times untouched. A clock jump observed during a pause retains the existing
+missed-time policy for resume. Neither owner treats a timeout as settlement,
+replays work, grants authority or reverses shutdown. Foreign and stale pause
+handles are rejected; unresolved cleanup remains busy.
+
+The closest full-interface experiment used normal startup/onboarding, registered
+plugins, selected SQLite, HTTP, the host clock and a synthetic loopback model. A
+due task remained unclaimed during an idle pause. After resume, a second pause
+observed the actual running conversation as busy. That conversation completed
+while the scheduler stayed paused. Resume and a normal restart preserved exactly
+one completed occurrence. Existing ordinary/routed consent, revocation and
+restart scenarios also passed.
+
+Validation: 32 focused worker/schedule tests, the one complete pause scenario,
+five existing scheduling/permission workflows, and 14 architecture checks passed
+after correcting an existing stale module inventory for `routing/target_authority.py`.
+Ruff lint/format, diff whitespace and five scoped source/test structure checks
+passed. Test discovery was refreshed and validated for 19,242 tests in 1,652
+modules; the exhaustive suites were not run. The existing 1,694-line
+`tools/repository/test-tiers.toml` still exceeds the 1,000-line structural limit;
+only its counts/hashes changed, without an exemption or additional entries.
+
+Exact commands, timings, failed baseline observations and evidence limits are in
+`/private/tmp/branespace-update-holds-evidence-20261016.md`; individual logs use
+the `branespace-update-holds-` and `branespace-update-scheduler-` prefixes there.
+All homes and model/tool services were disposable. This did not alter the live
+development instance or publish/rebuild a release.
+
+These pause handles cover their named background owners only. HTTP intake,
+Agent Runs, channels, computer/effect ownership, mounted operations and direct
+maintenance still need coordinated admission. Native package custody, compatible
+selected-storage admission, replacement and restart then need one complete
+disposable update rehearsal. No complete updater, package-manager update flow,
+cross-platform qualification or release eligibility is claimed by this slice.

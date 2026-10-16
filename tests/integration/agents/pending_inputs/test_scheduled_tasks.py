@@ -2,12 +2,16 @@
 
 import os
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.server.features.agents.scheduling.endpoint import AppSchedulerEndpoint
 from branespace.app.services.agents.scheduling.service import ScheduledTasks
 from branespace.kernel.domain.agents.scheduling.contract import timestamp, utc_time
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
@@ -189,6 +193,231 @@ class ScheduledTaskTests(unittest.TestCase):
             )
         with self.assertRaises(ScheduleConflict):
             self.service.claim_due()
+
+
+class SchedulerUpdatePauseTests(unittest.TestCase):
+    """Real selected storage; controlled dispatch only at the execution boundary."""
+
+    setUp = ScheduledTaskTests.setUp
+    save = ScheduledTaskTests.save
+
+    def scheduler(self):
+        endpoint = AppSchedulerEndpoint(
+            home=self.sessions.app_home,
+            roots=(),
+            mounted=None,
+            sessions=SimpleNamespace(_service=self.sessions),
+            tools=SimpleNamespace(),
+            routing=None,
+        )
+        endpoint.service = self.service
+        self.addCleanup(endpoint.stop)
+        return endpoint
+
+    def test_idle_update_pause_leaves_due_occurrences_and_storage_untouched(self):
+        self.save(once=True)
+        self.now += timedelta(hours=1)
+        scheduler = self.scheduler()
+        before = self.service.snapshot()
+        hold = scheduler.pause_for_update()
+        with patch.object(self.service, "transaction", side_effect=AssertionError("paused I/O")):
+            for _ in range(3):
+                scheduler.tick()
+                self.assertTrue(scheduler.update_pause_settled(hold))
+        self.assertEqual(self.service.snapshot(), before)
+        scheduler.resume_after_update(hold)
+        with patch.object(self.service, "claim_due", wraps=self.service.claim_due) as claim:
+            with patch(
+                "branespace.app.server.features.agents.scheduling.endpoint.ScheduledExecution",
+                side_effect=RuntimeError("fixture dispatch unavailable"),
+            ):
+                scheduler.tick()
+            claim.assert_called_once()
+        task = self.service.snapshot()[0]
+        self.assertEqual(len(task["occurrences"]), 1)
+        self.assertEqual(task["occurrences"][0]["state"], "outcome_unknown")
+        scheduler.tick()
+        self.assertEqual(self.service.snapshot(), [task])
+
+    def test_pause_during_claim_preserves_admitted_dispatch_until_settlement(self):
+        self.save()
+        self.now += timedelta(hours=1)
+        scheduler = self.scheduler()
+        claim_entered, claim_release = threading.Event(), threading.Event()
+        dispatch_entered, dispatch_release = threading.Event(), threading.Event()
+        original = self.service.claim_due
+        executions = []
+
+        def claim(**kwargs):
+            claim_entered.set()
+            if not claim_release.wait(3):
+                raise AssertionError("claim was not released")
+            return original(**kwargs)
+
+        class Execution:
+            def __init__(self, owner, occurrence):
+                self.owner, self.occurrence = owner, occurrence
+                self.closed = False
+                executions.append(self)
+
+            def dispatch(self):
+                dispatch_entered.set()
+                if not dispatch_release.wait(3):
+                    raise AssertionError("dispatch was not released")
+                self.owner.service.fail(self.occurrence.occurrence_id, "Fixture uncertain outcome.")
+
+            def poll(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(self.service, "claim_due", side_effect=claim),
+            patch(
+                "branespace.app.server.features.agents.scheduling.endpoint.ScheduledExecution",
+                Execution,
+            ),
+        ):
+            future = pool.submit(scheduler.tick)
+            try:
+                self.assertTrue(claim_entered.wait(2))
+                hold = scheduler.pause_for_update()
+                self.assertFalse(scheduler.update_pause_settled(hold))
+                claim_release.set()
+                self.assertTrue(dispatch_entered.wait(2))
+                future.result(timeout=2)
+                self.assertFalse(scheduler.update_pause_settled(hold))
+                self.assertFalse(executions[0].closed)
+                self.now += timedelta(hours=1)
+                before = self.service.snapshot()
+                scheduler.tick()
+                self.assertEqual(self.service.snapshot(), before)
+                dispatch_release.set()
+                with scheduler._lock:
+                    dispatched = tuple(scheduler._futures.values())
+                for dispatched_future in dispatched:
+                    dispatched_future.result(timeout=2)
+                scheduler.tick()
+                self.assertTrue(scheduler.update_pause_settled(hold))
+                self.assertTrue(executions[0].closed)
+                task = self.service.snapshot()[0]
+                self.assertEqual(task["state"], "paused")
+                self.assertEqual(task["occurrences"][0]["state"], "outcome_unknown")
+                scheduler.resume_after_update(hold)
+                scheduler.tick()
+                self.assertEqual(self.service.snapshot(), [task])
+                self.assertEqual(len(executions), 1)
+            finally:
+                claim_release.set()
+                dispatch_release.set()
+
+    def test_unsettled_execution_close_keeps_update_busy(self):
+        self.save(once=True)
+        self.now += timedelta(hours=1)
+        scheduler = self.scheduler()
+        (occurrence,) = self.service.claim_due()
+        self.service.fail(occurrence.occurrence_id)
+        execution = SimpleNamespace(
+            occurrence=occurrence,
+            poll=lambda: None,
+            close=lambda: None,
+        )
+        scheduler._executions[occurrence.occurrence_id] = execution
+        hold = scheduler.pause_for_update()
+        with patch.object(execution, "close", side_effect=RuntimeError("still settling")):
+            with self.assertRaisesRegex(RuntimeError, "still settling"):
+                scheduler.tick()
+            self.assertFalse(scheduler.update_pause_settled(hold))
+        scheduler.tick()
+        self.assertTrue(scheduler.update_pause_settled(hold))
+
+    def test_clock_jump_while_paused_is_applied_before_new_admission(self):
+        self.save(once=True)
+        scheduler = self.scheduler()
+        hold = scheduler.pause_for_update()
+        self.now += timedelta(hours=2)
+        with patch.object(self.service, "transaction", side_effect=AssertionError("paused I/O")):
+            scheduler.tick(advance_missed=True)
+            scheduler.tick()
+            self.assertTrue(scheduler.update_pause_settled(hold))
+        scheduler.resume_after_update(hold)
+        scheduler.tick()
+        task = self.service.snapshot()[0]
+        self.assertEqual(task["state"], "missed")
+        self.assertEqual(task["occurrences"], [])
+
+    def test_paused_clock_does_not_clear_an_unresolved_scheduler_error(self):
+        scheduler = self.scheduler()
+        hold = scheduler.pause_for_update()
+        scheduler._error = "Scheduling needs attention. Review active tasks."
+        with patch.object(scheduler._stop, "wait", side_effect=(False, True)):
+            scheduler._run()
+        self.assertEqual(scheduler._error, "Scheduling needs attention. Review active tasks.")
+        scheduler.resume_after_update(hold)
+        with patch.object(scheduler._stop, "wait", side_effect=(False, True)):
+            scheduler._run()
+        self.assertIsNone(scheduler._error)
+
+    def test_pause_ownership_cannot_be_reused_or_reverse_shutdown(self):
+        first, second = self.scheduler(), self.scheduler()
+        hold, foreign = first.pause_for_update(), second.pause_for_update()
+        for invalid in (None, object(), foreign):
+            with self.assertRaises(RuntimeError):
+                first.update_pause_settled(invalid)
+            with self.assertRaises(RuntimeError):
+                first.resume_after_update(invalid)
+        with self.assertRaises(RuntimeError):
+            first.pause_for_update()
+        with (
+            patch.object(self.service, "recover", side_effect=AssertionError("paused recovery")),
+            self.assertRaises(RuntimeError),
+        ):
+            first.start()
+        first.resume_after_update(hold)
+        later = first.pause_for_update()
+        with self.assertRaises(RuntimeError):
+            first.resume_after_update(hold)
+        self.assertTrue(first.update_pause_settled(later))
+        first.begin_shutdown()
+        for operation in (
+            first.pause_for_update,
+            lambda: first.update_pause_settled(later),
+            lambda: first.resume_after_update(later),
+            first.start,
+        ):
+            with self.assertRaises(RuntimeError):
+                operation()
+        second.resume_after_update(foreign)
+
+    def test_pause_during_startup_waits_for_admitted_recovery(self):
+        scheduler = self.scheduler()
+        entered, release = threading.Event(), threading.Event()
+        original = self.service.recover
+
+        def recover():
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("startup was not released")
+            original()
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(self.service, "recover", side_effect=recover),
+        ):
+            starting = pool.submit(scheduler.start)
+            try:
+                self.assertTrue(entered.wait(2))
+                hold = scheduler.pause_for_update()
+                self.assertFalse(scheduler.update_pause_settled(hold))
+                release.set()
+                starting.result(timeout=2)
+                self.assertTrue(scheduler.update_pause_settled(hold))
+                self.assertTrue(scheduler._thread.is_alive())
+                scheduler.resume_after_update(hold)
+            finally:
+                release.set()
 
 
 class SelectedSchedulingContract:

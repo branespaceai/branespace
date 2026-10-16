@@ -23,6 +23,10 @@ class AppSchedulerEndpoint:
         self.service = ScheduledTasks(home, self.planner, execution=sessions._service._execution)
         self._stop, self._lock = Event(), RLock()
         self._thread = None
+        self._starting = False
+        self._tick_active = False
+        self._update_pause = None
+        self._missed_pending = False
         self._executions, self._futures = {}, {}
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="scheduled-task")
         self._error = None
@@ -61,12 +65,57 @@ class AppSchedulerEndpoint:
         return tuple(owner for execution in executions for owner in execution.owners())
 
     def start(self):
-        if self._thread is not None or self._stop.is_set():
-            raise RuntimeError("Scheduler is already started or closed.")
-        self.service.reconcile()
-        self.service.recover()
-        self._thread = Thread(target=self._run, name="schedule-clock", daemon=True)
-        self._thread.start()
+        with self._lock:
+            if self._thread is not None or self._starting or self._stop.is_set():
+                raise RuntimeError("Scheduler is already started or closed.")
+            if self._update_pause is not None:
+                raise RuntimeError("Scheduler has an update pause.")
+            self._starting = True
+        try:
+            self.service.reconcile()
+            self.service.recover()
+            with self._lock:
+                if self._stop.is_set():
+                    raise RuntimeError("Scheduler closed during startup.")
+                self._thread = Thread(target=self._run, name="schedule-clock", daemon=True)
+                self._thread.start()
+        finally:
+            with self._lock:
+                self._starting = False
+
+    def pause_for_update(self):
+        """Pause new clock admission; continue settling already claimed work.
+
+        This handle covers this scheduler's background work only. HTTP intake,
+        other execution owners and instance-wide update custody are separate.
+        """
+        with self._lock:
+            self._require_update_owner()
+            if self._update_pause is not None:
+                raise RuntimeError("Scheduler already has an update pause.")
+            self._update_pause = hold = object()
+            return hold
+
+    def update_pause_settled(self, hold):
+        with self._lock:
+            self._require_update_pause(hold)
+            return not (self._starting or self._tick_active or self._executions or self._futures)
+
+    def resume_after_update(self, hold):
+        """Release only this pause, without recovering or replaying occurrences."""
+        with self._lock:
+            self._require_update_pause(hold)
+            self._update_pause = None
+
+    def _require_update_owner(self):
+        # Called with the admission lock held; shutdown is irreversible.
+        if self._stop.is_set() or (self._thread is not None and not self._thread.is_alive()):
+            raise RuntimeError("Scheduler update owner is unavailable.")
+
+    def _require_update_pause(self, hold):
+        self._require_update_owner()
+        if hold is None or hold is not self._update_pause:
+            raise RuntimeError("Scheduler update pause is unavailable.")
 
     def _run(self):
         previous = time.time()
@@ -75,19 +124,32 @@ class AppSchedulerEndpoint:
             try:
                 # Wall time detects suspension on systems whose monotonic clock
                 # excludes sleep. Backward jumps also discard stale due work.
-                if not 0 <= now - previous <= 15:
-                    self.service.advance_missed()
-                self.tick()
-                with self._lock:
-                    self._error = None
+                if self.tick(advance_missed=not 0 <= now - previous <= 15):
+                    with self._lock:
+                        self._error = None
             except Exception:
                 with self._lock:
                     self._error = "Scheduling needs attention. Review active tasks."
             previous = now
 
-    def tick(self):
-        if self._stop.is_set():
-            return
+    def tick(self, *, advance_missed=False):
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            self._missed_pending |= advance_missed
+            if self._starting or self._tick_active:
+                return False
+            if self._update_pause is not None and not (self._executions or self._futures):
+                return False
+            self._tick_active = True
+        try:
+            self._tick()
+            return True
+        finally:
+            with self._lock:
+                self._tick_active = False
+
+    def _tick(self):
         with self._lock:
             futures, executions = tuple(self._futures.items()), tuple(self._executions.items())
         for identity, future in futures:
@@ -113,9 +175,23 @@ class AppSchedulerEndpoint:
                 with self._lock:
                     self._executions.pop(identity, None)
         with self._lock:
+            if self._stop.is_set() or self._update_pause is not None:
+                return
+            advance_missed, self._missed_pending = self._missed_pending, False
+        if advance_missed:
+            try:
+                self.service.advance_missed()
+            except BaseException:
+                with self._lock:
+                    self._missed_pending = True
+                raise
+        with self._lock:
+            if self._stop.is_set() or self._update_pause is not None:
+                return
+            # This is claim admission. A later pause waits for this bounded
+            # batch and its executions; it must not cancel an accepted claim.
+            # Provider/database calls stay outside the lock.
             capacity = 4 - len(self._executions)
-        if self._stop.is_set():
-            return
         for occurrence in self.service.claim_due(maximum=capacity):
             try:
                 if self._stop.is_set():
@@ -130,7 +206,8 @@ class AppSchedulerEndpoint:
                 self.service.fail(occurrence.occurrence_id)
 
     def begin_shutdown(self):
-        self._stop.set()
+        with self._lock:
+            self._stop.set()
 
     def stop(self):
         self.begin_shutdown()
