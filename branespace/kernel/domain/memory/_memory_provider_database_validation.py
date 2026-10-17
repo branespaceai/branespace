@@ -72,8 +72,10 @@ def normalize_memory_provider_database_migrations(
     migration_type: type,
     error_type: type[ValueError],
 ) -> tuple[tuple[str, str], ...]:
-    if type(value) is not tuple or not value:
-        raise error_type("migrations must be a non-empty tuple.")
+    # Selected-database schemas belong to the storage adapter. A feature
+    # release may declare no migrations; seal that exact absence as well.
+    if type(value) is not tuple:
+        raise error_type("migrations must be an exact tuple.")
     migrations: list[tuple[str, str]] = []
     seen_paths: set[str] = set()
     for migration in value:

@@ -108,6 +108,23 @@ def _binding(
 
 
 class MemoryRevectorizationActiveGenerationPinDomainTests(unittest.TestCase):
+    def test_absent_plugin_migrations_are_sealed_without_losing_identity(self):
+        kwargs = _binding_kwargs()
+        original = seal_memory_revectorization_active_generation_pin_database_binding(**kwargs)
+        kwargs["migrations"] = ()
+        selected = seal_memory_revectorization_active_generation_pin_database_binding(**kwargs)
+        self.assertEqual(selected.migrations, ())
+        self.assertNotEqual(selected.seal_digest, original.seal_digest)
+        self.assertIs(
+            revalidate_memory_revectorization_active_generation_pin_database_binding(selected),
+            selected,
+        )
+        object.__setattr__(selected, "migrations", original.migrations)
+        with self.assertRaises(
+            MemoryRevectorizationActiveGenerationPinDatabaseBindingValidationError
+        ):
+            revalidate_memory_revectorization_active_generation_pin_database_binding(selected)
+
     def test_binding_is_a_distinct_literal_read_only_revectorization_shape(self) -> None:
         start_purpose = _start_purpose()
         start = _binding(read_purpose=start_purpose)
@@ -322,7 +339,7 @@ class MemoryRevectorizationActiveGenerationPinDomainTests(unittest.TestCase):
             ("memory_scope_digest", "sha256:" + ("A" * 64)),
             ("operation_nonce", _OPERATION_NONCE.upper()),
             ("read_purpose", object()),
-            ("migrations", ()),
+            ("migrations", []),
         )
         for field_name, invalid_value in invalid_fields:
             with self.subTest(field_name=field_name):

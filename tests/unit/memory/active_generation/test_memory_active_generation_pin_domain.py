@@ -110,6 +110,18 @@ def _binding(
 
 
 class MemoryActiveGenerationPinDatabaseDomainTests(unittest.TestCase):
+    def test_absent_plugin_migrations_are_sealed_without_losing_identity(self):
+        kwargs = _binding_kwargs()
+        original = seal_memory_active_generation_pin_database_binding(**kwargs)
+        kwargs["migrations"] = ()
+        selected = seal_memory_active_generation_pin_database_binding(**kwargs)
+        self.assertEqual(selected.migrations, ())
+        self.assertNotEqual(selected.seal_digest, original.seal_digest)
+        self.assertIs(revalidate_memory_active_generation_pin_database_binding(selected), selected)
+        object.__setattr__(selected, "migrations", original.migrations)
+        with self.assertRaises(MemoryActiveGenerationPinDatabaseBindingValidationError):
+            revalidate_memory_active_generation_pin_database_binding(selected)
+
     def test_binding_is_a_distinct_literal_read_only_preflight_identity(self) -> None:
         for capability_name in (
             MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -258,7 +270,7 @@ class MemoryActiveGenerationPinDatabaseDomainTests(unittest.TestCase):
             ("participant_required", 1),
             ("memory_scope_digest", "sha256:" + ("A" * 64)),
             ("operation_nonce", _OPERATION_NONCE.upper()),
-            ("migrations", ()),
+            ("migrations", []),
         )
         for field_name, invalid_value in invalid_fields:
             with self.subTest(field_name=field_name, invalid_value=invalid_value):

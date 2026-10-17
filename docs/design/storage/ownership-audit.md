@@ -303,8 +303,11 @@ Memory recovery now has focused snapshot/archive replacement evidence on SQLite,
 PostgreSQL, Oracle and MySQL. It preserves exact vector bytes, tombstones,
 observation receipts and all rebuild states without settling unfinished Jobs.
 This rehearsal corrected missing binary and bounded-text value support in the
-PostgreSQL/MySQL archive readers. Native Memory ANN, SQL Server recovery and the
-complete cutover remain unfinished; no live plugin activation or dev-home cutover
-has occurred. See the
+PostgreSQL/MySQL archive readers. Actual first-party Memory installation and
+activation now use no private migrations; retention, remount/recall and forgetting
+pass on all four tested engines without a second database. Binding seals retain
+the exact absence of plugin migrations. Native Memory ANN, SQL Server execution
+and recovery, legacy SQL cleanup and the complete installed workflow remain
+unfinished; no live plugin activation or dev-home cutover has occurred. See the
 [Memory corpus checkpoint](memory-corpus-storage-rd.md) for exact scope and
 verification limits.

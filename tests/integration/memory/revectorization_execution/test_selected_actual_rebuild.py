@@ -93,6 +93,10 @@ class SelectedActualRebuildTests(unittest.TestCase):
             ):
                 shutil.copy2(plugin / name, package / name)
                 manifest["runtime_artifacts"].append("selected_memory/" + name)
+            # This selected-store handler has no private migration obligation.
+            # Exercise HTTP admission/recovery with the same empty declaration
+            # as the real first-party manifest, without deleting a sidecar.
+            manifest["migrations"] = []
             manifest_path.write_text(json.dumps(manifest))
 
         with (
@@ -117,7 +121,7 @@ class SelectedActualRebuildTests(unittest.TestCase):
             expected_pin=self.generation.generation_pin,
         )
         self.private_database = plugin_database_path(self.home, plugin_id=source.MEMORY_PLUGIN_ID)
-        self.private_database.unlink()
+        self.assertFalse(self.private_database.exists())
         self.wake = UnavailableWake()
 
     @contextmanager

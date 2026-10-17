@@ -1,7 +1,7 @@
 # Selected-database Memory corpus — R&D checkpoint
 
 Date: 2026-10-17. This is implementation evidence, not architecture authority,
-plugin runtime cutover or release qualification. It implements the physical
+live plugin cutover or release qualification. It implements the physical
 custody correction already accepted in
 [ADR-175](../../adr/decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md)
 and its amendment to
@@ -551,15 +551,97 @@ terminal receipts, so the corpus's promotion/abandonment cannot incorrectly
 settle the host's recovery state. Binary codec checks distinguish NULL, text,
 numbers and bytes and reject malformed/noncanonical encodings.
 
+## Actual activation without a second database
+
+The first-party manifest still declared three private SQLite migrations after
+its handlers moved to selected storage. A disposable installation through the
+real install, enable and activate commands reproduced a second database being
+created. The manifest now declares no feature-owned migrations. Its selected
+adapter supplies the schema during instance initialization.
+
+The same rehearsal then exposed an obsolete binding assumption: Memory required
+at least one private migration even when its selected-store facade needed none.
+The existing binding validator now accepts an exact empty tuple and includes that
+absence in the seal. It still validates every declared path/checksum, uniqueness,
+release identity, scope, contract and operation custody. Tests reject replacing
+the sealed empty tuple with another migration inventory. There is no new SQL
+interface and no change to selected storage admission or permission policy.
+
+The replacement actual-plugin fixture copies the complete manifest and every
+declared runtime artifact unchanged. Only the separate model/caller fixtures
+are synthetic. It no longer deletes a private database before invoking Memory.
+Two tests pass on each of SQLite, PostgreSQL, Oracle and MySQL:
+
+- install/enable/activate, retain through structured inference and embedding,
+  read the selected-store receipt, stop/remount, recall, query, forget/reconcile,
+  and verify exclusion from both manager and recall;
+- activate without granting Memory observation permission and verify refusal
+  without a retained observation.
+
+Neither case creates a private database at activation or afterward. These are
+real mounted plugin lifecycles using deterministic local model providers. They
+are not a packaged installation, a whole-process restart, an external model test
+or release qualification. SQL Server has the same defined cases but was not run.
+The final native pairs took PostgreSQL 22.515 seconds, Oracle 22.756 seconds and
+MySQL 31.531 seconds. Oracle's fixture reads its current settings revision because
+its two tests share one disposable namespace; it does not bypass revision checks.
+
+The six existing SQLite HTTP/Job rebuild checks now also declare no private
+migrations and assert that no sidecar is created. They cover promotion, restart
+at the saved checkpoint, cancellation before/after a batch, a lost committed-batch
+acknowledgement and premature-promotion rejection. They use the actual rebuilding
+handler in a synthetic capability fixture, not the complete first-party manifest.
+The 22 binding-domain tests and two import-boundary checks passed alongside those
+six and the two actual-plugin SQLite cases: **32 local Core checks** in 17.081
+seconds. The two focused plugin manifest/import checks and six server-database
+activation cases also passed, for **40 focused checks in this slice**.
+
+Commands (run from Core, with `BRANESPACE_MEMORY_PLUGIN_SOURCE` pointing to the
+staged plugin's `memory` directory):
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.integration.memory.provider_database.test_selected_actual_plugin.SelectedActualPluginTests tests.integration.memory.provider_database.test_memory_provider_database_domain tests.unit.memory.active_generation.test_memory_active_generation_pin_domain tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_active_generation_pin_domain tests.integration.memory.revectorization_execution.test_selected_actual_rebuild.SelectedActualRebuildTests tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces -v
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-memory-recovery-postgresql.py tests.integration.memory.provider_database.test_selected_actual_plugin.PostgreSQLInstalledMemoryTests
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-run-oracle-record-vectors.py tests.integration.memory.provider_database.test_selected_actual_plugin.OracleInstalledMemoryTests
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-run-mysql-record-2g.py tests.integration.memory.provider_database.test_selected_actual_plugin.MySQLInstalledMemoryTests
+```
+
+The plugin checks are
+`test_local_vector_memory_contract.LocalVectorMemoryContractTests.test_manifest_declares_exact_memory_and_model_contracts`
+and
+`test_local_vector_memory_contract.LocalVectorMemoryContractTests.test_runtime_has_no_core_provider_storage_network_or_hashing_imports`.
+Run them with the staged `memory`, `memory/tests` and Core on `PYTHONPATH`.
+Logs are `/private/tmp/brane-memory-activation-local-final.log`,
+`/private/tmp/brane-memory-activation-postgresql.log`,
+`/private/tmp/brane-memory-activation-oracle-final.log` and
+`/private/tmp/brane-memory-activation-mysql.log`. The initial reproduced sidecar
+is recorded in `/private/tmp/brane-memory-activation-before.log`; sanitized
+exception-site and fixture-correction logs are retained separately.
+
+AST, Ruff and formatting checks passed for the seven changed/new Core Python
+files and the changed plugin contract test; diff whitespace and all 85 Core
+local documentation links passed. The structure checker passed all six affected
+Core source/test directory scopes without new exceptions or exclusions
+(`/private/tmp/brane-memory-activation-structure.json`). The changed plugin test
+is 939 lines; pre-existing oversized legacy files are part of the pending cleanup,
+not evidence of a clean whole-plugin structure check. Both disposable containers
+were absent afterward, and a native Oracle catalog query confirmed all three
+principals from the final fixture were removed.
+
+The challenge pass tested denial after activation and checked the binding seal,
+not just the happy path. The selected adapter still owns the relational schema;
+plugin migration absence does not authorize model access, SQL, DDL or automatic
+replay. Legacy private-SQL test fixtures and unused strategy implementations remain
+separate cleanup work, with no claim that the full plugin verifier now passes.
+
 ## Remaining before dev activation
 
-The converted runtime paths have focused evidence; the full plugin activation
-and migration-record cutover still needs its disposable integrated rehearsal.
-Older private-SQL lifecycle fixtures have not all been converted or exhaustively
-rerun. The current-version adapter archive/snapshot checks above do not replace
-the full installed-plugin backup/restore rehearsal. Server-database Job
-recovery/cancellation workflows beyond the tested promotion path also need
-coverage before qualification.
+The converted runtime and actual activation now have focused evidence. Older
+private-SQL lifecycle fixtures and unused plugin SQL helpers have not all been
+removed or converted. The current-version adapter archive/snapshot checks above
+do not replace the full installed-plugin backup/restore rehearsal.
+Server-database Job recovery/cancellation workflows beyond the tested promotion
+path still need coverage before qualification.
 
 Native Memory ANN layouts/provisioning, SQL Server execution/recovery, qualified
 recovery profiles and the complete disposable installed workflow remain unverified.

@@ -94,6 +94,18 @@ def _binding(
 
 
 class MemoryProviderDatabaseDomainTests(unittest.TestCase):
+    def test_absent_plugin_migrations_are_sealed_without_losing_identity(self):
+        kwargs = _binding_kwargs()
+        original = seal_memory_provider_database_binding(**kwargs)
+        kwargs["migrations"] = ()
+        selected = seal_memory_provider_database_binding(**kwargs)
+        self.assertEqual(selected.migrations, ())
+        self.assertNotEqual(selected.seal_digest, original.seal_digest)
+        self.assertIs(revalidate_memory_provider_database_binding(selected), selected)
+        object.__setattr__(selected, "migrations", original.migrations)
+        with self.assertRaises(MemoryProviderDatabaseBindingValidationError):
+            revalidate_memory_provider_database_binding(selected)
+
     def test_accepted_facet_and_contract_package_constants_are_literal(self) -> None:
         self.assertEqual(
             MEMORY_PROVIDER_DATABASE_FACET_ID,
@@ -267,8 +279,8 @@ class MemoryProviderDatabaseDomainTests(unittest.TestCase):
         ):
             seal_memory_provider_database_binding(**kwargs)
 
-    def test_migrations_are_nonempty_exact_unique_and_canonical(self) -> None:
-        for invalid_migrations in ((), [], (object(),)):
+    def test_migrations_are_exact_unique_and_canonical(self) -> None:
+        for invalid_migrations in ([], (object(),)):
             with self.subTest(invalid_migrations=invalid_migrations):
                 kwargs = _binding_kwargs()
                 kwargs["migrations"] = invalid_migrations

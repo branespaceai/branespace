@@ -71,8 +71,11 @@ corpus persistence. Memory management and logical forgetting now use that same
 store. Job-bound rebuilding, shadow vectors, checkpoints and promotion now use
 selected storage too, with actual-plugin checks on four engines. Current-version
 Memory snapshot/archive replacement has focused evidence on SQLite, PostgreSQL,
-Oracle and MySQL, including unfinished rebuilds and tombstones. Native Memory
-ANN, SQL Server recovery and the full cutover remain unfinished.
+Oracle and MySQL, including unfinished rebuilds and tombstones. Actual Memory
+installation/activation, retention, remount/recall and forgetting now pass on
+those four engines without creating a private database. Native Memory ANN,
+SQL Server execution/recovery, legacy SQL cleanup and the full installed workflow
+remain unfinished.
 Physical artifact files intentionally remain outside relational storage.
 Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
 [cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)
