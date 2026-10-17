@@ -2,13 +2,13 @@
 
 from types import SimpleNamespace
 
-from branespace.data_layer.oracle.database.statements import row
-from branespace.data_layer.oracle.memory.initial_layout import (
+from branespace.data_layer.oracle.agents.memory.initial_layout import (
     InitialMemoryLayoutJournal,
     initial_layout_name,
 )
-from branespace.data_layer.oracle.memory.native_indexes import recipe_identity
-from branespace.data_layer.oracle.memory.native_publication import PreparedMemoryLayout
+from branespace.data_layer.oracle.agents.memory.native_indexes import recipe_identity
+from branespace.data_layer.oracle.agents.memory.native_publication import PreparedMemoryLayout
+from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.relevance_vectors.records import space_from_row
 from branespace.kernel.domain.memory.memory_operation_invocations import (

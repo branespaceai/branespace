@@ -111,9 +111,21 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
     if not present >= _SUBSTRATE_TABLES:
         raise CoreStorageUnavailable("Oracle runtime schema is incomplete.")
     protected = set(protected_tables)
-    for table in sorted(present):
-        if table not in _SUBSTRATE_TABLES and table not in protected:
-            raise CoreStorageUnavailable("Oracle Core namespace contains an unrecognized table.")
+    native_tables = set()
+    if present - _SUBSTRATE_TABLES - protected:
+        from branespace.data_layer.oracle.database.catalog import (
+            read_native_objects,
+            validate_native_manifest,
+        )
+
+        objects, auxiliary_tables = read_native_objects(connection)
+        validate_native_manifest(objects, runtime_user=runtime.user)
+        native_tables = {obj["table"] for obj in objects if obj["present"]} | auxiliary_tables
+    if present - _SUBSTRATE_TABLES - protected - native_tables:
+        raise CoreStorageUnavailable("Oracle Core namespace contains an unrecognized table.")
+    # Native grants have their own retained intent. A static grant refresh must
+    # neither broaden them nor grant access to Oracle's private IVF internals.
+    for table in sorted(present - native_tables):
         # Revoke only existing direct grants, then install the exact selected
         # profile. Inherited/public authority is independently rejected below.
         grants = rows(

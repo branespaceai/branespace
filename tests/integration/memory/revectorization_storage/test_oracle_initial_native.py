@@ -24,17 +24,17 @@ from tests.integration.relevance.storage.fixture import OracleVectorFixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 if ORACLE_AVAILABLE:
-    from branespace.data_layer.oracle.database.connection import open_connection
-    from branespace.data_layer.oracle.database.statements import execute, row, rows
-    from branespace.data_layer.oracle.memory import native_publication
-    from branespace.data_layer.oracle.memory.initial_layout import (
+    from branespace.data_layer.oracle.agents.memory import native_publication
+    from branespace.data_layer.oracle.agents.memory.initial_layout import (
         initial_create_sql,
         initial_layout_name,
         inspect_initial_layout,
     )
-    from branespace.data_layer.oracle.memory.native_provisioning import (
+    from branespace.data_layer.oracle.agents.memory.native_provisioning import (
         OracleMemoryNativeVectorLayoutProvisioner,
     )
+    from branespace.data_layer.oracle.database.connection import open_connection
+    from branespace.data_layer.oracle.database.statements import execute, row, rows
     from branespace.data_layer.oracle.models import native_vector_provisioning as steps
     from branespace.data_layer.oracle.models.native_vector_values import to_native
 
@@ -241,7 +241,7 @@ class OracleInitialMemoryNativeTests(OracleVectorFixture, unittest.TestCase):
                 self.provisioner.prepare_initial_layout(value)
         with (
             patch(
-                "branespace.data_layer.oracle.memory.initial_provisioning.admitted_index_version",
+                "branespace.data_layer.oracle.agents.memory.initial_provisioning.admitted_index_version",
                 return_value=False,
             ),
             patch.object(steps, "execute", side_effect=AssertionError("DDL entered")),

@@ -44,6 +44,9 @@ def compose_core_storage(context):
     from branespace.data_layer.oracle.agents.composition.session import (
         OracleConversationProofProvider,
     )
+    from branespace.data_layer.oracle.agents.memory.native_provisioning import (
+        OracleMemoryNativeVectorLayoutProvisioner,
+    )
     from branespace.data_layer.oracle.database.destination import OracleCoreDestination
     from branespace.data_layer.oracle.database.migrations import manifest_digest
     from branespace.data_layer.oracle.extensions.composition import (
@@ -51,9 +54,6 @@ def compose_core_storage(context):
     )
     from branespace.data_layer.oracle.governance.identity.browser_bindings import (
         OracleLocalShellBrowserBindingStore,
-    )
-    from branespace.data_layer.oracle.memory.native_provisioning import (
-        OracleMemoryNativeVectorLayoutProvisioner,
     )
     from branespace.data_layer.oracle.models.native_vector_provisioning import (
         OracleNativeVectorLayoutProvisioner,

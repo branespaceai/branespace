@@ -3,13 +3,13 @@
 from hashlib import sha256
 
 from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
-from branespace.data_layer.oracle.database.snapshots import decode
-from branespace.data_layer.oracle.database.statements import row
-from branespace.data_layer.oracle.memory.native_indexes import (
+from branespace.data_layer.oracle.agents.memory.native_indexes import (
     index_name,
     inspect_index,
     recipe_identity,
 )
+from branespace.data_layer.oracle.database.snapshots import decode
+from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.models.native_vector_catalog import inspect_definition
 from branespace.data_layer.oracle.substrate.memory_corpus import OracleMemoryCorpusStore
 from branespace.kernel.domain.memory.revectorization_jobs import (

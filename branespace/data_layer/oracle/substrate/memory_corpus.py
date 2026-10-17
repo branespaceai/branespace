@@ -164,7 +164,7 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
                 for item in items
             ),
         )
-        from branespace.data_layer.oracle.memory.native_publication import publish_layout
+        from branespace.data_layer.oracle.agents.memory.native_publication import publish_layout
 
         publish_layout(
             self._connection,
@@ -175,7 +175,7 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
         )
 
     def native_search_profile(self, *, owner, generation_pin):
-        from branespace.data_layer.oracle.memory.native_query import search_profile
+        from branespace.data_layer.oracle.agents.memory.native_query import search_profile
         from branespace.kernel.ports.memory.corpus import require_identifier
 
         self._require_readable()
@@ -184,7 +184,7 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
         return search_profile(self, owner=owner, pin=generation_pin)
 
     def search_native(self, **request):
-        from branespace.data_layer.oracle.memory.native_query import search_candidates
+        from branespace.data_layer.oracle.agents.memory.native_query import search_candidates
 
         return search_candidates(self, **request)
 
@@ -436,7 +436,7 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
             ),
             ((key, pin, candidate.memory_id, candidate.revision, self._encode(raw)),),
         )
-        from branespace.data_layer.oracle.memory.native_publication import publish_layout
+        from branespace.data_layer.oracle.agents.memory.native_publication import publish_layout
 
         publish_layout(
             self._connection,
@@ -459,7 +459,9 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
         )
 
     def _switch_generation(self, key, source_pin, target_pin):
-        from branespace.data_layer.oracle.memory.native_publication import require_promotable_index
+        from branespace.data_layer.oracle.agents.memory.native_publication import (
+            require_promotable_index,
+        )
 
         require_promotable_index(self._connection, self._transactions, key=key, pin=target_pin)
         self._execute(

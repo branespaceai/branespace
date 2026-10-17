@@ -1,15 +1,15 @@
 """Selected-Oracle Memory ANN nomination; no DDL or plugin ranking policy."""
 
 from branespace.data_layer.memory_corpus.store import require_vector_bytes
-from branespace.data_layer.oracle.database.locks import session_lock
-from branespace.data_layer.oracle.database.statements import row, rows
-from branespace.data_layer.oracle.memory.native_indexes import (
+from branespace.data_layer.oracle.agents.memory.native_indexes import (
     INDEX_DIGEST,
     INDEX_KIND,
     INDEX_RECIPE,
     index_name,
 )
-from branespace.data_layer.oracle.memory.native_publication import prepared_layout
+from branespace.data_layer.oracle.agents.memory.native_publication import prepared_layout
+from branespace.data_layer.oracle.database.locks import session_lock
+from branespace.data_layer.oracle.database.statements import row, rows
 from branespace.data_layer.oracle.models.native_vector_indexes import require_ivf_recipe
 from branespace.data_layer.oracle.models.native_vector_values import to_native
 from branespace.kernel.ports.memory.corpus import (

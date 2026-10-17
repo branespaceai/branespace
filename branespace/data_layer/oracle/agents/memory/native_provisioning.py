@@ -2,22 +2,22 @@
 
 from contextlib import contextmanager
 
-from branespace.data_layer.oracle.database.connection import open_connection
-from branespace.data_layer.oracle.database.locks import session_lock
-from branespace.data_layer.oracle.database.statements import row
-from branespace.data_layer.oracle.memory.native_indexes import (
+from branespace.data_layer.oracle.agents.memory.native_indexes import (
     create_index_sql,
     inspect_index,
     require_readable_index,
 )
-from branespace.data_layer.oracle.memory.native_journal import MemoryLayoutJournal
-from branespace.data_layer.oracle.memory.native_layout import (
+from branespace.data_layer.oracle.agents.memory.native_journal import MemoryLayoutJournal
+from branespace.data_layer.oracle.agents.memory.native_layout import (
     create_layout_sql,
     inspect_layout,
     layout_facts,
     layout_name,
     require_target,
 )
+from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.locks import session_lock
+from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.models.native_vector_catalog import inspect_table_grants
 from branespace.data_layer.oracle.models.native_vector_layout import admitted_index_version
 from branespace.data_layer.oracle.models.native_vector_provisioning import (
@@ -45,7 +45,9 @@ class OracleMemoryNativeVectorLayoutProvisioner:
         self._operator, self._runtime, self._revision = operator, runtime, revision
 
     def prepare_initial_layout(self, request):
-        from branespace.data_layer.oracle.memory.initial_provisioning import prepare_initial_layout
+        from branespace.data_layer.oracle.agents.memory.initial_provisioning import (
+            prepare_initial_layout,
+        )
 
         return prepare_initial_layout(self, request)
 

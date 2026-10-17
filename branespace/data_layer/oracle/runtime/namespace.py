@@ -494,8 +494,9 @@ class OracleManagedNamespace(_RuntimeNamespace):
             reader = OracleHistoryReader(connection, transactions)
             reader.require_current(admission)
             require_catalog(connection)
-            # Oracle replacement preserves objects and their owner. Privileges
-            # are nevertheless restored from this deployment's trusted binding.
+            # Refresh static privileges from the trusted deployment binding.
+            # Dynamic grants were restored exactly from authenticated custody;
+            # grant_runtime_access inspects them without broadening them.
             grant_runtime_access(connection, self._runtime)
             with open_connection(self._runtime) as runtime:
                 self._require_runtime_privileges(runtime)

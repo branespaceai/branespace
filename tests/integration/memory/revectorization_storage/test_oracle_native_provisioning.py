@@ -24,16 +24,16 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 if ORACLE_AVAILABLE:
     from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
-    from branespace.data_layer.oracle.database.connection import open_connection
-    from branespace.data_layer.oracle.database.statements import execute, row, rows
-    from branespace.data_layer.oracle.memory.native_layout import (
+    from branespace.data_layer.oracle.agents.memory.native_layout import (
         create_layout_sql,
         inspect_layout,
         layout_name,
     )
-    from branespace.data_layer.oracle.memory.native_provisioning import (
+    from branespace.data_layer.oracle.agents.memory.native_provisioning import (
         OracleMemoryNativeVectorLayoutProvisioner,
     )
+    from branespace.data_layer.oracle.database.connection import open_connection
+    from branespace.data_layer.oracle.database.statements import execute, row, rows
     from branespace.data_layer.oracle.models import native_vector_provisioning as steps
 
 
@@ -401,7 +401,7 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
     def test_late_mirror_failure_rolls_back_savepoint_even_when_caller_catches(self):
         import struct
 
-        from branespace.data_layer.oracle.memory import native_publication
+        from branespace.data_layer.oracle.agents.memory import native_publication
 
         request, owner, rebuild = self.prepared_request(dimensions=4)
         self.provisioner.prepare_rebuild_layout(request)
@@ -478,7 +478,7 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
         self.assertNotIn("index", {step["step"] for step in self.retained(request)})
 
     def test_empty_index_normalization_survives_later_retention(self):
-        from branespace.data_layer.oracle.memory.native_indexes import inspect_index
+        from branespace.data_layer.oracle.agents.memory.native_indexes import inspect_index
 
         request, owner, ready = self.ready_index_request(empty=True)
         self.assertEqual(ready.checkpoint_sequence, 0)

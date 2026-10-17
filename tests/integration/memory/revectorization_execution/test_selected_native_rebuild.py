@@ -15,13 +15,13 @@ from tests.integration.relevance.storage.fixture import OracleVectorFixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE
 
 if ORACLE_AVAILABLE:
-    from branespace.data_layer.oracle.database.connection import open_connection
-    from branespace.data_layer.oracle.database.statements import execute, row
-    from branespace.data_layer.oracle.memory.native_indexes import inspect_index
-    from branespace.data_layer.oracle.memory.native_layout import layout_name
-    from branespace.data_layer.oracle.memory.native_provisioning import (
+    from branespace.data_layer.oracle.agents.memory.native_indexes import inspect_index
+    from branespace.data_layer.oracle.agents.memory.native_layout import layout_name
+    from branespace.data_layer.oracle.agents.memory.native_provisioning import (
         OracleMemoryNativeVectorLayoutProvisioner,
     )
+    from branespace.data_layer.oracle.database.connection import open_connection
+    from branespace.data_layer.oracle.database.statements import execute, row
     from branespace.data_layer.oracle.models import native_vector_provisioning as steps
 
 from tests.integration.memory.revectorization_lifecycle import (

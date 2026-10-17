@@ -924,3 +924,11 @@ publication and HTTP HNSW retrieval in the selected database. It records the
 exact extension/profile requirements, failure checks and remaining limits.
 This extends the earlier Oracle implementation; it does not admit release
 qualification or complete the other native storage workflows.
+
+
+## Oracle native recovery checkpoint
+
+The [Oracle recovery R&D record](oracle-native-vector-recovery-rd.md) covers
+current-schema archives and closed replacement of native message, initial Memory
+and rebuilt Memory generations, including uncertain provisioning. It extends the
+earlier static vector-value archive support; release qualification remains separate.

@@ -21,11 +21,11 @@ from tests.support.memory.providers.installed import PROPOSITION, source
 from tests.support.substrate.oracle import ORACLE_AVAILABLE
 
 if ORACLE_AVAILABLE:
-    from branespace.data_layer.oracle.database.connection import open_connection
-    from branespace.data_layer.oracle.database.statements import execute, rows
-    from branespace.data_layer.oracle.memory.native_provisioning import (
+    from branespace.data_layer.oracle.agents.memory.native_provisioning import (
         OracleMemoryNativeVectorLayoutProvisioner,
     )
+    from branespace.data_layer.oracle.database.connection import open_connection
+    from branespace.data_layer.oracle.database.statements import execute, rows
     from branespace.data_layer.oracle.models import native_vector_provisioning as steps
     from branespace.data_layer.oracle.substrate.memory_corpus import OracleMemoryCorpusStore
 

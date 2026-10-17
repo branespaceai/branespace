@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+from branespace.data_layer.oracle.agents.memory.native_indexes import recipe_identity
+from branespace.data_layer.oracle.agents.memory.native_journal import MemoryLayoutJournal
+from branespace.data_layer.oracle.agents.memory.native_layout import layout_name
 from branespace.data_layer.oracle.database.statements import execute, row, rows
-from branespace.data_layer.oracle.memory.native_indexes import recipe_identity
-from branespace.data_layer.oracle.memory.native_journal import MemoryLayoutJournal
-from branespace.data_layer.oracle.memory.native_layout import layout_name
 from branespace.data_layer.oracle.models.native_vector_values import from_native
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.relevance_vectors.records import space_from_row
@@ -71,7 +71,9 @@ def prepared_layout(connection, transactions, *, key, pin):
         {"key": key, "pin": pin},
     )
     if parent is None:
-        from branespace.data_layer.oracle.memory.initial_publication import prepared_initial_layout
+        from branespace.data_layer.oracle.agents.memory.initial_publication import (
+            prepared_initial_layout,
+        )
 
         return prepared_initial_layout(connection, transactions, key=key, pin=pin)
     retained = row(

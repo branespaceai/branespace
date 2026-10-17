@@ -3,16 +3,16 @@
 from hashlib import sha256
 
 from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
-from branespace.data_layer.oracle.database.statements import execute, row
-from branespace.data_layer.oracle.memory.native_indexes import (
+from branespace.data_layer.oracle.agents.memory.native_indexes import (
     index_name,
     inspect_index,
     recipe_identity,
 )
-from branespace.data_layer.oracle.memory.native_layout import (
+from branespace.data_layer.oracle.agents.memory.native_layout import (
     create_generation_sql,
     generation_definition,
 )
+from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.models.native_vector_catalog import inspect_definition
 from branespace.data_layer.oracle.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.oracle.substrate.events import OracleEventStore

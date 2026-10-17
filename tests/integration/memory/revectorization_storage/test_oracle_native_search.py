@@ -23,12 +23,12 @@ from tests.integration.relevance.storage.fixture import OracleVectorFixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 if ORACLE_AVAILABLE:
-    from branespace.data_layer.oracle.database.connection import open_connection
-    from branespace.data_layer.oracle.database.statements import execute, row, rows
-    from branespace.data_layer.oracle.memory.native_layout import layout_name
-    from branespace.data_layer.oracle.memory.native_provisioning import (
+    from branespace.data_layer.oracle.agents.memory.native_layout import layout_name
+    from branespace.data_layer.oracle.agents.memory.native_provisioning import (
         OracleMemoryNativeVectorLayoutProvisioner,
     )
+    from branespace.data_layer.oracle.database.connection import open_connection
+    from branespace.data_layer.oracle.database.statements import execute, row, rows
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
@@ -281,8 +281,8 @@ class OracleNativeMemorySearchTests(OracleVectorFixture, unittest.TestCase):
         self.assert_native_plan(request)
 
     def test_readiness_retries_only_read_snapshot_and_restores_driver_timeout(self):
+        from branespace.data_layer.oracle.agents.memory.native_indexes import require_readable_index
         from branespace.data_layer.oracle.database import statements
-        from branespace.data_layer.oracle.memory.native_indexes import require_readable_index
 
         request, _owner, generation = self.promoted()
         attempts = []

@@ -417,7 +417,9 @@ Those remain required integration work.
 The current-schema recovery path now understands the selected adapter's dense
 float32 vector values. Previously its scalar encoder rejected `array('f', ...)`
 with `CoreStorageUnavailable: Oracle snapshot contains an unsupported value`.
-The closed archive format is now `branespace-oracle-logical-v2`. Its vector tag
+The initial closed vector archive format was `branespace-oracle-logical-v2`.
+The subsequent [native-object recovery checkpoint](oracle-native-vector-recovery-rd.md)
+uses v3 for dynamic vector objects and does not import v2 archives. The vector tag
 retains canonical little-endian float32 bits, not decimal approximations.
 Snapshot fingerprints and archive verification use the same encoding. The
 decoder rejects nonfinite components, wrong types, noncanonical encodings and

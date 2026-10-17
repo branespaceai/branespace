@@ -155,7 +155,7 @@ class OracleVectorArchiveTests(OracleRestoreFixture):
             native_tool_directory=None,
             archive_path=self.home / "backup",
         ) as backup:
-            self.assertEqual(backup.tool_version, "branespace-oracle-logical-v2")
+            self.assertEqual(backup.tool_version, "branespace-oracle-logical-v3")
             self.assertEqual(backup.object_roster, ())
         namespace.resume_after_drain()
         with provider.session() as session, session.transaction():
