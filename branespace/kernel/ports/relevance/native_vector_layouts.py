@@ -5,6 +5,8 @@ It creates only storage for the exact captured embedding space. A prepared layou
 is not an ANN index, a publication receipt, or permission to promote a generation.
 """
 
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
@@ -15,6 +17,63 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 class NativeVectorLayoutUnavailable(CoreStorageUnavailable):
     """The exact layout requires inspection or is unsupported; never fall back."""
+
+
+@dataclass(frozen=True, slots=True)
+class NativeVectorIndexCapability:
+    """Inert admitted index facts; no object, credential or operation authority.
+
+    The selected adapter supplies these through a coherent read. Availability
+    does not prove that an index exists or that a future build will succeed.
+    """
+
+    index_kind_id: str
+    index_kind_digest: str
+    algorithm: str
+    representation: str
+    metric: str
+    normalization: str
+    minimum_dimensions: int
+    maximum_dimensions: int
+
+    def __post_init__(self):
+        if (
+            any(
+                type(value) is not str or re.fullmatch(r"[a-z][a-z0-9._-]{0,127}", value) is None
+                for value in (self.index_kind_id, self.algorithm)
+            )
+            or type(self.index_kind_digest) is not str
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", self.index_kind_digest) is None
+            or any(
+                type(value) is not str
+                for value in (self.representation, self.metric, self.normalization)
+            )
+            or self.representation != "float32"
+            or self.metric != "cosine"
+            or self.normalization != "unit_l2"
+            or type(self.minimum_dimensions) is not int
+            or type(self.maximum_dimensions) is not int
+            or not 1 <= self.minimum_dimensions <= self.maximum_dimensions <= 8192
+        ):
+            raise NativeVectorLayoutUnavailable("Native vector index capability is invalid.")
+
+    @property
+    def payload(self):
+        return {name: getattr(self, name) for name in self.__dataclass_fields__}
+
+    @classmethod
+    def from_payload(cls, value):
+        if not isinstance(value, Mapping) or set(value) != set(cls.__dataclass_fields__):
+            raise NativeVectorLayoutUnavailable("Native vector index capability is invalid.")
+        return cls(**value)
+
+    def supports(self, space):
+        return (
+            type(space) is ModelEmbeddingVectorSpace
+            and self.minimum_dimensions <= space.dimensions <= self.maximum_dimensions
+            and space.payload["distance_metric"] == self.metric
+            and space.payload["normalization"] == self.normalization
+        )
 
 
 @dataclass(frozen=True, slots=True)

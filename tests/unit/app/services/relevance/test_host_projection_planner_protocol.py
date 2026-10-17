@@ -179,6 +179,140 @@ def _response(
 
 
 class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
+    def capability(self):
+        from branespace.kernel.ports.relevance.native_vector_layouts import (
+            NativeVectorIndexCapability,
+        )
+
+        return NativeVectorIndexCapability(
+            "synthetic.ivf.v1", _digest("a"), "ivf", "float32", "cosine", "unit_l2", 1, 8192
+        )
+
+    def test_index_facts_are_bound_to_request_digest_but_not_model_selection_identity(self):
+        request = _ranking_request(
+            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
+            source_item_upper_bound=1,
+        )
+        capability = self.capability()
+        described = replace(request, storage_index_capabilities=(capability,))
+        self.assertNotEqual(request.digest, described.digest)
+        self.assertEqual(request.planning_key_digest, described.planning_key_digest)
+        self.assertEqual(
+            dict(described.payload["storage_index_capabilities"][0]), capability.payload
+        )
+        self.assertEqual(type(capability).from_payload(capability.payload), capability)
+        reply = _response(described, descriptor=_descriptor(described.vector_space))
+        with self.assertRaises(RelevanceHostProjectionPlannerValidationError):
+            reply.validate_for(request)
+
+    def test_index_facts_reject_bad_types_duplicates_excess_and_wrong_space(self):
+        request = _ranking_request(
+            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
+            source_item_upper_bound=1,
+        )
+        cap = self.capability()
+        for invalid in (
+            [cap],
+            (object(),),
+            (cap, cap),
+            tuple(replace(cap, index_kind_id=f"synthetic.ivf.v{i}") for i in range(9)),
+            (replace(cap, minimum_dimensions=4096),),
+            (replace(cap, index_kind_id="z.ivf"), cap),
+        ):
+            with (
+                self.subTest(value=type(invalid).__name__),
+                self.assertRaises(RelevanceHostProjectionPlannerValidationError),
+            ):
+                replace(request, storage_index_capabilities=invalid)
+        with self.assertRaises(RelevanceHostProjectionPlannerValidationError):
+            replace(_select_request(), storage_index_capabilities=(cap,))
+
+    def test_message_index_facts_are_not_offered_to_another_source_or_facet(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from branespace.app.services.relevance.runtime.production import (
+            _ProductionRelevanceResolver,
+        )
+        from branespace.kernel.domain.relevance.message_source import (
+            MESSAGE_SOURCE_AUTHORITY_ID,
+            MESSAGE_SOURCE_CORPUS_ID,
+            MESSAGE_SOURCE_PLUGIN_ID,
+        )
+
+        storage = Mock()
+        storage.open.side_effect = AssertionError("wrong source accessed message storage")
+        resolver = SimpleNamespace(_storage=storage, _base_request=lambda **values: values)
+        selected = SimpleNamespace(
+            facts=None,
+            selection_digest=_digest("1"),
+            target=_target(),
+            binding=SimpleNamespace(digest=_digest("2"), vector_space=_vector_space(_target())),
+            compatible_promoted_generation=None,
+        )
+        for authority, corpus, plugin, facets in (
+            (
+                "records/local",
+                MESSAGE_SOURCE_CORPUS_ID,
+                MESSAGE_SOURCE_PLUGIN_ID,
+                ("message.text",),
+            ),
+            (MESSAGE_SOURCE_AUTHORITY_ID, "records", MESSAGE_SOURCE_PLUGIN_ID, ("message.text",)),
+            (
+                MESSAGE_SOURCE_AUTHORITY_ID,
+                MESSAGE_SOURCE_CORPUS_ID,
+                "other.plugin",
+                ("message.text",),
+            ),
+            (
+                MESSAGE_SOURCE_AUTHORITY_ID,
+                MESSAGE_SOURCE_CORPUS_ID,
+                MESSAGE_SOURCE_PLUGIN_ID,
+                ("message.text", "message.image"),
+            ),
+        ):
+            coordinate = SimpleNamespace(
+                source_authority_id=authority,
+                source_corpus_id=corpus,
+                facet_set=SimpleNamespace(
+                    source_plugin_id=plugin,
+                    declarations=tuple(SimpleNamespace(facet_id=facet) for facet in facets),
+                ),
+            )
+            value = _ProductionRelevanceResolver._ranking_request(
+                resolver,
+                phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
+                sealed_route=None,
+                source_coordinate=coordinate,
+                generation=7,
+                selected=selected,
+                source_item_upper_bound=1,
+            )
+            self.assertEqual(value["storage_index_capabilities"], ())
+        storage.open.assert_not_called()
+
+    def test_index_capability_payload_has_no_extensible_authority_or_connection_fields(self):
+        from branespace.kernel.ports.relevance.native_vector_layouts import (
+            NativeVectorLayoutUnavailable,
+        )
+
+        cap = self.capability()
+        for delta in (
+            {"connection": object()},
+            {"ddl": "CREATE TABLE"},
+            {"minimum_dimensions": True},
+            {"maximum_dimensions": 8193},
+            {"metric": "euclidean"},
+            {"representation": "float16"},
+            {"index_kind_digest": "invalid"},
+            {"algorithm": lambda: None},
+        ):
+            with (
+                self.subTest(fields=tuple(delta)),
+                self.assertRaises(NativeVectorLayoutUnavailable),
+            ):
+                type(cap).from_payload({**cap.payload, **delta})
+
     def test_ordinary_requests_omit_retained_evidence_and_keep_existing_digest(self) -> None:
         requests = (
             _select_request(_target()),

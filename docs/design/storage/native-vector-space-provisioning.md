@@ -456,3 +456,130 @@ bounded candidate hydration and end-to-end integration. Normal planner/startup
 composition, dynamic-object recovery/retirement and the remaining native database
 profiles are unfinished. The development home, existing plugin sources, canonical
 recovery profiles and release artifacts were not changed.
+
+
+## Selected adapter capabilities reach the pure planner — 2026-10-17
+
+In R&D, the actual ranking-construction and revalidation paths now receive
+bounded native index facts from the selected database's typed message-vector
+port. The read uses the mounted runtime's exact storage/history publication;
+it cannot select a second database. The public value contains only index
+identity/digest, algorithm, representation, metric, normalization and dimension
+bounds. It has no connection, SQL, callback, object name or credential field.
+At most eight uniquely ordered profiles are admitted. The phase request digest
+binds the observation without changing the preceding model-selection identity.
+
+The Oracle adapter reports its existing personal cosine/FLOAT32 IVF recipe only
+within the admitted 23-series version range, starting at 23.26.3. Preparation
+now applies that same version gate before recording DDL intent, rather than
+first discovering the online-build incompatibility after vectors are written.
+SQLite, PostgreSQL, MySQL and SQL Server explicitly report no admitted native
+ANN profile at this checkpoint. This is a statement about these adapter
+implementations, not a claim that those database engines lack vector search.
+Inspection opens no operator connection and performs no DDL or model call.
+It does not guarantee resources or authority for a later build; the existing
+exact Job and catalog checks still govern preparation and search.
+
+Review caught an initially overbroad observation: message-index facts were
+being supplied for every source. Composition now supplies them only for the
+canonical message authority, corpus, declaring plugin and sole `message.text`
+facet. Other source/facet combinations receive no message-index facts. The
+regression also proves those other sources do not open the message store.
+The ordinary Conversations manifest declares text plus four image facets, so it
+correctly receives no text-only native profile. A separate fresh text-only source
+fixture proves positive delivery to the real planner. Neither test changes the
+shipped source manifest or relaxes the adapter's exact-Job guard.
+
+The Local Vector planner validates the new facts but keeps its currently usable
+bounded exact recipe. Presence of an IVF capability cannot silently change that
+recipe, remove its 4,096-item bound or authorize model work for an unimplemented
+query path. Native nomination, lexical candidate/statistics semantics, automatic
+host preparation/finalization and dynamic-object recovery/retirement still need
+integration. The live development instance has not been reset or changed.
+
+### Focused checks
+
+Commands ran from the isolated Core checkout with Python 3.14; the plugin tests
+ran from the isolated plugin checkout. These are disposable R&D checks.
+
+```sh
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.runtime.test_selected_planner.SQLiteSelectedPlannerTests.test_ranking_construction_and_revalidation_receive_selected_storage_capabilities \
+  tests.unit.app.services.relevance.test_host_projection_planner_protocol \
+  tests.integration.relevance.storage.test_native_capabilities.SQLiteCapabilityTests -v
+
+PYTHONPATH=/Users/ivansivak/.codex/worktrees/unified-instance-storage/branespace:relevance.local_vector:relevance.local_vector/tests \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest test_planner -v
+
+PYTHONPATH="$PWD" \
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py \
+  tests.integration.relevance.storage.test_native_capabilities.OracleCapabilityTests \
+  tests.integration.relevance.storage.test_native_capabilities.OracleCapabilityPlannerTests \
+  tests.integration.relevance.runtime.test_selected_retrieval.OracleSelectedRetrievalTests.test_real_query_returns_indexed_private_target
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_unadmitted_version_refuses_before_layout_or_intent \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_exact_layout_is_reinspectable_and_runtime_has_no_ddl_or_journal_authority
+
+PYTHONPATH="$PWD" \
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py \
+  tests.integration.relevance.storage.test_native_capabilities.PostgreSQLCapabilityTests \
+  tests.integration.relevance.runtime.test_selected_planner.PostgreSQLSelectedPlannerTests.test_ranking_construction_and_revalidation_receive_selected_storage_capabilities
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/run_mysql_generations_2gb.py \
+  tests.integration.relevance.storage.test_native_capabilities.MySQLCapabilityTests
+```
+
+Results: 17 Core/SQLite checks passed in 2.567 seconds; 14 plugin planner checks
+passed in 0.008 seconds; five preliminary Oracle discovery/planner/retrieval cases
+passed in 57.677 seconds before the source-scope correction; two Oracle preparation cases passed in 10.195 seconds;
+two PostgreSQL cases passed in 9.305 seconds; one MySQL case passed in 4.894 seconds.
+The Oracle discovery case checks unchanged schema-object, intent and event counts,
+retained runtime privilege restrictions, and refusal to open the operator path.
+The preparation refusal produces neither a native table nor DDL intent.
+Logs are `/private/tmp/brane-native-capabilities-core-final2.log`,
+`/private/tmp/brane-native-capabilities-plugin.log`,
+`/private/tmp/brane-native-capabilities-oracle.log`,
+`/private/tmp/brane-native-capabilities-prepare.log`,
+`/private/tmp/brane-native-capabilities-postgresql.log` and
+`/private/tmp/brane-native-capabilities-mysql.log`.
+The initial missing-port failure is retained in
+`/private/tmp/brane-native-capabilities-before.log`.
+
+After source scoping, both the ordinary mixed-facet refusal and explicit text-only
+planner acceptance passed on Oracle in **26.253 seconds**:
+
+```sh
+PYTHONPATH="$PWD" \
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py \
+  tests.integration.relevance.storage.test_native_capabilities.OracleCapabilityPlannerTests
+```
+
+Evidence is `/private/tmp/brane-native-capabilities-oracle-scope-final2.log`.
+The first rerun exposed the mixed-facet fixture assumption
+(`/private/tmp/brane-native-capabilities-oracle-final.log`). A subsequent copy
+wrapper failed on recursive directory copying; the corrected fixture uses an
+explicit text-only option before normal installation/activation. Its initial
+failure remains in `/private/tmp/brane-native-capabilities-oracle-scope-final.log`.
+No production admission guard was weakened to make the fixtures pass.
+
+The three existing import/port architecture checks passed in 3.050 seconds
+(`/private/tmp/brane-native-capabilities-boundaries.log`). All 16 changed Core
+Python files and both plugin Python files passed Ruff check, format check and
+AST parsing. The twelve affected Core directory scopes and plugin runtime scope
+passed the default structure checker. The plugin test directory still fails
+because the unchanged `test_projection_lifecycle.py` has 2,180 physical lines;
+that legacy remediation remains open. Reports are
+`/private/tmp/brane-native-capabilities-core-structure.json` and
+`/private/tmp/brane-native-capabilities-plugin-structure.json`.
+SQL Server native execution, complete product suites and release qualification
+were not run. No release coordinates or recovery-profile fingerprints were repinned.

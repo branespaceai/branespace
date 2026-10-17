@@ -8,10 +8,15 @@ from array import array
 from oracledb import DB_TYPE_VECTOR
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.models.native_vector_layout import (
+    INDEX_CAPABILITY,
+    admitted_index_version,
+)
 from branespace.data_layer.oracle.models.native_vector_publication import publish_layout
 from branespace.data_layer.oracle.models.native_vector_query import search_candidates
 from branespace.data_layer.oracle.models.native_vector_values import from_native as _vector_bytes
 from branespace.data_layer.oracle.models.native_vector_values import to_native as _native_vector
+from branespace.data_layer.oracle.runtime.personal import _require_personal_namespace
 from branespace.data_layer.relevance_vectors.records import (
     SPACE_COLUMNS,
     candidate_vectors_from_rows,
@@ -35,6 +40,11 @@ class OracleMessageVectorStore:
         self._connection, self._transactions = connection, transactions
         self._coordination, self._require_readable = coordination, require_readable
         self._generations = generations
+
+    def native_index_capabilities(self):
+        self._require_readable()
+        _require_personal_namespace(self._connection)
+        return (INDEX_CAPABILITY,) if admitted_index_version(self._connection.version) else ()
 
     def search_native(self, request):
         self._require_readable()

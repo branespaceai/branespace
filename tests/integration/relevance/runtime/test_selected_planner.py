@@ -1,6 +1,7 @@
 """Actual Local Vector planner and model metadata on selected Core storage."""
 
 import asyncio
+import json
 import os
 import shutil
 import tempfile
@@ -63,7 +64,7 @@ class SelectedPlannerContract:
     arrange = SelectedSourcesContract.arrange
     message = SelectedSourcesContract.message
 
-    def prepare(self):
+    def prepare(self, *, text_only_source=False):
         plugin_root = os.environ.get("BRANESPACE_RELEVANCE_PLUGIN_ROOT")
         if not plugin_root:
             self.skipTest("requires explicit real relevance.local_vector source")
@@ -95,6 +96,13 @@ class SelectedPlannerContract:
             self.catalog / "relevance.local_vector",
             ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "node_modules"),
         )
+        if text_only_source:
+            manifest = self.catalog / "core.conversations" / "plugin.json"
+            payload = json.loads(manifest.read_text())
+            payload["semantic_facets"] = [
+                item for item in payload["semantic_facets"] if item["facet_id"] == "message.text"
+            ]
+            manifest.write_text(json.dumps(payload, indent=2) + "\n")
         for plugin_id in (embedding.FIXTURE_PROVIDER_PLUGIN_ID, VECTOR, MESSAGE_SOURCE_PLUGIN_ID):
             values = dict(
                 home=self.home,
@@ -220,6 +228,45 @@ class SelectedPlannerContract:
         with self.resolver._storage.open(readonly=True) as storage, storage.snapshot():
             self.assertEqual(storage.source.messages.count(), 1)
         self.assertFalse(self.call_log.exists(), "planning performed an embedding")
+
+    def test_ranking_construction_and_revalidation_receive_selected_storage_capabilities(self):
+        self.prepare()
+        authorization = self.authorize()
+        requests = []
+        invoke = self.resolver._invoke_planner
+
+        def observe(facet, request):
+            requests.append(request)
+            return invoke(facet, request)
+
+        with patch.object(self.resolver, "_invoke_planner", observe):
+            prepared = self.complete(authorization)
+            self.resolver._revalidate_ranking(
+                sealed_route=authorization.sealed_route,
+                source_coordinate=authorization.source_coordinate,
+                generation=authorization.generation,
+                expected_descriptor=prepared.provider_plan.ranking_descriptor,
+                expected_target_digest=prepared.provider_plan.embedding_target_digest,
+                expected_binding_digest=prepared.provider_plan.embedding_binding_digest,
+            )
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            supported = session.message_vectors.native_index_capabilities()
+        # The ordinary Conversations source also declares image facets. Its
+        # complete mixed-facet Job must not inherit a text-only native profile.
+        facets = tuple(
+            item.facet_id for item in authorization.source_coordinate.facet_set.declarations
+        )
+        if facets != ("message.text",):
+            supported = ()
+        ranked = [
+            request for request in requests if request.phase.value != "select_embedding_target"
+        ]
+        self.assertEqual(
+            {request.phase.value for request in ranked}, {"describe_ranking", "revalidate_ranking"}
+        )
+        self.assertTrue(all(request.storage_index_capabilities == supported for request in ranked))
+        self.assertFalse(self.call_log.exists(), "capability inspection performed an embedding")
+        self.planner_requests = tuple(ranked)
 
     def test_resaving_settings_invalidates_preplan_without_embedding(self):
         self.prepare()

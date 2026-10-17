@@ -12,6 +12,7 @@ from branespace.data_layer.oracle.models.native_vector_indexes import (
 )
 from branespace.data_layer.oracle.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.oracle.models.native_vector_layout import (
+    admitted_index_version,
     create_layout_sql,
     layout_name,
     request_facts,
@@ -100,12 +101,6 @@ class OracleNativeVectorLayoutProvisioner:
         ):
             with transactions.transaction():
                 require_current()
-                # The online-build profile is exercised on 23.26.3; older
-                # deployments must not enter this DDL and discover incompatibility later.
-                if tuple(int(value) for value in connection.version.split(".")[:3]) < (23, 26, 3):
-                    raise NativeVectorLayoutUnavailable(
-                        "Online IVF construction requires Oracle 23.26.3 or newer."
-                    )
                 for step in ("table", "grant"):
                     retained = journal.read(step)
                     if retained is None or retained["completion_event_id"] is None:
@@ -146,9 +141,9 @@ class OracleNativeVectorLayoutProvisioner:
             session_lock(connection, namespace, "initialization", shared=True) as maintenance,
             session_lock(connection, namespace, "vector:" + request.job_id) as owner,
         ):
-            if connection.version.split(".", 1)[0] != "23":
+            if not admitted_index_version(connection.version):
                 raise NativeVectorLayoutUnavailable(
-                    "Native vector preparation requires its admitted Oracle 23ai/26ai profile."
+                    "Native vector preparation requires its admitted Oracle 23.26.3+ profile."
                 )
             transactions = OracleUnitOfWork(connection)
             coordination = OracleRelevanceHostProjectionCoordinationStore(

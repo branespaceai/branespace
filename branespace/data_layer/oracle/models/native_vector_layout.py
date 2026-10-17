@@ -12,7 +12,10 @@ from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_PLUGIN_ID,
 )
 from branespace.kernel.domain.substrate.storage import storage_payload_digest
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
+from branespace.kernel.ports.relevance.native_vector_layouts import (
+    NativeVectorIndexCapability,
+    NativeVectorLayoutUnavailable,
+)
 
 INDEX_KIND = "oracle.ivf.float32.cosine.v1"
 INDEX_RECIPE = {
@@ -26,6 +29,18 @@ INDEX_RECIPE = {
     "layout_version": 1,
 }
 INDEX_DIGEST = "sha256:" + storage_payload_digest(INDEX_RECIPE)
+INDEX_CAPABILITY = NativeVectorIndexCapability(
+    INDEX_KIND, INDEX_DIGEST, "ivf", "float32", "cosine", "unit_l2", 1, 8192
+)
+
+
+def admitted_index_version(version):
+    """The exercised online-build profile, not a claim about other releases."""
+    try:
+        parts = tuple(int(value) for value in version.split(".")[:3])
+    except AttributeError, TypeError, ValueError:
+        return False
+    return len(parts) == 3 and parts[0] == 23 and parts >= (23, 26, 3)
 
 
 def layout_name(job_id):

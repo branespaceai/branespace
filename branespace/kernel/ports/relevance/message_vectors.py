@@ -15,6 +15,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorIndexCapability
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
@@ -111,6 +112,16 @@ class MessageVectorCandidate:
 
 
 class MessageVectorStore(Protocol):
+    def native_index_capabilities(self) -> tuple[NativeVectorIndexCapability, ...]:
+        """Read bounded admitted native index profiles in the caller's snapshot.
+
+        Empty means no admitted native ANN profile; it does not authorize a
+        fallback scan. This reads neither content nor vectors, invokes no model,
+        resolves no operator credential and provisions no schema. Facts do not
+        replace exact Job/index validation during preparation or search.
+        """
+        ...
+
     def count(self, *, job_id: str) -> int:
         """Count currently eligible stored messages in the caller's snapshot.
 

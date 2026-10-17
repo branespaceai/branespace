@@ -20,6 +20,10 @@ from branespace.kernel.ports.relevance.message_vectors import MessageVectorStora
 
 
 class SQLiteMessageVectorStore:
+    def native_index_capabilities(self):
+        self._require_readable()
+        return ()
+
     def search_native(self, request):
         self._require_readable()
         raise MessageVectorStorageError(

@@ -951,10 +951,11 @@ credential disclosure, feature SQL access or release coordinates.
 The canonical text-message maintenance and query paths now use selected storage.
 Ordinary plugin activation still needs removal of its private schema records.
 Operator retirement, other facets and record sources must also move to selected
-storage. Native capability discovery, planner selection and provisioning still
-need composition with the actual worker and query; adapter-level ANN evidence
-alone is insufficient. PostgreSQL/MySQL evidence above covers bounded exact text
-retrieval, not their native ANN profiles.
+storage. Native capability discovery now reaches the pure planner (see the
+[native provisioning checkpoint](native-vector-space-provisioning.md)). Native
+recipe selection and provisioning still need composition with the actual worker
+and query; adapter-level ANN evidence alone is insufficient. PostgreSQL/MySQL
+evidence above covers bounded exact text retrieval, not their native ANN profiles.
 
 Memory's proposition/version/vector/forget state, skill operation ledgers and
 remaining relational normalization in the audit are unfinished. SQL Server native

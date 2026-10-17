@@ -25,6 +25,7 @@ from branespace.kernel.domain.substrate.json_values import (
     freeze_json_like,
     to_json_compatible,
 )
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorIndexCapability
 
 RELEVANCE_HOST_PROJECTION_PLANNER_REQUEST_SCHEMA_ID = (
     "relevance.projection.host_local.planner.request.v1"
@@ -191,6 +192,7 @@ class RelevanceHostProjectionPlannerRequest:
         repr=False,
     )
     retained_vector_space_digest: str | None = None
+    storage_index_capabilities: tuple[NativeVectorIndexCapability, ...] = ()
 
     def __post_init__(self) -> None:
         try:
@@ -252,6 +254,24 @@ class RelevanceHostProjectionPlannerRequest:
         ):
             raise RelevanceHostProjectionPlannerValidationError(
                 "eligible embedding targets must be uniquely sorted."
+            )
+        capabilities = self.storage_index_capabilities
+        if (
+            type(capabilities) is not tuple
+            or len(capabilities) > 8
+            or any(type(value) is not NativeVectorIndexCapability for value in capabilities)
+        ):
+            raise RelevanceHostProjectionPlannerValidationError("Storage index facts are invalid.")
+        keys = tuple(value.index_kind_id for value in capabilities)
+        if keys != tuple(sorted(set(keys))) or (
+            capabilities
+            and (
+                self.phase is RelevanceHostProjectionPlannerPhase.SELECT_EMBEDDING_TARGET
+                or any(not value.supports(self.vector_space) for value in capabilities)
+            )
+        ):
+            raise RelevanceHostProjectionPlannerValidationError(
+                "Storage index facts differ from the space."
             )
         self._validate_phase_shape()
 
@@ -393,6 +413,9 @@ class RelevanceHostProjectionPlannerRequest:
                 "embedding_binding_digest": self.embedding_binding_digest,
                 "vector_space": (None if self.vector_space is None else self.vector_space.payload),
                 "source_item_upper_bound": self.source_item_upper_bound,
+                "storage_index_capabilities": [
+                    value.payload for value in self.storage_index_capabilities
+                ],
                 "expected_ranking_descriptor": (
                     None
                     if self.expected_ranking_descriptor is None

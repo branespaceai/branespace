@@ -47,6 +47,18 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
         ):
             self.provisioner.prepare_message_layout(request)
 
+    def test_unadmitted_version_refuses_before_layout_or_intent(self):
+        request, _, _ = self.prepared_request()
+        with (
+            patch.object(provisioning, "admitted_index_version", return_value=False),
+            patch.object(provisioning, "execute", side_effect=AssertionError("DDL forbidden")),
+            self.assertRaises(NativeVectorLayoutUnavailable),
+        ):
+            self.provisioner.prepare_message_layout(request)
+        self.assertFalse(self.steps(request))
+        with open_connection(self.owner) as connection:
+            self.assertFalse(inspect_layout(connection, request))
+
     def test_exact_layout_is_reinspectable_and_runtime_has_no_ddl_or_journal_authority(self):
         request, _, _ = self.prepared_request()
         receipt = self.provisioner.prepare_message_layout(request)

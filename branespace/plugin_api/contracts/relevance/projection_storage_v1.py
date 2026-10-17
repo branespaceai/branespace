@@ -20,6 +20,7 @@ from branespace.kernel.ports.relevance.message_vectors import (
     MessageVector,
     MessageVectorCandidate,
 )
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorIndexCapability
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionGenerationRecord,
     ProjectionPublicationState,
@@ -144,6 +145,7 @@ class MessageProjectionQueryStorage(Protocol):
 
 
 __all__ = (
+    "NativeVectorIndexCapability",
     "MessageProjectionQuerySnapshot",
     "MessageProjectionQueryStorage",
     "ProjectionQueryGeneration",

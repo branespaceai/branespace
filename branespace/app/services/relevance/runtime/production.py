@@ -53,6 +53,12 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
     RelevanceHostProjectionRankingDescriptor,
 )
+from branespace.kernel.domain.relevance.message_source import (
+    MESSAGE_SOURCE_AUTHORITY_ID,
+    MESSAGE_SOURCE_CORPUS_ID,
+    MESSAGE_SOURCE_PLUGIN_ID,
+)
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorIndexCapability
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -565,6 +571,27 @@ class _ProductionRelevanceResolver:
         source_item_upper_bound: int | None = None,
         expected_descriptor: RelevanceHostProjectionRankingDescriptor | None = None,
     ) -> RelevanceHostProjectionPlannerRequest:
+        # Read inert capabilities from the exact mounted storage publication.
+        # No second database selection, DDL credential or native session enters
+        # the pure provider planner. The request digest binds these observations.
+        capabilities = ()
+        if (
+            source_coordinate.source_authority_id == MESSAGE_SOURCE_AUTHORITY_ID
+            and source_coordinate.source_corpus_id == MESSAGE_SOURCE_CORPUS_ID
+            and source_coordinate.facet_set.source_plugin_id == MESSAGE_SOURCE_PLUGIN_ID
+            and tuple(item.facet_id for item in source_coordinate.facet_set.declarations)
+            == ("message.text",)
+        ):
+            with self._storage.open(readonly=True) as storage, storage.snapshot():
+                capabilities = storage.source.session.message_vectors.native_index_capabilities()
+        if (
+            type(capabilities) is not tuple
+            or len(capabilities) > 8
+            or any(type(value) is not NativeVectorIndexCapability for value in capabilities)
+        ):
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "Storage index facts are unavailable."
+            )
         return self._base_request(
             phase=phase,
             sealed_route=sealed_route,
@@ -575,6 +602,9 @@ class _ProductionRelevanceResolver:
             selected_embedding_target=selected.target,
             embedding_binding_digest=selected.binding.digest,
             vector_space=selected.binding.vector_space,
+            storage_index_capabilities=tuple(
+                value for value in capabilities if value.supports(selected.binding.vector_space)
+            ),
             source_item_upper_bound=source_item_upper_bound,
             expected_ranking_descriptor=expected_descriptor,
             retained_vector_space_digest=(
