@@ -286,7 +286,8 @@ wiring, dynamic-layout recovery and live feature cutover remain outstanding.
 Memory's first selected-store persistence slice now has typed native adapters for
 observation receipts, retained propositions/revisions, initial generations and
 vectors. Focused real-database checks cover publication, rollback, replay,
-referential integrity and scoped reads. The plugin's private SQL runtime is not
+referential integrity and scoped reads. A scoped plugin rehearsal now passes
+retention, replay, pin reads and recall on SQLite, PostgreSQL, Oracle and MySQL. The registered private SQL runtime is not
 yet switched, and manager/revectorization state remains unfinished. See the
 [Memory corpus checkpoint](memory-corpus-storage-rd.md) for exact scope and
 verification limits.

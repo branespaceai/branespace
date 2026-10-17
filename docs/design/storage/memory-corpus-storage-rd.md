@@ -119,15 +119,102 @@ isolation, exact receipt cardinality, active transaction/snapshot custody,
 foreign keys, native dimensions and bounded parameterized writes. This evidence
 does not cover a plugin runtime cutover or native SQL Server behavior.
 
+## Scoped plugin rehearsal
+
+The next R&D slice exposes a public
+[`MemoryCorpusContext`](../../../branespace/plugin_api/memory/corpus_v1.py), composed by
+[`SelectedMemoryCorpusController`](../../../branespace/app/services/memory/provider_databases/corpus_controller.py).
+The host captures the exact provider plugin, logical scope, observation binding,
+causal exclusion, generation and operation purpose. The plugin view has no owner
+argument, database path, SQL method, native connection or DDL. A pin-only view
+cannot read propositions; recall cannot reserve or retain observations. Observation
+reads are restricted to the captured observation and reject conflicting bindings.
+
+One worker-thread selected session remains open for an operation. Each callback
+gets a short transaction/snapshot; no transaction remains open across a model
+call. Views expire on callback return, reject other threads and nested use, and
+cannot escape through deferred coroutine/generator results. The first read fixes
+the recall mutation high-water mark. New retention during query embedding appears
+only in a subsequent recall operation. This is a visibility bound, not a cache of
+permission answers or a permanently open transaction.
+
+Composition must supply the current authority/history check. The controller checks
+it around callbacks and result release, sanitizes failures and revokes access on
+denial. The existing application outcome DTOs distinguish acknowledged commit,
+proven rollback and unknown outcome. A lost commit acknowledgement is not retried;
+a post-commit denial cannot rewrite a known commit as rollback. Interrupting an
+in-flight callback freezes conservative unknown evidence and fences further use;
+this does not claim native driver interruption or in-process plugin containment.
+
+The plugin's `memory_runtime/selected_corpus.py` implements structured retention,
+first generation establishment, receipt replay, active-generation pin projection
+and bounded cosine recall through that view. Model-space confirmation and replay's
+existing embedding call remain plugin behavior. SQL and model credentials are not
+part of the new interface. The existing registered runtime has **not** switched:
+the new source is staged for the ongoing ownership correction, not a compatibility
+fallback or an enabled partial migration.
+
+### Evidence for this slice
+
+[`test_corpus_controller.py`](../../../tests/integration/memory/provider_database/test_corpus_controller.py)
+has 12 focused real-SQLite boundary cases. They cover commit/rollback and lost
+acknowledgements, authority loss before and after commit, denial sanitization,
+proven admission contention, callback expiry, thread/reentrancy restrictions,
+read/write separation, stale generations and revocation during a callback.
+
+[`test_selected_plugin.py`](../../../tests/integration/memory/provider_database/test_selected_plugin.py)
+executes the actual new plugin module with deterministic synthetic model callbacks
+and real selected databases. Five shared cases pass on SQLite, PostgreSQL, Oracle
+and MySQL: retained/replayed observation plus pin/recall/causal exclusion; declined
+replay without embedding; mismatched model space; scope isolation; and concurrent
+retention after recall's snapshot. These are **32 distinct focused checks**, not
+full mounted-runtime, grant-ceremony, HTTP, installed-package or release evidence.
+SQL Server native execution remains unrun.
+
+Commands use Python 3.14 in this isolated Core worktree. Set
+`BRANESPACE_MEMORY_PLUGIN_SOURCE` to the isolated `memory` plugin directory. The
+SQLite command is:
+
+```sh
+python -B -m unittest tests.integration.memory.provider_database.test_corpus_controller tests.integration.memory.provider_database.test_selected_plugin.SQLiteSelectedPluginTests -v
+```
+
+The existing disposable runners listed above ran
+`tests.integration.memory.provider_database.test_selected_plugin.PostgreSQLSelectedPluginTests`,
+`OracleSelectedPluginTests` and `MySQLSelectedPluginTests` respectively. Each
+native runner first passed the initial four cases; the concurrent-retention case
+then passed separately under the same class. Logs are
+`/private/tmp/brane-memory-facade-{sqlite,postgresql,oracle,mysql}.log`,
+`/private/tmp/brane-memory-facade-review-sqlite.log` and
+`/private/tmp/brane-memory-snapshot-{postgresql,oracle,mysql}.log`.
+The initial SQLite mismatch test failed because its synthetic generation confirmer
+used the deliberately wrong response space instead of the captured active space.
+Correcting that fixture exposed and verified the intended post-reservation model
+mismatch. The original diagnostic is `/private/tmp/brane-memory-facade-first.log`.
+
+Source review found an unsanitized authority error before transaction entry; that
+path now revokes access and has an explicit regression. No native adapter or schema
+changed in this slice. Native fixtures clean up only their disposable users or
+containers; no live dev home or activation was changed. Two focused import-boundary
+checks also pass. Ruff, AST parsing, manifest paths and diff/link checks cover the
+new code. Three affected Core directory scopes pass the strict structure checker.
+The plugin scope has two pre-existing violations: `strategy.py` (1,411 lines)
+and `revectorization.py` (1,358 lines); neither was changed or granted an exception.
+The new plugin module is 280 lines. The report is
+`/private/tmp/brane-memory-facade-structure.json`.
+
 ## Remaining before runtime cutover
 
 The Memory plugin still uses its old private SQL facade. Do not treat this
-checkpoint as removal of that live split. Application composition must provide
-a captured-owner, permission-checked and lifetime-bounded typed facade, then
-connect observation, active-generation resolution, recall and replay to it.
+checkpoint as removal of that live split. Application composition must now connect its real sealed Memory participants,
+current-history/permission checks and active-generation admission to the tested
+facade. The rehearsal supplies captured inputs and synthetic authority callbacks;
+it does not prove that full mounted-runtime composition.
 Manager tombstones/forget receipts, revectorization shadow generations,
 checkpoints and promotion still need their selected-store operations and runtime
-integration. Initial generation establishment alone cannot replace that lifecycle.
+integration. Initial generation establishment alone cannot replace that lifecycle. In
+particular, the old ready-revectorization write fence must move with promotion
+and reconciliation before this path can replace the registered plugin.
 
 Native Memory ANN layouts/provisioning, SQL Server execution, current-version
 backup/restore and the complete disposable installed workflow remain unverified.

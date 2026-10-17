@@ -1,0 +1,79 @@
+"""Callback-scoped view; owner and operation facts never come from a plugin."""
+
+from branespace.kernel.ports.memory.corpus import MemoryCorpusSnapshot
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
+
+
+def unavailable():
+    return MemoryCorpusUnavailable("Memory corpus operation is unavailable.")
+
+
+class SelectedMemoryCorpusView:
+    __slots__ = ("__dispatch",)
+
+    def __init__(self, dispatch):
+        self.__dispatch = dispatch
+
+    def snapshot(self):
+        return self.__dispatch("snapshot")
+
+    def observation(self):
+        return self.__dispatch("observation")
+
+    def reserve(self):
+        return self.__dispatch("reserve")
+
+    def decline(self):
+        return self.__dispatch("decline")
+
+    def retain(self, *, generation, items):
+        return self.__dispatch("retain", generation=generation, items=items)
+
+    def read_page(self, *, after=None, limit=8):
+        return self.__dispatch("read_page", after=after, limit=limit)
+
+    def __repr__(self):
+        return "<scoped Memory corpus transaction>"
+
+
+def dispatch_corpus(controller, session, scope, action, **kwargs):
+    store, owner = session.memory_corpus, controller.owner
+    snapshot = store.snapshot(owner=owner)
+    generation = snapshot.generation
+    if (
+        controller.purpose != "pin"
+        and (None if generation is None else generation.generation_pin) != controller.generation_pin
+    ):
+        raise unavailable()
+    if controller.high_water is None:
+        controller.high_water = snapshot.high_water_sequence
+    if action == "snapshot":
+        return MemoryCorpusSnapshot(generation, controller.high_water)
+    if action == "read_page" and controller.purpose == "recall":
+        if generation is None:
+            raise unavailable()
+        return store.read_page(
+            owner=owner,
+            generation_pin=controller.generation_pin,
+            high_water_sequence=controller.high_water,
+            exclude_causal_id=controller.causal_exclusion_id,
+            **kwargs,
+        )
+    if controller.purpose != "observe":
+        raise unavailable()
+    if action == "observation":
+        result = store.read_receipt(
+            owner=owner, observation_id=controller.observation.observation_id
+        )
+        if result is not None and result.identity != controller.observation:
+            raise unavailable()
+        return result
+    if action not in {"reserve", "decline", "retain"}:
+        raise unavailable()
+    return getattr(store, action)(
+        owner=owner,
+        observation=controller.observation,
+        expected_generation_pin=controller.generation_pin,
+        scope=scope,
+        **kwargs,
+    )
