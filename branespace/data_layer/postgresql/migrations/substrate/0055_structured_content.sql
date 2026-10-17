@@ -196,7 +196,7 @@ CREATE TABLE personal_command_text_blocks (
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
     block_text TEXT NOT NULL,
     PRIMARY KEY (object_id,position),
-    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
     CHECK (octet_length(block_text) BETWEEN 1 AND 16384)
 );
 CREATE INDEX personal_ordinary_commands_profile_idx ON personal_ordinary_commands(profile_revision);
@@ -226,9 +226,72 @@ CREATE TABLE personal_command_attachments (
     media_type TEXT COLLATE "C" NOT NULL CHECK (octet_length(media_type) BETWEEN 1 AND 127),
     PRIMARY KEY (object_id,position),
     UNIQUE (object_id,artifact_version_id),
-    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
     FOREIGN KEY (artifact_version_id) REFERENCES captured_artifact_versions(artifact_version_id)
 );
 CREATE INDEX captured_sequential_profile_preset_idx ON captured_sequential_profile_revisions(preset_id);
 CREATE INDEX personal_command_sequential_idx ON personal_ordinary_commands(sequential_revision);
 CREATE INDEX personal_command_artifact_idx ON personal_command_attachments(artifact_version_id);
+
+-- Function-tool intent, exact binding witnesses and opaque plugin arguments.
+
+CREATE TABLE captured_tool_binding_references (
+    binding_digest TEXT COLLATE "C" PRIMARY KEY NOT NULL CHECK (binding_digest ~ '^sha256:[0-9a-f]{64}$'),
+    binding_id TEXT COLLATE "C" NOT NULL CHECK (binding_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+    source_event_id TEXT COLLATE "C" NOT NULL,
+    binding_position INTEGER NOT NULL CHECK (binding_position BETWEEN 1 AND 32),
+    UNIQUE (source_event_id,binding_position),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+);
+
+CREATE TABLE personal_tool_commands (
+    object_id TEXT COLLATE "C" NOT NULL,
+    profile_revision TEXT COLLATE "C" NOT NULL,
+    computer_allowance BIGINT NOT NULL CHECK (computer_allowance BETWEEN 1 AND 9007199254740991),
+    delegation_lifetime_seconds BIGINT NOT NULL CHECK (delegation_lifetime_seconds BETWEEN 1 AND 9007199254740991),
+    attachments_present INTEGER NOT NULL CHECK (attachments_present IN (0,1)),
+    attachment_egress_confirmed_present INTEGER NOT NULL CHECK (attachment_egress_confirmed_present IN (0,1)),
+    read_requests_present INTEGER NOT NULL CHECK (read_requests_present IN (0,1)),
+    response_construction_present INTEGER NOT NULL CHECK (response_construction_present IN (0,1)),
+    surface_present INTEGER NOT NULL CHECK (surface_present IN (0,1)),
+    attachment_egress_confirmed INTEGER NOT NULL CHECK (attachment_egress_confirmed IN (0,1)),
+    response_selection_present INTEGER NOT NULL CHECK (response_selection_present IN (0,1)),
+    authority_scope TEXT COLLATE "C" CHECK (octet_length(authority_scope) BETWEEN 1 AND 512),
+    shell_origin TEXT COLLATE "C" CHECK (octet_length(shell_origin) BETWEEN 1 AND 2048),
+    presenter_session_id TEXT COLLATE "C" CHECK (octet_length(presenter_session_id)=36),
+    PRIMARY KEY (object_id),
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK (attachment_egress_confirmed=0 OR (attachments_present=1 AND attachment_egress_confirmed_present=1)),
+    CHECK (response_selection_present=0 OR response_construction_present=1),
+    CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
+);
+
+CREATE TABLE personal_tool_read_requests (
+    object_id TEXT COLLATE "C" NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    binding_digest TEXT COLLATE "C" NOT NULL,
+    maximum_call_count INTEGER NOT NULL CHECK (maximum_call_count BETWEEN 1 AND 32),
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_tool_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (binding_digest) REFERENCES captured_tool_binding_references(binding_digest)
+);
+
+CREATE TABLE personal_tool_read_arguments (
+    object_id TEXT COLLATE "C" NOT NULL,
+    request_position INTEGER NOT NULL CHECK (request_position BETWEEN 1 AND 32),
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    arguments_json TEXT NOT NULL CHECK (json_typeof(arguments_json::json)='object' AND octet_length(arguments_json) BETWEEN 2 AND 131072),
+    PRIMARY KEY (object_id,request_position,position),
+    FOREIGN KEY (object_id,request_position) REFERENCES personal_tool_read_requests(object_id,position) ON DELETE CASCADE
+);
+
+CREATE TABLE personal_tool_response_operators (
+    object_id TEXT COLLATE "C" NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    provider_id TEXT COLLATE "C" NOT NULL CHECK (octet_length(provider_id) BETWEEN 1 AND 255),
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_tool_commands(object_id) ON DELETE CASCADE
+);
+CREATE INDEX personal_tool_profile_idx ON personal_tool_commands(profile_revision);
+CREATE INDEX personal_tool_read_binding_idx ON personal_tool_read_requests(binding_digest);

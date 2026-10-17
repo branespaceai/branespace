@@ -2,8 +2,10 @@
 
 import json
 
+from branespace.data_layer.oracle.agents.inputs.tool_commands import FunctionToolCommandStore
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
+from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
 from branespace.kernel.domain.agents.presets.captured import sequential_profile_snapshot
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
@@ -35,6 +37,7 @@ class PersonalCommandContentStore:
     def __init__(self, connection, transactions, *, content, models, require_readable):
         self._connection, self._transactions = connection, transactions
         self._content, self._models, self._require_readable = content, models, require_readable
+        self._tools = FunctionToolCommandStore(self)
         if models._connection is not connection or models._transactions is not transactions:
             raise TransactionScopeError("Command profile custody belongs to another session.")
 
@@ -43,6 +46,7 @@ class PersonalCommandContentStore:
         value = json.loads(raw)
         kind = command_kind(value)
         command = OrdinaryCommand.from_bytes(raw) if kind in {"ordinary_text", "ordinary"} else None
+        tool = FunctionToolCommand.from_bytes(raw) if kind == "function_tools" else None
         if canonical_json_bytes(value) != raw:
             raise PendingInputConflict("Captured execution command is not canonical.")
         if command is not None:
@@ -51,6 +55,7 @@ class PersonalCommandContentStore:
             )
         if command is not None:
             self._capture_context(command)
+        tool_bindings = None if tool is None else self._tools.capture(tool)
         stored = self._content.publish(
             brane_id=brane_id,
             schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
@@ -63,6 +68,8 @@ class PersonalCommandContentStore:
                 raise ObjectStoreIntegrityError("Captured command identity conflicts.")
             return stored
         self._insert_kind(identity, kind)
+        if tool is not None:
+            self._tools.insert(identity, tool, tool_bindings)
         if command is not None:
             self._insert_fields(
                 (
@@ -92,8 +99,15 @@ class PersonalCommandContentStore:
         kind = self._kind(object_id.value)
         if kind is None:
             raise ObjectStoreIntegrityError("Captured command kind is unavailable.")
+        if kind == "function_tools":
+            command = self._tools.read(object_id.value)
+            value = command.payload()
+            raw = canonical_json_bytes(value)
+            if len(raw) != stored.size_bytes or ObjectId.from_bytes(raw) != object_id:
+                raise ObjectStoreIntegrityError("Function-tool fields differ from captured intent.")
+            return value
         if kind not in {"ordinary_text", "ordinary"}:
-            # These execution families remain explicit unfinished normalization;
+            # Routing remains explicit unfinished normalization;
             # there is no JSON fallback for an ordinary conversation command.
             raw = self._content.read(
                 brane_id=brane_id,
@@ -223,7 +237,8 @@ class PersonalCommandContentStore:
                 if profile.preset_id != preset_id or profile.revision != revision:
                     raise ObjectStoreIntegrityError("Exact Agent profile is unavailable.")
                 self._execute(
-                    "INSERT INTO captured_sequential_profile_revisions(revision,preset_id,source_event_id) VALUES "
+                    "INSERT INTO captured_sequential_profile_revisions(revision,preset_id,"
+                    "source_event_id) VALUES "
                     "(:1,:2,:3)",
                     (revision, preset_id, event.id),
                 )
@@ -233,7 +248,8 @@ class PersonalCommandContentStore:
     def _insert_context(self, identity, command):
         for item in command.attachments:
             self._execute(
-                "INSERT INTO personal_command_attachments(object_id,position,artifact_version_id,display_name,"
+                "INSERT INTO personal_command_attachments(object_id,position,artifact_version_id,"
+                "display_name,"
                 "media_type) VALUES (:1,:2,:3,:4,:5)",
                 (
                     identity,
@@ -257,7 +273,8 @@ class PersonalCommandContentStore:
             )
             for position, provider in enumerate(limits.response_operators or (), 1):
                 self._execute(
-                    "INSERT INTO personal_command_response_operators(object_id,position,provider_id) VALUES (:1,:2,:3)",
+                    "INSERT INTO personal_command_response_operators(object_id,position,provider_id) "
+                    "VALUES (:1,:2,:3)",
                     (identity, position, provider),
                 )
 

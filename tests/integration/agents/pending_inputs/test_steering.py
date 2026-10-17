@@ -193,6 +193,44 @@ class SteeringTests(unittest.TestCase):
                 time.sleep(0.01)
             self.fail("Core did not admit the queued turn")
 
+        from branespace.data_layer.sqlite.agents.pending_inputs.commands import (
+            PersonalCommandContentStore,
+        )
+
+        command_reads = 0
+        original_read = PersonalCommandContentStore.read
+
+        def relational_read(store, **kwargs):
+            nonlocal command_reads
+            with patch.object(
+                store._content, "read", side_effect=AssertionError("Serialized command read")
+            ):
+                result = original_read(store, **kwargs)
+            self.assertEqual(result["family"], "function_tools")
+            command_reads += 1
+            return result
+
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.app.services.agents.sessions.runtime import function_tool_web
+
+        def admitted_service(**kwargs):
+            # This persistence rehearsal explicitly supplies complete test-host admission.
+            # Production selected-profile admission is a separate unfinished boundary.
+            return function_tool_service(
+                **kwargs,
+                execution_storage=PersonalExecutionStorage(
+                    kwargs["storage_provider"], _legacy_allowed=True
+                ),
+            )
+
+        function_tool_service = function_tool_web.AgentSessionService
         fixture.submit = queued_submit
-        fixture.exercise_hosted_tool_worker(retire=False)
+        with (
+            patch.object(function_tool_web, "AgentSessionService", admitted_service),
+            patch.object(PersonalCommandContentStore, "read", relational_read),
+        ):
+            fixture.exercise_hosted_tool_worker(retire=False)
+        self.assertGreater(command_reads, 0)
         self.assertEqual(owner.snapshot(session_id=fixture.f.f.session_id)["items"], [])

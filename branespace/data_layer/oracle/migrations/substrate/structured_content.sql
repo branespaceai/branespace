@@ -236,7 +236,7 @@ CREATE TABLE personal_command_text_blocks (
     position NUMBER(10) NOT NULL CHECK (position BETWEEN 1 AND 32),
     block_text CLOB NOT NULL,
     PRIMARY KEY (object_id,position),
-    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE
 )
 /
 CREATE INDEX personal_ordinary_commands_profile_idx ON personal_ordinary_commands(profile_revision)
@@ -244,19 +244,30 @@ CREATE INDEX personal_ordinary_commands_profile_idx ON personal_ordinary_command
 CREATE TRIGGER personal_command_text_bound BEFORE INSERT OR UPDATE ON personal_command_text_blocks
 FOR EACH ROW
 DECLARE
-    text_length PLS_INTEGER;
-    text_bytes PLS_INTEGER := 0;
+    encoded BLOB;
+    dest_offset INTEGER := 1;
+    source_offset INTEGER := 1;
+    language_context INTEGER := DBMS_LOB.DEFAULT_LANG_CTX;
+    conversion_warning INTEGER;
+    text_bytes INTEGER;
 BEGIN
-    text_length := DBMS_LOB.GETLENGTH(:NEW.block_text);
-    IF text_length NOT BETWEEN 1 AND 16384 OR DBMS_LOB.INSTR(:NEW.block_text,CHR(0))>0 THEN
-        RAISE_APPLICATION_ERROR(-20025,'Ordinary command text exceeds its bound');
+    IF DBMS_LOB.GETLENGTH(:NEW.block_text) NOT BETWEEN 1 AND 16384 OR DBMS_LOB.INSTR(:NEW.block_text,CHR(0))>0 THEN
+        RAISE_APPLICATION_ERROR(-20025,'Captured command content exceeds its shape or length bound');
     END IF;
-    FOR part_index IN 0..TRUNC((text_length-1)/2000) LOOP
-        text_bytes := text_bytes + LENGTHB(DBMS_LOB.SUBSTR(:NEW.block_text,2000,1+part_index*2000));
-    END LOOP;
-    IF text_bytes>16384 THEN
-        RAISE_APPLICATION_ERROR(-20025,'Ordinary command text exceeds its byte bound');
+    -- UTF-8 conversion handles supplementary characters without splitting a surrogate pair.
+    DBMS_LOB.CREATETEMPORARY(encoded,TRUE,DBMS_LOB.CALL);
+    DBMS_LOB.CONVERTTOBLOB(encoded,:NEW.block_text,DBMS_LOB.LOBMAXSIZE,
+        dest_offset,source_offset,NLS_CHARSET_ID('AL32UTF8'),language_context,conversion_warning);
+    text_bytes := DBMS_LOB.GETLENGTH(encoded);
+    DBMS_LOB.FREETEMPORARY(encoded);
+    IF conversion_warning<>DBMS_LOB.NO_WARNING OR text_bytes>16384 THEN
+        RAISE_APPLICATION_ERROR(-20025,'Captured command content exceeds its UTF-8 byte bound');
     END IF;
+EXCEPTION WHEN OTHERS THEN
+    IF DBMS_LOB.ISTEMPORARY(encoded)=1 THEN
+        DBMS_LOB.FREETEMPORARY(encoded);
+    END IF;
+    RAISE;
 END;
 /
 
@@ -287,7 +298,7 @@ CREATE TABLE personal_command_attachments (
     media_type VARCHAR2(127 BYTE) NOT NULL CHECK (LENGTHB(media_type) BETWEEN 1 AND 127),
     PRIMARY KEY (object_id,position),
     UNIQUE (object_id,artifact_version_id),
-    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
     FOREIGN KEY (artifact_version_id) REFERENCES captured_artifact_versions(artifact_version_id)
 )
 /
@@ -296,4 +307,103 @@ CREATE INDEX captured_sequential_profile_preset_idx ON captured_sequential_profi
 CREATE INDEX personal_command_sequential_idx ON personal_ordinary_commands(sequential_revision)
 /
 CREATE INDEX personal_command_artifact_idx ON personal_command_attachments(artifact_version_id)
+/
+
+-- Function-tool intent, exact binding witnesses and opaque plugin arguments.
+
+CREATE TABLE captured_tool_binding_references (
+    binding_digest VARCHAR2(71 BYTE) PRIMARY KEY NOT NULL CHECK (REGEXP_LIKE(binding_digest,'^sha256:[0-9a-f]{64}$','c')),
+    binding_id VARCHAR2(36 BYTE) NOT NULL CHECK (REGEXP_LIKE(binding_id,'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$','c')),
+    source_event_id VARCHAR2(512 BYTE) NOT NULL,
+    binding_position NUMBER(10) NOT NULL CHECK (binding_position BETWEEN 1 AND 32),
+    UNIQUE (source_event_id,binding_position),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+)
+/
+
+CREATE TABLE personal_tool_commands (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    profile_revision VARCHAR2(36 BYTE) NOT NULL,
+    computer_allowance NUMBER NOT NULL CHECK (computer_allowance BETWEEN 1 AND 9007199254740991 AND computer_allowance=TRUNC(computer_allowance)),
+    delegation_lifetime_seconds NUMBER NOT NULL CHECK (delegation_lifetime_seconds BETWEEN 1 AND 9007199254740991 AND delegation_lifetime_seconds=TRUNC(delegation_lifetime_seconds)),
+    attachments_present NUMBER(10) NOT NULL CHECK (attachments_present IN (0,1)),
+    attachment_egress_confirmed_present NUMBER(10) NOT NULL CHECK (attachment_egress_confirmed_present IN (0,1)),
+    read_requests_present NUMBER(10) NOT NULL CHECK (read_requests_present IN (0,1)),
+    response_construction_present NUMBER(10) NOT NULL CHECK (response_construction_present IN (0,1)),
+    surface_present NUMBER(10) NOT NULL CHECK (surface_present IN (0,1)),
+    attachment_egress_confirmed NUMBER(10) NOT NULL CHECK (attachment_egress_confirmed IN (0,1)),
+    response_selection_present NUMBER(10) NOT NULL CHECK (response_selection_present IN (0,1)),
+    authority_scope VARCHAR2(512 BYTE) CHECK (LENGTHB(authority_scope) BETWEEN 1 AND 512),
+    shell_origin VARCHAR2(2048 BYTE) CHECK (LENGTHB(shell_origin) BETWEEN 1 AND 2048),
+    presenter_session_id VARCHAR2(36 BYTE) CHECK (LENGTHB(presenter_session_id)=36),
+    PRIMARY KEY (object_id),
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK (attachment_egress_confirmed=0 OR (attachments_present=1 AND attachment_egress_confirmed_present=1)),
+    CHECK (response_selection_present=0 OR response_construction_present=1),
+    CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
+)
+/
+
+CREATE TABLE personal_tool_read_requests (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    position NUMBER(10) NOT NULL CHECK (position BETWEEN 1 AND 32),
+    binding_digest VARCHAR2(71 BYTE) NOT NULL,
+    maximum_call_count NUMBER(10) NOT NULL CHECK (maximum_call_count BETWEEN 1 AND 32),
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_tool_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (binding_digest) REFERENCES captured_tool_binding_references(binding_digest)
+)
+/
+
+CREATE TABLE personal_tool_read_arguments (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    request_position NUMBER(10) NOT NULL CHECK (request_position BETWEEN 1 AND 32),
+    position NUMBER(10) NOT NULL CHECK (position BETWEEN 1 AND 32),
+    arguments_json CLOB NOT NULL CHECK (arguments_json IS JSON STRICT),
+    PRIMARY KEY (object_id,request_position,position),
+    FOREIGN KEY (object_id,request_position) REFERENCES personal_tool_read_requests(object_id,position) ON DELETE CASCADE
+)
+/
+
+CREATE TABLE personal_tool_response_operators (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    position NUMBER(10) NOT NULL CHECK (position BETWEEN 1 AND 32),
+    provider_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(provider_id) BETWEEN 1 AND 255),
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_tool_commands(object_id) ON DELETE CASCADE
+)
+/
+CREATE INDEX personal_tool_profile_idx ON personal_tool_commands(profile_revision)
+/
+CREATE INDEX personal_tool_read_binding_idx ON personal_tool_read_requests(binding_digest)
+/
+CREATE TRIGGER personal_tool_arguments_bound BEFORE INSERT OR UPDATE ON personal_tool_read_arguments
+FOR EACH ROW
+DECLARE
+    encoded BLOB;
+    dest_offset INTEGER := 1;
+    source_offset INTEGER := 1;
+    language_context INTEGER := DBMS_LOB.DEFAULT_LANG_CTX;
+    conversion_warning INTEGER;
+    text_bytes INTEGER;
+BEGIN
+    IF DBMS_LOB.GETLENGTH(:NEW.arguments_json) NOT BETWEEN 2 AND 131072 OR DBMS_LOB.SUBSTR(:NEW.arguments_json,1,1)<>'{' THEN
+        RAISE_APPLICATION_ERROR(-20026,'Captured command content exceeds its shape or length bound');
+    END IF;
+    -- UTF-8 conversion handles supplementary characters without splitting a surrogate pair.
+    DBMS_LOB.CREATETEMPORARY(encoded,TRUE,DBMS_LOB.CALL);
+    DBMS_LOB.CONVERTTOBLOB(encoded,:NEW.arguments_json,DBMS_LOB.LOBMAXSIZE,
+        dest_offset,source_offset,NLS_CHARSET_ID('AL32UTF8'),language_context,conversion_warning);
+    text_bytes := DBMS_LOB.GETLENGTH(encoded);
+    DBMS_LOB.FREETEMPORARY(encoded);
+    IF conversion_warning<>DBMS_LOB.NO_WARNING OR text_bytes>131072 THEN
+        RAISE_APPLICATION_ERROR(-20026,'Captured command content exceeds its UTF-8 byte bound');
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    IF DBMS_LOB.ISTEMPORARY(encoded)=1 THEN
+        DBMS_LOB.FREETEMPORARY(encoded);
+    END IF;
+    RAISE;
+END;
 /

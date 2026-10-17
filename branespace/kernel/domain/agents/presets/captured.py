@@ -30,8 +30,9 @@ def model_profile_snapshot(event):
     return require_current_preset(record, event)
 
 
-def sequential_profile_snapshot(event):
-    """Resolve an existing ordinary Agent family at its exact immutable event."""
+def sequential_profile_snapshot(event, *, function_tools=False):
+    """Resolve an existing Agent family at its exact immutable event."""
+    from collections.abc import Sequence
     from dataclasses import fields
 
     from branespace.kernel.domain.agents.presets import sequential_composition_presets as p
@@ -48,10 +49,24 @@ def sequential_profile_snapshot(event):
         p.SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3: p.SequentialAgentRunCompositionPresetDocumentV3,
         p.SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4: p.SequentialAgentRunCompositionPresetDocumentV4,
         p.SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5: p.SequentialAgentRunCompositionPresetDocumentV5,
+        p.SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY: p.SequentialAgentRunFunctionToolPresetDocument,
     }
     value = event.payload
     constructor = types[value["family"]]
-    values = {field.name: value[field.name] for field in fields(constructor)}
+    if (constructor is p.SequentialAgentRunFunctionToolPresetDocument) != function_tools:
+        raise ValueError("Captured Agent profile family differs from the command.")
+    values = {
+        field.name: value[field.name]
+        for field in fields(constructor)
+        if field.name != "function_tool_bindings"
+    }
+    if constructor is p.SequentialAgentRunFunctionToolPresetDocument:
+        raw = value["function_tool_bindings"]
+        if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)) or len(raw) > 32:
+            raise ValueError("Captured tool bindings are invalid.")
+        values["function_tool_bindings"] = p.SavedToolBindingSet(
+            tuple(p.SavedToolBinding(item) for item in raw)
+        )
     if "computer_selection_id" in values:
         values["computer_selection_id"] = ComputerSelectionId(values["computer_selection_id"])
     record = p.SequentialAgentRunCompositionPresetRecord(

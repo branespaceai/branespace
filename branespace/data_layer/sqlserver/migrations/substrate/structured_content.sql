@@ -204,7 +204,7 @@ CREATE TABLE personal_command_text_blocks (
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
     block_text NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     PRIMARY KEY (object_id,position),
-    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
     CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),block_text COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 16384)
 )
 /
@@ -238,7 +238,7 @@ CREATE TABLE personal_command_attachments (
     media_type NVARCHAR(127) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),media_type COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 127),
     PRIMARY KEY NONCLUSTERED (object_id,position),
     UNIQUE (object_id,artifact_version_id),
-    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
     FOREIGN KEY (artifact_version_id) REFERENCES captured_artifact_versions(artifact_version_id)
 )
 /
@@ -247,4 +247,74 @@ CREATE INDEX captured_sequential_profile_preset_idx ON captured_sequential_profi
 CREATE INDEX personal_command_sequential_idx ON personal_ordinary_commands(sequential_revision)
 /
 CREATE INDEX personal_command_artifact_idx ON personal_command_attachments(artifact_version_id)
+/
+
+-- Function-tool intent, exact binding witnesses and opaque plugin arguments.
+
+CREATE TABLE captured_tool_binding_references (
+    binding_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL CHECK (REGEXP_LIKE(binding_digest,'^sha256:[0-9a-f]{64}$','c')=1),
+    binding_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (REGEXP_LIKE(binding_id,'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$','c')=1),
+    source_event_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    binding_position INTEGER NOT NULL CHECK (binding_position BETWEEN 1 AND 32),
+    UNIQUE NONCLUSTERED (source_event_id,binding_position),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+)
+/
+
+CREATE TABLE personal_tool_commands (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    profile_revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    computer_allowance BIGINT NOT NULL CHECK (computer_allowance BETWEEN 1 AND 9007199254740991),
+    delegation_lifetime_seconds BIGINT NOT NULL CHECK (delegation_lifetime_seconds BETWEEN 1 AND 9007199254740991),
+    attachments_present INTEGER NOT NULL CHECK (attachments_present IN (0,1)),
+    attachment_egress_confirmed_present INTEGER NOT NULL CHECK (attachment_egress_confirmed_present IN (0,1)),
+    read_requests_present INTEGER NOT NULL CHECK (read_requests_present IN (0,1)),
+    response_construction_present INTEGER NOT NULL CHECK (response_construction_present IN (0,1)),
+    surface_present INTEGER NOT NULL CHECK (surface_present IN (0,1)),
+    attachment_egress_confirmed INTEGER NOT NULL CHECK (attachment_egress_confirmed IN (0,1)),
+    response_selection_present INTEGER NOT NULL CHECK (response_selection_present IN (0,1)),
+    authority_scope NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),authority_scope COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 512),
+    shell_origin NVARCHAR(2048) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),shell_origin COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 2048),
+    presenter_session_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),presenter_session_id COLLATE Latin1_General_100_BIN2_UTF8))=36),
+    PRIMARY KEY (object_id),
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK (attachment_egress_confirmed=0 OR (attachments_present=1 AND attachment_egress_confirmed_present=1)),
+    CHECK (response_selection_present=0 OR response_construction_present=1),
+    CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
+)
+/
+
+CREATE TABLE personal_tool_read_requests (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    binding_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    maximum_call_count INTEGER NOT NULL CHECK (maximum_call_count BETWEEN 1 AND 32),
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_tool_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (binding_digest) REFERENCES captured_tool_binding_references(binding_digest)
+)
+/
+
+CREATE TABLE personal_tool_read_arguments (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    request_position INTEGER NOT NULL CHECK (request_position BETWEEN 1 AND 32),
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    arguments_json NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (ISJSON(arguments_json,OBJECT)=1 AND DATALENGTH(CONVERT(VARCHAR(MAX),arguments_json COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 2 AND 131072),
+    PRIMARY KEY (object_id,request_position,position),
+    FOREIGN KEY (object_id,request_position) REFERENCES personal_tool_read_requests(object_id,position) ON DELETE CASCADE
+)
+/
+
+CREATE TABLE personal_tool_response_operators (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    provider_id NVARCHAR(255) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),provider_id COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 255),
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_tool_commands(object_id) ON DELETE CASCADE
+)
+/
+CREATE INDEX personal_tool_profile_idx ON personal_tool_commands(profile_revision)
+/
+CREATE INDEX personal_tool_read_binding_idx ON personal_tool_read_requests(binding_digest)
 /

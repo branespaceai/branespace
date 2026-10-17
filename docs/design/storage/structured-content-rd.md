@@ -841,6 +841,92 @@ submissions, the other owner-normalization work, backup closure for the newly
 normalized command families, and the full fresh-instance rehearsal. This is one
 completed persistence slice, not completion of the single-database correction.
 
+## Normalized queued function-tool commands checkpoint — 2026-10-17
+
+R&D now captures function-tool command fields in the selected database through
+all five native adapters. `personal_tool_commands` holds the exact Agent revision,
+Run limits, optional-field presence and surface context. Shared ordered text and
+attachment rows reference `personal_command_kinds`.
+`personal_tool_read_requests`, `personal_tool_read_arguments` and
+`personal_tool_response_operators` retain request/argument order, call limits and
+response selections. `captured_tool_binding_references` connects each exact
+binding digest to a canonical saved-profile event and binding position; reuse of
+a binding ID after a profile edit cannot redirect an older request. Historical
+proof remains distinct from current grants or execution admission.
+
+Plugin-defined argument objects remain bounded canonical JSON values inside their
+own rows: their internal keys are opaque to Core. Host-owned relationships and
+controls are relational. The exact command encoding remains in the same database
+for identity verification and rebuild; normal function-tool reads cannot use it.
+Missing or changed children fail closed. Rebuild retains every captured revision,
+and a caught child-insertion failure rolls back profile/binding capture, command
+rows, exact encoding and graph changes together. Argument reads stop at 33 rows
+and reject totals above the existing 32-argument contract.
+
+The initial port reproduction failed with `AssertionError: JSON read`. Focused
+native tests then exposed Oracle's eager JSON-CLOB decoding and a supplementary
+Unicode boundary error in fixed-size CLOB slices. The adapter now reads bounded
+CLOB locators, and the argument/shared-text triggers count UTF-8 bytes with
+[Oracle's documented LOB conversion](https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/DBMS_LOB.html).
+The temporary conversion buffer is freed on success and failure; it is not a new
+persistent file or content store.
+
+Using the main checkout's Python 3.14 with `PYTHONPATH=.` and `-B -m unittest -v`,
+these seven methods on
+`tests.integration.substrate.objects.test_object_store.<Engine>StructuredContentTests`
+pass on SQLite, PostgreSQL, Oracle and MySQL:
+
+- `test_tool_command_reopens_without_serialized_command_reads`
+- `test_tool_command_large_opaque_arguments_and_explicit_empty_selection`
+- `test_tool_command_historical_binding_survives_profile_edit`
+- `test_tool_command_native_constraints_and_binding_witness`
+- `test_tool_command_missing_children_rebuild_every_retained_revision`
+- `test_tool_command_failed_or_unknown_binding_capture_leaves_no_partial_rows`
+- `test_tool_command_corrupt_argument_fanout_is_bounded`
+
+The native runners from the preceding checkpoint were called with these explicit
+selectors, plus `test_contextual_command_reads_native_limits_attachments_and_selections`.
+Logs: `/private/tmp/brane-tools-postgresql.log`, `brane-tools-mysql.log`,
+`brane-tools-oracle-final.log`, and `brane-tools-{postgresql,oracle,mysql}-bounds.log`
+in the same temporary directory. Earlier Oracle failures remain in
+`brane-tools-oracle.log` and `brane-tools-oracle-after.log`.
+`/private/tmp/brane-tools-local-final.log` records 15 passing SQLite, typed-command,
+ordinary rebuild and import-boundary checks. The three typed cases are
+`tests.unit.agents.sessions.test_tool_content.ToolContentTests`; the three
+architecture selectors are the same `ArchitectureBoundaryTests` named above.
+Independent Oracle cleanup inspection found zero remaining fixture users across
+all four runs (12 principals): `brane-tools-oracle-cleanup-check.txt`.
+
+The existing deterministic background queue scenario was strengthened to forbid
+serialized-command reads while the actual hosted model/tool/model worker runs:
+`tests.integration.agents.pending_inputs.test_steering.SteeringTests.test_background_queue_starts_real_hosted_turn_without_browser_submission`.
+It passes with `BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017`;
+log: `/private/tmp/brane-tools-worker-after.log`. The initial run exposed the
+existing selected-storage intake fence (`brane-tools-worker.log`). The rehearsal
+now explicitly supplies complete test-host admission. **This proves the relational
+storage-to-worker path, not production eligibility for queued function-tool intake.**
+That boundary remains unchanged and unfinished.
+
+`PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py
+/private/tmp/brane-ordinary-restore-profile-rehearsal.py` passed all three existing
+ordinary-text recovery cases against independent disposable schema profiles.
+Log: `/private/tmp/brane-tools-restore-postgresql.log`. Backup eligibility remains
+ordinary text; function-tool/contextual file closure and restored personal
+execution remain unfinished. No release profile was repinned.
+
+The challenge pass checked exact historical proofs, native FKs, optional-field
+semantics, corrupted argument fanout, Unicode bounds, rollback, rebuild, adapter
+boundaries and backup admission. Ruff, AST parsing, whitespace checks, and the
+default structure checker pass without exceptions; report:
+`/private/tmp/brane-tools-structure.json`. Common command logic is AST-equivalent
+across the five adapters after native placeholder normalization. SQL Server source
+and schema are implemented but its native execution remains unverified.
+
+Next: routing commands and captured schedule submissions, followed by remaining
+owner normalization and fresh-instance/recovery integration. This is a completed
+storage slice, not completion of the single-database correction. No live dev-home
+reset, restart, migration, activation, release build or qualification occurred.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas
