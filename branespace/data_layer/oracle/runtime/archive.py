@@ -34,6 +34,14 @@ from branespace.data_layer.oracle.database.snapshot import (
     table_columns,
 )
 from branespace.data_layer.oracle.database.statements import execute, rows
+from branespace.data_layer.oracle.extensions.record_recovery import (
+    create_record_objects,
+    drop_record_objects,
+    restore_record_grants,
+)
+from branespace.data_layer.oracle.extensions.record_recovery import (
+    validate_manifest as validate_record_manifest,
+)
 from branespace.data_layer.oracle.models.native_vector_indexes import create_ivf_index_sql
 from branespace.data_layer.oracle.models.native_vector_layout import INDEX_RECIPE, create_layout_sql
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
@@ -44,7 +52,7 @@ from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
 
-TOOL_VERSION = "branespace-oracle-logical-v3"
+TOOL_VERSION = "branespace-oracle-logical-v4"
 _MAX_LINE = 64 * 1024 * 1024
 
 
@@ -308,14 +316,18 @@ def _verify(stream, catalog, fingerprint, deadline):
 def _archive_catalog(header, current, runtime_user):
     """Authenticate fixed DDL against the current adapter; dynamic DDL is generated locally."""
     catalog = header["catalog"]
-    if type(catalog) is not dict or set(catalog) - {"native_vectors"} != set(current) - {
-        "native_vectors"
-    }:
+    if type(catalog) is not dict or set(catalog) - {"native_vectors", "record_fields"} != set(
+        current
+    ) - {"native_vectors", "record_fields"}:
         raise CoreStorageUnavailable("Oracle archive catalog shape is invalid.")
     try:
+        record_fields = validate_record_manifest(
+            catalog.get("record_fields", []), runtime_user=runtime_user
+        )
         objects = validate_native_manifest(
             catalog.get("native_vectors", []),
             table_names=[item["table_name"] for item in catalog["tables"]],
+            record_fields=record_fields,
             runtime_user=runtime_user,
         )
         if fixed_catalog(catalog) != fixed_catalog(current):
@@ -402,6 +414,16 @@ class PreparedNativeReplacement:
                     _create_native_table(connection, obj)
                     if obj["indexed"] and obj["partitions"] == 1:
                         _create_native_index(connection, obj)
+            drop_record_objects(
+                connection,
+                self._current_catalog.get("record_fields", []),
+                require_current=self._require_open,
+            )
+            create_record_objects(
+                connection,
+                self._catalog.get("record_fields", []),
+                require_current=self._require_open,
+            )
             foreign = rows(
                 connection,
                 "SELECT table_name,constraint_name FROM user_constraints WHERE "
@@ -513,6 +535,11 @@ class PreparedNativeReplacement:
                         + " TO "
                         + identifier(obj["runtime_user"]),
                     )
+            restore_record_grants(
+                connection,
+                self._catalog.get("record_fields", []),
+                require_current=self._require_open,
+            )
             remaining = int(self._deadline - time.monotonic())
             if remaining < 1:
                 raise CoreStorageUnavailable("Oracle replacement inspection deadline elapsed.")

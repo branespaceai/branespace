@@ -233,3 +233,125 @@ class PostgreSQLScalarEncodingTests(unittest.TestCase):
         for value in ("\\", "bad\\x", "bad\\9"):
             with self.subTest(value=value), self.assertRaises(RecordLayoutUnsupported):
                 decode_text(value)
+
+
+class OracleRecordDefinitionTests(unittest.TestCase):
+    def test_inert_recovery_reconstructs_the_exact_closed_declaration(self):
+        from branespace.data_layer.oracle.extensions.record_schema import (
+            plan_from_facts,
+            preparation_facts,
+            schema_plan,
+        )
+        from branespace.kernel.domain.domain_records.storage import (
+            RecordSchemaRequest,
+            RecordSchemaUnavailable,
+        )
+
+        request = RecordSchemaRequest(
+            PLUGIN,
+            "1.0.0",
+            "sha256:" + "a" * 64,
+            None,
+            (record_declaration(reference=True), record_declaration("target")),
+        )
+        plan = schema_plan(request)
+        facts = preparation_facts(plan)
+        restored = plan_from_facts(facts)
+        self.assertEqual(restored, plan)
+        self.assertEqual(restored.digest, plan.digest)
+        import copy
+
+        changed = copy.deepcopy(facts)
+        changed["native_declarations"][0]["record_schema"]["properties"]["count"]["maximum"] = 100
+        self.assertNotEqual(plan_from_facts(changed).digest, plan.digest)
+        changed["native_declarations"][0]["arbitrary_sql"] = "DROP TABLE branes"
+        with self.assertRaises(RecordSchemaUnavailable):
+            plan_from_facts(changed)
+
+    def test_oracle_names_and_constants_cannot_supply_executable_sql(self):
+        from branespace.data_layer.oracle.extensions.record_schema import (
+            identifier,
+            record_schema_objects,
+        )
+
+        malicious = "x'); DROP TABLE branes; --"
+        declaration = record_declaration()
+        schema = dict(declaration.record_schema)
+        schema["properties"] = dict(schema["properties"]) | {
+            malicious: {"type": "string", "const": malicious + "\\x00"}
+        }
+        layout = compile_record_layout(PLUGIN, replace(declaration, record_schema=schema))
+        objects = record_schema_objects(layout, declarations=(layout,))
+        for obj in objects:
+            self.assertNotIn(malicious, obj.sql)
+            self.assertRegex(obj.name, r"^DR_[A-Z2-7]{52}(?:_ID)?(?:_G)?$")
+        for name in ("A;DROP TABLE BRANES", 'A"', "A.B", "A" * 129):
+            with self.assertRaises(RecordLayoutUnsupported):
+                identifier(name)
+
+    def test_oracle_recovery_requires_every_declared_table_and_closed_effect_states(self):
+        import copy
+
+        from branespace.data_layer.oracle.database.catalog import validate_native_manifest
+        from branespace.data_layer.oracle.database.connection import _SUBSTRATE_TABLES
+        from branespace.data_layer.oracle.extensions.record_recovery import validate_manifest
+        from branespace.data_layer.oracle.extensions.record_schema import (
+            preparation_facts,
+            schema_plan,
+        )
+        from branespace.kernel.domain.domain_records.storage import (
+            RecordSchemaRequest,
+            RecordSchemaUnavailable,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        plan = schema_plan(
+            RecordSchemaRequest(
+                PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (record_declaration(),)
+            )
+        )
+        objects = [obj for group in plan.objects for obj in group]
+        manifest = [
+            {
+                "request": preparation_facts(plan),
+                "runtime_user": "BRANE_RUNTIME",
+                "complete": True,
+                "states": sorted(
+                    [
+                        obj.name,
+                        "complete",
+                        True,
+                        "complete" if obj.kind == "table" else "absent",
+                        obj.kind == "table",
+                    ]
+                    for obj in objects
+                ),
+            }
+        ]
+        tables = sorted(_SUBSTRATE_TABLES | {obj.name for obj in objects if obj.kind == "table"})
+        validate_native_manifest([], table_names=tables, record_fields=manifest)
+        generated = next(obj.name for obj in objects if obj.kind == "table")
+        for changed in (
+            [name for name in tables if name != generated],
+            tables + [generated],
+            tables + ["UNADMITTED"],
+        ):
+            with self.subTest(tables=changed), self.assertRaises(CoreStorageUnavailable):
+                validate_native_manifest([], table_names=changed, record_fields=manifest)
+        for field, value in ((1, "absent"), (2, False), (3, "entered"), (4, False)):
+            changed = copy.deepcopy(manifest)
+            state = next(item for item in changed[0]["states"] if item[0] == generated)
+            state[field] = value
+            with self.subTest(field=field), self.assertRaises(RecordSchemaUnavailable):
+                validate_manifest(changed)
+        changed = copy.deepcopy(manifest)
+        changed[0]["arbitrary_sql"] = "DROP TABLE branes"
+        with self.assertRaises(RecordSchemaUnavailable):
+            validate_manifest(changed)
+        with self.assertRaises(RecordSchemaUnavailable):
+            validate_manifest(manifest, runtime_user="ANOTHER_RUNTIME")
+        changed = copy.deepcopy(manifest)
+        changed[0]["complete"] = False
+        for state in changed[0]["states"]:
+            state[1:] = ["entered", False, "absent", False]
+        self.assertEqual(validate_manifest(changed), changed)

@@ -16,6 +16,11 @@ from branespace.data_layer.oracle.database.migrations import (
     require_migration_history,
 )
 from branespace.data_layer.oracle.database.statements import row, rows
+from branespace.data_layer.oracle.extensions.record_recovery import (
+    fixed_record_catalog,
+    manifest_objects,
+    read_record_objects,
+)
 from branespace.data_layer.oracle.models.native_vector_catalog import (
     inspect_definition,
     inspect_table_grants,
@@ -79,6 +84,7 @@ def read_catalog(connection, *, transactions=None):
     if owner["name"] != owner["ns"]:
         raise CoreStorageUnavailable("Oracle recovery requires the exact namespace owner.")
     native_vectors, auxiliary_tables = read_native_objects(connection, transactions=transactions)
+    record_fields = read_record_objects(connection, transactions=transactions)
     auxiliary_objects = {
         (name, kind) for name in auxiliary_tables for kind in ("TABLE", "TABLE PARTITION")
     }
@@ -122,7 +128,11 @@ def read_catalog(connection, *, transactions=None):
         connection,
         "SELECT table_name,temporary,partitioned,iot_type,nested,secondary FROM user_tables ORDER BY table_name",
     )
-    validate_native_manifest(native_vectors, table_names=[item["table_name"] for item in tables])
+    validate_native_manifest(
+        native_vectors,
+        table_names=[item["table_name"] for item in tables],
+        record_fields=record_fields,
+    )
     if any(
         (
             item["temporary"],
@@ -343,6 +353,8 @@ def read_catalog(connection, *, transactions=None):
             result[key] = sorted(value, key=lambda item: json.dumps(item, sort_keys=True))
     if native_vectors:
         result["native_vectors"] = native_vectors
+    if record_fields:
+        result["record_fields"] = record_fields
     return result
 
 
@@ -390,7 +402,11 @@ _NATIVE_FIELDS = {
     "scope_key",
     "generation_pin",
 }
-_VIEWS = {"RELEVANCE_VECTOR_INDEX_METADATA", "MEMORY_VECTOR_INDEX_METADATA"}
+_VIEWS = {
+    "RELEVANCE_VECTOR_INDEX_METADATA",
+    "MEMORY_VECTOR_INDEX_METADATA",
+    "PLUGIN_RECORD_OBJECT_METADATA",
+}
 
 
 def _require_native(condition):
@@ -398,7 +414,7 @@ def _require_native(condition):
         raise CoreStorageUnavailable("Oracle native vector recovery facts are inconsistent.")
 
 
-def validate_native_manifest(objects, *, table_names=None, runtime_user=None):
+def validate_native_manifest(objects, *, table_names=None, runtime_user=None, record_fields=None):
     """Closed inert facts; neither archive nor plugin supplies SQL identifiers."""
     _require_native(type(objects) is list)
     names = set()
@@ -454,9 +470,17 @@ def validate_native_manifest(objects, *, table_names=None, runtime_user=None):
         if runtime_user is not None:
             _require_native(obj["runtime_user"] == runtime_user)
     if table_names is not None:
+        record_tables = {
+            obj.name
+            for obj, _, _ in manifest_objects([] if record_fields is None else record_fields)
+            if obj.kind == "table"
+        }
         _require_native(
-            set(table_names)
-            == set(_SUBSTRATE_TABLES) | {obj["table"] for obj in objects if obj["present"]}
+            len(table_names) == len(set(table_names))
+            and set(table_names)
+            == set(_SUBSTRATE_TABLES)
+            | {obj["table"] for obj in objects if obj["present"]}
+            | record_tables
         )
     _require_native(objects == sorted(objects, key=lambda obj: obj["table"]))
     return objects
@@ -727,6 +751,7 @@ def read_native_objects(connection, *, transactions=None):
 
 def fixed_catalog(catalog):
     """Strip only inspected derived objects when checking the fixed migration profile."""
+    catalog = fixed_record_catalog(catalog)
     tables = {obj["table"] for obj in catalog.get("native_vectors", ()) if obj["present"]}
     related = tables | {
         obj["index_name"] for obj in catalog["indexes"] if obj["table_name"] in tables

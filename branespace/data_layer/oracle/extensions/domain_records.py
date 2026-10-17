@@ -8,11 +8,26 @@ from itertools import groupby
 
 from oracledb import Connection
 
+from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
+from branespace.data_layer.domain_record_fields.rows import (
+    MAX_FIELD_ROWS,
+    FieldRow,
+    RecordFieldRows,
+    content_identity,
+    decompose_record,
+    reconstruct_record,
+)
 from branespace.data_layer.oracle.database.snapshots import encode
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import iter_rows
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
+from branespace.data_layer.oracle.extensions.record_recovery import SchemaCatalog
+from branespace.data_layer.oracle.extensions.record_schema import (
+    clob_columns,
+    identifier,
+    schema_plan,
+)
 from branespace.kernel.domain.domain_records.projections import (
     _SHA256_DIGEST_PATTERN,
     DomainRecordCorpusAdvanced,
@@ -23,7 +38,15 @@ from branespace.kernel.domain.domain_records.projections import (
     _next_revision,
     _require_unpadded,
 )
-from branespace.kernel.domain.extensions.domain_records import MAX_ACTIVATED_DOMAIN_RECORD_TYPES
+from branespace.kernel.domain.domain_records.storage import (
+    RecordSchemaUnavailable,
+    RecordVersion,
+    RecordVersionKey,
+)
+from branespace.kernel.domain.extensions.domain_records import (
+    MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
+    validate_domain_record_document,
+)
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -590,3 +613,166 @@ def _row_from_oracle(row: dict) -> DomainRecordCurrentRow:
         changed_event_sequence=row["changed_event_sequence"],
         changed_event_at=row["changed_event_at"],
     )
+
+
+class OracleRecordFields:
+    """Native field rows only; the caller owns schema admission and the writer."""
+
+    def __init__(self, connection, *, transactions, layout, principal):
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+
+        if type(principal) is not PrincipalScope:
+            raise RecordFieldsIntegrityError("Native record private scope is required.")
+        self.connection, self.transactions = connection, transactions
+        self.layout, self.principal = layout, principal
+
+    def _require_owner(self, record_id):
+        if (
+            native_row(
+                self.connection,
+                "SELECT 1 FROM resource_ownerships WHERE resource_id=:1 AND principal_id=:2 AND private_space_id=:3",
+                (record_id, self.principal.principal_id, self.principal.private_space_id),
+            )
+            is None
+        ):
+            raise RecordFieldsIntegrityError("Native record owner is unavailable.")
+
+    def publish(self, version, document):
+        self.transactions.require_writable(self.connection)
+        if type(version) is not RecordVersion:
+            raise RecordFieldsIntegrityError("Native record version is required.")
+        self._require_owner(version.record_id)
+        document = validate_domain_record_document(self.layout.declaration, document)
+        fields = decompose_record(self.layout, document)
+        if content_identity(self.layout, document) != version.content_object_id:
+            raise RecordFieldsIntegrityError("Native record content identity differs.")
+        if version.revision == 1:
+            native_execute(
+                self.connection,
+                f"INSERT INTO {identifier(self.layout.root.name + '_id')}(record_id) VALUES (:1)",
+                (version.record_id,),
+            )
+        tables = {table.name: table for table in self.layout.tables}
+        for field_row in fields.rows:
+            table = tables[field_row.table]
+            columns = (*table.keys, *table.value_columns)
+            values = (version.version_id, *field_row.positions, *field_row.values)
+            if table is self.layout.root:
+                columns += ("record_id", "revision", "content_object_id", "lifecycle_event_id")
+                values += (
+                    version.record_id,
+                    version.revision,
+                    version.content_object_id,
+                    version.lifecycle_event_id,
+                )
+            native_execute(
+                self.connection,
+                f"INSERT INTO {identifier(table.name)}({','.join(map(identifier, columns))}) "
+                f"VALUES ({','.join(':' + str(i + 1) for i in range(len(values)))})",
+                values,
+                clob_parameters=tuple(
+                    str(columns.index(name) + 1) for name in clob_columns(table, self.layout)
+                ),
+            )
+
+    def read(self, version):
+        self.transactions.require_readable(self.connection)
+        if type(version) is not RecordVersionKey:
+            raise RecordFieldsIntegrityError("Native record version is required.")
+        self._require_owner(version.record_id)
+        root = native_row(
+            self.connection,
+            f"SELECT record_id,revision,content_object_id FROM {identifier(self.layout.root.name)} WHERE version_id=:1",
+            (version.version_id,),
+        )
+        if root is None or tuple(
+            root[name] for name in ("record_id", "revision", "content_object_id")
+        ) != (
+            version.record_id,
+            version.revision,
+            version.content_object_id,
+        ):
+            raise RecordFieldsIntegrityError("Native record version coordinate differs.")
+        rows = []
+        for table in self.layout.tables:
+            columns = (*table.keys[1:], *table.value_columns)
+            select = ",".join(map(identifier, columns)) if columns else "version_id"
+            texts = clob_columns(table, self.layout)
+            select += "".join(
+                f",DBMS_LOB.GETLENGTH({identifier(name)}) AS l_{name}" for name in texts
+            )
+            native = native_rows(
+                self.connection,
+                f"SELECT {select} FROM {identifier(table.name)} WHERE version_id=:1 FETCH FIRST :2 ROWS ONLY",
+                (version.version_id, MAX_FIELD_ROWS + 1 - len(rows)),
+            )
+            for row in native:
+                values = tuple(
+                    ""
+                    if name in texts and row[name] is None and row["l_" + name] == 0
+                    else row[name]
+                    for name in table.value_columns
+                )
+                rows.append(FieldRow(table.name, tuple(row[key] for key in table.keys[1:]), values))
+            if len(rows) > MAX_FIELD_ROWS:
+                raise RecordFieldsIntegrityError("Native record row budget exceeded.")
+        return reconstruct_record(
+            self.layout,
+            RecordFieldRows(self.layout.layout_digest, tuple(rows)),
+            expected_content_identity=version.content_object_id,
+        )
+
+
+class OracleDomainRecordFieldStore:
+    def __init__(self, connection, *, transactions, ownership, principal=None):
+        self._connection = connection
+        self._transactions, self._ownership, self._principal = transactions, ownership, principal
+        self._compiled = None
+
+    def for_private_scope(self, principal):
+        self._ownership.require_private_scope(principal)
+        return type(self)(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=principal,
+        )
+
+    def require_prepared(self, request):
+        return SchemaCatalog(self._connection, self._transactions).require_prepared(request)
+
+    def _fields(self, request, record_type_id):
+        if self._principal is None:
+            raise RecordSchemaUnavailable("Native record access requires a private owner.")
+        self._ownership.require_private_scope(self._principal)
+        if self._compiled is None or self._compiled.request != request:
+            self._compiled = schema_plan(request)
+        plan = self._compiled
+        catalog = SchemaCatalog(self._connection, self._transactions)
+        prepared = catalog.preparation(plan)
+        if prepared is None or prepared["completion_event_id"] is None:
+            raise RecordSchemaUnavailable("Native record preparation is unsettled.")
+        matches = tuple(
+            (layout, objects)
+            for layout, objects in zip(plan.layouts, plan.objects, strict=True)
+            if layout.declaration.record_type_id == record_type_id
+        )
+        if len(matches) != 1:
+            raise RecordSchemaUnavailable("Native record declaration is unavailable.")
+        layout, objects = matches[0]
+        current = catalog.layout(layout, objects)
+        if current is None or current["completion_event_id"] is None:
+            raise RecordSchemaUnavailable("Native record layout is unsettled.")
+        return OracleRecordFields(
+            self._connection,
+            transactions=self._transactions,
+            layout=layout,
+            principal=self._principal,
+        )
+
+    def publish(self, *, request, record_type_id, version, document, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._fields(request, record_type_id).publish(version, document)
+
+    def read(self, *, request, record_type_id, version):
+        return self._fields(request, record_type_id).read(version)

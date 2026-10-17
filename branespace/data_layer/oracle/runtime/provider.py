@@ -52,6 +52,9 @@ def compose_core_storage(context):
     from branespace.data_layer.oracle.extensions.composition import (
         OraclePluginConfigurationProofProvider,
     )
+    from branespace.data_layer.oracle.extensions.record_preparation import (
+        OracleRecordSchemaMaintenance,
+    )
     from branespace.data_layer.oracle.governance.identity.browser_bindings import (
         OracleLocalShellBrowserBindingStore,
     )
@@ -92,6 +95,7 @@ def compose_core_storage(context):
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
+        record_schemas=OracleRecordSchemaMaintenance(operator, runtime, revision),
         native_vector_layouts=OracleNativeVectorLayoutProvisioner(operator, runtime, revision),
         memory_native_vector_layouts=OracleMemoryNativeVectorLayoutProvisioner(
             operator, runtime, revision

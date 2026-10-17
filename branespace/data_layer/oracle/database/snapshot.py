@@ -85,12 +85,17 @@ def primary_columns(connection, table):
 def table_rows(connection, catalog, table):
     columns = table_columns(catalog, table)
     order = primary_columns(connection, table)
+    clobs = tuple(index for index, column in enumerate(columns) if column["data_type"] == "CLOB")
     with connection.cursor() as cursor:
         cursor.arraysize = 32
         cursor.outputtypehandler = _raw_json_text
         cursor.execute(
             "SELECT "
             + ",".join(identifier(c["column_name"]) for c in columns)
+            + "".join(
+                ",DBMS_LOB.GETLENGTH(" + identifier(columns[index]["column_name"]) + ")"
+                for index in clobs
+            )
             + " FROM "
             + identifier(table)
             + " ORDER BY "
@@ -98,7 +103,11 @@ def table_rows(connection, catalog, table):
             fetch_lobs=False,
             fetch_decimals=True,
         )
-        for values in cursor:
+        for native in cursor:
+            values = list(native[: len(columns)])
+            for index, length in zip(clobs, native[len(columns) :], strict=True):
+                if values[index] is None and length == 0:
+                    values[index] = ""
             for column, value in zip(columns, values, strict=True):
                 if column["data_type"] == "VECTOR":
                     dimensions = vector_dimensions(column)

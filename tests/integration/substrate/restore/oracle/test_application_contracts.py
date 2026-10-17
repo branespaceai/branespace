@@ -57,6 +57,20 @@ def native_fixture_execute(session, statement, values=()):
 
 
 class OracleDomainRecordContractTests(SelectedRecordContract, SelectedOracleFixture):
+    def test_http_read_uses_native_fields_without_decoding_the_retained_document(self):
+        from branespace.data_layer.oracle.substrate.content import (
+            OracleStructuredContentStore,
+        )
+
+        self.prepare()
+        created, _ = self.create()
+        with patch.object(
+            OracleStructuredContentStore, "read", side_effect=AssertionError("JSON document read")
+        ):
+            response = self.send("read", record_id=created["record_id"])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["document"]["title"], "Private selected item")
+
     def edit_projection(self, statement, values):
         if statement.startswith("UPDATE command_idempotency "):
             statement = statement.replace(
@@ -68,6 +82,15 @@ class OracleDomainRecordContractTests(SelectedRecordContract, SelectedOracleFixt
             )
         with self.storage.session() as session, session.transaction():
             native_fixture_execute(session, statement, values)
+
+    def assert_native_constraint_error(self, error):
+        seen = set()
+        while error is not None and id(error) not in seen:
+            seen.add(id(error))
+            if error.args and getattr(error.args[0], "code", None) in (2291, 2292, 20071):
+                return
+            error = error.__cause__ or error.__context__
+        self.fail("A native Oracle integrity constraint must reject this write.")
 
 
 class OracleComputerOperationContractTests(
@@ -135,6 +158,7 @@ class OracleManagedContextualHttpTests(ManagedContextualHttpContract, OracleRest
 
 
 class OracleRecordContentBackupTests(OracleRestoreFixture):
+    prepare_record_schema = SelectedRecordContract.prepare_record_schema
     arrange = record_scenario.PostgreSQLRecordObjectBackupTests.arrange
     prepare = record_scenario.PostgreSQLRecordObjectBackupTests.prepare
     create = record_scenario.PostgreSQLRecordObjectBackupTests.create
@@ -183,16 +207,19 @@ class OracleRecordContentBackupTests(OracleRestoreFixture):
             self.assertEqual(json.loads(self.database_document(row))["value"]["title"], title)
             self.assertFalse(self.objects.exists(ObjectId(row.content_object_id)))
 
-    def test_missing_historical_database_reference_blocks_capture_despite_identical_file(self):
+    def test_native_foreign_key_protects_historical_database_reference(self):
         first, _ = self.record_versions()
-        body = self.database_document(first)
-        self.objects.put(body)
-        with self.storage.session() as session, session.transaction() as scope:
+        with (
+            self.assertRaises(Exception) as caught,
+            self.storage.session() as session,
+            session.transaction() as scope,
+        ):
             session.structured_content.remove_references(
                 brane_id=first.current_version_brane_id, scope=scope
             )
-        with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
-            capture_object_roster(snapshot)
+        OracleDomainRecordContractTests.assert_native_constraint_error(self, caught.exception)
+        with self.snapshot() as snapshot:
+            self.assertEqual(capture_object_roster(snapshot), ())
 
     def test_missing_historical_graph_relation_blocks_capture_despite_database_body(self):
         first, _ = self.record_versions()

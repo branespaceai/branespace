@@ -2,6 +2,7 @@
 
 from branespace.data_layer.oracle.database.connection import (
     _NAME,
+    _RECORD_FIELD_TABLES,
     _SUBSTRATE_TABLES,
     OracleDestination,
     open_connection,
@@ -10,6 +11,7 @@ from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 CORE_PROTECTED_TABLES = (
+    *sorted(_RECORD_FIELD_TABLES),
     "CORE_WRITE_SERIALIZATION",
     "MANAGED_NAMESPACE_HISTORY",
     "MANAGED_MIGRATION_STEPS",
@@ -28,7 +30,11 @@ CORE_PROTECTED_TABLES = (
     "MEMORY_INITIAL_VECTOR_STEPS",
 )
 MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
-CORE_READONLY_VIEWS = ("RELEVANCE_VECTOR_INDEX_METADATA", "MEMORY_VECTOR_INDEX_METADATA")
+CORE_READONLY_VIEWS = (
+    "RELEVANCE_VECTOR_INDEX_METADATA",
+    "MEMORY_VECTOR_INDEX_METADATA",
+    "PLUGIN_RECORD_OBJECT_METADATA",
+)
 
 
 def probe_initialization_credentials(operator, runtime):
@@ -121,6 +127,15 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         objects, auxiliary_tables = read_native_objects(connection)
         validate_native_manifest(objects, runtime_user=runtime.user)
         native_tables = {obj["table"] for obj in objects if obj["present"]} | auxiliary_tables
+        from branespace.data_layer.oracle.extensions.record_recovery import (
+            manifest_objects,
+            read_record_objects,
+        )
+
+        records = read_record_objects(connection)
+        native_tables.update(
+            obj.name for obj, _, _ in manifest_objects(records) if obj.kind == "table"
+        )
     if present - _SUBSTRATE_TABLES - protected - native_tables:
         raise CoreStorageUnavailable("Oracle Core namespace contains an unrecognized table.")
     # Native grants have their own retained intent. A static grant refresh must
@@ -167,6 +182,25 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         {"owner": runtime.namespace},
     )
     protected = set(protected_tables) | set(CORE_READONLY_VIEWS)
+    # Setup probes an empty owner schema before these journals exist. Ordinary
+    # sessions independently require the complete migration and admission chain.
+    record_tables = set()
+    if (
+        row(
+            connection,
+            "SELECT 1 FROM all_tables WHERE owner=:owner AND table_name='PLUGIN_RECORD_FIELD_OBJECTS'",
+            {"owner": runtime.namespace},
+        )
+        is not None
+    ):
+        record_tables = {
+            value["object_name"]
+            for value in rows(
+                connection,
+                "SELECT object_name FROM plugin_record_field_objects WHERE object_kind='table'",
+            )
+        }
+
     for grant in grants:
         # Oracle creates this PUBLIC grant on the USER object. It controls
         # invoker-rights inheritance, not object DDL/DML in the Core schema.
@@ -182,7 +216,7 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
             if grant["table_name"] in protected
             else {"SELECT", "INSERT", "UPDATE", "DELETE"}
         )
-        if grant["table_name"] == "EVENTS":
+        if grant["table_name"] == "EVENTS" or grant["table_name"] in record_tables:
             allowed = {"SELECT", "INSERT"}
         if grant["privilege"] not in allowed or grant["grantable"] != "NO":
             raise CoreStorageUnavailable("Oracle runtime has native maintenance authority.")
@@ -194,7 +228,8 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         {"owner": runtime.namespace},
     )
     if any(
-        item["table_name"] in protected or item["privilege"] not in {"INSERT", "UPDATE"}
+        item["table_name"] in protected | record_tables
+        or item["privilege"] not in {"INSERT", "UPDATE"}
         for item in columns
     ):
         raise CoreStorageUnavailable("Oracle runtime has protected column authority.")

@@ -23,6 +23,15 @@ from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 _NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
+_RECORD_FIELD_TABLES = frozenset(
+    (
+        "PLUGIN_RECORD_FIELD_LAYOUTS",
+        "PLUGIN_RECORD_FIELD_OBJECTS",
+        "PLUGIN_RECORD_FIELD_STEPS",
+        "PLUGIN_RECORD_SCHEMA_PREPARATIONS",
+        "PLUGIN_RECORD_PREPARATION_LAYOUTS",
+    )
+)
 _LEGACY_SUBSTRATE_TABLES = frozenset(
     {
         "CORE_WRITE_SERIALIZATION",
@@ -196,7 +205,7 @@ _SUBSTRATE_TABLES = (
     | _STRUCTURED_CONTENT_TABLES
     | _MESSAGE_VECTOR_TABLES
     | _MEMORY_CORPUS_TABLES
-)
+) | _RECORD_FIELD_TABLES
 
 
 @dataclass(frozen=True, slots=True)

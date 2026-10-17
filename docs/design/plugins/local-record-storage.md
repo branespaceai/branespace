@@ -7,11 +7,11 @@ release qualification.
 
 ## Concrete remaining gap
 
-SQLite and PostgreSQL ordinary record writes and reads now use prepared native
-fields through a typed selected-session port. Create/replace publish fields
+SQLite, PostgreSQL and Oracle ordinary record writes and reads now use prepared
+native fields through a typed selected-session port. Create/replace publish fields
 atomically with the canonical graph and retained encoding; reads no longer decode that encoding.
-Oracle, MySQL and SQL Server still need this native-field implementation and
-currently refuse record preparation rather than use a serialized fallback. The
+MySQL and SQL Server still need this native-field implementation and currently
+refuse record preparation rather than use a serialized fallback. The
 existing `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
 projection, separate from complete native business fields. Running-service
 maintenance orchestration and the report/reference correction below also remain.
@@ -483,3 +483,95 @@ The remaining work is native fields on Oracle/MySQL/SQL Server, automatic
 running-service maintenance coordination, and the saved-report/historical-reference
 and domain-normalization work above. The live development instance, primary
 checkout and plugin checkout were not changed by this checkpoint.
+
+
+## Oracle R&D checkpoint — 2026-10-18
+
+Oracle now implements the selected-session native-field port, personal factory
+maintenance port and drained managed-maintenance path. Plugins retain inert
+field declarations and call the existing record contracts. SQL, DDL, grants,
+catalog inspection and recovery remain inside the Oracle adapter. Ordinary
+record reads reconstruct typed scalar and child rows; a real HTTP regression
+makes retained-document reads fail and still retrieves the complete record.
+Foreign keys retain stable record type, exact content/version identity and the
+lifecycle event; native guards enforce same-owner references. Runtime access to the native tables is
+SELECT/INSERT only, with immutable-version and child-membership enforcement.
+
+Oracle treats an empty scalar VARCHAR2 as NULL. Native business text therefore
+uses individual CLOB columns with explicit optional-presence columns; these are
+scalar fields, not a serialized record. The native guard counts Unicode code
+points despite Oracle LOB offsets using UCS2. Empty text, absent fields, null,
+embedded NUL, astral characters, ordered duplicates and large exact integers
+survive native round trips. Snapshot capture also distinguishes an empty CLOB
+from NULL, preserving that distinction through actual archive replacement.
+
+Oracle commits DDL independently. Each planned object or grant has committed
+canonical intent before dispatch and exact catalog readback before settlement.
+After a lost acknowledgement, an existing exact effect can settle without being
+repeated. An entered operation whose effect is absent remains unresolved; absence
+never authorizes replay. Completed layouts are reused across exact releases;
+changed definitions, guards or incomplete journal projections refuse admission.
+The runtime role reads recorded trigger compilation metadata through a restricted
+read-only view; no dictionary-wide or schema-maintenance privilege was added.
+
+The fresh version-4 logical archive carries inert, closed record declarations and
+per-object outcome facts. Recovery reconstructs DDL only through the trusted
+adapter compiler, verifies the complete table inventory, restores narrow grants,
+retains exact content values and rejects old-history readers. Plugin source files
+are not needed. Unknown replacement outcomes keep the existing closed recovery
+behavior. The shipped Oracle fingerprint fixture was not repinned: recovery tests
+used the existing disposable-profile pattern. This is not release qualification.
+
+Focused evidence used Python 3.14, `-B` and `PYTHONPATH=.` in the isolated checkout.
+Native checks ran against new random owner/runtime schemas in the local Oracle
+container with synthetic records and cleanup of those test users. They did not
+reset the development home or change its Oracle namespace. Test modules/scenarios:
+
+```sh
+python -B -m unittest -v \
+  tests.integration.substrate.restore.oracle.test_record_fields.OracleNativeRecordFieldTests \
+  tests.integration.substrate.restore.oracle.test_record_lifecycle.OracleRecordPreparationTests \
+  tests.integration.substrate.restore.oracle.test_record_lifecycle.OraclePersonalRecordPreparationTests \
+  tests.integration.substrate.restore.oracle.test_application_contracts.OracleDomainRecordContractTests \
+  tests.integration.substrate.restore.oracle.test_application_contracts.OracleRecordContentBackupTests \
+  tests.integration.substrate.restore.oracle.test_record_archive.OracleRecordArchiveTests \
+  tests.integration.substrate.restore.oracle.test_vector_archive.OracleVectorArchiveTests.test_exact_vectors_and_lexical_terms_survive_native_replacement
+
+python -B -m unittest -v \
+  tests.unit.extensions.test_native_record_fields \
+  tests.unit.substrate.storage.test_oracle_archive_vectors \
+  tests.integration.substrate.restore.oracle_native.test_manifest
+```
+
+The 29 distinct native scenarios and 24 pure checks passed in bounded cohorts;
+reruns followed the catalog-inventory, empty-CLOB and first-install corrections.
+The following focused architecture command covered imports, record authority,
+identity/storage authority, backup boundaries and activation:
+
+```sh
+python -B -m unittest -v \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs \
+  tests.architecture.governance.test_accepted_identity_storage_adrs \
+  tests.architecture.application.test_backup_storage_boundary \
+  tests.architecture.plugins.test_runtime_activation_boundaries
+```
+
+Those five modules produced 107 passes
+and three failures already present in unchanged baseline files: one stale ADR-175
+wording assertion and two runtime-loading/worker-composition assertions. All
+reported inputs were compared byte-for-byte with HEAD. These remain explicit
+closeout work; this checkpoint does not claim a green architecture suite.
+
+The three new modules are registered in the existing test inventory. Global
+inventory reconciliation was attempted and found 60 previously unassigned
+modules, so whole-suite count/digest values were left unchanged. A full inventory
+refresh and reconciliation of the existing structural allowance remain pending;
+no suite was hidden or excluded. Ruff and strict structure checks passed for the
+eight affected source/test directories, without new exclusions or exceptions.
+
+Remaining product work is unchanged: MySQL/SQL Server native fields and recovery,
+automatic idle-service activation maintenance, the CRM historical-report schema
+and declared historical references, and owner-level normalization review of the
+CRM/ERP models. The external plugin-database option remains separately selected
+under ADR-154; this adapter adds no external mirror or fallback.

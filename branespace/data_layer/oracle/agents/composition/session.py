@@ -49,7 +49,10 @@ from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.extensions.agent_activity import (
     OraclePluginLifecycleActivityReader,
 )
-from branespace.data_layer.oracle.extensions.domain_records import OracleDomainRecordProjectionStore
+from branespace.data_layer.oracle.extensions.domain_records import (
+    OracleDomainRecordFieldStore,
+    OracleDomainRecordProjectionStore,
+)
 from branespace.data_layer.oracle.extensions.plugin_registry_sources import (
     OraclePluginRegistrySourceStore,
 )
@@ -206,6 +209,9 @@ class OracleConversationSession:
         self.idempotency = OracleCommandIdempotencyRegistry(connection, self.transactions)
         self.ownership = OracleResourceOwnershipStore(connection, self.transactions)
         self.domain_records = OracleDomainRecordProjectionStore(
+            connection, transactions=self.transactions, ownership=self.ownership
+        )
+        self.record_fields = OracleDomainRecordFieldStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
         self.local_identity = OracleLocalIdentityStore(connection, transactions=self.transactions)
@@ -545,6 +551,7 @@ class OracleConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
@@ -653,6 +660,7 @@ class OracleConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
