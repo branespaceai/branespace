@@ -20,6 +20,7 @@ MANIFEST_PATH_MISMATCH = "manifest_path_mismatch"
 MANIFEST_VERSION_MISMATCH = "manifest_version_mismatch"
 REQUIRED_CAPABILITY_UNAVAILABLE = "required_capability_unavailable"
 ACTIVATION_MIGRATION_MISSING = "activation_migration_missing"
+ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED = "activation_private_storage_unsupported"
 
 
 @dataclass(frozen=True)
@@ -189,6 +190,7 @@ def activation_valid_manifests_by_id(
             candidate is None
             or candidate.validation_error is not None
             or candidate.manifest is None
+            or candidate.manifest.migrations
             or candidate.missing_migration_paths
         ):
             continue
@@ -312,6 +314,16 @@ def preflight_record_for_lifecycle_record(
                     detail=(
                         f"lifecycle version {lifecycle_record.version} does not match "
                         f"manifest version {candidate.manifest.version}."
+                    ),
+                )
+            )
+        elif candidate.manifest.migrations:
+            blockers.append(
+                PluginActivationBlocker(
+                    code=ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED,
+                    detail=(
+                        "This plugin release requires retired private database migrations. "
+                        "Install a release that uses the selected instance storage contracts."
                     ),
                 )
             )

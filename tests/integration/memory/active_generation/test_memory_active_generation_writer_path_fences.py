@@ -9,15 +9,10 @@ from threading import Event, Thread
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.extensions.management.lifecycle.commands as lifecycle_commands
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
 import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
 import branespace.app.services.memory.revectorizations.execution.runner as revectorization_runner
 import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
-from branespace.app.runtime.plugins.sources import (
-    discover_activation_manifest_candidates,
-    discover_source_plugins,
-)
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.memory.operation_coordination.active_generation import (
     profile_database_admission,
@@ -42,12 +37,9 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
     _run_memory_revectorization_job_once,
 )
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    acquire_memory_active_generation_exclusive_provider_fence,
     acquire_memory_active_generation_exclusive_scope_fence,
     acquire_memory_active_generation_shared_scope_fence,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
-from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.memory.operations.database_facets.memory_operation_database_facet_support import (
     _mount,
@@ -76,8 +68,6 @@ from tests.support.memory.revectorization.start import (
 from tests.support.memory.revectorization.start import (
     _build_fixture as _build_revectorization_fixture,
 )
-from tests.support.substrate.cli import install_lifecycle_record, write_manifest
-from tests.support.substrate.home import initialized_home
 
 
 class _TrackedFence:
@@ -509,119 +499,6 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                     with suppress(BaseException):
                         shared_fence.release()
                 asyncio.run(fixture.mounted_runtime.stop())
-
-    def test_activation_migration_revalidates_plan_after_provider_fence_wait(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir).resolve()
-            app_home = initialized_home(root)
-            source_root = root / "plugins"
-            plugin_id = "ai.branespace.fixture.memory_migration_fence"
-            manifest_path = source_root / "memory_migration_fence" / "plugin.json"
-            migration_path = manifest_path.parent / "migrations" / "0001_init.sql"
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Memory Migration Fence Fixture",
-                entrypoints={"python": "fixture_runtime:register"},
-                migrations=("migrations/0001_init.sql",),
-            )
-            migration_path.parent.mkdir(parents=True)
-            migration_path.write_text(
-                "CREATE TABLE forbidden_stale_migration (id TEXT PRIMARY KEY);\n",
-                encoding="utf-8",
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Memory Migration Fence Fixture",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(source_root),
-                manifest_path=str(manifest_path),
-            )
-            discovery = discover_source_plugins((source_root,))
-            candidates = discover_activation_manifest_candidates(discovery)
-            shared_fence = acquire_memory_active_generation_shared_scope_fence(
-                app_home=app_home,
-                provider_plugin_id=plugin_id,
-                memory_scope_id="fixture.memory.migration.fence.scope.v1",
-            )
-            attempted = Event()
-            trackers: list[_TrackedFence] = []
-
-            def acquire_exclusive(**kwargs: Any) -> _TrackedFence:
-                self.assertEqual(kwargs["app_home"], app_home)
-                self.assertEqual(kwargs["provider_plugin_id"], plugin_id)
-                attempted.set()
-                tracker = _TrackedFence(
-                    acquire_memory_active_generation_exclusive_provider_fence(**kwargs)
-                )
-                trackers.append(tracker)
-                return tracker
-
-            try:
-                with (
-                    patch.object(
-                        lifecycle_commands,
-                        "acquire_memory_active_generation_exclusive_provider_fence",
-                        side_effect=acquire_exclusive,
-                    ),
-                    patch.object(
-                        lifecycle_commands,
-                        "load_plugin_migrations",
-                        wraps=lifecycle_commands.load_plugin_migrations,
-                    ) as load_migrations,
-                    patch.object(
-                        lifecycle_commands,
-                        "connect_plugin_database",
-                        wraps=lifecycle_commands.connect_plugin_database,
-                    ) as connect_private_database,
-                    patch.object(
-                        lifecycle_commands,
-                        "run_plugin_migrations",
-                        wraps=lifecycle_commands.run_plugin_migrations,
-                    ) as run_migrations,
-                ):
-                    thread, finished, outcome = _start_thread(
-                        lambda: lifecycle_commands.activation_migration_phase_result(
-                            app_home=app_home,
-                            storage_provider=lifecycle_commands.select_core_storage(
-                                app_home
-                            ).conversation_storage(),
-                            plugin_id=plugin_id,
-                            activation_candidates=candidates,
-                            source_conflicts=discovery.conflicts,
-                            actor_id=None,
-                        )
-                    )
-                    self.assertTrue(attempted.wait(timeout=10))
-                    self.assertFalse(finished.wait(timeout=0.05))
-                    disable_plugin(
-                        home=app_home,
-                        plugin_id=plugin_id,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    )
-                    shared_fence.release()
-                    shared_fence = None
-                    self.assertTrue(finished.wait(timeout=10))
-                    thread.join(timeout=10)
-
-                self.assertFalse(thread.is_alive())
-                self.assertNotIn("error", outcome)
-                result = outcome["result"]
-                self.assertIsNotNone(result)
-                self.assertFalse(result.succeeded)
-                self.assertIn("plan changed", result.failure_detail)
-                load_migrations.assert_not_called()
-                connect_private_database.assert_not_called()
-                run_migrations.assert_not_called()
-                self.assertFalse(plugin_database_path(app_home, plugin_id=plugin_id).exists())
-                self.assertEqual(len(trackers), 1)
-                self.assertEqual(trackers[0].release_calls, 1)
-                self.assertFalse(trackers[0].active)
-            finally:
-                if shared_fence is not None:
-                    with suppress(BaseException):
-                        shared_fence.release()
 
 
 if __name__ == "__main__":

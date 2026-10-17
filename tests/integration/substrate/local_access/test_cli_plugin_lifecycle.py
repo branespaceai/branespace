@@ -14,7 +14,6 @@ from unittest.mock import patch
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
     plugin_database_path,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
@@ -42,7 +41,6 @@ class SelectedPluginCliContract:
             plugin_id=self.plugin_id,
             name="Selected CLI fixture",
             entrypoints={"python": "fixture_runtime:Plugin"},
-            migrations=("migrations/0001_init.sql",),
         )
         document = json.loads(manifest.read_text())
         document["runtime_artifacts"] = ["fixture_runtime.py", "migrations/0001_init.sql"]
@@ -84,7 +82,7 @@ class SelectedPluginCliContract:
                 if event.payload.get("plugin_id") == self.plugin_id
             )
 
-    def test_selected_cli_lifecycle_keeps_private_migrations_and_activation_inert(self):
+    def test_selected_cli_lifecycle_keeps_sql_artifacts_and_runtime_inert(self):
         self.prepare_plugin()
         self.assertIn(self.plugin_id, self.command("list"))
         self.command("preflight")
@@ -105,7 +103,6 @@ class SelectedPluginCliContract:
             (
                 "kernel.plugin.installed",
                 "kernel.plugin.enabled",
-                "kernel.plugin.migration.succeeded",
                 "kernel.plugin.activation.succeeded",
             ),
         )
@@ -119,10 +116,7 @@ class SelectedPluginCliContract:
         self.command("activate", expected=1)
         self.command("enable")
         self.command("activate")
-        with closing(connect_plugin_database(self.private_path)) as connection:
-            self.assertEqual(
-                connection.execute("SELECT count(*) FROM plugin_notes").fetchone()[0], 1
-            )
+        self.assertFalse(self.private_path.exists())
         self.assertFalse(self.runtime_marker.exists())
 
     def faulted_install(self, *, unknown):

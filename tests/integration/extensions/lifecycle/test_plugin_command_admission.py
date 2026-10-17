@@ -264,18 +264,6 @@ class PluginCommandAdmissionTests(unittest.TestCase):
             manifest_path = write_manifest(
                 plugin_source_root / "fixture.provider" / "plugin.json",
                 plugin_id=PLUGIN_ID,
-                migrations=("migrations/0001_init.sql",),
-            )
-            migration_path = manifest_path.parent / "migrations" / "0001_init.sql"
-            migration_path.parent.mkdir(parents=True)
-            migration_path.write_text(
-                """
-                CREATE TABLE plugin_notes (
-                    id TEXT PRIMARY KEY,
-                    body TEXT NOT NULL
-                );
-                """,
-                encoding="utf-8",
             )
             install_lifecycle_record(
                 app_home=app_home,
@@ -293,15 +281,11 @@ class PluginCommandAdmissionTests(unittest.TestCase):
             )
 
             self.assertTrue(result.activated)
-            self.assertTrue(plugin_db_path.exists())
+            self.assertFalse(plugin_db_path.exists())
             self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED})
             self.assertEqual(
                 event_types(app_home),
-                initialization_events
-                + (
-                    "kernel.plugin.migration.succeeded",
-                    "kernel.plugin.activation.succeeded",
-                ),
+                initialization_events + ("kernel.plugin.activation.succeeded",),
             )
 
 

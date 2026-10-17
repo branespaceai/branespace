@@ -4,10 +4,7 @@ import json
 import os
 import tempfile
 import unittest
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
 from pathlib import Path
-from threading import Event
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
@@ -18,7 +15,6 @@ from branespace.app.services.agents.runs.managed.runtime_contracts import (
 )
 from branespace.app.services.extensions.management.lifecycle import commands
 from branespace.app.services.extensions.management.lifecycle.commands import (
-    PluginActivationCommandError,
     PluginLifecycleExpectedIdentity,
     PluginLifecycleIdentityConflict,
     activate_plugin,
@@ -31,12 +27,7 @@ from branespace.app.services.extensions.runtime.loading.runtime_loading import (
     load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    acquire_memory_active_generation_shared_scope_fence,
-)
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    applied_plugin_migrations,
-    connect_plugin_database,
     plugin_database_path,
 )
 from branespace.kernel.domain.extensions.plugins import (
@@ -46,7 +37,6 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.operational_failures import OBSERVED
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.substrate.persistence import test_conversation_storage as base
 from tests.support.extensions.http_plugins import write_manifest
 from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT, PLUGIN_SOURCE_ROOTS
@@ -534,137 +524,42 @@ class RuntimeStorageContract:
                 )
             )
 
-    def private_migrations(self):
-        with closing(
-            connect_plugin_database(plugin_database_path(self.home, plugin_id=FIXTURE_PLUGIN_ID))
-        ) as connection:
-            return applied_plugin_migrations(connection)
+    def test_private_sql_activation_is_rejected_without_creating_storage(self):
+        args = self.migration_command()
+        with patch.object(commands, "activation_runtime_artifact_phase_result") as stage:
+            result = activate_plugin(**args)
+        stage.assert_not_called()
+        self.assertFalse(result.activated, result)
+        self.assertEqual(result.failure_code, "activation_private_storage_unsupported")
+        self.assertFalse((self.home / "data" / "plugins").exists())
+        (event,) = self.migration_events()
+        self.assertEqual(event.event_type, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
+        self.assertEqual(event.payload["failure_code"], result.failure_code)
 
-    def test_private_migration_preflight_is_inert_and_activation_reconciles_once(self):
+    def test_private_sql_preflight_reports_unsupported_without_creating_storage(self):
         args = self.migration_command()
         preflight = preflight_plugins(
             home=self.home,
             plugin_source_roots=args["plugin_source_roots"],
             storage_provider=self.provider,
         )
-        self.assertEqual(preflight.eligible_count, 1)
-        self.assertFalse(plugin_database_path(self.home, plugin_id=FIXTURE_PLUGIN_ID).exists())
+        self.assertEqual(preflight.eligible_count, 0)
+        self.assertEqual(preflight.blocked_count, 1)
+        self.assertFalse((self.home / "data" / "plugins").exists())
         self.assertFalse(self.migration_events())
-        result = activate_plugin(**args)
-        self.assertTrue(result.activated, result)
-        self.assertEqual(len(self.private_migrations()), 1)
-        events = self.migration_events()
-        self.assertEqual(
-            [event.event_type for event in events],
-            [PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE, PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE],
-        )
-        self.assertEqual(events[0].payload["manifest_digest"], result.manifest_digest)
-        self.assertEqual(events[0].payload["applied_count"], 1)
+
+    def test_sql_runtime_artifact_is_inert_without_private_storage_declaration(self):
+        args = self.migration_command()
+        path = args["plugin_source_roots"][0] / "fixture" / "plugin.json"
+        manifest = json.loads(path.read_text())
+        manifest["migrations"] = []
+        manifest["runtime_artifacts"].append("001.sql")
+        path.write_text(json.dumps(manifest))
+        self.assertTrue(activate_plugin(**args).activated)
+        self.assertFalse((self.home / "data" / "plugins").exists())
         self.assertTrue(activate_plugin(**args).already_activated)
-        self.assertEqual(self.migration_events(), events)
-
-    def test_private_failure_has_no_activation_success_and_explicit_retry_recovers(self):
-        args = self.migration_command()
-        sql = args["plugin_source_roots"][0] / "fixture" / "001.sql"
-        sql.write_text("CREATE TABLE test(value TEXT); INSERT INTO missing_table VALUES ('test');")
-        failed = activate_plugin(**args)
-        self.assertFalse(failed.activated)
-        self.assertEqual(failed.failure_code, "activation_migration_phase_failed")
-        self.assertEqual(self.private_migrations(), ())
-        self.assertEqual(
-            [event.event_type for event in self.migration_events()],
-            [PLUGIN_MIGRATION_FAILED_EVENT_TYPE, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE],
-        )
-        sql.write_text("CREATE TABLE test(value TEXT);")
-        self.assertTrue(activate_plugin(**args).activated)
-        self.assertEqual(len(self.private_migrations()), 1)
-
-    def test_missing_core_receipt_reconciles_committed_private_migration(self):
-        args = self.migration_command()
-        with (
-            patch.object(
-                commands,
-                "append_plugin_migration_success_event_if_required",
-                side_effect=LookupError("receipt unavailable"),
-            ) as append,
-            self.assertRaises(LookupError),
-        ):
-            activate_plugin(**args)
-        append.assert_called_once()
-        self.assertEqual(len(self.private_migrations()), 1)
-        self.assertFalse(self.migration_events())
-        self.assertTrue(activate_plugin(**args).activated)
-        self.assertEqual(self.migration_events()[0].payload["applied_count"], 0)
-        self.assertEqual(len(self.private_migrations()), 1)
-
-    def test_unknown_core_receipt_does_not_repeat_migration_or_activate(self):
-        args = self.migration_command()
-        original = commands._activation_core_session
-        commits = []
-
-        @contextmanager
-        def lost_ack(**values):
-            with original(**values) as session:
-                transaction = session.transaction
-
-                @contextmanager
-                def unknown():
-                    with transaction() as scope:
-                        yield scope
-                    commits.append(True)
-                    raise TransactionOutcomeUnknownError("synthetic lost acknowledgement")
-
-                if not values.get("readonly"):
-                    session.transaction = unknown
-                yield session
-
-        with (
-            patch.object(commands, "_activation_core_session", lost_ack),
-            patch.object(
-                commands, "run_plugin_migrations", wraps=commands.run_plugin_migrations
-            ) as run,
-            self.assertRaises(TransactionOutcomeUnknownError),
-        ):
-            activate_plugin(**args)
-        self.assertEqual(len(commits), 1)
-        run.assert_called_once()
-        (receipt,) = self.migration_events()
-        self.assertEqual(receipt.event_type, PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE)
-        self.assertTrue(activate_plugin(**args).activated)
-        self.assertEqual(len(self.migration_events()), 2)
-        self.assertEqual(len(self.private_migrations()), 1)
-
-    def test_current_activation_rechecks_private_migration_checksums(self):
-        args = self.migration_command()
-        self.assertTrue(activate_plugin(**args).activated)
-        before = self.private_migrations()
-        (args["plugin_source_roots"][0] / "fixture" / "001.sql").write_text(
-            "CREATE TABLE changed(value TEXT);"
-        )
-        result = activate_plugin(**args)
-        self.assertFalse(result.activated)
-        self.assertEqual(result.failure_code, "activation_migration_phase_failed")
-        self.assertEqual(self.private_migrations(), before)
-        self.assertEqual(
-            self.migration_events()[-1].event_type, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE
-        )
-
-    def test_runtime_drift_does_not_repair_missing_private_database(self):
-        args = self.migration_command()
-        self.assertTrue(activate_plugin(**args).activated)
-        private_path = plugin_database_path(self.home, plugin_id=FIXTURE_PLUGIN_ID)
-        private_path.unlink()
-        (args["plugin_source_roots"][0] / "fixture" / "runtime_fixture.py").write_text(
-            "def register(context):\n    pass  # changed\n"
-        )
-        with patch.object(
-            commands, "load_plugin_migrations", wraps=commands.load_plugin_migrations
-        ) as read:
-            result = activate_plugin(**args)
-        self.assertFalse(result.activated)
-        self.assertEqual(result.failure_code, "activation_runtime_artifact_drift")
-        read.assert_not_called()
-        self.assertFalse(private_path.exists())
+        (event,) = self.migration_events()
+        self.assertEqual(event.event_type, PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE)
 
     def test_stale_expected_identity_has_no_artifact_or_private_migration_effect(self):
         args = self.migration_command()
@@ -679,77 +574,6 @@ class RuntimeStorageContract:
         stage.assert_not_called()
         self.assertFalse(plugin_database_path(self.home, plugin_id=FIXTURE_PLUGIN_ID).exists())
         self.assertFalse(self.migration_events())
-
-    def test_disable_during_provider_fence_wait_prevents_private_migration(self):
-        args = self.migration_command()
-        shared = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home.resolve(),
-            provider_plugin_id=FIXTURE_PLUGIN_ID,
-            memory_scope_id="fixture.selected.migration.scope.v1",
-        )
-        attempted = Event()
-        acquire = commands.acquire_memory_active_generation_exclusive_provider_fence
-
-        def wait_for_fence(**values):
-            attempted.set()
-            return acquire(**values)
-
-        with (
-            ThreadPoolExecutor(max_workers=1) as pool,
-            patch.object(
-                commands,
-                "acquire_memory_active_generation_exclusive_provider_fence",
-                wait_for_fence,
-            ),
-            patch.object(
-                commands, "load_plugin_migrations", wraps=commands.load_plugin_migrations
-            ) as read,
-        ):
-            future = pool.submit(activate_plugin, **args)
-            try:
-                self.assertTrue(attempted.wait(5))
-                self.assertFalse(future.done())
-                disable_plugin(**args)
-            finally:
-                shared.release()
-            with self.assertRaises(PluginActivationCommandError):
-                future.result(timeout=10)
-        read.assert_not_called()
-        self.assertFalse(plugin_database_path(self.home, plugin_id=FIXTURE_PLUGIN_ID).exists())
-        (event,) = self.migration_events()
-        self.assertEqual(event.event_type, PLUGIN_MIGRATION_FAILED_EVENT_TYPE)
-
-    def test_competing_artifact_activation_before_fence_rechecks_release_history(self):
-        args = self.migration_command()
-        acquire = commands.acquire_memory_active_generation_exclusive_provider_fence
-        competing = []
-
-        def competing_activation(**values):
-            (args["plugin_source_roots"][0] / "fixture" / "runtime_fixture.py").write_text(
-                "def register(context):\n    pass  # other exact artifact\n"
-            )
-            with patch.object(
-                commands, "acquire_memory_active_generation_exclusive_provider_fence", acquire
-            ):
-                competing.append(activate_plugin(**args))
-            return acquire(**values)
-
-        with (
-            patch.object(
-                commands,
-                "acquire_memory_active_generation_exclusive_provider_fence",
-                competing_activation,
-            ),
-            patch.object(
-                commands, "load_plugin_migrations", wraps=commands.load_plugin_migrations
-            ) as read,
-        ):
-            result = activate_plugin(**args)
-        self.assertTrue(competing[0].activated)
-        self.assertFalse(result.activated)
-        self.assertEqual(result.failure_code, "activation_runtime_artifact_drift")
-        read.assert_called_once()
-        self.assertEqual(len(self.private_migrations()), 1)
 
 
 class SQLiteRuntimeStorageTests(RuntimeStorageContract, unittest.TestCase):

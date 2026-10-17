@@ -92,8 +92,9 @@ APIs; pointing a server at Oracle must not require a client's local SQLite file.
   [factory contract](../../../branespace/plugin_api/infrastructure/core_storage_v1.py).
   The contract supplies Core repositories but no provider-independent private
   corpus persistence facility.
-- [Plugin activation](../../../branespace/app/services/extensions/management/lifecycle/commands.py)
-  calls `plugin_database_path`, `connect_plugin_database`, and `run_plugin_migrations`.
+- At audit time, [plugin activation](../../../branespace/app/services/extensions/management/lifecycle/commands.py)
+  called `plugin_database_path`, `connect_plugin_database`, and `run_plugin_migrations`.
+  This execution path is now removed; see the activation checkpoint below.
   [SQLite migration custody](../../../branespace/data_layer/sqlite/extensions/plugins/migrations.py)
   determines the per-plugin physical file and owns its migration ledger.
 - [Memory database preparation](../../../branespace/app/services/memory/provider_databases/commands.py)
@@ -313,3 +314,144 @@ execution/recovery, remaining legacy Core facets and the complete installed
 workflow remain unfinished; no live plugin activation or dev-home cutover has occurred. See the
 [Memory corpus checkpoint](memory-corpus-storage-rd.md) for exact scope and
 verification limits.
+
+
+## Private SQL activation retirement — 2026-10-17
+
+The ordinary activation command no longer creates or migrates a per-plugin SQLite
+file. ADR-175 already requires selected-store contracts; this closes an obsolete
+execution path rather than admitting feature SQL into shared tables. A real
+selected-storage command test first reproduced the old behavior: a manifest with
+`migrations` was activated successfully and could create private storage.
+
+Preflight now rejects any nonempty `migrations` declaration with
+`activation_private_storage_unsupported` and tells the caller to install a release
+using selected instance storage contracts. Such a release cannot satisfy another
+plugin's capability dependency or reuse an earlier activation event as current
+runtime authority. Rejection happens before artifact staging. The final activation
+owner repeats preflight inside its transaction and stores the failure in the
+selected database. The application migration orchestrator and kernel migration
+phase parameter are removed, so a supplied phase result cannot bypass rejection.
+Manifest parsing retains the inert declaration for identity and useful diagnostics.
+
+SQL files declared only as runtime artifacts remain inert package bytes. Their
+filename does not authorize SQL execution or make an external-service integration
+an instance-storage provider. The paired official catalog inventory found 13
+repo-local and 49 external non-fixture manifests, all without private migration
+declarations. Ordinary activation, exact artifact revision checks, stale identity
+rejection and the actual Memory/relevance workflows remain covered.
+
+Focused commands and outcomes (disposable homes and database fixtures):
+
+- `python -B -m unittest` for the four selected SQLite activation scenarios plus
+  `test_plugin_activation` and `test_plugin_activation_preflight`: 34 passed;
+  one obsolete test expectation failed and passed after correction.
+- CLI activation/integrity, selected SQLite CLI lifecycle, artifact activation,
+  command admission and the activation import-boundary check: 42 passed. Four
+  PostgreSQL activity cases were not run without their supplied fixture. Four old
+  artifact test setups lacked selected storage bindings and one command fixture
+  still required private SQL; all five passed after the fixture correction.
+- The corrected artifact/command checks plus actual SQLite Memory and relevance
+  retrieval: 8 passed, including those five corrected cases.
+- Disposable PostgreSQL selected activation checks and actual Memory installation,
+  retention, remount/recall and forgetting: 6 passed.
+- Disposable Oracle actual Memory retention/remount/forget and automatic native
+  vector preparation/publication/query: 2 passed in 65.874 seconds. All five
+  temporary Oracle principals were verified absent afterward; no disposable
+  PostgreSQL container remained.
+- Kernel filesystem/import and SQL-layer boundaries: 3 passed. Ruff, AST parsing
+  of all 15 changed Python files, diff checks, and the unchanged structural policy
+  across all 10 affected parent directories passed without exceptions.
+
+That is 95 distinct passing focused checks across the corrective runs. The TLS
+PostgreSQL registration/CLI variants and the remaining legacy Memory-fence tests
+were not rerun. No MySQL or SQL Server workflow, exhaustive suite, installed
+rehearsal or release qualification was run for this slice.
+
+Exact test commands (run in the isolated Core checkout; redirects omitted).
+The `/private/tmp` database runners provisioned only disposable fixtures and
+cleaned them up; these paths record the R&D session, not a public test interface.
+
+Reproduction, before the correction: 1 expected failure:
+
+```bash
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.substrate.persistence.test_runtime_storage.SQLiteRuntimeStorageTests.test_private_sql_activation_is_rejected_without_creating_storage
+```
+
+Initial focused run: 34 passed, 1 obsolete expectation error:
+
+```bash
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.substrate.persistence.test_runtime_storage.SQLiteRuntimeStorageTests.test_private_sql_activation_is_rejected_without_creating_storage \
+  tests.integration.substrate.persistence.test_runtime_storage.SQLiteRuntimeStorageTests.test_private_sql_preflight_reports_unsupported_without_creating_storage \
+  tests.integration.substrate.persistence.test_runtime_storage.SQLiteRuntimeStorageTests.test_sql_runtime_artifact_is_inert_without_private_storage_declaration \
+  tests.integration.substrate.persistence.test_runtime_storage.SQLiteRuntimeStorageTests.test_stale_expected_identity_has_no_artifact_or_private_migration_effect \
+  tests.integration.extensions.lifecycle.test_plugin_activation \
+  tests.integration.extensions.lifecycle.test_plugin_activation_preflight
+```
+
+Entrypoint regressions: 42 passed, 5 fixture failures, 4 skipped:
+
+```bash
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.extensions.lifecycle.test_plugin_activation_preflight.PluginActivationPreflightTests.test_provider_with_missing_migration_does_not_satisfy_downstream_consumer \
+  tests.integration.substrate.local_access.test_cli_plugin_activation \
+  tests.integration.substrate.local_access.test_cli_plugin_activation_integrity \
+  tests.integration.substrate.local_access.test_cli_plugin_lifecycle.SQLiteSelectedPluginCliTests \
+  tests.integration.extensions.lifecycle.test_plugin_activation_runtime_artifacts \
+  tests.integration.extensions.lifecycle.test_plugin_command_admission \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_plugin_activation_requires_selected_storage_without_private_sql_adapters
+```
+
+Corrected fixtures and actual SQLite plugins: 8 passed:
+
+```bash
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.extensions.lifecycle.test_plugin_activation_runtime_artifacts.RuntimeArtifactActivationCommandTests \
+  tests.integration.extensions.lifecycle.test_plugin_command_admission.PluginCommandAdmissionTests.test_activate_admits_http_origin_through_the_existing_command \
+  tests.integration.memory.provider_database.test_selected_actual_plugin.SelectedActualPluginTests \
+  tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests.test_real_query_returns_indexed_private_target
+```
+
+Disposable PostgreSQL: 6 passed:
+
+```bash
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-run-native-postgresql.py \
+  tests.integration.substrate.persistence.test_runtime_storage.PostgreSQLRuntimeStorageTests.test_private_sql_activation_is_rejected_without_creating_storage \
+  tests.integration.substrate.persistence.test_runtime_storage.PostgreSQLRuntimeStorageTests.test_private_sql_preflight_reports_unsupported_without_creating_storage \
+  tests.integration.substrate.persistence.test_runtime_storage.PostgreSQLRuntimeStorageTests.test_sql_runtime_artifact_is_inert_without_private_storage_declaration \
+  tests.integration.substrate.persistence.test_runtime_storage.PostgreSQLRuntimeStorageTests.test_stale_expected_identity_has_no_artifact_or_private_migration_effect \
+  tests.integration.memory.provider_database.test_selected_actual_plugin.PostgreSQLInstalledMemoryTests
+```
+
+Disposable Oracle: 2 passed:
+
+```bash
+PYTHONPATH=. \
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-run-oracle-worker-observed.py \
+  tests.integration.memory.provider_database.test_selected_actual_plugin.OracleInstalledMemoryTests.test_installed_plugin_retains_recalls_and_forgets_after_remount \
+  tests.integration.relevance.runtime.test_selected_retrieval.OracleNativeSelectedRetrievalTests.test_configured_model_automatically_prepares_publishes_and_queries_native_index
+```
+
+Architecture boundaries: 3 passed:
+
+```bash
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_plugin_services_perform_no_filesystem_or_json_loading \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer
+```
+
+The retired executor's checksum, private-file repair and migration-fence tests are
+removed from activation coverage; there is no longer an admitted action with
+those semantics. Standalone legacy SQLite helper coverage remains where those
+helpers still have other consumers. This checkpoint does not claim that every
+legacy Core facet or standalone skill-owned structured ledger has been retired,
+that all adapters have native ANN, or that the installed workflow is qualified.
+The live dev home was not reset, migrated, restarted or activated.

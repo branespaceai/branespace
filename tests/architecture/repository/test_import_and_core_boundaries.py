@@ -551,29 +551,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [],
         )
 
-    def test_plugin_lifecycle_uses_selected_core_and_keeps_private_adapter_boundaries(self):
+    def test_plugin_activation_requires_selected_storage_without_private_sql_adapters(self):
         import inspect
 
-        from branespace.app.services.extensions.management.lifecycle import commands
+        from branespace.app.services.extensions.management.lifecycle.selected_activation import (
+            activate_selected_plugin,
+        )
 
-        for consumer in (
-            commands._activation_core_session,
-            commands.activation_migration_artifact_precondition_passes,
-            commands.activation_migration_phase_result,
-            commands.activation_migration_plan,
-            commands.append_plugin_migration_event,
-            commands.append_plugin_migration_success_event_if_required,
-        ):
-            with self.subTest(consumer=consumer.__name__):
-                signature = inspect.signature(consumer)
-                self.assertIs(
-                    signature.parameters["storage_provider"].default, inspect.Parameter.empty
-                )
-                self.assertNotIn("db_path", signature.parameters)
-        private_adapters = {
-            "branespace.data_layer.sqlite.extensions.plugins.active_generation_fences",
-            "branespace.data_layer.sqlite.extensions.plugins.migrations",
-        }
+        signature = inspect.signature(activate_selected_plugin)
+        self.assertIs(signature.parameters["storage_provider"].default, inspect.Parameter.empty)
+        self.assertNotIn("db_path", signature.parameters)
         for name in ("commands.py", "selected_activation.py"):
             source = PACKAGE_ROOT / "app/services/extensions/management/lifecycle" / name
             self.assertEqual(
@@ -581,7 +568,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     module
                     for module in imported_module_names(source)
                     if imports_forbidden_prefix(module, ("branespace.data_layer",))
-                    and not imports_forbidden_prefix(module, tuple(private_adapters))
                 },
                 set(),
             )

@@ -325,8 +325,7 @@ assert result.returncode==0,result.stdout+result.stderr
         source.mkdir(parents=True)
         data = fixture_manifest()
         data["entrypoints"] = {"python": "fixture_runtime:register"}
-        data["runtime_artifacts"] = ["fixture_runtime.py"]
-        data["migrations"] = ["migrations/0001_fixture.sql"]
+        data["runtime_artifacts"] = ["fixture_runtime.py", "migrations/0001_fixture.sql"]
         (source / "plugin.json").write_text(json.dumps(data))
         (source / "fixture_runtime.py").write_text(
             "raise RuntimeError('Activation must not execute the plugin runtime.')\n"
@@ -343,7 +342,7 @@ from branespace.app.services.extensions.management.lifecycle.queries import (
     list_plugins,preflight_plugins,
 )
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,plugin_database_path,
+    plugin_database_path,
 )
 home=Path(sys.argv[1])
 source=home/'sources'/'fixture'
@@ -374,11 +373,10 @@ with select_core_storage(home).conversation_storage().runtime_session(
     assert lifecycle.state.value=='enabled'
     before=session.events.list_events()
     migrations=[e for e in before if e.event_type=='kernel.plugin.migration.succeeded']
-    assert len(migrations)==1, [e.event_type for e in before]
+    assert not migrations, [e.event_type for e in before]
     assert any(e.event_type=='kernel.plugin.activation.succeeded' for e in before)
     assert any('client_registration' in e.event_type for e in before)
-with closing(connect_plugin_database(plugin_database_path(home,plugin_id=data['id']))) as private:
-    assert private.execute('SELECT value FROM fixture_content').fetchone()[0]=='private retained content'
+assert not plugin_database_path(home,plugin_id=data['id']).exists()
 assert disable_plugin(**args).state=='disabled'
 assert enable_plugin(**args).enabled
 reactivated=activate_plugin(**args)
@@ -387,6 +385,6 @@ with select_core_storage(home).conversation_storage().runtime_session(
     readonly=True
 ) as session,session.read_snapshot():
     after=session.events.list_events()
-    assert sum(e.event_type=='kernel.plugin.migration.succeeded' for e in after)==1
+    assert not any(e.event_type=='kernel.plugin.migration.succeeded' for e in after)
     assert session.lifecycle.get(data['id']).state.value=='enabled'
 """)

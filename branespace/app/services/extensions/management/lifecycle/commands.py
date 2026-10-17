@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from contextlib import closing
-from dataclasses import dataclass
+from collections.abc import Iterable
 from pathlib import Path
 
 from branespace.app.runtime.plugins.artifacts import (
@@ -25,23 +23,7 @@ from branespace.app.services.extensions.views.assets import (
     validate_plugin_view_artifact_snapshot,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
-    MemoryActiveGenerationFenceUnavailable,
-    acquire_memory_active_generation_exclusive_provider_fence,
-)
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    PluginMigrationError,
-    connect_plugin_database,
-    load_plugin_migrations,
-    plugin_database_path,
-    run_plugin_migrations,
-)
 from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-    PLUGIN_EVENT_SOURCE,
-    PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
-    PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
     PluginLifecycleValidationError,
@@ -62,20 +44,15 @@ from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStor
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationError,
-    PluginMigrationPhaseResult,
     PluginRuntimeArtifactPhaseResult,
     activation_candidate_for,
     manifest_contract_digest,
-    preflight_record_for,
-    runtime_artifact_revision_changed_for_release,
 )
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
-    build_activation_preflight_report,
 )
 from branespace.kernel.services.extensions.plugins.lifecycle import PluginLifecycleService
 from branespace.kernel.services.extensions.plugins.source_catalog import (
-    SourceManifestConflict,
     SourcePluginDiscovery,
     SourcePluginRecord,
 )
@@ -147,16 +124,6 @@ def require_plugin_command_allowed(
         )
     except (CommandValidationError, CommandPolicyDenied) as exc:
         raise error_type(str(exc)) from exc
-
-
-@dataclass(frozen=True)
-class PluginActivationMigrationPlan:
-    plugin_id: str
-    name: str
-    version: str
-    manifest_path: str
-    manifest_digest: str
-    migration_paths: tuple[str, ...]
 
 
 def install_plugin(
@@ -477,278 +444,3 @@ def activation_runtime_artifact_phase_is_current(
     except PluginRuntimeArtifactError, ValueError:
         return False
     return tuple(artifact.path for artifact in staged.artifacts) == phase.artifact_paths
-
-
-def _activation_core_session(*, storage_provider, readonly=False):
-    return storage_provider.runtime_session(readonly=readonly)
-
-
-def activation_migration_artifact_precondition_passes(
-    *,
-    app_home: Path,
-    plugin_id: str,
-    activation_candidates: tuple[ActivationManifestCandidate, ...],
-    runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None,
-    storage_provider: PluginRuntimeStorageProvider,
-) -> bool:
-    candidate = activation_candidate_for(plugin_id, activation_candidates)
-    if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
-        return False
-    manifest = candidate.manifest
-    if not manifest.runtime_artifacts:
-        return True
-    phase = runtime_artifact_phase_result
-    manifest_digest = manifest_contract_digest(manifest)
-    if (
-        phase is None
-        or not phase.succeeded
-        or phase.plugin_id != manifest.id
-        or phase.manifest_digest != manifest_digest
-        or phase.artifact_paths != manifest.runtime_artifacts
-        or phase.runtime_artifact_revision is None
-        or not activation_runtime_artifact_phase_is_current(app_home=app_home, phase=phase)
-    ):
-        return False
-
-    with (
-        _activation_core_session(storage_provider=storage_provider, readonly=True) as session,
-        session.read_snapshot(),
-    ):
-        lifecycle_record = session.lifecycle.get(plugin_id)
-        if lifecycle_record is None or lifecycle_record.state is not PluginLifecycleState.ENABLED:
-            return False
-        events = session.events.list_events_by_type(
-            event_types=(
-                PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-            )
-        )
-    try:
-        drifted = runtime_artifact_revision_changed_for_release(
-            events=events,
-            lifecycle_record=lifecycle_record,
-            manifest_path=candidate.manifest_path,
-            runtime_artifact_revision=phase.runtime_artifact_revision,
-        )
-    except KeyError, PluginActivationError, PluginLifecycleValidationError:
-        return False
-    return not drifted
-
-
-def activation_migration_phase_result(
-    *,
-    app_home: Path,
-    plugin_id: str,
-    activation_candidates: tuple[ActivationManifestCandidate, ...],
-    source_conflicts: tuple[SourceManifestConflict, ...],
-    actor_id: str | None,
-    storage_provider: PluginRuntimeStorageProvider,
-    validate_current: Callable | None = None,
-    runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None = None,
-) -> PluginMigrationPhaseResult | None:
-    plan = activation_migration_plan(
-        plugin_id=plugin_id,
-        activation_candidates=activation_candidates,
-        source_conflicts=source_conflicts,
-        storage_provider=storage_provider,
-        validate_current=validate_current,
-    )
-    if plan is None:
-        return None
-
-    try:
-        generation_fence = acquire_memory_active_generation_exclusive_provider_fence(
-            app_home=app_home,
-            provider_plugin_id=plan.plugin_id,
-        )
-        try:
-            # Provider-wide acquisition can wait behind any scoped preflight.
-            # Re-resolve the lifecycle/source plan only after that wait, before
-            # migration SQL is read or the provider-private database is opened.
-            current_plan = activation_migration_plan(
-                plugin_id=plugin_id,
-                activation_candidates=activation_candidates,
-                source_conflicts=source_conflicts,
-                storage_provider=storage_provider,
-                validate_current=validate_current,
-            )
-            if current_plan != plan:
-                raise PluginMigrationError(
-                    "plugin activation migration plan changed before execution"
-                )
-            if not activation_migration_artifact_precondition_passes(
-                app_home=app_home,
-                plugin_id=plugin_id,
-                activation_candidates=activation_candidates,
-                runtime_artifact_phase_result=runtime_artifact_phase_result,
-                storage_provider=storage_provider,
-            ):
-                raise PluginMigrationError(
-                    "plugin activation runtime artifact changed before migration"
-                )
-            migrations = load_plugin_migrations(
-                plugin_root=Path(plan.manifest_path).parent,
-                migration_paths=plan.migration_paths,
-            )
-            plugin_db_path = plugin_database_path(app_home, plugin_id=plan.plugin_id)
-            with closing(connect_plugin_database(plugin_db_path)) as plugin_connection:
-                applied_count = run_plugin_migrations(
-                    plugin_connection,
-                    plugin_id=plan.plugin_id,
-                    plugin_version=plan.version,
-                    manifest_digest=plan.manifest_digest,
-                    migrations=migrations,
-                )
-        finally:
-            generation_fence.release()
-    except (MemoryActiveGenerationFenceUnavailable, PluginMigrationError) as exc:
-        failure_detail = str(exc)
-        append_plugin_migration_event(
-            plan=plan,
-            event_type=PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
-            actor_id=actor_id,
-            payload_extra={"failure_detail": failure_detail},
-            storage_provider=storage_provider,
-        )
-        return PluginMigrationPhaseResult.failed(
-            plugin_id=plan.plugin_id,
-            manifest_digest=plan.manifest_digest,
-            failure_detail=failure_detail,
-        )
-
-    append_plugin_migration_success_event_if_required(
-        plan=plan,
-        actor_id=actor_id,
-        applied_count=applied_count,
-        storage_provider=storage_provider,
-    )
-    return PluginMigrationPhaseResult.succeeded(
-        plugin_id=plan.plugin_id,
-        manifest_digest=plan.manifest_digest,
-    )
-
-
-def activation_migration_plan(
-    *,
-    plugin_id: str,
-    activation_candidates: tuple[ActivationManifestCandidate, ...],
-    source_conflicts: tuple[SourceManifestConflict, ...],
-    storage_provider: PluginRuntimeStorageProvider,
-    validate_current: Callable | None = None,
-) -> PluginActivationMigrationPlan | None:
-    with (
-        _activation_core_session(storage_provider=storage_provider, readonly=True) as session,
-        session.read_snapshot(),
-    ):
-        if validate_current is not None:
-            validate_current(session)
-        lifecycle = session.lifecycle
-        lifecycle_records = lifecycle.list_records()
-        lifecycle_record = lifecycle.get(plugin_id)
-        if lifecycle_record is None or lifecycle_record.state is not PluginLifecycleState.ENABLED:
-            return None
-
-        preflight_report = build_activation_preflight_report(
-            lifecycle_records=lifecycle_records,
-            activation_candidates=activation_candidates,
-            source_conflicts=source_conflicts,
-        )
-        preflight_record = preflight_record_for(plugin_id, preflight_report)
-        if preflight_record.blockers:
-            return None
-
-        candidate = activation_candidate_for(plugin_id, activation_candidates)
-        if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
-            return None
-        if not candidate.manifest.migrations:
-            return None
-
-        return PluginActivationMigrationPlan(
-            plugin_id=lifecycle_record.plugin_id,
-            name=lifecycle_record.name,
-            version=lifecycle_record.version,
-            manifest_path=candidate.manifest_path,
-            manifest_digest=manifest_contract_digest(candidate.manifest),
-            migration_paths=candidate.manifest.migrations,
-        )
-
-
-def append_plugin_migration_event(
-    *,
-    plan: PluginActivationMigrationPlan,
-    event_type: str,
-    actor_id: str | None,
-    payload_extra: dict[str, object],
-    storage_provider: PluginRuntimeStorageProvider,
-) -> None:
-    with (
-        _activation_core_session(storage_provider=storage_provider) as session,
-        session.transaction(),
-    ):
-        session.events.append(
-            event_type=event_type,
-            actor_id=actor_id,
-            source=PLUGIN_EVENT_SOURCE,
-            payload={
-                "plugin_id": plan.plugin_id,
-                "name": plan.name,
-                "version": plan.version,
-                "manifest_path": plan.manifest_path,
-                "manifest_digest": plan.manifest_digest,
-                **payload_extra,
-            },
-        )
-
-
-def append_plugin_migration_success_event_if_required(
-    *,
-    plan: PluginActivationMigrationPlan,
-    actor_id: str | None,
-    applied_count: int,
-    storage_provider: PluginRuntimeStorageProvider,
-) -> None:
-    with (
-        _activation_core_session(storage_provider=storage_provider) as session,
-        session.transaction(),
-    ):
-        events = session.events
-        if (
-            applied_count == 0
-            and latest_exact_plugin_migration_phase_type(events=events, plan=plan)
-            == PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE
-        ):
-            return
-        events.append(
-            event_type=PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
-            actor_id=actor_id,
-            source=PLUGIN_EVENT_SOURCE,
-            payload={
-                "plugin_id": plan.plugin_id,
-                "name": plan.name,
-                "version": plan.version,
-                "manifest_path": plan.manifest_path,
-                "manifest_digest": plan.manifest_digest,
-                "applied_count": applied_count,
-            },
-        )
-
-
-def latest_exact_plugin_migration_phase_type(
-    *,
-    events,
-    plan: PluginActivationMigrationPlan,
-) -> str | None:
-    phase_events = events.list_events_by_type(
-        event_types=(
-            PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
-            PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
-        )
-    )
-    for event in reversed(phase_events):
-        if (
-            event.source == PLUGIN_EVENT_SOURCE
-            and event.payload.get("plugin_id") == plan.plugin_id
-            and event.payload.get("manifest_digest") == plan.manifest_digest
-        ):
-            return event.event_type
-    return None

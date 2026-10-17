@@ -9,7 +9,7 @@ from branespace.kernel.domain.extensions.plugins import (
 )
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ACTIVATION_MANIFEST_INVALID,
-    ACTIVATION_MIGRATION_MISSING,
+    ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED,
     MANIFEST_VERSION_MISMATCH,
     REQUIRED_CAPABILITY_UNAVAILABLE,
     SOURCE_MANIFEST_CONFLICT,
@@ -58,7 +58,7 @@ class PluginActivationPreflightTests(unittest.TestCase):
         self.assertEqual(record.manifest_version, "0.1.0")
         self.assertEqual(record.manifest_path, "/fixture/plugins/fixture/plugin.json")
 
-    def test_enabled_plugin_missing_declared_migration_file_is_blocked(self) -> None:
+    def test_private_sql_declaration_is_unsupported_even_when_file_is_missing(self) -> None:
         report = build_activation_preflight_report(
             lifecycle_records=(lifecycle_record("ai.branespace.migrating", state="enabled"),),
             activation_candidates=(
@@ -81,8 +81,42 @@ class PluginActivationPreflightTests(unittest.TestCase):
         self.assertFalse(record.eligible)
         self.assertEqual(record.manifest_version, "0.1.0")
         blocker = record.blockers[0]
-        self.assertEqual(blocker.code, ACTIVATION_MIGRATION_MISSING)
-        self.assertIn("/fixture/plugins/migrating/migrations/001_init.sql", blocker.detail)
+        self.assertEqual(blocker.code, ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED)
+        self.assertIn("selected instance storage contracts", blocker.detail)
+
+    def test_private_sql_provider_cannot_satisfy_another_plugins_dependency(self) -> None:
+        records = tuple(
+            lifecycle_record(f"ai.branespace.{name}", state="enabled")
+            for name in ("provider", "consumer")
+        )
+        manifests = (
+            plugin_manifest(
+                "ai.branespace.provider", provides=("fixture.search",), migrations=("001.sql",)
+            ),
+            plugin_manifest("ai.branespace.consumer", requires=("fixture.search",)),
+        )
+        candidates = tuple(
+            ActivationManifestCandidate(
+                plugin_id=record.plugin_id,
+                manifest_path=record.manifest_path,
+                manifest=manifest,
+            )
+            for record, manifest in zip(records, manifests, strict=True)
+        )
+        report = build_activation_preflight_report(
+            lifecycle_records=records,
+            activation_candidates=candidates,
+            source_conflicts=(),
+        )
+        self.assertEqual(report.eligible_count, 0)
+        self.assertEqual(report.blocked_count, 2)
+        by_id = {record.plugin_id: record for record in report.records}
+        self.assertEqual(
+            by_id["ai.branespace.provider"].blockers[0].code, ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED
+        )
+        self.assertEqual(
+            by_id["ai.branespace.consumer"].blockers[0].code, REQUIRED_CAPABILITY_UNAVAILABLE
+        )
 
     def test_enabled_plugin_missing_required_capability_is_blocked(self) -> None:
         report = build_activation_preflight_report(
@@ -225,7 +259,7 @@ class PluginActivationPreflightTests(unittest.TestCase):
             [(record.plugin_id, record.blockers[0].code) for record in report.records],
             [
                 ("ai.branespace.consumer", REQUIRED_CAPABILITY_UNAVAILABLE),
-                ("ai.branespace.provider", ACTIVATION_MIGRATION_MISSING),
+                ("ai.branespace.provider", ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED),
             ],
         )
 

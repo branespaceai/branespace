@@ -65,8 +65,6 @@ from branespace.kernel.services.extensions.plugins.declaration_identity_history 
 )
 from branespace.kernel.services.extensions.plugins.source_catalog import SourceManifestConflict
 
-ACTIVATION_MIGRATION_PHASE_REQUIRED = "activation_migration_phase_required"
-ACTIVATION_MIGRATION_PHASE_FAILED = "activation_migration_phase_failed"
 ACTIVATION_RUNTIME_ARTIFACT_PHASE_REQUIRED = "activation_runtime_artifact_phase_required"
 ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED = "activation_runtime_artifact_phase_failed"
 ACTIVATION_RUNTIME_ARTIFACT_DRIFT = "activation_runtime_artifact_drift"
@@ -108,60 +106,6 @@ class PluginActivationResult:
     runtime_artifact_revision: str | None = None
     failure_code: str | None = None
     failure_detail: str | None = None
-
-
-@dataclass(frozen=True)
-class PluginMigrationPhaseResult:
-    plugin_id: str
-    manifest_digest: str
-    succeeded: bool
-    failure_detail: str | None = None
-
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "plugin_id",
-            validate_lifecycle_identifier("plugin_id", self.plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "manifest_digest",
-            validate_lifecycle_string("manifest_digest", self.manifest_digest),
-        )
-        if self.failure_detail is not None:
-            object.__setattr__(
-                self,
-                "failure_detail",
-                validate_lifecycle_string("failure_detail", self.failure_detail),
-            )
-
-    @classmethod
-    def succeeded(
-        cls,
-        *,
-        plugin_id: str,
-        manifest_digest: str,
-    ) -> PluginMigrationPhaseResult:
-        return cls(
-            plugin_id=plugin_id,
-            manifest_digest=manifest_digest,
-            succeeded=True,
-        )
-
-    @classmethod
-    def failed(
-        cls,
-        *,
-        plugin_id: str,
-        manifest_digest: str,
-        failure_detail: str,
-    ) -> PluginMigrationPhaseResult:
-        return cls(
-            plugin_id=plugin_id,
-            manifest_digest=manifest_digest,
-            succeeded=False,
-            failure_detail=failure_detail,
-        )
 
 
 @dataclass(frozen=True)
@@ -429,7 +373,7 @@ def plugin_is_currently_activated(
     manifest: PluginManifest,
     statuses: Mapping[str, PluginActivationStatus],
 ) -> bool:
-    if lifecycle_record.state is not PluginLifecycleState.ENABLED:
+    if lifecycle_record.state is not PluginLifecycleState.ENABLED or manifest.migrations:
         return False
     status = statuses.get(lifecycle_record.plugin_id)
     if status is None or not status.activated:
@@ -461,7 +405,6 @@ class PluginActivationService:
         source_conflicts: Iterable[SourceManifestConflict],
         read_existing_activation_events: Callable[[], Iterable[Event]],
         actor_id: str | None,
-        migration_phase_result: PluginMigrationPhaseResult | None = None,
         runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None = None,
         runtime_artifact_phase_validator: (
             Callable[[PluginRuntimeArtifactPhaseResult], bool] | None
@@ -610,22 +553,6 @@ class PluginActivationService:
                     failure_detail=failure_detail,
                     actor_id=actor_id,
                 )
-            if manifest.migrations:
-                migration_failure = migration_phase_failure(
-                    plugin_id=normalized_plugin_id,
-                    manifest_digest=manifest_digest,
-                    migration_phase_result=migration_phase_result,
-                )
-                if migration_failure is not None:
-                    failure_code, failure_detail = migration_failure
-                    return self._record_failure(
-                        lifecycle_record=lifecycle_record,
-                        manifest_path=candidate_manifest_path,
-                        manifest_digest=manifest_digest,
-                        failure_code=failure_code,
-                        failure_detail=failure_detail,
-                        actor_id=actor_id,
-                    )
             if plugin_is_currently_activated(
                 lifecycle_record=lifecycle_record,
                 manifest_path=candidate_manifest_path,
@@ -891,32 +818,6 @@ def _provider_runtime_artifact_values(
         }
         for declaration in manifest.provider_runtime_artifacts
     ]
-
-
-def migration_phase_failure(
-    *,
-    plugin_id: str,
-    manifest_digest: str | None,
-    migration_phase_result: PluginMigrationPhaseResult | None,
-) -> tuple[str, str] | None:
-    if (
-        migration_phase_result is None
-        or manifest_digest is None
-        or migration_phase_result.plugin_id != plugin_id
-        or migration_phase_result.manifest_digest != manifest_digest
-    ):
-        return (
-            ACTIVATION_MIGRATION_PHASE_REQUIRED,
-            f"plugin {plugin_id} declares migrations; plugin migration phase is not current.",
-        )
-
-    if not migration_phase_result.succeeded:
-        return (
-            ACTIVATION_MIGRATION_PHASE_FAILED,
-            migration_phase_result.failure_detail or f"plugin migration phase failed: {plugin_id}.",
-        )
-
-    return None
 
 
 def runtime_artifact_phase_failure(

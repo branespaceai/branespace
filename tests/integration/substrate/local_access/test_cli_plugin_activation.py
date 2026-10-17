@@ -7,15 +7,6 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    PLUGIN_MIGRATION_TABLE,
-    PluginMigration,
-    applied_plugin_migrations,
-    connect_plugin_database,
-    plugin_database_path,
-    run_plugin_migrations,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from tests.support.substrate.cli import (
     LocalCliTestCase,
@@ -381,237 +372,55 @@ class BranespaceCliTests(LocalCliTestCase):
             (provider_id,),
         )
 
-    def test_plugins_activate_applies_declared_plugin_migrations_before_success(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugin-sources"
-            manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
-            migration_path = manifest_path.parent / "migrations" / "0001_init.sql"
-            write_manifest(
-                manifest_path,
-                plugin_id="ai.branespace.fixture.provider",
-                name="Fixture Provider",
-                entrypoints={"python": "fixture_runtime:Plugin"},
-                migrations=("migrations/0001_init.sql",),
-            )
-            migration_path.parent.mkdir(parents=True)
-            migration_path.write_text(
-                """
-                CREATE TABLE plugin_notes (
-                    id TEXT PRIMARY KEY,
-                    body TEXT NOT NULL
-                );
-                """,
-                encoding="utf-8",
-            )
-            self.run_cli(["init", "--home", str(app_home)])
-            install_lifecycle_record(
-                app_home,
-                plugin_id="ai.branespace.fixture.provider",
-                name="Fixture Provider",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root.resolve()),
-                manifest_path=str(manifest_path.resolve()),
-            )
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    "ai.branespace.fixture.provider",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Activated plugin: ai.branespace.fixture.provider", stdout)
-            plugin_db_path = plugin_database_path(
-                app_home,
-                plugin_id="ai.branespace.fixture.provider",
-            )
-            with closing(connect_plugin_database(plugin_db_path)) as connection:
-                tables = sqlite_tables(connection)
-                migrations = applied_plugin_migrations(connection)
-            self.assertEqual(tables, {PLUGIN_MIGRATION_TABLE, "plugin_notes"})
-            self.assertEqual(len(migrations), 1)
-            self.assertEqual(migrations[0].migration_path, "migrations/0001_init.sql")
-            _, event_types = lifecycle_records_and_event_types(app_home)
-            self.assertEqual(
-                event_types,
-                (
-                    "kernel.plugin.migration.succeeded",
-                    "kernel.plugin.activation.succeeded",
-                ),
-            )
-
-            second_code, second_stdout, second_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    "ai.branespace.fixture.provider",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-
-            self.assertEqual(second_code, 0)
-            self.assertEqual(second_stderr, "")
-            self.assertIn(
-                "Plugin already activated: ai.branespace.fixture.provider",
-                second_stdout,
-            )
-            with closing(connect_plugin_database(plugin_db_path)) as connection:
-                self.assertEqual(len(applied_plugin_migrations(connection)), 1)
-            _, event_types = lifecycle_records_and_event_types(app_home)
-            self.assertEqual(
-                event_types,
-                (
-                    "kernel.plugin.migration.succeeded",
-                    "kernel.plugin.activation.succeeded",
-                ),
-            )
-
-            plugin_db_path.unlink()
-            repair_code, repair_stdout, repair_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    "ai.branespace.fixture.provider",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-
-            self.assertEqual(repair_code, 0)
-            self.assertEqual(repair_stderr, "")
-            self.assertIn(
-                "Plugin already activated: ai.branespace.fixture.provider",
-                repair_stdout,
-            )
-            with closing(connect_plugin_database(plugin_db_path)) as connection:
+    def test_private_sql_release_is_rejected_before_creating_or_mutating_a_database(self):
+        for content in (None, "CREATE TABLE forbidden (value TEXT);", "invalid SQL"):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                home = root / "home"
+                source = root / "plugins"
+                manifest = source / "fixture" / "plugin.json"
+                plugin_id = "ai.branespace.fixture.private_sql"
+                write_manifest(
+                    manifest,
+                    plugin_id=plugin_id,
+                    name="Unsupported storage",
+                    entrypoints={"python": "unloaded:register"},
+                    migrations=("001.sql",),
+                )
+                if content is not None:
+                    (manifest.parent / "001.sql").write_text(content)
+                self.run_cli(["init", "--home", str(home)])
+                install_lifecycle_record(
+                    home,
+                    plugin_id=plugin_id,
+                    name="Unsupported storage",
+                    state=PluginLifecycleState.ENABLED,
+                    source_root=str(source.resolve()),
+                    manifest_path=str(manifest.resolve()),
+                )
+                with closing(connect_database(database_path(home))) as connection:
+                    before = sqlite_tables(connection)
+                code, output, error = self.run_cli(
+                    [
+                        "plugins",
+                        "activate",
+                        plugin_id,
+                        "--home",
+                        str(home),
+                        "--plugin-source-root",
+                        str(source),
+                    ]
+                )
+                self.assertEqual(code, 1, output + error)
+                self.assertEqual(error, "")
+                self.assertIn("activation_private_storage_unsupported", output)
+                self.assertIn("selected instance storage contracts", output)
+                self.assertFalse((home / "data" / "plugins").exists())
+                with closing(connect_database(database_path(home))) as connection:
+                    self.assertEqual(sqlite_tables(connection), before)
                 self.assertEqual(
-                    sqlite_tables(connection),
-                    {PLUGIN_MIGRATION_TABLE, "plugin_notes"},
+                    lifecycle_records_and_event_types(home)[1], ("kernel.plugin.activation.failed",)
                 )
-                self.assertEqual(len(applied_plugin_migrations(connection)), 1)
-            _, event_types = lifecycle_records_and_event_types(app_home)
-            self.assertEqual(
-                event_types,
-                (
-                    "kernel.plugin.migration.succeeded",
-                    "kernel.plugin.activation.succeeded",
-                    "kernel.plugin.migration.succeeded",
-                ),
-            )
-
-    def test_plugins_activate_recovers_missing_success_fact_after_private_commit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugin-sources"
-            manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
-            migration_path = manifest_path.parent / "migrations" / "0001_init.sql"
-            migration_sql = "CREATE TABLE plugin_notes (id TEXT PRIMARY KEY);"
-            write_manifest(
-                manifest_path,
-                plugin_id="ai.branespace.fixture.provider",
-                name="Fixture Provider",
-                entrypoints={"python": "fixture_runtime:Plugin"},
-                migrations=("migrations/0001_init.sql",),
-            )
-            migration_path.parent.mkdir(parents=True)
-            migration_path.write_text(migration_sql, encoding="utf-8")
-            self.run_cli(["init", "--home", str(app_home)])
-            install_lifecycle_record(
-                app_home,
-                plugin_id="ai.branespace.fixture.provider",
-                name="Fixture Provider",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root.resolve()),
-                manifest_path=str(manifest_path.resolve()),
-            )
-            plugin_db_path = plugin_database_path(
-                app_home,
-                plugin_id="ai.branespace.fixture.provider",
-            )
-            with closing(connect_plugin_database(plugin_db_path)) as connection:
-                applied_count = run_plugin_migrations(
-                    connection,
-                    plugin_id="ai.branespace.fixture.provider",
-                    plugin_version="0.0.9",
-                    manifest_digest="sha256:pre-event-crash",
-                    migrations=(
-                        PluginMigration(
-                            migration_path="migrations/0001_init.sql",
-                            sql=migration_sql,
-                        ),
-                    ),
-                )
-            self.assertEqual(applied_count, 1)
-            _, event_types = lifecycle_records_and_event_types(app_home)
-            self.assertEqual(event_types, ())
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    "ai.branespace.fixture.provider",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Activated plugin: ai.branespace.fixture.provider", stdout)
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = tuple(
-                    event
-                    for event in SQLiteEventStore(connection).list_events()
-                    if event.source == "kernel.plugins"
-                )
-            self.assertEqual(
-                tuple(event.event_type for event in events),
-                (
-                    "kernel.plugin.migration.succeeded",
-                    "kernel.plugin.activation.succeeded",
-                ),
-            )
-            self.assertEqual(events[0].payload["applied_count"], 0)
-
-            second_code, second_stdout, second_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    "ai.branespace.fixture.provider",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-            self.assertEqual(second_code, 0)
-            self.assertEqual(second_stderr, "")
-            self.assertIn("Plugin already activated", second_stdout)
-            _, event_types = lifecycle_records_and_event_types(app_home)
-            self.assertEqual(
-                event_types,
-                (
-                    "kernel.plugin.migration.succeeded",
-                    "kernel.plugin.activation.succeeded",
-                ),
-            )
 
 
 if __name__ == "__main__":

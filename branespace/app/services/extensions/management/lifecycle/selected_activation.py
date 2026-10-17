@@ -1,4 +1,4 @@
-"""Selected Core activation, with migrations confined to plugin-private storage."""
+"""Plugin activation through the selected instance storage contracts."""
 
 from dataclasses import asdict
 
@@ -26,6 +26,10 @@ from branespace.kernel.ports.external_authorizations.registrations import (
 from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationService,
     activation_candidate_for,
+    preflight_record_for,
+)
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
+    build_activation_preflight_report,
 )
 
 
@@ -35,8 +39,6 @@ def activate_selected_plugin(
     # These imports avoid a module cycle with the existing public command owner.
     from .commands import (
         PluginActivationCommandError,
-        activation_migration_artifact_precondition_passes,
-        activation_migration_phase_result,
         activation_runtime_artifact_phase_is_current,
         activation_runtime_artifact_phase_result,
         require_current_plugin_identity,
@@ -64,30 +66,22 @@ def activate_selected_plugin(
 
     with storage_provider.runtime_session(readonly=True) as session, session.read_snapshot():
         validate_current(session)
-    # Immutable local artifact staging is a separate effect. Success is not an
-    # activation receipt; the owner verifies it again under the Core write gate.
-    phase = activation_runtime_artifact_phase_result(
-        app_home=app_home,
-        plugin_id=plugin_id,
-        activation_candidates=candidates,
-    )
-    migration_phase = None
-    if activation_migration_artifact_precondition_passes(
-        app_home=app_home,
-        plugin_id=plugin_id,
-        activation_candidates=candidates,
-        runtime_artifact_phase_result=phase,
-        storage_provider=storage_provider,
-    ):
-        migration_phase = activation_migration_phase_result(
+        preflight = preflight_record_for(
+            plugin_id,
+            build_activation_preflight_report(
+                lifecycle_records=session.lifecycle.list_records(),
+                activation_candidates=candidates,
+                source_conflicts=discovery.conflicts,
+            ),
+        )
+    # Only an eligible release may stage immutable local artifacts. This snapshot
+    # is not activation authority: the owner repeats preflight under the write gate.
+    phase = None
+    if preflight.eligible and not preflight.skipped:
+        phase = activation_runtime_artifact_phase_result(
             app_home=app_home,
             plugin_id=plugin_id,
             activation_candidates=candidates,
-            source_conflicts=discovery.conflicts,
-            actor_id=actor_id,
-            storage_provider=storage_provider,
-            validate_current=validate_current,
-            runtime_artifact_phase_result=phase,
         )
     with storage_provider.runtime_session() as session:
         owner = PluginActivationService(
@@ -108,7 +102,6 @@ def activate_selected_plugin(
                 )
             ),
             actor_id=actor_id,
-            migration_phase_result=migration_phase,
             runtime_artifact_phase_result=phase,
             runtime_artifact_phase_validator=lambda current: (
                 activation_runtime_artifact_phase_is_current(
