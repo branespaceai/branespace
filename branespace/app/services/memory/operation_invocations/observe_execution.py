@@ -77,6 +77,8 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_STRUCTUR
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
+from .initial_generation import InitialMemoryPreparation
+
 __all__: tuple[str, ...] = ()
 
 
@@ -401,6 +403,12 @@ def _run_memory_observe_profile_participant(
             return _record_terminal_result(intent=intent, state=gate_state)
 
         controller = _MemoryObserveContextController(
+            initial_preparation=InitialMemoryPreparation(
+                mounted_runtime=mounted_runtime,
+                participant=metadata,
+                envelope=envelope,
+                intent=intent,
+            ),
             app_home=resolved_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
@@ -663,6 +671,12 @@ def _run_memory_observe_participant(
             return _record_terminal_result(intent=intent, state=gate_state)
 
         controller = _MemoryObserveContextController(
+            initial_preparation=InitialMemoryPreparation(
+                mounted_runtime=mounted_runtime,
+                participant=provider_participant,
+                envelope=envelope,
+                intent=intent,
+            ),
             app_home=resolved_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,

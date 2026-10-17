@@ -69,6 +69,8 @@ class _MemoryObserveContextController:
 
     __slots__ = (
         "_active",
+        "_initial_preparation",
+        "_native_preparation_in_flight",
         "_app_home",
         "_command_origin",
         "_database_in_flight",
@@ -120,9 +122,12 @@ class _MemoryObserveContextController:
         vault: SecretVault | None,
         outer_revalidation: Callable[[], str | None],
         profile_revalidation: Callable[[], str | None] | None = None,
+        initial_preparation=None,
     ) -> None:
         if profile_revalidation is not None and not callable(profile_revalidation):
             raise ValueError(_OBSERVE_CONTEXT_UNAVAILABLE_REASON)
+        self._initial_preparation = initial_preparation
+        self._native_preparation_in_flight = False
         self._active = True
         self._app_home = app_home
         self._command_origin = command_origin
@@ -272,6 +277,11 @@ class _MemoryObserveContextController:
                 raise _context_unavailable() from None
             self._database_generation_confirmation = True
 
+    def _prepare_initial_generation(self, *, generation):
+        if self._initial_preparation is None:
+            raise _context_unavailable()
+        return self._initial_preparation.prepare(self, generation=generation)
+
     def _confirm_established_embedding_generation(
         self,
         *,
@@ -287,6 +297,12 @@ class _MemoryObserveContextController:
             if (
                 self._embedding_generation_pin_state is not _MemoryActiveGenerationPinState.EMPTY
                 or not self._document_embedding_succeeded
+                or (
+                    self._initial_preparation is not None
+                    and not self._initial_preparation.matches_establishment(
+                        generation_pin, vector_space_digest, desired_embedding_settings_revision
+                    )
+                )
                 or self._database_generation_confirmation
                 or self._database_generation_establishment
                 or not _is_valid_opaque_generation_pin(generation_pin)
@@ -314,6 +330,7 @@ class _MemoryObserveContextController:
             get_ident() != self._owner_thread_id
             or self._failure_state is not None
             or not self._embedding_generation_enforced
+            or self._native_preparation_in_flight
             or (database_required and not self._database_in_flight)
         ):
             self._mark_failure_locked("provider_failed")
@@ -416,6 +433,7 @@ class _MemoryObserveContextController:
                 or self._database_in_flight
                 or self._retention_inference_in_flight
                 or self._document_embedding_in_flight
+                or self._native_preparation_in_flight
             ):
                 self._mark_failure_locked("provider_failed")
                 raise _context_unavailable() from None
@@ -563,6 +581,7 @@ class _MemoryObserveContextController:
                 or self._database_in_flight
                 or self._retention_inference_in_flight
                 or self._document_embedding_in_flight
+                or self._native_preparation_in_flight
                 or self._retention_inference_child is None
             ):
                 self._mark_failure_locked("provider_failed")
@@ -643,6 +662,7 @@ class _MemoryObserveContextController:
                 or self._database_in_flight
                 or self._retention_inference_in_flight
                 or self._document_embedding_in_flight
+                or self._native_preparation_in_flight
                 or self._document_embedding_child is None
                 or (
                     self._embedding_generation_enforced
@@ -684,6 +704,8 @@ class _MemoryObserveContextController:
                 raise _context_unavailable() from None
             if self._embedding_generation_enforced:
                 self._document_embedding_succeeded = True
+                if self._initial_preparation is not None:
+                    self._initial_preparation.response_space = response.vector_space
                 self._generation_confirmed_after_embedding = False
         return response
 
@@ -737,6 +759,12 @@ class _MemoryObserveContextController:
             return "unavailable"
         with self._lock:
             activity_matches = {
+                "native_preparation": (
+                    self._native_preparation_in_flight
+                    and not self._database_in_flight
+                    and not self._retention_inference_in_flight
+                    and not self._document_embedding_in_flight
+                ),
                 "database": (
                     self._database_in_flight
                     and not self._retention_inference_in_flight
@@ -753,6 +781,8 @@ class _MemoryObserveContextController:
                     and self._document_embedding_in_flight
                 ),
             }.get(expected_activity, False)
+            if expected_activity != "native_preparation" and self._native_preparation_in_flight:
+                activity_matches = False
             if (
                 not self._active
                 or get_ident() != self._owner_thread_id

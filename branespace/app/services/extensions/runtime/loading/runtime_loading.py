@@ -43,6 +43,7 @@ from branespace.kernel.domain.models.model_inference_composites import (
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.services.capabilities.provider_contracts import (
     ProviderContractSidecarValidationError,
@@ -128,6 +129,7 @@ def load_plugin_runtime_providers(
     storage_provider: PluginRuntimeStorageProvider | None = None,
     expected_history: CoreHistoryAdmission | None = None,
     native_stats_repository: NativeStatsRepository | None = None,
+    memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> PluginRuntimeLoadingResult:
     """Load activated runtimes, optionally narrowed by a host-owned pre-import set."""
 
@@ -137,6 +139,8 @@ def load_plugin_runtime_providers(
     if storage_provider is None:
         selected = select_core_storage(app_home)
         storage_provider = selected.conversation_storage()
+        if memory_native_vector_layouts is None:
+            memory_native_vector_layouts = selected.memory_native_vector_layouts()
         if native_stats_repository is None:
             native_stats_repository = selected.native_statistics_repository()
     from .storage import selected_runtime_facts
@@ -170,6 +174,7 @@ def load_plugin_runtime_providers(
             activation_candidates=activation_candidates,
             storage_provider=storage_provider,
             native_stats_repository=native_stats_repository,
+            memory_native_vector_layouts=memory_native_vector_layouts,
             history=publication_history,
             home=app_home,
         )

@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
-from contextlib import suppress
 from functools import partial
 from pathlib import Path
 
@@ -38,7 +37,7 @@ from branespace.app.cli.commands.common import (
     web_shell,
 )
 from branespace.app.cli.main import backups, inspection, node, plugin_commands
-from branespace.app.cli.main.storage import conversation_storage
+from branespace.app.cli.main.storage import conversation_storage, invocation_storage_arguments
 from branespace.app.cli.sequential import function_tool_presets, sequential_agent_runs
 from branespace.app.runtime.inspection.environment import tls_trust_store_status
 from branespace.app.runtime.storage.selection import SelectedCoreStorage, select_core_storage
@@ -969,17 +968,14 @@ def _dispatch(args: argparse.Namespace, *, selected_storage: SelectedCoreStorage
         conversations.run_conversations_context_model_turn: run_context_bound_conversation_model_turn,
     }
     if args.func in invocation_commands:
-        provider = conversation_storage(selected_storage)
-        statistics = None
-        if selected_storage is not None:
-            with suppress(Exception):
-                statistics = selected_storage.native_statistics_repository()
         return args.func(
             args,
             invoker=partial(
                 invocation_commands[args.func],
-                storage_provider=provider,
-                native_stats_repository=statistics,
+                **invocation_storage_arguments(
+                    selected_storage,
+                    include_memory=args.func is agents.run_memory_aware_agent_run_invoke,
+                ),
             ),
         )
     if args.func is capabilities.run_capability_invocations_traces:

@@ -156,6 +156,8 @@ class _MemoryObserveContextControllerProtocol(Protocol):
         vector_space_digest: object,
     ) -> None: ...
 
+    def _prepare_initial_generation(self, *, generation) -> None: ...
+
     def _confirm_established_embedding_generation(
         self,
         *,
@@ -228,6 +230,10 @@ class _MemoryObserveEmbeddingGeneration:
             vector_space_schema_id=vector_space_schema_id,
             vector_space_digest=vector_space_digest,
         )
+
+    def prepare_initial(self, *, generation) -> None:
+        """Prepare this validated generation outside the publication callback."""
+        self.__controller._prepare_initial_generation(generation=generation)
 
     def confirm_established(
         self,

@@ -99,6 +99,7 @@ def build_fixture(test):
         result = activate_plugin(**arguments, plugin_source_roots=(test.source_root,))
         test.assertTrue(result.activated, result)
     test.mounted = load_and_mount_plugin_runtime(
+        memory_native_vector_layouts=getattr(test, "native_vector_layouts", None),
         storage_provider=test.provider,
         home=test.home,
         plugin_source_roots=(test.source_root,),

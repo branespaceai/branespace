@@ -1388,3 +1388,130 @@ claimed here. Managed composition, other native adapters, large-corpus index
 training, full fresh-instance rehearsal and backup/restore of this new initial
 origin remain outstanding. This is R&D evidence, not release qualification; no
 release artifacts or dependent pins changed.
+
+## First-generation preparation through the actual Memory runtime (R&D, 2026-10-17)
+
+The installed first-party Memory handler now requests preparation after receiving
+one successful, host-validated embedding response and before entering its first
+retention transaction. The request uses the existing embedding-generation context
+and the public immutable corpus generation value. It exposes no SQL, object name,
+operator credential or general DDL callback. The plugin still owns extraction,
+generation selection and ranking; the trusted selected adapter owns physical
+storage. Engines without an admitted native port keep their existing declared
+bounded recipe rather than acquiring another database.
+
+The host captures the maintenance port with the selected runtime publication.
+HTTP composition shares one captured port between Observe and the existing rebuild
+worker. CLI Memory invocation and channel mounting pass the selected port too;
+normal loader selection and onboarding expansion preserve the same capture.
+Startup, discovery and permission review do not invoke preparation. The context
+checks its canonical Observe intent, storage/history, owner/binding and causal
+identity. It permits one preparation for an empty corpus, using exactly the space
+returned by the successful child embedding and the admitted settings revision.
+Native preparation is excluded from content callbacks and other in-flight work.
+Current permission and runtime checks surround the adapter operation. Native
+first-generation confirmation must match the prepared generation.
+
+The real plugin now completes this sequence on disposable Oracle storage:
+installation and activation without a private database, reservation, synthetic
+retention inference and embedding, native preparation, atomic first retention,
+runtime remount, native recall, and another observation without further DDL.
+The existing adapter checks continue to establish the executed IVF plan; this
+runtime test observes the actual native-search port and returned proposition.
+The empty-built index's one-partition limitation remains unchanged: this result
+is not evidence of scalable search for a large growing corpus.
+
+A permission revoked after preparation prevents first publication. A lost index
+acknowledgement leaves the entered step unsettled and is not retried. Both leave
+an empty active corpus and its original reserved observation. Observe's existing
+outcome rule remains conservative once a storage callback has committed: a later
+handler failure is `outcome_unknown`, even when the test can separately prove no
+Memory publication. No state was weakened to fit a test expectation and no failed
+observation is automatically replayed. Equal-width foreign models, missing
+preparation and preparation inside a content transaction are rejected before
+maintenance or publication. Profile observers retain isolated selected-store
+receipts, and an interrupted lane does not block the next valid lane.
+
+### Focused verification
+
+There are **43 distinct passing focused checks** at this checkpoint: 26 Core
+checks and 17 plugin strategy checks. They are separate R&D runs, not an exhaustive
+suite or installed release qualification. Commands run from the isolated Core
+worktree use Python 3.14 and `PYTHONPATH="$PWD"` unless shown otherwise:
+
+```sh
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+PYTHONPATH="$PWD:/private/tmp/branespace-unified-plugin-storage-20261017/memory" \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+/private/tmp/brane-run-oracle-record-vectors.py \
+  tests.integration.memory.revectorization_execution.test_initial_native_observation.OracleInitialMemoryObservationTests
+```
+
+All three actual-plugin Oracle cases passed in **58.198 seconds**. Evidence:
+`/private/tmp/brane-initial-runtime-oracle-lifecycle-final.log`. The first native
+happy-path run also passed independently; it is not counted twice. Initial
+failure logs retain the corrected fixture grant, tuple comparison and outcome
+expectations. Read-only cleanup verification found **zero of the 20 exact
+fixture principals remaining**, including principals from failed runs:
+`/private/tmp/brane-initial-runtime-cleanup-check.txt`.
+
+```sh
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+python -B -m unittest \
+  tests.integration.memory.revectorization_execution.test_initial_generation_context -v
+python -B -m unittest \
+  tests.integration.memory.revectorization_execution.test_initial_profile_context -v
+```
+
+The three preparation guards passed in **5.997 seconds** and the two selected-store
+profile cases in **14.179 seconds**. Logs: `brane-initial-runtime-scoped-final.log`
+and `brane-initial-runtime-selected-profile.log`. Eight existing SQLite checks
+also passed in the earlier combined 11-case run: `SelectedActualPluginTests` in
+`tests.integration.memory.provider_database.test_selected_actual_plugin`, plus
+`test_selected_runtime` and `test_selected_profile` in that package. Its other
+three cases initially asserted the wrong outer outcome and are covered by the
+corrected guard run above. Evidence: `brane-initial-runtime-scoped.log`.
+
+```sh
+python -B -m unittest \
+  tests.integration.memory.revectorization_execution.test_initial_runtime_composition.InitialMemoryRuntimeCompositionTests.test_server_captures_maintenance_once_without_provisioning_on_start \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces -v
+python -B -m unittest \
+  tests.integration.memory.revectorization_execution.test_initial_runtime_composition.InitialMemoryRuntimeCompositionTests.test_foreground_runtime_keeps_the_cli_captured_maintenance_port \
+  tests.unit.app.channels.test_host_cli -v
+python -B -m unittest \
+  tests.integration.agents.memory_aware.test_cli_memory_aware_surfaces.MemoryAwareCliSurfaceTests.test_memory_aware_invoke_reads_only_stdin_and_preserves_selector_order \
+  tests.integration.agents.memory_aware.test_cli_memory_aware_surfaces.MemoryAwareCliSurfaceTests.test_memory_aware_invoke_never_echoes_prompt_on_foreground_failure -v
+```
+
+These groups passed **4 checks in 9.967 seconds**, **4 in 0.915 seconds** and
+**2 in 0.049 seconds**, respectively. Logs: `brane-initial-runtime-server-boundaries.log`,
+`brane-initial-runtime-cli-composition.log` and `brane-initial-runtime-cli.log`.
+The server check uses real selected SQLite composition and starts its ASGI
+lifespan. The foreground check uses a real mounted runtime. Channel coverage here
+is composition review and existing command checks, not a live remote message.
+
+The plugin command, with the Core checkout and plugin/test directories on
+`PYTHONPATH`, was `python -B -m unittest test_local_vector_memory_strategy -v`:
+**17 passed in 0.177 seconds**, recorded in `brane-initial-runtime-plugin.log`.
+Changed Python files pass Ruff and formatting. The strict structure checker
+passes all **12 affected source/test directory scopes**, including both plugin
+directories (`brane-initial-runtime-structure.json`).
+
+The challenge pass caught an extra server-constructor argument and missing CLI
+maintenance propagation; both are corrected and covered above. Two exploratory
+legacy profile fan-out checks still call the removed private-SQL interface; they
+also fail with the pre-change Observe implementation. Their logs are
+`brane-initial-runtime-profile.log` and `brane-initial-runtime-profile-baseline.log`.
+The equivalent current selected-interface behavior is covered by the new profile
+checks. The old mocked selected-server fixture also lacks current storage
+interfaces; the real-server regression avoids that stale fixture. These facts
+remain limitations on claiming a green full historical suite, not reasons to
+restore a private database or compatibility path.
+
+Other native engine implementations, larger-corpus index training, full fresh-node
+onboarding, packaged update/recovery and release qualification remain unfinished.
+This checkpoint does not reset, migrate or activate the live dev home, refresh a
+compatibility lock, rebuild release artifacts or authorize public release.

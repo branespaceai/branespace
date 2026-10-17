@@ -17,6 +17,7 @@ from branespace.kernel.domain.extensions.preparation_changes import (
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
@@ -50,6 +51,9 @@ class RuntimePublicationMetadata:
     activation_candidates: tuple[PublishedActivationCandidate, ...]
     history: CoreHistoryAdmission | None = None
     native_stats_repository: NativeStatsRepository | None = field(default=None, compare=False)
+    memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = field(
+        default=None, compare=False
+    )
 
     def source_discovery(self) -> SourcePluginDiscovery:
         return SourcePluginDiscovery(
@@ -87,6 +91,7 @@ def capture_runtime_publication_metadata(
     activation_namespace: tuple[ActivatedPluginManifest, ...],
     activation_candidates: tuple[ActivationManifestCandidate, ...],
     native_stats_repository: NativeStatsRepository | None = None,
+    memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> RuntimePublicationMetadata:
     """Called by the host loader before executing any registration callback."""
     if (
@@ -108,6 +113,7 @@ def capture_runtime_publication_metadata(
         home=home.expanduser().resolve(),
         storage_provider=storage_provider,
         native_stats_repository=native_stats_repository,
+        memory_native_vector_layouts=memory_native_vector_layouts,
         history=history,
         source_records=tuple(
             (

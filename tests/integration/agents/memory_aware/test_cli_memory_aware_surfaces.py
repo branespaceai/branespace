@@ -185,6 +185,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
         invoke_service.assert_called_once_with(
             storage_provider=ANY,
             native_stats_repository=None,
+            memory_native_vector_layouts=None,
             home=APP_HOME,
             request_payload={
                 "schema_version": 1,

@@ -131,6 +131,7 @@ def expand_mounted_onboarding_runtime(
             included_plugin_ids=(current_ids | required),
             storage_provider=publication.storage_provider,
             native_stats_repository=publication.native_stats_repository,
+            memory_native_vector_layouts=publication.memory_native_vector_layouts,
             expected_history=publication.history,
         )
         candidate_publication = candidate._publication_metadata
@@ -139,6 +140,8 @@ def expand_mounted_onboarding_runtime(
             or candidate_publication.storage_provider is not publication.storage_provider
             or candidate_publication.native_stats_repository
             is not publication.native_stats_repository
+            or candidate_publication.memory_native_vector_layouts
+            is not publication.memory_native_vector_layouts
             or candidate_publication.history != publication.history
         ):
             raise ValueError

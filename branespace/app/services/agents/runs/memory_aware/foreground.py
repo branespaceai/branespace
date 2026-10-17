@@ -17,6 +17,7 @@ from branespace.app.services.memory.operation_contracts.dtos import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 
 from ..core.dtos import AgentRunInvocationResult
@@ -45,6 +46,7 @@ def invoke_memory_aware_agent_run_in_foreground_from_local_operator(
     plugin_source_roots: Iterable[Path],
     storage_provider: PluginRuntimeStorageProvider,
     native_stats_repository: NativeStatsRepository | None = None,
+    memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> AgentRunInvocationResult:
     if storage_provider is None:
         raise TypeError("Memory-aware invocation requires a storage provider.")
@@ -59,6 +61,7 @@ def invoke_memory_aware_agent_run_in_foreground_from_local_operator(
         return admission
     source_roots = _snapshot_source_roots(plugin_source_roots)
     return _with_mounted_runtime(
+        memory_native_vector_layouts=memory_native_vector_layouts,
         storage_provider=storage_provider,
         home=home,
         source_roots=source_roots,
@@ -181,8 +184,10 @@ def _with_mounted_runtime[T](
     source_roots: tuple[Path, ...],
     operation: Callable[[MountedPluginRuntime], T],
     storage_provider: PluginRuntimeStorageProvider,
+    memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> T:
     mounted_runtime = load_and_mount_plugin_runtime(
+        memory_native_vector_layouts=memory_native_vector_layouts,
         storage_provider=storage_provider,
         home=home,
         plugin_source_roots=source_roots,

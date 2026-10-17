@@ -139,7 +139,8 @@ def _confirm(text, value, phrase):
 def run(args):
     try:
         home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
-        storage_provider = select_core_storage(home).conversation_storage()
+        selected_storage = select_core_storage(home)
+        storage_provider = selected_storage.conversation_storage()
         command = args.channel_command
         if command == "list":
             with _channel_records(storage_provider) as (authority, _):
@@ -174,7 +175,10 @@ def run(args):
             return 0
         with ExitStack() as resources:
             mounted = load_and_mount_plugin_runtime(
-                home=home, plugin_source_roots=roots, storage_provider=storage_provider
+                home=home,
+                plugin_source_roots=roots,
+                storage_provider=storage_provider,
+                memory_native_vector_layouts=selected_storage.memory_native_vector_layouts(),
             )
             resources.callback(lambda: asyncio.run(mounted.stop()))
             asyncio.run(mounted.start())

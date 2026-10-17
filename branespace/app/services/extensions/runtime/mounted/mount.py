@@ -12,6 +12,7 @@ from branespace.app.services.governance.authorizations.lifecycle.refresh_waiters
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 
 from ..computer.computer_mounts import (
@@ -659,6 +660,7 @@ def load_and_mount_plugin_runtime(
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
     storage_provider: PluginRuntimeStorageProvider | None = None,
     native_stats_repository: NativeStatsRepository | None = None,
+    memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> MountedPluginRuntime:
     app_home = resolve_home(home)
     source_roots = _snapshot_source_roots(plugin_source_roots)
@@ -667,6 +669,7 @@ def load_and_mount_plugin_runtime(
         loading_result=load_plugin_runtime_providers(
             storage_provider=storage_provider,
             native_stats_repository=native_stats_repository,
+            memory_native_vector_layouts=memory_native_vector_layouts,
             home=app_home,
             plugin_source_roots=source_roots,
         ),

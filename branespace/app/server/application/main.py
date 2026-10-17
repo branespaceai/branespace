@@ -275,6 +275,9 @@ def create_server_app(
             app_home, source_roots, storage_provider=selected_storage.plugin_configuration_storage()
         )
     native_statistics = local_storage.optional_native_statistics(selected_storage)
+    memory_native_layouts = (
+        selected_storage.memory_native_vector_layouts() if database_is_current else None
+    )
     onboarding_storage = onboarding_storage_from_selection(selected_storage)
     profile_storage = local_storage.compose_sequential_profile_storage(
         conversation_storage, full_personal=database_is_current
@@ -282,6 +285,7 @@ def create_server_app(
     mounted_runtime = load_and_mount_plugin_runtime(
         storage_provider=conversation_storage,
         native_stats_repository=native_statistics,
+        memory_native_vector_layouts=memory_native_layouts,
         home=app_home,
         plugin_source_roots=source_roots,
         observation_recorder=(
@@ -291,9 +295,7 @@ def create_server_app(
         ),
     )
     memory_revectorization_wake_worker = MemoryRevectorizationWakeWorker(
-        native_vector_layouts=selected_storage.memory_native_vector_layouts()
-        if database_is_current
-        else None,
+        native_vector_layouts=memory_native_layouts,
         app_home=app_home,
         plugin_source_roots=source_roots,
         mounted_runtime=mounted_runtime,
