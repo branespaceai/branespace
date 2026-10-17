@@ -123,6 +123,7 @@ from branespace.data_layer.oracle.sequential.turn_binding import OracleFunctionT
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.content import OracleStructuredContentStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
+from branespace.data_layer.oracle.substrate.memory_corpus import OracleMemoryCorpusStore
 from branespace.data_layer.oracle.substrate.memory_jobs import (
     OracleMemoryRevectorizeJobAuthorizationStore,
 )
@@ -406,6 +407,9 @@ class OracleConversationSession:
             require_readable=self.require_coherent_read,
         )
         self.record_vectors = OracleRecordVectorStore(self.message_vectors)
+        self.memory_corpus = OracleMemoryCorpusStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.spatial_candidates = OracleSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = OracleDomainRecordRelevanceChangeStore(connection)
         self.feedback = OracleFeedbackStore(connection, self.transactions)
@@ -539,6 +543,7 @@ class OracleConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -646,6 +651,7 @@ class OracleConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,

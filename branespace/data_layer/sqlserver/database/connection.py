@@ -147,7 +147,24 @@ _MESSAGE_VECTOR_TABLES = frozenset(
         "relevance_projection_generations",
     )
 )
-_SUBSTRATE_TABLES = _LEGACY_SUBSTRATE_TABLES | _STRUCTURED_CONTENT_TABLES | _MESSAGE_VECTOR_TABLES
+_MEMORY_CORPUS_TABLES = frozenset(
+    (
+        "memory_corpus_scopes",
+        "memory_corpus_observations",
+        "memory_corpus_generations",
+        "memory_corpus_active",
+        "memory_corpus_retentions",
+        "memory_corpus_revisions",
+        "memory_corpus_items",
+        "memory_corpus_vectors",
+    )
+)
+_SUBSTRATE_TABLES = (
+    _LEGACY_SUBSTRATE_TABLES
+    | _STRUCTURED_CONTENT_TABLES
+    | _MESSAGE_VECTOR_TABLES
+    | _MEMORY_CORPUS_TABLES
+)
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 

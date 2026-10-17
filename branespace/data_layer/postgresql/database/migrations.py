@@ -114,6 +114,7 @@ _MIGRATION_GROUPS = (
     "conversations",
     "extensions",
     "governance",
+    "memory",
     "profiles",
     "scheduling",
     "substrate",

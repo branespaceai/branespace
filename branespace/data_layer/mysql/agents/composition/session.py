@@ -122,6 +122,7 @@ from branespace.data_layer.mysql.sequential.turn_binding import MySQLFunctionToo
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.content import MySQLStructuredContentStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
+from branespace.data_layer.mysql.substrate.memory_corpus import MySQLMemoryCorpusStore
 from branespace.data_layer.mysql.substrate.memory_jobs import (
     MySQLMemoryRevectorizeJobAuthorizationStore,
 )
@@ -396,6 +397,9 @@ class MySQLConversationSession:
             require_readable=self.require_coherent_read,
         )
         self.record_vectors = MySQLRecordVectorStore(self.message_vectors)
+        self.memory_corpus = MySQLMemoryCorpusStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.spatial_candidates = MySQLSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = MySQLDomainRecordRelevanceChangeStore(connection)
         self.feedback = MySQLFeedbackStore(connection, self.transactions)
@@ -529,6 +533,7 @@ class MySQLConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -636,6 +641,7 @@ class MySQLConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,

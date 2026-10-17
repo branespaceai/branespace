@@ -14,6 +14,7 @@ from oracledb import DatabaseError
 
 from branespace.data_layer.oracle.database.connection import (
     _LEGACY_SUBSTRATE_TABLES,
+    _MEMORY_CORPUS_TABLES,
     _MESSAGE_VECTOR_TABLES,
     _STRUCTURED_CONTENT_TABLES,
 )
@@ -80,6 +81,7 @@ def load_migrations() -> tuple[OracleMigration, ...]:
     expected = {name + ".sql" for name in _SOURCES} | {
         "substrate/structured_content.sql",
         "relevance/message_vectors.sql",
+        "substrate/memory_corpus.sql",
     }
     actual = {
         group.name + "/" + item.name
@@ -131,6 +133,18 @@ def load_migrations() -> tuple[OracleMigration, ...]:
         result.append(
             OracleMigration(
                 f"{len(_SOURCES) + 3:04d}.{index:04d}", "relevance/message_vectors", statement
+            )
+        )
+    source = root.joinpath("substrate/memory_corpus.sql").read_text(encoding="utf-8")
+    if not source or len(source.encode("utf-8")) > 1024 * 1024:
+        raise CoreStorageUnavailable("Memory corpus migration resource is invalid.")
+    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
+    for index, statement in enumerate(
+        (*statements, *change_tracking_statements(tables=_MEMORY_CORPUS_TABLES)), 1
+    ):
+        result.append(
+            OracleMigration(
+                f"{len(_SOURCES) + 4:04d}.{index:04d}", "substrate/memory_corpus", statement
             )
         )
     return tuple(result)

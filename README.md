@@ -63,7 +63,9 @@ indexing and retrieval. The whole-instance correction is unfinished: Memory,
 remaining relevance facets and structured-data ownership and normalization gaps still need
 work. The [storage ownership audit](docs/design/storage/ownership-audit.md) and
 [current text-vector checkpoint](docs/design/storage/message-vector-storage-rd.md)
-record the scope and remaining work. Physical artifact files intentionally remain
+record the scope and remaining work. A [Memory persistence foundation](docs/design/storage/memory-corpus-storage-rd.md)
+now exists in all five adapters; its plugin runtime integration is unfinished.
+Physical artifact files intentionally remain
 outside relational storage.
 Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
 [cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)

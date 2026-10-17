@@ -1,0 +1,91 @@
+-- Plugin-private Memory meaning; selected database physical custody.
+CREATE TABLE memory_corpus_scopes (
+    scope_key TEXT NOT NULL PRIMARY KEY,
+    plugin_id TEXT NOT NULL,
+    memory_scope_id TEXT NOT NULL,
+    write_revision INTEGER NOT NULL CHECK(write_revision>=0),
+    UNIQUE(plugin_id,memory_scope_id)
+) STRICT;
+
+CREATE TABLE memory_corpus_observations (
+    scope_key TEXT NOT NULL,
+    observation_id TEXT NOT NULL,
+    operation_binding_digest TEXT NOT NULL,
+    causal_exclusion_id TEXT NOT NULL,
+    disposition TEXT NOT NULL CHECK(disposition IN ('reserved','retained','declined')),
+    PRIMARY KEY(scope_key,observation_id),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key)
+) STRICT;
+
+CREATE TABLE memory_corpus_generations (
+    scope_key TEXT NOT NULL,
+    generation_pin TEXT NOT NULL,
+    space_digest TEXT NOT NULL,
+    desired_settings_revision TEXT NOT NULL,
+    origin_observation_id TEXT NOT NULL,
+    PRIMARY KEY(scope_key,generation_pin),
+    FOREIGN KEY(scope_key,origin_observation_id) REFERENCES memory_corpus_observations(scope_key,observation_id),
+    FOREIGN KEY(space_digest) REFERENCES relevance_vector_spaces(space_digest)
+) STRICT;
+
+CREATE TABLE memory_corpus_active (
+    scope_key TEXT NOT NULL PRIMARY KEY,
+    generation_pin TEXT NOT NULL,
+    FOREIGN KEY(scope_key,generation_pin) REFERENCES memory_corpus_generations(scope_key,generation_pin)
+) STRICT;
+
+CREATE TABLE memory_corpus_retentions (
+    mutation_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope_key TEXT NOT NULL,
+    observation_id TEXT NOT NULL,
+    generation_pin TEXT NOT NULL,
+    proposition_count INTEGER NOT NULL CHECK(proposition_count BETWEEN 1 AND 8),
+    UNIQUE(scope_key,observation_id),
+    FOREIGN KEY(scope_key,observation_id) REFERENCES memory_corpus_observations(scope_key,observation_id),
+    FOREIGN KEY(scope_key,generation_pin) REFERENCES memory_corpus_generations(scope_key,generation_pin)
+) STRICT;
+
+CREATE TABLE memory_corpus_revisions (
+    scope_key TEXT NOT NULL,
+    memory_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
+    observation_id TEXT NOT NULL,
+    proposition_ordinal INTEGER NOT NULL CHECK(proposition_ordinal BETWEEN 0 AND 7),
+    proposition_text TEXT NOT NULL,
+    PRIMARY KEY(scope_key,memory_id,revision),
+    UNIQUE(scope_key,observation_id,proposition_ordinal),
+    FOREIGN KEY(scope_key,observation_id) REFERENCES memory_corpus_retentions(scope_key,observation_id)
+) STRICT;
+
+CREATE TABLE memory_corpus_items (
+    scope_key TEXT NOT NULL,
+    memory_id TEXT NOT NULL,
+    current_revision INTEGER NOT NULL,
+    PRIMARY KEY(scope_key,memory_id),
+    FOREIGN KEY(scope_key,memory_id,current_revision) REFERENCES memory_corpus_revisions(scope_key,memory_id,revision)
+) STRICT;
+
+CREATE TABLE memory_corpus_vectors (
+    scope_key TEXT NOT NULL,
+    generation_pin TEXT NOT NULL,
+    memory_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    vector_data BLOB NOT NULL,
+    PRIMARY KEY(scope_key,generation_pin,memory_id,revision),
+    FOREIGN KEY(scope_key,generation_pin) REFERENCES memory_corpus_generations(scope_key,generation_pin),
+    FOREIGN KEY(scope_key,memory_id,revision) REFERENCES memory_corpus_revisions(scope_key,memory_id,revision)
+) STRICT;
+
+CREATE INDEX memory_corpus_retention_scan ON memory_corpus_retentions(scope_key,mutation_sequence);
+
+CREATE TRIGGER memory_corpus_vector_dimensions BEFORE INSERT ON memory_corpus_vectors
+WHEN NOT EXISTS(SELECT 1 FROM memory_corpus_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.scope_key=NEW.scope_key AND g.generation_pin=NEW.generation_pin AND length(NEW.vector_data)=s.dimensions*4)
+BEGIN SELECT RAISE(ABORT,'Memory vector dimensions differ'); END;
+
+CREATE TRIGGER memory_corpus_immutable_0 BEFORE UPDATE ON memory_corpus_generations BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;
+
+CREATE TRIGGER memory_corpus_immutable_1 BEFORE UPDATE ON memory_corpus_retentions BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;
+
+CREATE TRIGGER memory_corpus_immutable_2 BEFORE UPDATE ON memory_corpus_revisions BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;
+
+CREATE TRIGGER memory_corpus_immutable_3 BEFORE UPDATE ON memory_corpus_vectors BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;

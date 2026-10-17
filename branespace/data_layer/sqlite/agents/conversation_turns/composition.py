@@ -133,6 +133,7 @@ from branespace.data_layer.sqlite.governance.permissions.store import SQLitePerm
 from branespace.data_layer.sqlite.governance.remote_channels.records import (
     SQLiteRemoteChannelRecords,
 )
+from branespace.data_layer.sqlite.memory.corpus.store import SQLiteMemoryCorpusStore
 from branespace.data_layer.sqlite.memory.embedding_target_presets.store import (
     SQLiteModelEmbeddingTargetPresetStore,
 )
@@ -419,6 +420,9 @@ class SQLiteConversationSession:
             require_readable=self.require_coherent_read,
         )
         self.record_vectors = SQLiteRecordVectorStore(self.message_vectors)
+        self.memory_corpus = SQLiteMemoryCorpusStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.spatial_candidates = SQLiteSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = SQLiteDomainRecordRelevanceChangeStore(connection)
         self.feedback = SQLiteFeedbackStore(connection)
@@ -561,6 +565,7 @@ class SQLiteConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -682,6 +687,7 @@ class SQLiteConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,

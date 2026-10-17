@@ -164,6 +164,7 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
 )
+from branespace.data_layer.postgresql.substrate.memory_corpus import PostgreSQLMemoryCorpusStore
 from branespace.data_layer.postgresql.substrate.memory_jobs import (
     PostgreSQLMemoryRevectorizeJobAuthorizationStore,
 )
@@ -463,6 +464,9 @@ class PostgreSQLConversationSession:
             require_readable=self.require_coherent_read,
         )
         self.record_vectors = PostgreSQLRecordVectorStore(self.message_vectors)
+        self.memory_corpus = PostgreSQLMemoryCorpusStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.spatial_candidates = PostgreSQLSpatialCandidateReader(
             connection, ownership=self.ownership
         )
@@ -603,6 +607,7 @@ class PostgreSQLConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -712,6 +717,7 @@ class PostgreSQLConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,

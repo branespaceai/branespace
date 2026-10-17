@@ -89,6 +89,7 @@ from branespace.kernel.ports.governance.managed_identity import ManagedIdentityS
 from branespace.kernel.ports.governance.permissions import PermissionGrantCurrentReader
 from branespace.kernel.ports.governance.remote_channels import RemoteChannelRecords
 from branespace.kernel.ports.governance.resource_ownership import ResourceOwnershipStore
+from branespace.kernel.ports.memory.corpus import MemoryCorpusStore
 from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationStore,
 )
@@ -285,6 +286,7 @@ class ConversationStorageSession(Protocol):
     structured_content: StructuredContentStore
     message_vectors: MessageVectorStore
     record_vectors: RecordVectorStore
+    memory_corpus: MemoryCorpusStore
     relevance_journal: RelevanceProjectionJournalStore
     relevance_generations: RelevanceProjectionGenerationStore
     managed_input_content: ManagedInputContentStore

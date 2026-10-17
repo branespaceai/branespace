@@ -1,0 +1,157 @@
+"""Typed custody of a plugin's Memory corpus in the selected instance database.
+
+These values carry persistence facts, never SQL, model choice, ranking policy or
+permission. Application composition must bind the owner and current authority
+before exposing a scoped facade to a plugin.
+"""
+
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+
+class MemoryCorpusStorageError(RuntimeError):
+    """Sanitized conflict or malformed corpus fact."""
+
+
+def require_identifier(value: str, *, limit: int = 255) -> None:
+    if (
+        type(value) is not str
+        or not 1 <= len(value.encode("utf-8")) <= limit
+        or any(ord(c) < 32 for c in value)
+    ):
+        raise MemoryCorpusStorageError("Memory corpus identity is invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryCorpusOwner:
+    plugin_id: str
+    memory_scope_id: str
+
+    def __post_init__(self):
+        require_identifier(self.plugin_id, limit=512)
+        require_identifier(self.memory_scope_id)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryObservationIdentity:
+    observation_id: str
+    operation_binding_digest: str
+    causal_exclusion_id: str
+
+    def __post_init__(self):
+        require_identifier(self.observation_id)
+        require_identifier(self.causal_exclusion_id)
+        digest = self.operation_binding_digest
+        if (
+            type(digest) is not str
+            or len(digest) != 71
+            or not digest.startswith("sha256:")
+            or any(c not in "0123456789abcdef" for c in digest[7:])
+        ):
+            raise MemoryCorpusStorageError("Memory observation binding is invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryCorpusGeneration:
+    generation_pin: str
+    vector_space: ModelEmbeddingVectorSpace
+    desired_settings_revision: str
+
+    def __post_init__(self):
+        require_identifier(self.generation_pin)
+        require_identifier(self.desired_settings_revision)
+        if type(self.vector_space) is not ModelEmbeddingVectorSpace:
+            raise MemoryCorpusStorageError("Memory vector space is invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryRetainedItem:
+    memory_id: str
+    revision: int
+    proposition: str
+    vector_f32le: bytes
+
+    def __post_init__(self):
+        require_identifier(self.memory_id)
+        if type(self.revision) is not int or not 1 <= self.revision <= 9_007_199_254_740_991:
+            raise MemoryCorpusStorageError("Memory revision is invalid.")
+        if type(self.proposition) is not str or not 1 <= len(self.proposition) <= 8192:
+            raise MemoryCorpusStorageError("Memory proposition is invalid.")
+        if type(self.vector_f32le) is not bytes or not 4 <= len(self.vector_f32le) <= 32768:
+            raise MemoryCorpusStorageError("Memory vector bytes are invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryObservationReceipt:
+    identity: MemoryObservationIdentity
+    disposition: Literal["reserved", "retained", "declined"]
+    generation_pin: str | None
+    items: tuple[MemoryRetainedItem, ...]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryCorpusSnapshot:
+    generation: MemoryCorpusGeneration | None
+    high_water_sequence: int
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryRecallCandidate:
+    mutation_sequence: int
+    causal_exclusion_id: str
+    item: MemoryRetainedItem
+
+    @property
+    def cursor(self) -> tuple[int, str]:
+        return self.mutation_sequence, self.item.memory_id
+
+
+class MemoryCorpusStore(Protocol):
+    def snapshot(self, *, owner: MemoryCorpusOwner) -> MemoryCorpusSnapshot: ...
+
+    def read_receipt(
+        self, *, owner: MemoryCorpusOwner, observation_id: str
+    ) -> MemoryObservationReceipt | None: ...
+
+    def reserve(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        observation: MemoryObservationIdentity,
+        expected_generation_pin: str | None,
+        scope: TransactionScope,
+    ) -> MemoryObservationReceipt: ...
+
+    def decline(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        observation: MemoryObservationIdentity,
+        expected_generation_pin: str | None,
+        scope: TransactionScope,
+    ) -> MemoryObservationReceipt: ...
+
+    def retain(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        observation: MemoryObservationIdentity,
+        expected_generation_pin: str | None,
+        generation: MemoryCorpusGeneration,
+        items: tuple[MemoryRetainedItem, ...],
+        scope: TransactionScope,
+    ) -> MemoryObservationReceipt: ...
+
+    def read_page(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        generation_pin: str,
+        high_water_sequence: int,
+        exclude_causal_id: str,
+        after: tuple[int, str] | None = None,
+        limit: int = 8,
+    ) -> tuple[MemoryRecallCandidate, ...]: ...

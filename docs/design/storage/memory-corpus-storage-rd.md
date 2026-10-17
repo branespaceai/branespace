@@ -1,0 +1,135 @@
+# Selected-database Memory corpus — R&D checkpoint
+
+Date: 2026-10-17. This is implementation evidence, not architecture authority,
+plugin runtime cutover or release qualification. It implements the physical
+custody correction already accepted in
+[ADR-175](../../adr/decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md)
+and its amendment to
+[ADR-121](../../adr/decisions/memory/ADR-121-plugin-owned-memory-observation-recall-private-corpus-and-vector-space-boundary.md).
+
+## Implemented slice
+
+The selected conversation-storage session now supplies a typed
+[MemoryCorpusStore](../../../branespace/kernel/ports/memory/corpus.py). SQLite,
+PostgreSQL, Oracle, MySQL and SQL Server have native implementations. This first
+slice reserves observations, records declined or retained results, atomically
+publishes initial generation/text/revision/vector facts, and reads bounded
+snapshot pages. The owner is the exact plugin and logical Memory scope.
+
+The interface exists because the selected storage adapter must enforce actual
+same-database relationships without exposing SQL to the feature plugin. It does
+not select propositions, call a model, choose an embedding target, rank recall
+results, grant access or promote a revectorization. Those remain with their
+existing plugin and application owners. Logical Memory privacy remains intact;
+this does not create a new Core-canonical Memory graph.
+
+All writes require the caller's active selected transaction. A savepoint keeps
+generation establishment, text, vectors and the retention receipt atomic even
+if the caller catches a known failure. A per-owner row lock and exact generation
+precondition reject stale writes. Native transaction failures retain the existing
+transaction manager's classification; this store performs no automatic retry.
+Model calls do not occur in this participant or inside its transaction.
+
+Reads require a coherent selected snapshot. Keyset pages carry an explicit
+mutation high-water mark and causal exclusion, return at most 32 candidates, and
+confirm the current generation. Initial retention remains bounded to eight
+propositions, 8,192 characters each and 8,192 float32 dimensions. The plugin's
+existing recall scan/ranking bound is not changed by this storage port.
+
+## Relational model
+
+| Relation | Fact and native references |
+| --- | --- |
+| `memory_corpus_scopes` | Exact plugin/scope ownership, with a unique natural key and an internal digest key for bounded foreign keys. |
+| `memory_corpus_observations` | Observation identity, operation binding, causal exclusion and reserved/retained/declined disposition. |
+| `memory_corpus_generations` | Immutable generation pin, exact embedding descriptor and desired-settings revision; references the establishing observation. |
+| `memory_corpus_active` | One current generation pointer per owner, referencing that owner's generation. |
+| `memory_corpus_retentions` | Observation result: generation, expected proposition count and mutation order. References both the observation and generation. |
+| `memory_corpus_revisions` | Versioned proposition text with a unique observation ordinal and a foreign key to its retention result. |
+| `memory_corpus_items` | Current revision pointer with an exact same-owner revision foreign key. |
+| `memory_corpus_vectors` | Exact generation/revision vector with foreign keys to both records. |
+
+The existing normalized `relevance_vector_spaces` relation retains the embedding
+descriptor once; Memory generations reference it rather than copying its model,
+dimension and preprocessing columns. Text is a database value. No proposition,
+receipt or vector file is created. Physical attachment/artifact storage is
+unaffected.
+
+Oracle stores these vectors as `VECTOR(*, FLOAT32)`. The other implementations
+currently preserve exact float32 bytes in their selected database. Native insert
+constraints enforce descriptor dimensions; the typed writer also rejects
+non-finite, zero and incorrectly normalized values. Generation, retention,
+revision and vector facts have native update guards. Receipt reads reject a
+missing vector rather than returning a smaller successful batch. These checks
+are persistence guarantees, not a claim of native ANN or plugin readiness.
+
+The PostgreSQL migrations now have a cohesive Memory directory. Moving its three
+existing Memory scripts changes neither their versions, names nor checksums.
+The new migration and all new native tables participate in the usual schema
+inventory, runtime grants and native mutation tracking where applicable.
+
+## Focused verification
+
+The shared contract is
+[`test_selected_corpus.py`](../../../tests/integration/memory/provider_database/test_selected_corpus.py).
+Its checks exercise real selected sessions and native relations, not mocked SQL:
+
+- committed Unicode proposition text, exact vector bytes and receipts after reopening;
+- decline and identical replay, conflicting operation binding and retained facts;
+- rollback after text/vector insertion, before successful publication;
+- plugin/scope isolation even when operation and item IDs are identical;
+- keyset paging, causal exclusion and a stable high-water bound;
+- stale generation and expired transaction rejection;
+- orphan revision/vector and wrong-dimension rejection by the actual database;
+- refusal of a partial receipt after a deliberately removed test vector;
+- 3-, 768-, 1,536- and 8,192-dimensional spaces in the same database, without runtime DDL.
+
+Commands use the project Python 3.14 interpreter and this isolated Core worktree:
+
+```sh
+python -B -m unittest tests.integration.memory.provider_database.test_selected_corpus.SQLiteMemoryCorpusTests -v
+python -B /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py tests.integration.memory.provider_database.test_selected_corpus.PostgreSQLMemoryCorpusTests
+PYTHONPATH="$PWD" python -B /private/tmp/brane-run-oracle-record-vectors.py tests.integration.memory.provider_database.test_selected_corpus.OracleMemoryCorpusTests
+PYTHONPATH="$PWD" python -B /private/tmp/brane-run-mysql-record-2g.py tests.integration.memory.provider_database.test_selected_corpus.MySQLMemoryCorpusTests
+```
+
+The first ten cases passed on each of SQLite, PostgreSQL, Oracle and MySQL.
+The mixed-dimension case also passed separately through those same runners:
+11 distinct cases on each of the four databases, 44 contract checks in total. Logs are `/private/tmp/brane-memory-corpus-{sqlite,postgresql,oracle,mysql}.log`
+and `/private/tmp/brane-memory-dimensions-{boundaries,postgresql,oracle,mysql}.log`.
+The latter SQLite run also covers the kernel and data-layer import boundaries.
+The native runners create and remove only their disposable containers or users.
+The MySQL fixture uses the previously established 2 GiB test allocation.
+SQL Server has source/schema coverage here but no native execution evidence.
+
+Final review replaced per-item native inserts with bounded driver batches. The
+Oracle batch initially failed because its driver requires a list of parameter
+rows; converting the bounded tuple to that documented input shape corrected it.
+The original failure is retained in `/private/tmp/brane-memory-batches-oracle.log`.
+Publication with maximum-length Unicode text, post-insert rollback and mixed
+dimensions then passed again on Oracle and MySQL (three focused cases each).
+Their final logs are `/private/tmp/brane-memory-batches-oracle-fixed.log` and
+`/private/tmp/brane-memory-batches-mysql.log`.
+
+The two import-boundary checks passed. Ruff check/format and AST parsing covered
+all 23 changed/new Python files. All 23 affected source/schema directory scopes
+passed the strict structure checker without exceptions; the report is
+`/private/tmp/brane-memory-corpus-structure.json`. Source review covered owner
+isolation, exact receipt cardinality, active transaction/snapshot custody,
+foreign keys, native dimensions and bounded parameterized writes. This evidence
+does not cover a plugin runtime cutover or native SQL Server behavior.
+
+## Remaining before runtime cutover
+
+The Memory plugin still uses its old private SQL facade. Do not treat this
+checkpoint as removal of that live split. Application composition must provide
+a captured-owner, permission-checked and lifetime-bounded typed facade, then
+connect observation, active-generation resolution, recall and replay to it.
+Manager tombstones/forget receipts, revectorization shadow generations,
+checkpoints and promotion still need their selected-store operations and runtime
+integration. Initial generation establishment alone cannot replace that lifecycle.
+
+Native Memory ANN layouts/provisioning, SQL Server execution, current-version
+backup/restore and the complete disposable installed workflow remain unverified.
+No live dev home, plugin activation, Core process, compatibility pin or release
+artifact was changed. No old-home import or backward-compatibility layer is added.

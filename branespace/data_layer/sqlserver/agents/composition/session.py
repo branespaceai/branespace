@@ -158,6 +158,7 @@ from branespace.data_layer.sqlserver.sequential.turn_binding import SQLServerFun
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.content import SQLServerStructuredContentStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
+from branespace.data_layer.sqlserver.substrate.memory_corpus import SQLServerMemoryCorpusStore
 from branespace.data_layer.sqlserver.substrate.memory_jobs import (
     SQLServerMemoryRevectorizeJobAuthorizationStore,
 )
@@ -448,6 +449,9 @@ class SQLServerConversationSession:
             require_readable=self.require_coherent_read,
         )
         self.record_vectors = SQLServerRecordVectorStore(self.message_vectors)
+        self.memory_corpus = SQLServerMemoryCorpusStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.spatial_candidates = SQLServerSpatialCandidateReader(
             connection, ownership=self.ownership
         )
@@ -583,6 +587,7 @@ class SQLServerConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -690,6 +695,7 @@ class SQLServerConversationSession:
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
+            self.memory_corpus,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
