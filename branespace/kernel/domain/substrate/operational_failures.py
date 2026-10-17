@@ -32,6 +32,8 @@ DIAGNOSTIC_CODES = CAPABILITY_PROVIDER_FAILURE_CODES | {
     "plugin_unavailable",
     "permission_unavailable",
     "indexing_failed",
+    "index_cleanup_required",
+    "index_cleanup_unconfirmed",
     "indexing_outcome_unknown",
     "tool_outcome_unknown",
     "recovery_failed",
@@ -41,6 +43,8 @@ DIAGNOSTIC_CODES = CAPABILITY_PROVIDER_FAILURE_CODES | {
 RECOVERY_LABEL_KEYS = frozenset(
     {
         "retry_indexing",
+        "clean_unused_index",
+        "check_index_cleanup",
         "rebuild_index",
         "check_indexing_outcome",
         "check_request_outcome",

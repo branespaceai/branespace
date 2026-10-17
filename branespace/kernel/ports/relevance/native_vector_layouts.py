@@ -146,6 +146,29 @@ class NativeVectorRetirementReceipt:
     completion_event_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class NativeVectorRetirementInspection:
+    """Read-only native facts; neither inspection nor absence authorizes DDL."""
+
+    job_id: str
+    request_digest: str
+    object_present: bool
+    intent_event_id: str | None = None
+    completion_event_id: str | None = None
+
+    def __post_init__(self):
+        ProjectionRetirementRecord(self.job_id, self.request_digest)
+        if type(self.object_present) is not bool or (
+            self.completion_event_id is not None and self.intent_event_id is None
+        ):
+            raise ValueError("Native cleanup inspection is invalid.")
+        for event_id in (self.intent_event_id, self.completion_event_id):
+            if event_id is not None and (
+                type(event_id) is not str or str(UUID(event_id)) != event_id
+            ):
+                raise ValueError("Native cleanup event identity is invalid.")
+
+
 class NativeVectorLayoutProvisioner(Protocol):
     """Captured selected adapter/operator, invoked by the host's maintenance owner.
 
@@ -167,11 +190,24 @@ class NativeVectorLayoutProvisioner(Protocol):
         ...
 
     def retire_message_layout(
-        self, request: ProjectionRetirementRecord
+        self, request: ProjectionRetirementRecord, *, reconcile_only: bool = False
     ) -> NativeVectorRetirementReceipt | None:
         """Remove only an exact, canonically abandoned unpublished generation.
 
         None means the adapter never retained native preparation intent. A lost
         response reconciles existing retirement intent; it never repeats DDL.
+        reconcile_only may confirm retained intent but cannot start any DDL.
         """
+        ...
+
+    def inspect_message_retirement(
+        self, request: ProjectionRetirementRecord
+    ) -> NativeVectorRetirementInspection | None:
+        """Read exact native facts without changing the journal or physical objects."""
+        ...
+
+    def list_pending_message_retirements(
+        self, *, after_job_id: str = "", limit: int = 100
+    ) -> tuple[ProjectionRetirementRecord, ...]:
+        """Bounded startup inventory of canonically retired, unfinished native cleanup."""
         ...

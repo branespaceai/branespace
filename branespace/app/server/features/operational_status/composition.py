@@ -3,6 +3,15 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from branespace.app.services.operational_failures.native_cleanup import (
+    ACTIONS as CLEANUP_ACTIONS,
+)
+from branespace.app.services.operational_failures.native_cleanup import (
+    OPERATION as CLEANUP_OPERATION,
+)
+from branespace.app.services.operational_failures.native_cleanup import (
+    native_cleanup_action_is_current,
+)
 from branespace.app.services.operational_failures.query import reconcile_existing_query_failures
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
 from branespace.app.services.operational_failures.storage import (
@@ -37,6 +46,13 @@ _DETAILS = {
     "response_invalid": "The plugin returned a result that could not be validated.",
     "plugin_unavailable": "This plugin is unavailable. Review its settings.",
     "permission_unavailable": "The required permission could not be verified.",
+    "index_cleanup_required": (
+        "An unused index still needs cleanup. Saved data and current indexing are unaffected."
+    ),
+    "index_cleanup_unconfirmed": (
+        "Cleanup of an unused index could not be confirmed. Check its outcome before continuing. "
+        "A database schema change will not be repeated automatically."
+    ),
     "indexing_failed": "Related-item indexing failed. You can continue chatting.",
     "indexing_outcome_unknown": (
         "An indexing request has an unconfirmed outcome. It will not be repeated. "
@@ -51,6 +67,8 @@ _DETAILS = {
     "outcome_unconfirmed": "The operation's outcome remains unconfirmed.",
 }
 _LABELS = {
+    "clean_unused_index": "Remove unused index",
+    "check_index_cleanup": "Check index cleanup",
     "retry_indexing": "Retry indexing",
     "rebuild_index": "Discard unfinished index and rebuild…",
     "check_indexing_outcome": "Check indexing outcome",
@@ -64,7 +82,9 @@ _LABELS = {
 def _binding_unavailable(action, owner, runtime):
     """Project retained binding metadata only; invocation still rechecks authority."""
     try:
-        if action.action_id == "check_request_outcome":
+        if action.action_id in CLEANUP_ACTIONS:
+            available = native_cleanup_action_is_current(action, storage=owner.relevance_storage())
+        elif action.action_id == "check_request_outcome":
             from branespace.app.services.operational_failures.uncertainty import (
                 tool_recovery_binding,
             )
@@ -116,6 +136,10 @@ def _failure_view(failure, *, owner, mounted_runtime):
         unavailable = "This plugin is disabled. Review its settings before recovery."
     elif not mounted:
         unavailable = "This plugin is not available in the current runtime."
+    if failure.operation == CLEANUP_OPERATION:
+        # This registered infrastructure contract has no feature-plugin lifecycle.
+        # Availability is projected from its exact canonical target below.
+        unavailable = None
     request = failure.last_request
     pending = request is not None and request.status == "pending"
     unknown = failure.outcome == "outcome_unknown"
@@ -186,6 +210,7 @@ def _failure_view(failure, *, owner, mounted_runtime):
                 },
             )
         )
+    cleanup = failure.operation == CLEANUP_OPERATION
     indexing = failure.operation == "relevance.projection.host_local.v1"
     return {
         "id": failure.failure_id,
@@ -195,8 +220,14 @@ def _failure_view(failure, *, owner, mounted_runtime):
         else ("recovering" if pending else "outcome_unknown" if unknown else "unresolved"),
         "plugin_id": failure.plugin_id,
         "operation": failure.operation,
-        "scope_label": "Related items" if indexing or query else "Affected operation",
-        "title": "Related-item query outcome unconfirmed"
+        "scope_label": "Index storage"
+        if cleanup
+        else "Related items"
+        if indexing or query
+        else "Affected operation",
+        "title": "Unused index cleanup needs attention"
+        if cleanup
+        else "Related-item query outcome unconfirmed"
         if query and unknown
         else "Related-item query unavailable"
         if query

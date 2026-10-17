@@ -208,6 +208,40 @@ class SelectedWorkerRecoveryContract:
         self.assertEqual(modes, [False, True])
         self.assert_retired(restarted, record, failure)
 
+    def test_pending_request_without_dispatch_can_only_inspect(self):
+        service, _authorization, record, failure = self.frozen()
+        command = self.command(failure)
+        with self.storage.session() as storage:
+            operational, transactions, _ = commands.service_for_session(
+                storage, expected_history=self.history
+            )
+            with transactions.transaction() as scope:
+                operational.request_recovery(
+                    failure_id=failure.failure_id,
+                    **command,
+                    operation_id=record.job_id,
+                    scope=scope,
+                )
+        binding = worker.worker_protocol.SelectedProjectionStateController
+        modes = []
+
+        def inspect_only(**values):
+            modes.append(values["retirement_lookup"])
+            return binding(**values)
+
+        with patch.object(
+            worker.worker_protocol, "SelectedProjectionStateController", inspect_only
+        ):
+            result = self.post(self.recovery_client(self.restart(service)), failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["resolved"], result.text)
+        self.assertEqual(modes, [True])
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.relevance_generations.get_retirement(job_id=record.job_id))
+            self.assertIsNone(session.relevance_projections.read_abandonment(record))
+            self.assertEqual(session.relevance_projections.get(record.job_id), record)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
     def test_lost_request_lookup_cannot_retire_without_existing_receipt(self):
         service, _authorization, record, failure = self.frozen()
         client = self.recovery_client(service)

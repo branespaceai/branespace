@@ -943,5 +943,6 @@ Physical native DDL cleanup and release qualification remain separate.
 
 The [native retirement R&D checkpoint](native-vector-retirement-rd.md) records
 operator-only physical cleanup and actual backup/replacement of completed and
-unsettled cleanup. Its remaining scope is explicit; Shell integration and
-release qualification are not established by those adapter checks.
+unsettled cleanup, followed by explicit operator recovery and startup proof
+reconciliation on both engines. Its remaining scope is explicit; these focused
+checks establish neither release qualification nor a complete installation rehearsal.

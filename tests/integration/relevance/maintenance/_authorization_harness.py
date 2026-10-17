@@ -11,6 +11,8 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 
 class LegacyAuthorizedMaintenanceHarness:
+    _native_vector_layouts = None
+
     @cached_property
     def _storage(self):
         """Manual state-machine owners still use the real local persistence boundary."""

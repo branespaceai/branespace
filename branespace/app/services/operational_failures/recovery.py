@@ -22,6 +22,8 @@ from branespace.kernel.services.capabilities.registry import (
 )
 
 from .dtos import RecoveryOutcome
+from .native_cleanup import ACTIONS as CLEANUP_ACTIONS
+from .native_cleanup import CAPABILITY as CLEANUP_CAPABILITY
 from .storage import operational_storage
 
 _CALLER = "kernel.operational.operator"
@@ -29,6 +31,8 @@ _OWNER = "kernel.operational.recovery"
 _INSPECT = "operational.recovery.inspect.v1"
 _INDEX = "operational.recovery.indexing.v1"
 _ACTIONS = {
+    "clean_unused_index": (CLEANUP_CAPABILITY, "abandon"),
+    "check_index_cleanup": (_INSPECT, "reconcile"),
     "retry_indexing": (_INDEX, "retry"),
     "rebuild_index": (_INDEX, "abandon"),
     "check_indexing_outcome": (_INSPECT, "reconcile"),
@@ -55,10 +59,13 @@ class OperationalRecovery:
         self.history = expected_history
         self.registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=(
-                ActivePluginDescriptor(_CALLER, (_INSPECT, _INDEX)),
+                ActivePluginDescriptor(_CALLER, (_INSPECT, _INDEX, CLEANUP_CAPABILITY)),
                 ActivePluginDescriptor(_OWNER),
             ),
             providers=(
+                ActiveCapabilityProviderDescriptor(
+                    _OWNER + ".index_cleanup", _OWNER, CLEANUP_CAPABILITY, RiskClass.HIGH
+                ),
                 ActiveCapabilityProviderDescriptor(
                     _OWNER + ".inspect", _OWNER, _INSPECT, RiskClass.LOW
                 ),
@@ -97,10 +104,21 @@ class OperationalRecovery:
 
     def _admit(self, owner, action):
         self._require_registered_action(action)
-        runtime = self.require_current_plugin(owner, action.plugin_id)
+        runtime = (
+            None
+            if action.action_id in CLEANUP_ACTIONS
+            else self.require_current_plugin(owner, action.plugin_id)
+        )
         descriptor = self.registry.descriptor_for(action.capability_id)
         grants = ()
-        if action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
+        if action.action_id in CLEANUP_ACTIONS:
+            from .native_cleanup import preflight_native_cleanup
+
+            self._require_maintenance_owner(owner)
+            preflight_native_cleanup(self.maintenance, action)
+            if action.capability_id == CLEANUP_CAPABILITY:
+                grants = (PermissionGrant(_CALLER, CLEANUP_CAPABILITY, descriptor.risk_class),)
+        elif action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
             from .relevance import preflight_indexing_action
 
             self._require_maintenance_owner(owner)
@@ -136,33 +154,44 @@ class OperationalRecovery:
             raise OperationalStatusUnavailable("recovery action is not registered")
 
     def _inspect(self, owner, failure, action, *, scope=None):
+        cleanup = action.action_id in CLEANUP_ACTIONS
         indexing = action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index")
         if scope is not None:
             # Only local tool-ledger inspection may borrow the result writer.
             # Index inspection can import a private receipt through its owner.
-            if indexing:
+            if indexing or cleanup:
                 raise OperationalStatusUnavailable("indexing inspection requires detached custody")
             owner.transactions.require_active(scope)
         with owner.snapshot() if scope is None else nullcontext():
             self._require_registered_action(action)
-            self.require_current_plugin(owner, action.plugin_id)
+            if not cleanup:
+                self.require_current_plugin(owner, action.plugin_id)
             decision = decide_registered_permission(
                 active_capabilities=self.registry, request=PermissionRequest(_CALLER, _INSPECT)
             )
             if not decision.allowed:
                 raise OperationalStatusUnavailable("recovery inspection is unavailable")
-            if indexing:
+            if indexing or cleanup:
                 self._require_maintenance_owner(owner)
             else:
                 self._admit(owner, action)
                 from .uncertainty import inspect_tool_outcome
 
                 return inspect_tool_outcome(journal=owner.tools, failure=failure, action=action)
+        if cleanup:
+            from .native_cleanup import inspect_native_cleanup
+
+            return inspect_native_cleanup(self.maintenance, failure, action)
         from .relevance import inspect_indexing_recovery
 
         return inspect_indexing_recovery(self.maintenance, failure, action)
 
     def _execute(self, owner, failure, action):
+        if action.action_id in CLEANUP_ACTIONS:
+            from .native_cleanup import execute_native_cleanup
+
+            self._require_maintenance_owner(owner)
+            return execute_native_cleanup(self.maintenance, failure, action)
         if action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
             from .relevance import execute_indexing_action
 
@@ -195,7 +224,7 @@ class OperationalRecovery:
                 )
                 if action is None:
                     raise OperationalFailureConflict("recovery action is no longer available")
-                if action.action_id in (
+                if action.action_id in CLEANUP_ACTIONS or action.action_id in (
                     "retry_indexing",
                     "check_indexing_outcome",
                     "rebuild_index",
@@ -284,6 +313,12 @@ class OperationalRecovery:
                 from .relevance import indexing_resolution_is_current
 
                 resolves = indexing_resolution_is_current(
+                    request.action, evidence, storage=owner.relevance_storage(scope=scope)
+                )
+            elif resolves and request.action.action_id in CLEANUP_ACTIONS:
+                from .native_cleanup import native_cleanup_resolution_is_current
+
+                resolves = native_cleanup_resolution_is_current(
                     request.action, evidence, storage=owner.relevance_storage(scope=scope)
                 )
             elif resolves and request.action.action_id == "check_request_outcome":

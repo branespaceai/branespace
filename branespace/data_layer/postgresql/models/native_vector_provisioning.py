@@ -43,6 +43,7 @@ from branespace.kernel.ports.relevance.native_vector_layouts import (
     NativeVectorLayoutReceipt,
     NativeVectorLayoutRequest,
     NativeVectorLayoutUnavailable,
+    NativeVectorRetirementInspection,
     NativeVectorRetirementReceipt,
 )
 from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
@@ -146,8 +147,10 @@ class PostgreSQLNativeVectorLayoutProvisioner:
             )
             return NativeVectorIndexReceipt(request.job_id, journal.digest, completion)
 
-    def retire_message_layout(self, request):
-        """Explicit cleanup of an empty, canonically retired unpublished generation."""
+    def retire_message_layout(self, request, *, reconcile_only=False):
+        """Explicit cleanup; reconciliation cannot enter a new DDL step."""
+        if type(reconcile_only) is not bool:
+            raise NativeVectorLayoutUnavailable("Native reconciliation mode is invalid.")
         with self._retirement_custody(request) as custody:
             if custody is None:
                 return None
@@ -171,6 +174,8 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                     raise NativeVectorLayoutUnavailable(
                         "Native object disappeared without retirement intent."
                     )
+                if reconcile_only:
+                    raise NativeVectorLayoutUnavailable("Native cleanup has not entered DDL.")
                 granted = inspect_grants(connection, layout, self._runtime.user)
                 indexed = inspect_index(connection, layout)
                 if granted != (journal.read("grant") is not None) or indexed != (
@@ -213,6 +218,60 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                     raise NativeVectorLayoutUnavailable("Native retirement has not been confirmed.")
                 completion = journal.settle("retire")
             return NativeVectorRetirementReceipt(request.job_id, request.request_digest, completion)
+
+    def inspect_message_retirement(self, request):
+        with self._retirement_custody(request) as custody:
+            if custody is None:
+                return None
+            connection, transactions, journal, layout, require_current = custody
+            with transactions.transaction():
+                require_current()
+                retained = journal.read("retire")
+                present = inspect_layout(
+                    connection, layout, allow_index=journal.read("index") is not None
+                )
+                if (retained is None and not present) or (
+                    retained is not None and retained["completion_event_id"] is not None and present
+                ):
+                    raise NativeVectorLayoutUnavailable(
+                        "Native cleanup catalog contradicts its intent."
+                    )
+                if present and (
+                    inspect_grants(connection, layout, self._runtime.user)
+                    != (journal.read("grant") is not None)
+                    or inspect_index(connection, layout) != (journal.read("index") is not None)
+                ):
+                    raise NativeVectorLayoutUnavailable("Native cleanup catalog changed.")
+                return NativeVectorRetirementInspection(
+                    request.job_id,
+                    request.request_digest,
+                    present,
+                    None if retained is None else retained["intent_event_id"],
+                    None if retained is None else retained["completion_event_id"],
+                )
+
+    def list_pending_message_retirements(self, *, after_job_id="", limit=100):
+        if type(after_job_id) is not str or type(limit) is not int or not 1 <= limit <= 100:
+            raise NativeVectorLayoutUnavailable("Native cleanup page is invalid.")
+        with open_connection(self._operator) as connection, postgresql_read_snapshot(connection):
+            _require_personal_namespace(connection)
+            require_session_admission(
+                connection,
+                expected_store_id=self._revision.identity.store_id,
+                expected_revision=self._revision,
+            )
+            retained = connection.execute(
+                "SELECT r.job_id,r.request_digest FROM relevance_projection_retirements r "
+                "JOIN relevance_native_vector_layouts n ON n.job_id=r.job_id "
+                "JOIN relevance_host_projection_abandonments a ON a.job_id=r.job_id "
+                "LEFT JOIN relevance_native_vector_steps s ON s.job_id=r.job_id AND s.step='retire' "
+                "WHERE r.job_id>%s AND s.completion_event_id IS NULL ORDER BY r.job_id LIMIT %s",
+                (after_job_id, limit),
+            ).fetchall()
+            return tuple(
+                ProjectionRetirementRecord(item["job_id"], item["request_digest"])
+                for item in retained
+            )
 
     @contextmanager
     def _retirement_custody(self, request):

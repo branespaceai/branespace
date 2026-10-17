@@ -380,6 +380,9 @@ def execute_indexing_action(owner, failure, action):
         from branespace.app.services.relevance.maintenance.abandonment import abandon_frozen_index
 
         event = abandon_frozen_index(owner, record, failure=failure)
+        from .native_cleanup import cleanup_after_abandonment
+
+        cleanup_after_abandonment(owner, record, event)
         return "succeeded", True, _abandonment_evidence(event)
     if record.lifecycle_state is Lifecycle.PROMOTED:
         resolved = current_promotion_proves_resolution(owner, record, failure)
@@ -458,7 +461,9 @@ def reconcile_existing_indexing_failures(owner):
                     return False
             if len(records) < 100:
                 _reconcile_settled_indexing_failures(owner)
-                return True
+                from .native_cleanup import reconcile_native_cleanup
+
+                return reconcile_native_cleanup(owner)
             after = records[-1].job_id
     except Exception:
         mark_reporting_unavailable(owner.app_home)
