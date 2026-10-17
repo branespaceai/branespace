@@ -5,6 +5,11 @@ These bounded storage methods have no model, ranking, promotion or grant logic.
 
 from contextlib import contextmanager
 
+from branespace.data_layer.postgresql.models.native_vector_catalog import extension_profile
+from branespace.data_layer.postgresql.models.native_vector_layout import INDEX_CAPABILITY
+from branespace.data_layer.postgresql.models.native_vector_publication import publish_layout
+from branespace.data_layer.postgresql.models.native_vector_query import search_candidates
+from branespace.data_layer.postgresql.runtime.personal import _require_personal_namespace
 from branespace.data_layer.relevance_vectors.records import (
     SPACE_COLUMNS,
     candidate_vectors_from_rows,
@@ -12,28 +17,45 @@ from branespace.data_layer.relevance_vectors.records import (
     lexical_terms_from_rows,
     message_from_row,
     require_candidates,
+    require_native_search,
     require_page,
     require_publication,
     space_from_row,
     space_values,
 )
-from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
+from branespace.kernel.ports.relevance.message_vectors import (
+    MessageVectorSearch,
+    MessageVectorStorageError,
+)
 
 
 class PostgreSQLMessageVectorStore:
+    def __init__(self, connection, transactions, *, coordination, generations, require_readable):
+        self._connection, self._transactions = connection, transactions
+        self._coordination, self._require_readable = coordination, require_readable
+        self._generations = generations
+
     def native_index_capabilities(self):
         self._require_readable()
-        return ()
+        if self._connection.execute(
+            "SELECT to_regclass('managed_namespace_history') AS name"
+        ).fetchone()["name"]:
+            return ()
+        return (INDEX_CAPABILITY,) if extension_profile(self._connection, required=False) else ()
 
     def search_native(self, request):
         self._require_readable()
-        raise MessageVectorStorageError(
-            "Selected storage has no admitted native message-vector search profile."
-        )
-
-    def __init__(self, connection, transactions, *, coordination, require_readable):
-        self._connection, self._transactions = connection, transactions
-        self._coordination, self._require_readable = coordination, require_readable
+        _require_personal_namespace(self._connection)
+        if type(request) is not MessageVectorSearch:
+            raise MessageVectorStorageError("Native message vector search is invalid.")
+        record = self._coordination.get(request.generation.job_id)
+        publication = self._generations.get(job_id=request.generation.job_id)
+        require_native_search(request, record, publication)
+        if self._coordination.get_promoted_for_route(record.maintenance_route_digest) != record:
+            raise MessageVectorStorageError(
+                "Selected message vector generation is no longer current."
+            )
+        return search_candidates(self._connection, self._transactions, request, record)
 
     def publish(self, *, job_id, vector_space, vectors, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
@@ -60,6 +82,13 @@ class PostgreSQLMessageVectorStore:
             }:
                 raise MessageVectorStorageError("Exact eligible message content is unavailable.")
             self._retain_vectors(job_id, vectors, sources)
+            publish_layout(
+                self._connection,
+                self._transactions,
+                record=record,
+                vector_space=vector_space,
+                vectors=vectors,
+            )
 
     def _retain_generation(self, job_id, vector_space):
         existing = self._row(

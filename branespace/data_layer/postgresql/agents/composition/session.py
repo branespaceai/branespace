@@ -461,6 +461,7 @@ class PostgreSQLConversationSession:
             connection,
             self.transactions,
             coordination=self.relevance_projections,
+            generations=self.relevance_generations,
             require_readable=self.require_coherent_read,
         )
         self.record_vectors = PostgreSQLRecordVectorStore(self.message_vectors)

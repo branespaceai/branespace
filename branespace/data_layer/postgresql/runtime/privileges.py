@@ -9,17 +9,31 @@ CORE_PROTECTED_TABLES = (
     "core_schema_migrations",
     "core_storage_history_receipts",
     "core_history_deletion_exclusions",
+    "relevance_native_vector_layouts",
+    "relevance_native_vector_steps",
 )
 
 
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
     role, namespace = sql.Identifier(runtime.user), sql.Identifier(runtime.namespace)
     connection.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(namespace, role))
-    connection.execute(
-        sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(
-            namespace, role
+    # Online native layouts own narrower, journaled grants. Routine schema
+    # maintenance must neither widen them nor grant an unfinished layout early.
+    tables = connection.execute(
+        "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname=%s AND c.relkind IN ('r','p','v','m','f') ORDER BY c.relname",
+        (runtime.namespace,),
+    ).fetchall()
+    names = [
+        sql.Identifier(item["relname"]) for item in tables if not item["relname"].startswith("bnv_")
+    ]
+    if names:
+        connection.execute(
+            sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON {} TO {}").format(
+                sql.SQL(",").join(names),
+                role,
+            )
         )
-    )
     for table in protected_tables:
         connection.execute(
             sql.SQL("REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON {} FROM {}").format(

@@ -51,22 +51,26 @@ _IDENTITY_OBSERVATION_COLUMNS = (
 )
 
 
+def _initialization_lock(connection, namespace, *, shared=False):
+    return _custody_lock(connection, "branespace.core-initialization:" + namespace, shared=shared)
+
+
 @contextmanager
-def _initialization_lock(connection, namespace):
-    key = "branespace.core-initialization:" + namespace
+def _custody_lock(connection, key, *, shared=False):
+    suffix = "_shared" if shared else ""
     acquired = connection.execute(
-        "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS acquired", (key,)
+        f"SELECT pg_try_advisory_lock{suffix}(hashtextextended(%s, 0)) AS acquired", (key,)
     ).fetchone()["acquired"]
     if not acquired:
-        raise ConversationStorageError("PostgreSQL initialization is already in progress.")
+        raise ConversationStorageError("PostgreSQL schema operation is already in progress.")
 
     def release():
         if not connection.closed:
             result = connection.execute(
-                "SELECT pg_advisory_unlock(hashtextextended(%s, 0)) AS released", (key,)
+                f"SELECT pg_advisory_unlock{suffix}(hashtextextended(%s, 0)) AS released", (key,)
             ).fetchone()
             if not result["released"]:
-                raise ConversationStorageError("PostgreSQL initialization custody was lost.")
+                raise ConversationStorageError("PostgreSQL schema custody was lost.")
 
     try:
         yield

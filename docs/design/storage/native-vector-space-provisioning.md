@@ -914,3 +914,13 @@ compatibility lock or qualification artifact was changed. Whole-product suites,
 the legacy private-SQL plugin verifier, SQL Server execution and release
 qualification were not run. The remaining storage-ownership correction and
 installation/lifecycle objective stay open.
+
+
+## PostgreSQL native message workflow — 2026-10-17
+
+The [PostgreSQL R&D checkpoint](postgresql-native-vectors-rd.md) now covers the
+actual plugin planner, online fixed-width layout/index preparation, atomic
+publication and HTTP HNSW retrieval in the selected database. It records the
+exact extension/profile requirements, failure checks and remaining limits.
+This extends the earlier Oracle implementation; it does not admit release
+qualification or complete the other native storage workflows.

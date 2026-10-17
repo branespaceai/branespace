@@ -14,6 +14,9 @@ from branespace.data_layer.postgresql.extensions.composition import (
 from branespace.data_layer.postgresql.governance.identity.browser_bindings import (
     PostgreSQLLocalShellBrowserBindingStore,
 )
+from branespace.data_layer.postgresql.models.native_vector_provisioning import (
+    PostgreSQLNativeVectorLayoutProvisioner,
+)
 from branespace.data_layer.postgresql.runtime.initialization import PostgreSQLCoreStorageBootstrap
 from branespace.data_layer.postgresql.runtime.maintenance import PostgreSQLManagedStorageMaintenance
 from branespace.data_layer.postgresql.runtime.namespace import PostgreSQLManagedNamespace
@@ -58,6 +61,7 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
+        native_vector_layouts=PostgreSQLNativeVectorLayoutProvisioner(operator, runtime, revision),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
     )
 

@@ -584,6 +584,8 @@ _PROTECTED_TABLES = (
     "core_schema_migrations",
     "core_storage_history_receipts",
     "core_history_deletion_exclusions",
+    "relevance_native_vector_layouts",
+    "relevance_native_vector_steps",
     "managed_namespace_history",
     "managed_migration_steps",
 )

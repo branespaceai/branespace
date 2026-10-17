@@ -1,5 +1,19 @@
 ALTER TABLE conversation_relevance_messages ADD CONSTRAINT relevance_message_content_key UNIQUE(message_id,content_object_id);
 
+-- Operator-owned projection of canonical online preparation events.
+CREATE TABLE relevance_native_vector_layouts (
+    job_id TEXT COLLATE "C" PRIMARY KEY REFERENCES relevance_host_projection_coordination(job_id),
+    request_digest TEXT COLLATE "C" NOT NULL CHECK(request_digest ~ '^sha256:[0-9a-f]{64}$')
+);
+CREATE TABLE relevance_native_vector_steps (
+    job_id TEXT COLLATE "C" NOT NULL REFERENCES relevance_native_vector_layouts(job_id),
+    step TEXT COLLATE "C" NOT NULL CHECK(step IN ('table','grant','index')),
+    intent_event_id TEXT COLLATE "C" NOT NULL UNIQUE REFERENCES events(id),
+    completion_event_id TEXT COLLATE "C" UNIQUE REFERENCES events(id),
+    PRIMARY KEY(job_id,step),
+    CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
+);
+
 -- Text-vector custody: exact bytes, normalized descriptors, and same-database references.
 CREATE TABLE relevance_vector_spaces (
     space_digest TEXT COLLATE "C" PRIMARY KEY NOT NULL,

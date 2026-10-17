@@ -598,6 +598,13 @@ class _ProductionRelevanceResolver:
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "Storage index facts are unavailable."
             )
+        supported = tuple(
+            value for value in capabilities if value.supports(selected.binding.vector_space)
+        )
+        if capabilities and not supported:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "The selected embedding space is incompatible with this database's native index profile."
+            )
         return self._base_request(
             phase=phase,
             sealed_route=sealed_route,
@@ -608,9 +615,7 @@ class _ProductionRelevanceResolver:
             selected_embedding_target=selected.target,
             embedding_binding_digest=selected.binding.digest,
             vector_space=selected.binding.vector_space,
-            storage_index_capabilities=tuple(
-                value for value in capabilities if value.supports(selected.binding.vector_space)
-            ),
+            storage_index_capabilities=supported,
             source_item_upper_bound=source_item_upper_bound,
             expected_ranking_descriptor=expected_descriptor,
             retained_vector_space_digest=(
