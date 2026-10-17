@@ -703,6 +703,91 @@ that current tests discover the expected inventory, and that permissions, model
 calls, generation fences and storage outcomes have not moved into test doubles
 in place of their real Core integration coverage.
 
+## Native Oracle Memory layout experiment — 2026-10-17
+
+This is a disposable physical-layout/query probe, not the production Memory
+provisioner. The fixture publishes through the selected `MemoryCorpusStore`,
+creates native derived objects with a separate temporary operator, and queries
+with the restricted runtime principal. It introduces no production API, ordinary
+runtime DDL grant, plugin SQL callback or live-home change.
+
+Fixed-width `VECTOR(n,FLOAT32,DENSE)` tables at 768 and 1,536 dimensions can
+reference the existing flexible-width Memory vectors through the complete
+`(scope_key, generation_pin, memory_id, revision)` foreign key. Equal-width models
+use separate layouts; fixed owner/generation constraints reject cross-layout
+insertion even when the source foreign key and dimensions are otherwise valid.
+The tests also reject missing source revisions and wrong vector dimensions.
+Source-vector deletion cascades into the native child table.
+
+The candidate statement joins the current generation, current item revision,
+retention/observation records and tombstones before its result bound. It applies
+the captured retention high-water mark and causal exclusion in that same query.
+The rebuild test uses the actual selected-store begin/page/commit/ready/promote
+operations: the shadow layout remains ineligible until promotion, after which
+the old generation is ineligible. A rolled-back forget remains visible; a
+committed forget is excluded without deleting the vector first.
+
+### Filtered IVF finding
+
+A deliberately filtered fixture has 88 vectors: 64 eligible rows and 24 closer
+rows excluded by causal identity, forgetting or the captured high-water mark.
+Plain approximate IVF returned zero candidates in the recorded combined run.
+The initial hint-only iteration experiment passed alone but later returned zero;
+that query is not accepted as reliable. The final probe uses both `IVF_ITERATION`
+and explicit `FETCH FIRST :count TO :count ROWS ONLY WITH TARGET ACCURACY 95`.
+It returned eight eligible candidates and its executed plan contains the exact
+index's `VECTOR INDEX IVF ITERATOR` and centroid partitions. Three additional
+runs with fresh layouts also returned eight eligible candidates.
+
+Oracle documents that ordinary IVF can underestimate the required centroid
+probes, and [terminable IVF iteration](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/terminable-iteration-ivf.html)
+can extend the search. Iteration may visit all partitions; this fixture does not
+establish a scale bound or a production latency guarantee. The recorded query
+was approximately 60 ms on the small local fixture. Native index use is checked
+from the executed plan, not inferred from the presence of an index or a hint.
+
+An independent `FETCH EXACT FIRST` query confirms the eligible result count.
+Approximate and exact candidate identities need not match, so the test checks
+eligibility and cardinality rather than falsely requiring exact recall from ANN.
+An earlier equality assertion failed and was corrected accordingly. This exact
+query is only a test reference, never an implicit runtime fallback. Any production
+Memory ANN recipe must explicitly seal the iterative semantics and retain its
+own ranking/reranking policy; the existing message-vector recipe is unchanged.
+
+Oracle also rejected a read snapshot opened immediately after DDL with ORA-01466.
+The fixture follows the established adapter readiness rule: retry only a fresh
+read snapshot for that code within five seconds. It never replays DDL or content
+publication. See Oracle's [ORA-01466 explanation](https://docs.oracle.com/en/error-help/db/ora-01466/).
+
+### Focused evidence and limits
+
+With the existing disposable Oracle runner and local Oracle Free 23.26.3:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-record-vectors.py \
+  tests.integration.memory.revectorization_storage.test_oracle_native_layout.OracleNativeMemoryLayoutTests
+```
+
+All four cases passed in **16.481 seconds**, recorded in
+`/private/tmp/brane-memory-native-layout-bounded.log`. Repeating the exact filtered
+case three times with fresh layouts passed in **16.602 seconds** in
+`/private/tmp/brane-memory-native-layout-repeatability.log`. Initial failures are
+retained in `/private/tmp/brane-memory-native-layout-final.log` and
+`/private/tmp/brane-memory-native-layout-reproduce.log`. Cleanup verification
+checked the 42 exact principals from all 14 experiment records: none remained.
+Ruff check/formatting and the strict directory-scoped structure check passed for
+`tests/integration/memory/revectorization_storage`, with no exceptions.
+
+The operator's fixture copy is not the production atomic publication path. The
+existing production provisioner owns relevance maintenance Jobs and message
+references; Memory needs its own verified scope, generation, Job and recipe.
+Initial model configuration and rebuild must prepare storage before publication,
+then maintain native rows in the existing atomic writer. Exact catalog recovery,
+DDL ownership, ready/promotion checks, retirement and complete installed recovery
+still require implementation and testing. No first-generation observation,
+read-only query or ordinary plugin activation is authorized to perform DDL.
+
 ## Remaining before dev activation
 
 The converted runtime, actual activation and plugin SQL retirement now have
