@@ -145,6 +145,31 @@ CREATE TABLE captured_sequential_profile_revisions (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
 /
 
+CREATE TABLE routing_profile_candidates (
+    profile_id varchar(39) COLLATE utf8mb4_0900_bin NOT NULL,
+    position INT NOT NULL CHECK (position BETWEEN 1 AND 32),
+    alias varchar(64) COLLATE utf8mb4_0900_bin NOT NULL CHECK (OCTET_LENGTH(alias) BETWEEN 1 AND 64),
+    model_revision varchar(36) COLLATE utf8mb4_0900_bin,
+    sequential_revision varchar(36) COLLATE utf8mb4_0900_bin,
+    description varchar(4096) COLLATE utf8mb4_0900_bin NOT NULL CHECK (OCTET_LENGTH(description)<=4096),
+    PRIMARY KEY (profile_id,position),
+    UNIQUE (profile_id,alias),
+    FOREIGN KEY (profile_id) REFERENCES routing_profiles(profile_id) ON DELETE CASCADE,
+    FOREIGN KEY (model_revision) REFERENCES captured_model_profile_revisions(revision),
+    FOREIGN KEY (sequential_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK ((model_revision IS NOT NULL AND sequential_revision IS NULL)
+        OR (model_revision IS NULL AND sequential_revision IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+
+CREATE TABLE routing_profile_fallbacks (
+    profile_id varchar(39) COLLATE utf8mb4_0900_bin PRIMARY KEY,
+    alias varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
+    FOREIGN KEY (profile_id,alias) REFERENCES routing_profile_candidates(profile_id,alias) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+
+
 -- Personal execution-command kinds and normalized ordinary conversation intent.
 CREATE TABLE personal_command_kinds (
     object_id VARCHAR(64) PRIMARY KEY NOT NULL,

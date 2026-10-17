@@ -3,6 +3,7 @@
 import json
 from contextlib import nullcontext
 
+from branespace.data_layer.sqlite.agents.routing_presets.fields import RoutingProfileFields
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
@@ -19,6 +20,7 @@ from branespace.kernel.services.composition_presets.routing import (
 class SQLiteRoutingProfileStore:
     def __init__(self, connection):
         self._connection = connection
+        self._fields = RoutingProfileFields(connection)
 
     def _snapshot(self):
         return (
@@ -30,15 +32,8 @@ class SQLiteRoutingProfileStore:
     def get(self, profile_id):
         with self._snapshot():
             validate_preset_id(profile_id)
-            row = self._connection.execute(
-                "SELECT record_json FROM routing_profiles WHERE profile_id = ?", (profile_id,)
-            ).fetchone()
+            projected = self._fields.read(profile_id)
             canonical = self._canonical(profile_id)
-            projected = (
-                None
-                if row is None
-                else RoutingProfileRecord.from_payload(json.loads(row["record_json"]))
-            )
             if projected != canonical:
                 raise ValueError("Routing Profile canonical projection disagrees.")
             return canonical
@@ -63,19 +58,8 @@ class SQLiteRoutingProfileStore:
             raise ValueError("Invalid routing Profile record.")
         if self._canonical(record.profile_id) != record:
             raise ValueError("Routing Profile projection requires its exact canonical event.")
-        self._connection.execute(
-            "INSERT INTO routing_profiles(profile_id,revision,status,record_json) VALUES(?,?,?,?) "
-            "ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision, "
-            "status=excluded.status,record_json=excluded.record_json",
-            (
-                record.profile_id,
-                record.revision,
-                record.status.value,
-                json.dumps(
-                    record.payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-                ),
-            ),
-        )
+        event_id, _ = self.event_for_revision(record.profile_id, record.revision)
+        self._fields.save(record, event_id)
 
     def list_records(self, *, limit, after_profile_id=None, include_deleted=False):
         if type(limit) is not int or not 1 <= limit <= 101 or type(include_deleted) is not bool:

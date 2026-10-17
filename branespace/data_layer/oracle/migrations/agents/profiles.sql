@@ -130,14 +130,20 @@ CREATE TABLE agent_run_function_tool_preset_bindings (
 /
 CREATE TABLE routing_profiles (
     profile_id VARCHAR2(39 BYTE) PRIMARY KEY,
-    revision VARCHAR2(36 BYTE) NOT NULL,
+    revision VARCHAR2(36 BYTE) NOT NULL UNIQUE,
     status VARCHAR2(7 BYTE) NOT NULL CHECK (status IN ('active','deleted')),
-    record_json CLOB NOT NULL CHECK (record_json IS JSON STRICT),
-    CHECK (JSON_EXISTS(record_json,'$?(@.profile_id.type() == "string")')
-        AND JSON_VALUE(record_json,'$.profile_id' RETURNING VARCHAR2(39) ERROR ON ERROR)=profile_id),
-    CHECK (JSON_EXISTS(record_json,'$?(@.revision.type() == "string")')
-        AND JSON_VALUE(record_json,'$.revision' RETURNING VARCHAR2(36) ERROR ON ERROR)=revision),
-    CHECK (JSON_EXISTS(record_json,'$?(@.status.type() == "string")')
-        AND JSON_VALUE(record_json,'$.status' RETURNING VARCHAR2(7) ERROR ON ERROR)=status)
+    created_at VARCHAR2(24 BYTE) NOT NULL,
+    updated_at VARCHAR2(24 BYTE) NOT NULL,
+    deleted_at VARCHAR2(24 BYTE),
+    display_name VARCHAR2(128 BYTE) NOT NULL CHECK (LENGTHB(display_name) BETWEEN 1 AND 128),
+    router_provider_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(router_provider_id) BETWEEN 1 AND 255),
+    router_plugin_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(router_plugin_id) BETWEEN 1 AND 255),
+    router_manifest_digest VARCHAR2(71 BYTE) NOT NULL CHECK (LENGTHB(router_manifest_digest) BETWEEN 1 AND 71),
+    router_runtime_artifact_revision VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(router_runtime_artifact_revision) BETWEEN 1 AND 255),
+    router_settings_revision VARCHAR2(255 BYTE) CHECK (LENGTHB(router_settings_revision) BETWEEN 1 AND 255),
+    source_event_id VARCHAR2(512 BYTE) NOT NULL UNIQUE,
+    FOREIGN KEY (source_event_id) REFERENCES events(id),
+    CHECK (updated_at>=created_at),
+    CHECK ((status='active' AND deleted_at IS NULL) OR (status='deleted' AND deleted_at IS NOT NULL AND deleted_at=updated_at))
 )
 /

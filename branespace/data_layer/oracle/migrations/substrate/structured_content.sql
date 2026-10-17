@@ -176,6 +176,42 @@ CREATE TABLE captured_sequential_profile_revisions (
 )
 /
 
+CREATE TABLE routing_profile_candidates (
+    profile_id VARCHAR2(39 BYTE) NOT NULL,
+    position NUMBER(10) NOT NULL CHECK (position BETWEEN 1 AND 32),
+    alias VARCHAR2(64 BYTE) NOT NULL CHECK (LENGTHB(alias) BETWEEN 1 AND 64),
+    model_revision VARCHAR2(36 BYTE),
+    sequential_revision VARCHAR2(36 BYTE),
+    description CLOB,
+    PRIMARY KEY (profile_id,position),
+    UNIQUE (profile_id,alias),
+    FOREIGN KEY (profile_id) REFERENCES routing_profiles(profile_id) ON DELETE CASCADE,
+    FOREIGN KEY (model_revision) REFERENCES captured_model_profile_revisions(revision),
+    FOREIGN KEY (sequential_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK ((model_revision IS NOT NULL AND sequential_revision IS NULL)
+        OR (model_revision IS NULL AND sequential_revision IS NOT NULL))
+)
+/
+
+CREATE TABLE routing_profile_fallbacks (
+    profile_id VARCHAR2(39 BYTE) PRIMARY KEY,
+    alias VARCHAR2(64 BYTE) NOT NULL,
+    FOREIGN KEY (profile_id,alias) REFERENCES routing_profile_candidates(profile_id,alias) ON DELETE CASCADE
+)
+/
+
+CREATE TRIGGER routing_candidate_desc_bound BEFORE INSERT OR UPDATE ON routing_profile_candidates
+FOR EACH ROW
+BEGIN
+    IF :NEW.description IS NOT NULL AND
+        (DBMS_LOB.GETLENGTH(:NEW.description)>4096 OR
+         LENGTHB(DBMS_LOB.SUBSTR(:NEW.description,4096,1))>4096) THEN
+        RAISE_APPLICATION_ERROR(-20025, 'Routing description exceeds its bound');
+    END IF;
+END;
+/
+
+
 -- Personal execution-command kinds and normalized ordinary conversation intent.
 CREATE TABLE personal_command_kinds (
     object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,

@@ -144,15 +144,21 @@ CREATE TABLE agent_run_function_tool_preset_bindings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
 /
 CREATE TABLE routing_profiles (
-    profile_id VARCHAR(39) PRIMARY KEY,
-    revision VARCHAR(36) NOT NULL,
-    status VARCHAR(7) NOT NULL CHECK (status IN ('active','deleted')),
-    record_json LONGTEXT NOT NULL CHECK (JSON_VALID(record_json)=1),
-    CHECK (((CASE (JSON_TYPE(JSON_EXTRACT(record_json, '$.profile_id')) COLLATE utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN 'number' WHEN 'DECIMAL' THEN 'number' ELSE LOWER((JSON_TYPE(JSON_EXTRACT(record_json, '$.profile_id')) COLLATE utf8mb4_0900_bin)) END)='string')
-        AND (CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(record_json, '$.profile_id')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN (JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.profile_id')) COLLATE utf8mb4_0900_bin) END)<=39 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(record_json, '$.profile_id')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN (JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.profile_id')) COLLATE utf8mb4_0900_bin) END END)=profile_id),
-    CHECK (((CASE (JSON_TYPE(JSON_EXTRACT(record_json, '$.revision')) COLLATE utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN 'number' WHEN 'DECIMAL' THEN 'number' ELSE LOWER((JSON_TYPE(JSON_EXTRACT(record_json, '$.revision')) COLLATE utf8mb4_0900_bin)) END)='string')
-        AND (CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(record_json, '$.revision')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN (JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.revision')) COLLATE utf8mb4_0900_bin) END)<=36 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(record_json, '$.revision')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN (JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.revision')) COLLATE utf8mb4_0900_bin) END END)=revision),
-    CHECK (((CASE (JSON_TYPE(JSON_EXTRACT(record_json, '$.status')) COLLATE utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN 'number' WHEN 'DECIMAL' THEN 'number' ELSE LOWER((JSON_TYPE(JSON_EXTRACT(record_json, '$.status')) COLLATE utf8mb4_0900_bin)) END)='string')
-        AND (CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(record_json, '$.status')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN (JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.status')) COLLATE utf8mb4_0900_bin) END)<=7 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(record_json, '$.status')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN (JSON_UNQUOTE(JSON_EXTRACT(record_json, '$.status')) COLLATE utf8mb4_0900_bin) END END)=status)
+    profile_id varchar(39) COLLATE utf8mb4_0900_bin PRIMARY KEY,
+    revision varchar(36) COLLATE utf8mb4_0900_bin NOT NULL UNIQUE,
+    status varchar(7) COLLATE utf8mb4_0900_bin NOT NULL CHECK (status IN ('active','deleted')),
+    created_at varchar(24) COLLATE utf8mb4_0900_bin NOT NULL,
+    updated_at varchar(24) COLLATE utf8mb4_0900_bin NOT NULL,
+    deleted_at varchar(24) COLLATE utf8mb4_0900_bin,
+    display_name varchar(128) COLLATE utf8mb4_0900_bin NOT NULL CHECK (OCTET_LENGTH(display_name) BETWEEN 1 AND 128),
+    router_provider_id varchar(255) COLLATE utf8mb4_0900_bin NOT NULL CHECK (OCTET_LENGTH(router_provider_id) BETWEEN 1 AND 255),
+    router_plugin_id varchar(255) COLLATE utf8mb4_0900_bin NOT NULL CHECK (OCTET_LENGTH(router_plugin_id) BETWEEN 1 AND 255),
+    router_manifest_digest varchar(71) COLLATE utf8mb4_0900_bin NOT NULL CHECK (OCTET_LENGTH(router_manifest_digest) BETWEEN 1 AND 71),
+    router_runtime_artifact_revision varchar(255) COLLATE utf8mb4_0900_bin NOT NULL CHECK (OCTET_LENGTH(router_runtime_artifact_revision) BETWEEN 1 AND 255),
+    router_settings_revision varchar(255) COLLATE utf8mb4_0900_bin CHECK (OCTET_LENGTH(router_settings_revision) BETWEEN 1 AND 255),
+    source_event_id varchar(512) COLLATE utf8mb4_0900_bin NOT NULL UNIQUE,
+    FOREIGN KEY (source_event_id) REFERENCES events(id),
+    CHECK (updated_at>=created_at),
+    CHECK ((status='active' AND deleted_at IS NULL) OR (status='deleted' AND deleted_at IS NOT NULL AND deleted_at=updated_at))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
 /

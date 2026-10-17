@@ -47,16 +47,32 @@ def document(label="Router"):
 
 
 class RoutingStorageContract:
+    def prepare_target(self):
+        from tests.support.substrate.structured_content import create_managed_command
+
+        with self.provider.session() as session, session.transaction() as scope:
+            command = create_managed_command(session, scope)
+        self._routing_candidate = (command.preset_id, command.preset_revision)
+
     def mutate(self, operation="create", *, record=None, value=None, session=None):
         if session is None:
             with self.provider.session() as session:
                 return self.mutate(operation, record=record, value=value, session=session)
+        value = document() if value is None and operation == "create" else value
+        if value is not None and value.candidates[0].preset_id == "preset_" + "3" * 32:
+            identity, revision = self._routing_candidate
+            value = replace(
+                value,
+                candidates=(
+                    replace(value.candidates[0], preset_id=identity, preset_revision=revision),
+                ),
+            )
         return RoutingProfileCommands(
             profiles=session.routing_profiles, events=session.events, transactions=session
         ).mutate(
             operation=operation,
             profile_id=new_preset_id() if record is None else record.profile_id,
-            document=document() if value is None and operation == "create" else value,
+            document=value,
             expected_revision=None if record is None else record.revision,
             timestamp=TIME,
             command_origin="local.cli",
@@ -215,7 +231,9 @@ class RoutingStorageContract:
 
 
 class SQLiteRoutingStorageTests(RoutingStorageContract, unittest.TestCase):
-    setUp = native.SQLiteConversationStorageTests.setUp
+    def setUp(self):
+        native.SQLiteConversationStorageTests.setUp(self)
+        self.prepare_target()
 
     reopen = native.SQLiteConversationStorageTests.reopen
 
@@ -227,6 +245,7 @@ class PostgreSQLRoutingStorageTests(RoutingStorageContract, unittest.TestCase):
     def setUp(self):
         native.PostgreSQLConversationStorageTests.setUp(self)
         self.addCleanup(self.drop_namespace)
+        self.prepare_target()
 
     reopen = native.PostgreSQLConversationStorageTests.reopen
 

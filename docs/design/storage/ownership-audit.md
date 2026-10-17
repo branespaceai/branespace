@@ -455,3 +455,17 @@ helpers still have other consumers. This checkpoint does not claim that every
 legacy Core facet or standalone skill-owned structured ledger has been retired,
 that all adapters have native ANN, or that the installed workflow is qualified.
 The live dev home was not reset, migrated, restarted or activated.
+
+
+## Saved router configuration checkpoint — 2026-10-17
+
+Router scalar configuration, ordered destination references and fallback selection
+now use relational fields in all five fresh schemas. They reuse exact captured
+profile revisions, with native foreign keys and canonical event verification;
+no saved-router JSON read model remains. Focused behavior passes on SQLite,
+PostgreSQL, Oracle and MySQL. SQL Server native execution and the wider remaining
+owner review are still pending. See the [saved-router checkpoint](saved-router-storage-rd.md)
+for tested scenarios, initial failures, commands, cleanup and limits. This follows
+the [completed scheduled-command slice](scheduled-command-storage-rd.md); older
+inventory statements above describe their earlier baselines, not a reason to
+reintroduce split storage or compatibility work.

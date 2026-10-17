@@ -144,6 +144,31 @@ CREATE TABLE captured_sequential_profile_revisions (
 )
 /
 
+CREATE TABLE routing_profile_candidates (
+    profile_id nvarchar(39) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    position INT NOT NULL CHECK (position BETWEEN 1 AND 32),
+    alias nvarchar(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(CONVERT(varchar(max),alias COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 64),
+    model_revision nvarchar(36) COLLATE Latin1_General_100_BIN2_UTF8,
+    sequential_revision nvarchar(36) COLLATE Latin1_General_100_BIN2_UTF8,
+    description nvarchar(max) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(CONVERT(varchar(max),description COLLATE Latin1_General_100_BIN2_UTF8))<=4096),
+    PRIMARY KEY (profile_id,position),
+    UNIQUE (profile_id,alias),
+    FOREIGN KEY (profile_id) REFERENCES routing_profiles(profile_id) ON DELETE CASCADE,
+    FOREIGN KEY (model_revision) REFERENCES captured_model_profile_revisions(revision),
+    FOREIGN KEY (sequential_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK ((model_revision IS NOT NULL AND sequential_revision IS NULL)
+        OR (model_revision IS NULL AND sequential_revision IS NOT NULL))
+)
+/
+
+CREATE TABLE routing_profile_fallbacks (
+    profile_id nvarchar(39) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY,
+    alias nvarchar(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    FOREIGN KEY (profile_id,alias) REFERENCES routing_profile_candidates(profile_id,alias) ON DELETE CASCADE
+)
+/
+
+
 -- Personal execution-command kinds and normalized ordinary conversation intent.
 CREATE TABLE personal_command_kinds (
     object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL,

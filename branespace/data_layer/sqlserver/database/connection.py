@@ -131,6 +131,8 @@ _STRUCTURED_CONTENT_TABLES = frozenset(
         "captured_routing_profile_revisions",
         "personal_execution_controls",
         "personal_router_commands",
+        "routing_profile_candidates",
+        "routing_profile_fallbacks",
         "personal_execution_read_bindings",
         "personal_execution_read_requests",
         "personal_execution_read_arguments",

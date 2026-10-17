@@ -140,6 +140,29 @@ CREATE TABLE captured_sequential_profile_revisions (
     FOREIGN KEY (source_event_id) REFERENCES events(id)
 );
 
+CREATE TABLE routing_profile_candidates (
+    profile_id TEXT COLLATE "C" NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    alias TEXT COLLATE "C" NOT NULL CHECK (octet_length(alias) BETWEEN 1 AND 64),
+    model_revision TEXT COLLATE "C",
+    sequential_revision TEXT COLLATE "C",
+    description TEXT COLLATE "C" NOT NULL CHECK (octet_length(description)<=4096),
+    PRIMARY KEY (profile_id,position),
+    UNIQUE (profile_id,alias),
+    FOREIGN KEY (profile_id) REFERENCES routing_profiles(profile_id) ON DELETE CASCADE,
+    FOREIGN KEY (model_revision) REFERENCES captured_model_profile_revisions(revision),
+    FOREIGN KEY (sequential_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK ((model_revision IS NOT NULL AND sequential_revision IS NULL)
+        OR (model_revision IS NULL AND sequential_revision IS NOT NULL))
+);
+
+CREATE TABLE routing_profile_fallbacks (
+    profile_id TEXT COLLATE "C" PRIMARY KEY,
+    alias TEXT COLLATE "C" NOT NULL,
+    FOREIGN KEY (profile_id,alias) REFERENCES routing_profile_candidates(profile_id,alias) ON DELETE CASCADE
+);
+
+
 -- Personal execution-command kinds and normalized ordinary conversation intent.
 CREATE TABLE personal_command_kinds (
     object_id TEXT COLLATE "C" PRIMARY KEY NOT NULL,

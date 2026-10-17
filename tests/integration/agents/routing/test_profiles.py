@@ -512,8 +512,7 @@ class RoutingProfilesTests(unittest.TestCase):
         record, _ = self.create()
         with closing(connect_existing_database(self.database)) as database:
             database.execute(
-                "UPDATE routing_profiles SET record_json="
-                "json_set(record_json,'$.document.display_name','tampered') WHERE profile_id=?",
+                "UPDATE routing_profiles SET display_name='tampered' WHERE profile_id=?",
                 (record.profile_id,),
             )
             with self.assertRaises(ValueError):

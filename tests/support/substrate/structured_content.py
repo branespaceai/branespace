@@ -12,6 +12,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.agents.inputs.contextual import ContextualCommandContract
 from tests.support.agents.inputs.ordinary import OrdinaryCommandContract
+from tests.support.agents.inputs.router_profiles import RouterProfileContract
 from tests.support.agents.inputs.routing import RoutingCommandContract
 from tests.support.agents.inputs.tools import ToolCommandContract
 from tests.support.agents.scheduling.commands import ScheduledCommandContract
@@ -69,6 +70,7 @@ class StructuredContentContract(
     ContextualCommandContract,
     ToolCommandContract,
     RoutingCommandContract,
+    RouterProfileContract,
 ):
     def publish_steering(self, command, *, parent=None):
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

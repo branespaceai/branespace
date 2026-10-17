@@ -93,6 +93,21 @@ class RoutingCommandContract:
         )
         return queue, conversation, dict(family="routing", submission=body), created.record
 
+    def test_saved_router_uses_relational_fields_and_exact_destinations(self):
+        _, _, _, profile = self.router_queue_fixture()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            store = session.routing_profiles
+            self.assertEqual(store.get(profile.profile_id), profile)
+            fields = store._fields
+            rows = fields._candidates(profile.profile_id)
+            self.assertEqual([row["alias"] for row in rows], ["first", "second"])
+            self.assertTrue(all(row["model_revision"] is None for row in rows))
+            self.assertEqual(
+                [row["sequential_revision"] for row in rows],
+                [item.preset_revision for item in profile.document.candidates],
+            )
+            self.assertNotIn("record_json", fields._root(profile.profile_id))
+
     def test_router_command_reopens_without_serialized_command_reads(self):
         queue, conversation, command, _ = self.router_queue_fixture()
         saved = self.capture_contextual(queue, conversation, command)
@@ -312,10 +327,10 @@ class RoutingCommandContract:
             with self.assertRaises(ObjectStoreIntegrityError):
                 store._commands._execution._profile("routing", profile.profile_id, profile.revision)
             for candidate in profile.document.candidates:
-                with self.assertRaises(ObjectStoreIntegrityError):
-                    store._commands._execution._tool_profile(
-                        candidate.preset_id, candidate.preset_revision
-                    )
+                retained, _ = store._commands._execution._tool_profile(
+                    candidate.preset_id, candidate.preset_revision
+                )
+                self.assertEqual(retained.preset_id, candidate.preset_id)
         self.assertEqual(self.body_count(identity), 0)
         command["submission"]["read_requests"][0]["binding_id"] = str(uuid4())
         with self.assertRaises(ObjectStoreIntegrityError):
