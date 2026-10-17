@@ -423,6 +423,7 @@ class _MemoryProfileDatabaseAdmissionMixin:
         admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
         admission: _PreparedMemoryProfileProviderDatabaseAdmission,
         activation_attempt: _MemoryProfileProviderDatabaseActivationAttempt,
+        corpus_binding,
     ) -> None:
         if (
             _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD
@@ -489,7 +490,10 @@ class _MemoryProfileDatabaseAdmissionMixin:
                 participant=participant,
                 prepared=prepared,
             )
-            operation = _open_memory_profile_provider_database(prepared)
+            corpus_binding.require_participant(participant)
+            operation = _open_memory_profile_provider_database(
+                prepared, corpus_binding=corpus_binding
+            )
             operation.__enter__()
             current_custody = self._profile_lane_admission_custody(
                 prepared_owner=prepared_owner,

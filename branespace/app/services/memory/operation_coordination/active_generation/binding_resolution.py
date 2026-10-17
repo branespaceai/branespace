@@ -340,6 +340,7 @@ def _resolve_active_generation_pin(
 
     raw_result = _read_prepared_memory_active_generation_pin_database(
         prepared=prepared_database,
+        memory_scope_id=query.memory_scope_id,
         revalidate=revalidate,
         work=resolve_with_database,
     )

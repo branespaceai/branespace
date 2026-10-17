@@ -72,6 +72,7 @@ from branespace.app.services.memory.operation_invocations.recall_outcomes import
     _validate_structural_inputs,
     _validated_response,
 )
+from branespace.app.services.memory.provider_databases.corpus_binding import recall_corpus_binding
 from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OPERATION_SCHEMA_VERSION,
@@ -428,7 +429,12 @@ def _run_memory_recall_profile_participant(
         return _result("unavailable")
 
     try:
-        operation = _open_memory_profile_operation_database_facet(prepared_database)
+        operation = _open_memory_profile_operation_database_facet(
+            prepared_database,
+            corpus_binding=recall_corpus_binding(
+                metadata, parent_operation_id, active_generation_pin
+            ),
+        )
         operation.__enter__()
     except Exception:
         return _record_terminal_result(
@@ -684,7 +690,12 @@ def _run_memory_recall_participant(
         return _result("unavailable")
 
     try:
-        operation = _open_memory_operation_database_facet(prepared_database)
+        operation = _open_memory_operation_database_facet(
+            prepared_database,
+            corpus_binding=recall_corpus_binding(
+                current_participant, parent_operation_id, active_generation_pin
+            ),
+        )
         operation.__enter__()
     except Exception:
         state = _post_intent_current_failure_state(

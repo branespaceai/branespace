@@ -7,6 +7,9 @@ from typing import Any
 from unittest.mock import patch
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.memory.provider_databases.corpus_controller import (
+    SelectedMemoryCorpusController,
+)
 from branespace.app.services.memory.provider_databases.pin_reads import (
     MEMORY_ACTIVE_GENERATION_PIN_DATABASE_READ_UNAVAILABLE_REASON,
     MemoryActiveGenerationPinDatabaseReadUnavailable,
@@ -15,15 +18,12 @@ from branespace.app.services.memory.provider_databases.pin_reads import (
 from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_active_generation_pin_database,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseUnavailable,
-    SQLiteMemoryProviderDatabaseController,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MemoryProviderDatabaseMode,
 )
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
@@ -78,12 +78,12 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             provider = fixture.add_provider("pin_once")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
             retained_database: Any = None
-            retained_controller: SQLiteMemoryProviderDatabaseController | None = None
+            retained_controller: SelectedMemoryCorpusController | None = None
             transaction_calls = 0
-            original = SQLiteMemoryProviderDatabaseController.with_transaction
+            original = SelectedMemoryCorpusController.with_transaction
 
             def tracked_transaction(
-                controller: SQLiteMemoryProviderDatabaseController,
+                controller: SelectedMemoryCorpusController,
                 work: Any,
             ) -> Any:
                 nonlocal retained_controller, transaction_calls
@@ -96,32 +96,33 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 retained_database = database
                 self.assertEqual(
                     tuple(name for name in dir(database) if not name.startswith("_")),
-                    ("fetch_all", "fetch_one"),
+                    ("decline", "observation", "read_page", "reserve", "retain", "snapshot"),
                 )
                 self.assertFalse(hasattr(database, "with_transaction"))
                 self.assertFalse(hasattr(database, "execute"))
                 self.assertFalse(hasattr(database, "database_path"))
-                return {"rows": database.fetch_all("SELECT item_key FROM memory_items")}
+                return {"rows": database.snapshot().generation}
 
             with patch.object(
-                SQLiteMemoryProviderDatabaseController,
+                SelectedMemoryCorpusController,
                 "with_transaction",
                 new=tracked_transaction,
             ):
                 result = _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=read,
                     revalidate=lambda: None,
                 )
 
-            self.assertEqual(result, {"rows": ()})
+            self.assertEqual(result, {"rows": None})
             self.assertEqual(transaction_calls, 1)
             self.assertIsNotNone(retained_database)
             self.assertIsNotNone(retained_controller)
-            with self.assertRaises(MemoryProviderDatabaseUnavailable):
-                retained_database.fetch_all("SELECT item_key FROM memory_items")
+            with self.assertRaises(MemoryCorpusUnavailable):
+                retained_database.snapshot()
             assert retained_controller is not None
-            with self.assertRaises(MemoryProviderDatabaseUnavailable):
+            with self.assertRaises(MemoryCorpusUnavailable):
                 retained_controller.with_transaction(lambda _database: None)
 
     def test_callback_failure_or_async_shape_is_never_retried_and_is_sanitized(self) -> None:
@@ -142,6 +143,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             ) as captured:
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=fail,
                     revalidate=lambda: None,
                 )
@@ -154,6 +156,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=asynchronous,
                     revalidate=lambda: None,
                 )
@@ -171,15 +174,16 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
             def read(database: Any) -> object:
                 order.append("read")
-                return database.fetch_all("SELECT item_key FROM memory_items")
+                return database.snapshot().generation
 
             self.assertEqual(
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=read,
                     revalidate=revalidate,
                 ),
-                (),
+                None,
             )
             self.assertGreater(order.count("revalidate"), 0)
             self.assertEqual(order[0], "revalidate")
@@ -197,6 +201,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=forbidden_read,
                     revalidate=invalid_revalidation,  # type: ignore[arg-type]
                 )
@@ -213,6 +218,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=forbidden_read,
                     revalidate=drift_before_transaction,
                 )
@@ -228,6 +234,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=forbidden_read,
                     revalidate=invalid_async_result,
                 )
@@ -251,6 +258,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=return_awaitable,
                     revalidate=lambda: None,
                 )
@@ -264,6 +272,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=streaming_callback,
                     revalidate=lambda: None,
                 )
@@ -277,6 +286,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=return_stream,
                     revalidate=lambda: None,
                 )
@@ -288,6 +298,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=return_async_stream,
                     revalidate=lambda: None,
                 )
@@ -301,6 +312,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=return_async_stream_value,
                     revalidate=lambda: None,
                 )
@@ -311,11 +323,11 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
             provider = fixture.add_provider("pin_control_flow")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
-            retained_controller: SQLiteMemoryProviderDatabaseController | None = None
-            original = SQLiteMemoryProviderDatabaseController.with_transaction
+            retained_controller: SelectedMemoryCorpusController | None = None
+            original = SelectedMemoryCorpusController.with_transaction
 
             def tracked_transaction(
-                controller: SQLiteMemoryProviderDatabaseController,
+                controller: SelectedMemoryCorpusController,
                 work: Any,
             ) -> Any:
                 nonlocal retained_controller
@@ -324,7 +336,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    SQLiteMemoryProviderDatabaseController,
+                    SelectedMemoryCorpusController,
                     "with_transaction",
                     new=tracked_transaction,
                 ),
@@ -332,13 +344,14 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             ):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=lambda _database: (_ for _ in ()).throw(_StopRead()),
                     revalidate=lambda: None,
                 )
 
             self.assertIsNotNone(retained_controller)
             assert retained_controller is not None
-            with self.assertRaises(MemoryProviderDatabaseUnavailable):
+            with self.assertRaises(MemoryCorpusUnavailable):
                 retained_controller.with_transaction(lambda _database: None)
 
     def test_malformed_frozen_snapshot_never_releases_raw_output(self) -> None:
@@ -346,10 +359,10 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
             provider = fixture.add_provider("pin_snapshot")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
-            original = SQLiteMemoryProviderDatabaseController.freeze_and_revoke
-            retained_controller: SQLiteMemoryProviderDatabaseController | None = None
+            original = SelectedMemoryCorpusController.freeze_and_revoke
+            retained_controller: SelectedMemoryCorpusController | None = None
 
-            def malformed_snapshot(controller: SQLiteMemoryProviderDatabaseController) -> object:
+            def malformed_snapshot(controller: SelectedMemoryCorpusController) -> object:
                 nonlocal retained_controller
                 retained_controller = controller
                 original(controller)
@@ -357,7 +370,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    SQLiteMemoryProviderDatabaseController,
+                    SelectedMemoryCorpusController,
                     "freeze_and_revoke",
                     new=malformed_snapshot,
                 ),
@@ -365,12 +378,13 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             ):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=lambda _database: "must not escape",
                     revalidate=lambda: None,
                 )
             self.assertIsNotNone(retained_controller)
             assert retained_controller is not None
-            with self.assertRaises(MemoryProviderDatabaseUnavailable):
+            with self.assertRaises(MemoryCorpusUnavailable):
                 retained_controller.with_transaction(lambda _database: None)
 
     def test_provider_lifecycle_drift_fails_before_callback(self) -> None:
@@ -392,6 +406,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=forbidden_read,
                     revalidate=lambda: None,
                 )

@@ -173,6 +173,7 @@ class _MemoryOperationDatabaseFacetOperation:
 
     __slots__ = (
         "_closed",
+        "_corpus_binding",
         "_entered",
         "_lock",
         "_participant",
@@ -182,8 +183,9 @@ class _MemoryOperationDatabaseFacetOperation:
         "_task_7_operation",
     )
 
-    def __init__(self, prepared: _PreparedMemoryOperationDatabaseFacet) -> None:
+    def __init__(self, prepared: _PreparedMemoryOperationDatabaseFacet, *, corpus_binding) -> None:
         self._closed = False
+        self._corpus_binding = corpus_binding
         self._entered = False
         self._lock = RLock()
         self._participant: (
@@ -233,7 +235,10 @@ class _MemoryOperationDatabaseFacetOperation:
                 prepared=self._prepared,
                 participant=current,
             )
-            task_7_operation = _open_memory_provider_database(self._prepared._provider_database)
+            self._corpus_binding.require_participant(current)
+            task_7_operation = _open_memory_provider_database(
+                self._prepared._provider_database, corpus_binding=self._corpus_binding
+            )
             task_7_operation.__enter__()
             current = _revalidate_database_facet_participant(self._prepared)
             _require_current_database_facet_authority(
@@ -410,6 +415,8 @@ def _prepare_memory_recall_database_facet(
 
 def _open_memory_operation_database_facet(
     prepared: _PreparedMemoryOperationDatabaseFacet,
+    *,
+    corpus_binding,
 ) -> _MemoryOperationDatabaseFacetOperation:
     """Create an unentered, revalidating operation immediately before provider use."""
 
@@ -417,7 +424,7 @@ def _open_memory_operation_database_facet(
         if type(prepared) is not _PreparedMemoryOperationDatabaseFacet:
             raise ValueError
         _validate_prepared_database_facet(prepared)
-        return _MemoryOperationDatabaseFacetOperation(prepared)
+        return _MemoryOperationDatabaseFacetOperation(prepared, corpus_binding=corpus_binding)
     except Exception:
         raise _database_facet_unavailable() from None
 

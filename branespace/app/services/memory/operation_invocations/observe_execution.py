@@ -72,6 +72,7 @@ from branespace.app.services.memory.operation_invocations.observe_outcomes impor
     _validate_structural_inputs,
     _validated_response,
 )
+from branespace.app.services.memory.provider_databases.corpus_binding import observe_corpus_binding
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_STRUCTURED_CONTRACT_ID
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
@@ -376,7 +377,12 @@ def _run_memory_observe_profile_participant(
         return _result("unavailable")
 
     try:
-        operation = _open_memory_profile_operation_database_facet(prepared_database)
+        operation = _open_memory_profile_operation_database_facet(
+            prepared_database,
+            corpus_binding=observe_corpus_binding(
+                metadata, envelope, materialized._active_pin if materialized else None
+            ),
+        )
         operation.__enter__()
     except Exception:
         return _record_terminal_result(
@@ -622,7 +628,12 @@ def _run_memory_observe_participant(
         return _result("unavailable")
 
     try:
-        operation = _open_memory_operation_database_facet(prepared_database)
+        operation = _open_memory_operation_database_facet(
+            prepared_database,
+            corpus_binding=observe_corpus_binding(
+                current_participant, envelope, materialized._active_pin if materialized else None
+            ),
+        )
         operation.__enter__()
     except Exception:
         state = _post_intent_current_failure_state(

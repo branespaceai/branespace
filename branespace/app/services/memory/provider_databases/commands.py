@@ -26,6 +26,8 @@ from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
 )
 from branespace.kernel.domain.memory.memory_operations import MemoryProviderDatabaseMode
 
+from .corpus_binding import MemoryCorpusOperationBinding
+from .corpus_controller import SelectedMemoryCorpusController
 from .dtos import (
     MemoryProviderDatabaseOperationSnapshot,
     MemoryProviderDatabaseSessionMode,
@@ -65,6 +67,7 @@ class MemoryProviderDatabaseOperation:
 
     __slots__ = (
         "_closed",
+        "_corpus_binding",
         "_controller",
         "_entered",
         "_lock",
@@ -74,9 +77,16 @@ class MemoryProviderDatabaseOperation:
         "_snapshot",
     )
 
-    def __init__(self, prepared: _PreparedMemoryProviderDatabase) -> None:
+    def __init__(self, prepared: _PreparedMemoryProviderDatabase, *, corpus_binding=None) -> None:
         self._closed = False
-        self._controller: SQLiteMemoryProviderDatabaseController | None = None
+        if corpus_binding is not None and type(corpus_binding) is not MemoryCorpusOperationBinding:
+            raise MemoryProviderDatabaseFacetUnavailable(
+                MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+            )
+        self._corpus_binding = corpus_binding
+        self._controller: (
+            SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController | None
+        ) = None
         self._entered = False
         self._lock = RLock()
         self._prepared = prepared
@@ -150,7 +160,9 @@ class MemoryProviderDatabaseOperation:
                 ) from None
             self._entered = True
         scope: PluginRuntimeOperationScope | None = None
-        controller: SQLiteMemoryProviderDatabaseController | None = None
+        controller: (
+            SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController | None
+        ) = None
         context: MemoryProviderDatabaseContext | None = None
         try:
             if type(self._prepared) is not _PreparedMemoryProviderDatabase:
@@ -158,20 +170,12 @@ class MemoryProviderDatabaseOperation:
             scope = self._prepared._mounted_runtime.open_operation_scope()
             scope.ensure_active()
             _revalidate_prepared_memory_provider_database(self._prepared)
-            sqlite_binding = seal_existing_memory_provider_database(
-                app_home=self._prepared._app_home,
-                binding=self._prepared.binding,
-            )
 
             def revalidate() -> None:
                 scope.ensure_active()
                 _revalidate_prepared_memory_provider_database(self._prepared)
 
-            controller = SQLiteMemoryProviderDatabaseController(
-                binding=sqlite_binding,
-                cancelled=lambda: not scope.active,
-                revalidate=revalidate,
-            )
+            controller = self._open_controller(revalidate=revalidate, scope=scope)
 
             def invoke(work: Callable[[Any], Any]) -> Any:
                 if context is None:
@@ -212,6 +216,18 @@ class MemoryProviderDatabaseOperation:
                 MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
             ) from None
         return self
+
+    def _open_controller(self, *, revalidate, scope):
+        if self._corpus_binding is not None:
+            return self._corpus_binding.open(self._prepared, require_authority=revalidate)
+        # Manager/revectorization still use their old facet until their typed
+        # lifecycle ports are complete. Selected-corpus failure never falls back.
+        sqlite_binding = seal_existing_memory_provider_database(
+            app_home=self._prepared._app_home, binding=self._prepared.binding
+        )
+        return SQLiteMemoryProviderDatabaseController(
+            binding=sqlite_binding, cancelled=lambda: not scope.active, revalidate=revalidate
+        )
 
     def freeze_and_revoke(self) -> MemoryProviderDatabaseOperationSnapshot | None:
         return self._close(interrupt=False)
@@ -319,7 +335,9 @@ class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
                 ) from None
             self._entered = True
         scope: PluginRuntimeOperationScope | None = None
-        controller: SQLiteMemoryProviderDatabaseController | None = None
+        controller: (
+            SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController | None
+        ) = None
         context: MemoryProviderDatabaseContext | None = None
         try:
             if type(self._prepared) is not _PreparedMemoryProfileProviderDatabase:
@@ -327,20 +345,12 @@ class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
             scope = self._prepared._mounted_runtime.open_operation_scope()
             scope.ensure_active()
             _revalidate_prepared_memory_profile_provider_database(self._prepared)
-            sqlite_binding = seal_existing_memory_provider_database(
-                app_home=self._prepared._app_home,
-                binding=self._prepared.binding,
-            )
 
             def revalidate() -> None:
                 scope.ensure_active()
                 _revalidate_prepared_memory_profile_provider_database(self._prepared)
 
-            controller = SQLiteMemoryProviderDatabaseController(
-                binding=sqlite_binding,
-                cancelled=lambda: not scope.active,
-                revalidate=revalidate,
-            )
+            controller = self._open_controller(revalidate=revalidate, scope=scope)
 
             def invoke(work: Callable[[Any], Any]) -> Any:
                 if context is None:
@@ -388,23 +398,27 @@ class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
 
 def _open_memory_provider_database(
     prepared: _PreparedMemoryProviderDatabase,
+    *,
+    corpus_binding=None,
 ) -> MemoryProviderDatabaseOperation:
     """Create an unentered host operation around one sealed preparation."""
 
-    return MemoryProviderDatabaseOperation(prepared)
+    return MemoryProviderDatabaseOperation(prepared, corpus_binding=corpus_binding)
 
 
 def _open_memory_profile_provider_database(
     prepared: _PreparedMemoryProfileProviderDatabase,
+    *,
+    corpus_binding=None,
 ) -> _MemoryProfileProviderDatabaseOperation:
     """Create an unentered Task-7 operation for one exact profile preparation."""
 
-    return _MemoryProfileProviderDatabaseOperation(prepared)
+    return _MemoryProfileProviderDatabaseOperation(prepared, corpus_binding=corpus_binding)
 
 
 def _invoke_provider_transaction(
     *,
-    controller: SQLiteMemoryProviderDatabaseController,
+    controller: SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController,
     context: MemoryProviderDatabaseContext,
     work: Callable[[Any], Any],
 ) -> Any:
@@ -445,8 +459,12 @@ def _invoke_provider_transaction(
 
 
 def _operation_snapshot_from_controller(
-    snapshot: SQLiteMemoryProviderDatabaseControllerSnapshot,
+    snapshot: SQLiteMemoryProviderDatabaseControllerSnapshot
+    | MemoryProviderDatabaseOperationSnapshot,
 ) -> MemoryProviderDatabaseOperationSnapshot:
+    if type(snapshot) is MemoryProviderDatabaseOperationSnapshot:
+        snapshot.__post_init__()
+        return snapshot
     operation_snapshot: MemoryProviderDatabaseOperationSnapshot | None = None
     try:
         if (
@@ -522,7 +540,7 @@ def _revoked_database_work(_work: Callable[[Any], Any]) -> Any:
 
 
 def _interrupt_controller_no_raise(
-    controller: SQLiteMemoryProviderDatabaseController | None,
+    controller: SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController | None,
 ) -> None:
     if controller is None:
         return

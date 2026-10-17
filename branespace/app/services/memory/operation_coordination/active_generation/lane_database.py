@@ -232,12 +232,14 @@ class _MemoryProfileLaneDatabaseMixin:
         prepared_owner: _MemoryProfilePreparedCoordinationOwner,
         admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
         admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        corpus_binding,
     ) -> None:
         self._activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
             _guard=_guard,
             prepared_owner=prepared_owner,
             admitted_lane=admitted_lane,
             admission=admission,
+            corpus_binding=corpus_binding,
         )
 
     def _activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
@@ -247,6 +249,7 @@ class _MemoryProfileLaneDatabaseMixin:
         prepared_owner: _MemoryProfilePreparedCoordinationOwner,
         admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
         admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        corpus_binding,
     ) -> _MemoryProfileProviderDatabaseActivationAttempt:
         """Consume one token while the capsule retains the Task-7 operation."""
 
@@ -284,6 +287,7 @@ class _MemoryProfileLaneDatabaseMixin:
                 admitted_lane=admitted_lane,
                 admission=admission,
                 activation_attempt=activation_attempt,
+                corpus_binding=corpus_binding,
             )
             return activation_attempt
         except _MemoryActiveGenerationPinUnavailable:

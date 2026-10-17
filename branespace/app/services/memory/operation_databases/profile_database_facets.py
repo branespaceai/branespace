@@ -119,6 +119,7 @@ class _MemoryProfileOperationDatabaseFacetOperation:
     __slots__ = (
         "_activated",
         "_closed",
+        "_corpus_binding",
         "_close_condition",
         "_closing",
         "_entered",
@@ -131,9 +132,13 @@ class _MemoryProfileOperationDatabaseFacetOperation:
         "_terminal_claim",
     )
 
-    def __init__(self, prepared: _PreparedMemoryProfileOperationDatabaseFacet) -> None:
+    def __init__(
+        self, prepared: _PreparedMemoryProfileOperationDatabaseFacet, *, corpus_binding
+    ) -> None:
         self._activated = False
         self._closed = False
+        corpus_binding.require_participant(prepared._participant)
+        self._corpus_binding = corpus_binding
         self._closing = False
         self._entered = False
         self._entering = False
@@ -181,6 +186,7 @@ class _MemoryProfileOperationDatabaseFacetOperation:
                 prepared_owner=self._prepared._prepared_owner,
                 admitted_lane=self._prepared._admitted_lane,
                 admission=self._prepared._database_admission,
+                corpus_binding=self._corpus_binding,
             )
             activated = True
             _revalidate_active_profile_database(self._prepared)
@@ -483,12 +489,16 @@ def _prepare_memory_observe_profile_database_facet(
 
 def _open_memory_profile_operation_database_facet(
     prepared: _PreparedMemoryProfileOperationDatabaseFacet,
+    *,
+    corpus_binding,
 ) -> _MemoryProfileOperationDatabaseFacetOperation:
     """Create an unentered behavior lifetime around one opaque token."""
 
     try:
         _validate_prepared_profile_database_facet_structure(prepared)
-        return _MemoryProfileOperationDatabaseFacetOperation(prepared)
+        return _MemoryProfileOperationDatabaseFacetOperation(
+            prepared, corpus_binding=corpus_binding
+        )
     except Exception:
         raise _database_facet_unavailable() from None
 

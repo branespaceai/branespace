@@ -60,14 +60,15 @@ The unified-storage R&D branch now keeps canonical text-message relevance state
 and vectors in selected Core storage, including a bounded Oracle native-index
 workflow. Canonical record text facets now use the same selected database through
 indexing and retrieval. The whole-instance correction is unfinished: Memory,
-remaining relevance facets and structured-data ownership and normalization gaps still need
-work. The [storage ownership audit](docs/design/storage/ownership-audit.md) and
-[current text-vector checkpoint](docs/design/storage/message-vector-storage-rd.md)
-record the scope and remaining work. A [Memory persistence foundation and scoped plugin rehearsal](docs/design/storage/memory-corpus-storage-rd.md)
-now covers observation and recall with four real database engines. All five adapters
-implement corpus persistence; full runtime integration is unfinished.
-Physical artifact files intentionally remain
-outside relational storage.
+remaining relevance facets and structured-data ownership and normalization gaps
+still need work. The [storage ownership audit](docs/design/storage/ownership-audit.md)
+and [current text-vector checkpoint](docs/design/storage/message-vector-storage-rd.md)
+record the scope and remaining work. The [Memory runtime checkpoint](docs/design/storage/memory-corpus-storage-rd.md)
+now connects retention, generation reads and recall to selected storage through
+existing runtime and profile permissions. Mounted-runtime checks pass on SQLite;
+plugin workflows pass on four real database engines. All five adapters implement
+corpus persistence, while Memory management and revectorization remain unfinished.
+Physical artifact files intentionally remain outside relational storage.
 Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
 [cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)
 for their actual evidence limits. There is no public support SLA. See the

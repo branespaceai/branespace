@@ -57,9 +57,15 @@ class GenerationAccess:
         self.state = "empty" if generation is None else "active"
         self.desired_embedding_settings_revision = "settings-1" if generation is None else None
         self.confirmations = 0
+        self.confirmed_in_transaction = False
+
+    def _confirm_once(self):
+        self.test.assertFalse(self.confirmed_in_transaction)
+        self.confirmed_in_transaction = True
+        self.confirmations += 1
 
     def confirm_current(self, **values):
-        self.confirmations += 1
+        self._confirm_once()
         if self.generation is None:
             self.test.assertEqual(set(values.values()), {None})
         else:
@@ -75,6 +81,7 @@ class GenerationAccess:
             )
 
     def confirm_established(self, **values):
+        self._confirm_once()
         self.test.assertIsNone(self.generation)
         self.test.assertEqual(values["vector_space_digest"], self.space.digest)
         self.test.assertEqual(values["desired_embedding_settings_revision"], "settings-1")
@@ -139,15 +146,21 @@ class SelectedPluginContract:
                 outcome="complete", payload={"value_canonical_json": json.dumps(value)}
             )
 
+        access = GenerationAccess(
+            self, generation, generation.vector_space if generation else space
+        )
+
+        def transaction(work):
+            access.confirmed_in_transaction = False
+            return operation.provider_context.with_transaction(work)
+
         return SimpleNamespace(
             memory_scope_id=owner.memory_scope_id,
             observation_id=observation.observation_id,
             operation_binding_digest=observation.operation_binding_digest,
             causal_exclusion_id=observation.causal_exclusion_id,
-            embedding_generation=GenerationAccess(
-                self, generation, generation.vector_space if generation else space
-            ),
-            provider_database=operation.provider_context,
+            embedding_generation=access,
+            provider_database=SimpleNamespace(with_transaction=transaction),
             infer_retention_structured=inference,
             embed_documents=embedding,
             embed_query=embedding,

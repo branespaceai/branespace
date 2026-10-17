@@ -4,22 +4,17 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import PluginRuntimeOperationScope
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseControllerSnapshot as SQLiteMemoryProviderDatabaseControllerSnapshot,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseSessionOutcome as SQLiteMemoryProviderDatabaseSessionOutcome,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseSessionSnapshot as SQLiteMemoryProviderDatabaseSessionSnapshot,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    SQLiteMemoryProviderDatabaseController,
-    seal_existing_memory_active_generation_pin_database,
-)
-from branespace.kernel.domain.memory.memory_operations import MemoryProviderDatabaseMode
+from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 
+from .corpus_controller import SelectedMemoryCorpusController
+from .dtos import (
+    MemoryProviderDatabaseOperationSnapshot,
+    MemoryProviderDatabaseSessionMode,
+    MemoryProviderDatabaseSessionOutcome,
+    MemoryProviderDatabaseSessionSnapshot,
+)
 from .queries import (
     _PreparedMemoryActiveGenerationPinDatabase,
     _PreparedMemoryProfileActiveGenerationPinDatabase,
@@ -40,12 +35,13 @@ def _read_prepared_memory_active_generation_pin_database(
     *,
     prepared: _PreparedMemoryActiveGenerationPinDatabase,
     work: Callable[[Any], Any],
+    memory_scope_id: str,
     revalidate: Callable[[], None],
 ) -> Any:
     """Run exactly one host-owned read and close custody before returning output."""
 
     scope: PluginRuntimeOperationScope | None = None
-    controller: SQLiteMemoryProviderDatabaseController | None = None
+    controller: SelectedMemoryCorpusController | None = None
     result: Any = None
     succeeded = False
     try:
@@ -70,18 +66,16 @@ def _read_prepared_memory_active_generation_pin_database(
                 raise ValueError
 
         revalidate_all()
-        sqlite_binding = seal_existing_memory_active_generation_pin_database(
-            app_home=prepared._app_home,
-            binding=prepared.binding,
-        )
-
-        controller = SQLiteMemoryProviderDatabaseController(
-            binding=sqlite_binding,
-            cancelled=lambda: not scope.active,
-            revalidate=revalidate_all,
-        )
-        if controller.mode is not MemoryProviderDatabaseMode.READ:
-            raise ValueError
+        controller = SelectedMemoryCorpusController(
+            storage_provider=runtime_storage_provider(
+                prepared._app_home, prepared._mounted_runtime.loading_result
+            ),
+            owner=MemoryCorpusOwner(prepared.binding.provider_plugin_id, memory_scope_id),
+            purpose="pin",
+            generation_pin=None,
+            causal_exclusion_id=prepared.binding.operation_nonce,
+            require_authority=revalidate_all,
+        ).__enter__()
 
         def synchronous_work(database: Any) -> Any:
             revalidate_all()
@@ -120,12 +114,13 @@ def _read_prepared_memory_profile_active_generation_pin_database(
     *,
     prepared: _PreparedMemoryProfileActiveGenerationPinDatabase,
     work: Callable[[Any], Any],
+    memory_scope_id: str,
     revalidate: Callable[[], None],
 ) -> Any:
     """Run one read bound to an already-selected exact profile contract route."""
 
     scope: PluginRuntimeOperationScope | None = None
-    controller: SQLiteMemoryProviderDatabaseController | None = None
+    controller: SelectedMemoryCorpusController | None = None
     result: Any = None
     succeeded = False
     try:
@@ -150,19 +145,16 @@ def _read_prepared_memory_profile_active_generation_pin_database(
                 raise ValueError
 
         revalidate_all()
-        sqlite_binding = seal_existing_memory_active_generation_pin_database(
-            app_home=prepared._app_home,
-            binding=prepared.binding,
-        )
-
-        # Full host currentness is explicit around this one-shot read. The
-        # controller still owns the database deadline and scope cancellation.
-        controller = SQLiteMemoryProviderDatabaseController(
-            binding=sqlite_binding,
-            cancelled=lambda: not scope.active,
-        )
-        if controller.mode is not MemoryProviderDatabaseMode.READ:
-            raise ValueError
+        controller = SelectedMemoryCorpusController(
+            storage_provider=runtime_storage_provider(
+                prepared._app_home, prepared._mounted_runtime.loading_result
+            ),
+            owner=MemoryCorpusOwner(prepared.binding.provider_plugin_id, memory_scope_id),
+            purpose="pin",
+            generation_pin=None,
+            causal_exclusion_id=prepared.binding.operation_nonce,
+            require_authority=revalidate_all,
+        ).__enter__()
 
         def synchronous_work(database: Any) -> Any:
             revalidate_all()
@@ -200,10 +192,10 @@ def _read_prepared_memory_profile_active_generation_pin_database(
 
 
 def _require_exact_one_shot_read_snapshot(
-    snapshot: SQLiteMemoryProviderDatabaseControllerSnapshot,
+    snapshot: MemoryProviderDatabaseOperationSnapshot,
 ) -> None:
     if (
-        type(snapshot) is not SQLiteMemoryProviderDatabaseControllerSnapshot
+        type(snapshot) is not MemoryProviderDatabaseOperationSnapshot
         or type(snapshot.sessions) is not tuple
         or len(snapshot.sessions) != 1
         or type(snapshot.revoked) is not bool
@@ -214,13 +206,13 @@ def _require_exact_one_shot_read_snapshot(
         raise ValueError
     session = snapshot.sessions[0]
     if (
-        type(session) is not SQLiteMemoryProviderDatabaseSessionSnapshot
+        type(session) is not MemoryProviderDatabaseSessionSnapshot
         or type(session.ordinal) is not int
         or session.ordinal != 1
-        or type(session.mode) is not MemoryProviderDatabaseMode
-        or session.mode is not MemoryProviderDatabaseMode.READ
-        or type(session.outcome) is not SQLiteMemoryProviderDatabaseSessionOutcome
-        or session.outcome is not SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_READ
+        or type(session.mode) is not MemoryProviderDatabaseSessionMode
+        or session.mode is not MemoryProviderDatabaseSessionMode.READ
+        or type(session.outcome) is not MemoryProviderDatabaseSessionOutcome
+        or session.outcome is not MemoryProviderDatabaseSessionOutcome.KNOWN_READ
     ):
         raise ValueError
 
@@ -250,7 +242,7 @@ def _close_invalid_result_no_raise(value: Any) -> None:
 
 
 def _interrupt_controller_no_raise(
-    controller: SQLiteMemoryProviderDatabaseController | None,
+    controller: SelectedMemoryCorpusController | None,
 ) -> None:
     if controller is None:
         return

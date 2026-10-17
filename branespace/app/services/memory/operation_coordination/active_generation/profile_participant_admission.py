@@ -268,6 +268,7 @@ def _read_memory_revectorization_start_source_evidence(
 
         raw_result = _read_prepared_memory_active_generation_pin_database(
             prepared=prepared_database,
+            memory_scope_id=query.memory_scope_id,
             work=resolve_with_database,
             revalidate=revalidate,
         )
@@ -371,6 +372,7 @@ def _read_memory_revectorization_provider_context_pin_evidence(
 
         raw_result = _read_prepared_memory_active_generation_pin_database(
             prepared=prepared_database,
+            memory_scope_id=query.memory_scope_id,
             work=resolve_with_database,
             revalidate=revalidate,
         )
