@@ -15,10 +15,18 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
+from branespace.data_layer.postgresql.database.archive_envelope import MAGIC, pack, unpack
+from branespace.data_layer.postgresql.database.catalog import require_catalog
 from branespace.data_layer.postgresql.database.connection import (
     _report_custody_failure,
     _verified_tls_root,
 )
+from branespace.data_layer.postgresql.database.native_catalog import (
+    archive_entries,
+    require_archive_environment,
+    validate_manifest,
+)
+from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageFingerprint,
     CoreStorageUnavailable,
@@ -124,7 +132,10 @@ def _environment(destination):
             "PGSERVICEFILE": os.devnull,
             "PGCONNECT_TIMEOUT": "5",
             "PGSSLMODE": "disable" if destination.local_tcp else "verify-full",
-            "PGOPTIONS": "-c statement_timeout=60000 -c lock_timeout=5000 -c standard_conforming_strings=on",
+            "PGOPTIONS": (
+                "-c statement_timeout=60000 -c lock_timeout=5000 -c standard_conforming_strings=on "
+                "-c maintenance_work_mem=64MB -c max_parallel_maintenance_workers=0"
+            ),
         }
         if root is not None:
             value["PGSSLROOTCERT"] = root
@@ -188,7 +199,7 @@ def _hash(stream, deadline):
         digest.update(chunk)
         size += len(chunk)
     stream.seek(0)
-    if size < 5 or stream.read(5) != b"PGDMP":
+    if size < len(MAGIC) or stream.read(len(MAGIC)) != MAGIC:
         raise CoreStorageUnavailable("Native archive format is unsupported.")
     stream.seek(0)
     return digest.hexdigest(), size
@@ -252,10 +263,14 @@ def normalized_archive_roster(raw, namespace):
     return ordered
 
 
-def _require_roster(tools, stream, namespace, deadline):
+def _require_roster(tools, stream, namespace, deadline, objects):
     stream.seek(0)
     raw = tools._run("pg_restore", ["--list"], source=stream, deadline=deadline)
     roster = normalized_archive_roster(raw, namespace)
+    additions = archive_entries(objects)
+    if any(row not in roster for row in additions):
+        raise CoreStorageUnavailable("Native vector archive objects are missing.")
+    roster = [row for row in roster if row not in additions]
     try:
         expected = json.loads(
             resources.files(__package__).joinpath("archive_profile.json").read_text()
@@ -279,7 +294,12 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
     deadline = min(_deadline(timeout), snapshot._deadline)
     tools.qualify(deadline=deadline)
     fingerprint = snapshot.fingerprint()
-    with _archive(archive_path, create=True) as archive, _environment(destination) as environment:
+    objects = require_catalog(snapshot._connection).get("native_vectors", [])
+    with (
+        _archive(archive_path, create=True) as archive,
+        tempfile.TemporaryFile(buffering=0) as native,
+        _environment(destination) as environment,
+    ):
         tools._run(
             "pg_dump",
             [
@@ -290,15 +310,15 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
                 "--snapshot=" + snapshot.export_snapshot(),
             ],
             environment=environment,
-            output=archive,
+            output=native,
             deadline=deadline,
         )
+        _require_roster(tools, native, destination.namespace, deadline, objects)
+        pack(native, archive, objects, deadline)
         archive.flush()
         os.fsync(archive.fileno())
         digest, size = _hash(archive, deadline)
-        _require_roster(tools, archive, destination.namespace, deadline)
-        # Sequence values are not MVCC. The exclusion owns all cooperative
-        # consumers; compare again before declaring the exported archive exact.
+        # Sequences and native catalogs require the retained exclusion as well as MVCC.
         if snapshot.fingerprint() != fingerprint:
             raise CoreStorageUnavailable("Native snapshot changed during archive export.")
     return NativeCoreArchive(fingerprint, digest, size)
@@ -307,14 +327,27 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
 class PreparedNativeReplacement:
     """Exact held archive and child credential custody; usable only once, while open."""
 
-    def __init__(self, lease, tools, destination, archive, environment, fingerprint, deadline):
+    def __init__(
+        self,
+        lease,
+        tools,
+        destination,
+        archive,
+        environment,
+        fingerprint,
+        deadline,
+        objects,
+        current_objects,
+    ):
         self._lease, self._tools, self._destination = lease, tools, destination
         self._archive, self._environment = archive, environment
         self._fingerprint, self._deadline = fingerprint, deadline
+        self._objects, self._current_objects = objects, current_objects
         self._closed = self._entered = False
 
     def replace(self):
         """Caller first persists irreversible intent entry; failures are never retried."""
+        from psycopg import sql
         from psycopg.conninfo import make_conninfo
 
         if self._closed or self._entered:
@@ -324,6 +357,18 @@ class PreparedNativeReplacement:
             raise CoreStorageUnavailable("Prepared replacement deadline elapsed.")
         self._entered = True
         try:
+            # Replacement is already recorded as entered by the caller. Remove only
+            # inspected derived tables, with RESTRICT, while the namespace stays closed.
+            # A failure here or later stays outcome-unknown; it never authorizes replay.
+            tables = [obj["table"] for obj in self._current_objects if obj["present"]]
+            if tables:
+                with self._lease._connection.transaction():
+                    self._bound_statement()
+                    self._lease._connection.execute(
+                        sql.SQL("DROP TABLE {}").format(
+                            sql.SQL(",").join(sql.Identifier(table) for table in tables)
+                        )
+                    )
             self._tools._run(
                 "pg_restore",
                 [
@@ -340,6 +385,17 @@ class PreparedNativeReplacement:
                 source=self._archive,
                 deadline=self._deadline,
             )
+            # pg_dump deliberately omits ACLs. Reapply only exact, observed native
+            # runtime grants from the authenticated envelope, not journal completion.
+            with self._lease._connection.transaction():
+                for obj in self._objects:
+                    if obj["granted"]:
+                        self._bound_statement()
+                        self._lease._connection.execute(
+                            sql.SQL("GRANT SELECT,INSERT,DELETE ON {} TO {}").format(
+                                sql.Identifier(obj["table"]), sql.Identifier(obj["runtime_user"])
+                            )
+                        )
             remaining = int(self._deadline - time.monotonic())
             if remaining < 1:
                 raise CoreStorageUnavailable("Replacement inspection deadline elapsed.")
@@ -352,6 +408,14 @@ class PreparedNativeReplacement:
             raise NativeRestoreOutcomeUnknown(
                 "Native replacement outcome requires exact inspection."
             ) from None
+
+    def _bound_statement(self):
+        milliseconds = int((self._deadline - time.monotonic()) * 1000)
+        if milliseconds < 1:
+            raise CoreStorageUnavailable("Native replacement deadline elapsed.")
+        self._lease._connection.execute(
+            "SELECT set_config('statement_timeout',%s,true)", (str(milliseconds),)
+        )
 
     def close(self):
         self._closed = True
@@ -382,15 +446,37 @@ def prepare_replacement(
         current.anchor_digest,
     ):
         raise CoreStorageUnavailable("Native replacement belongs to another deployment.")
-    with _archive(archive_path) as source, tempfile.TemporaryFile(buffering=0) as archive:
-        _copy_archive(source, archive, deadline)
-        digest, _size = _hash(archive, deadline)
+    with (
+        _archive(archive_path) as source,
+        tempfile.TemporaryFile(buffering=0) as envelope,
+        tempfile.TemporaryFile(buffering=0) as archive,
+    ):
+        _copy_archive(source, envelope, deadline)
+        digest, _size = _hash(envelope, deadline)
         if type(expected_archive_digest) is not str or digest != expected_archive_digest:
             raise CoreStorageUnavailable("Native archive differs from retained provenance.")
-        _require_roster(tools, archive, destination.namespace, deadline)
+        objects = unpack(envelope, archive, deadline)
+        validate_manifest(
+            objects,
+            table_names=[name for name, _count in expected_fingerprint.table_counts],
+            runtime_user=lease._namespace._runtime.user,
+        )
+        _require_roster(tools, archive, destination.namespace, deadline, objects)
+        lease._require_open()
+        with postgresql_read_snapshot(lease._connection):
+            current_objects = require_catalog(lease._connection).get("native_vectors", [])
+            require_archive_environment(lease._connection, objects)
         with _environment(destination) as environment:
             prepared = PreparedNativeReplacement(
-                lease, tools, destination, archive, environment, expected_fingerprint, deadline
+                lease,
+                tools,
+                destination,
+                archive,
+                environment,
+                expected_fingerprint,
+                deadline,
+                objects,
+                current_objects,
             )
             try:
                 yield prepared

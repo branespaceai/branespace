@@ -2,6 +2,7 @@
 
 import hashlib
 import math
+import struct
 import time
 from contextlib import contextmanager
 from decimal import Decimal
@@ -42,6 +43,12 @@ def _value(value):
         return b"X" + value.hex().encode("ascii")
     if type(value) is str:
         return b"S" + value.encode("utf-8")
+    if (
+        type(value) is list
+        and 1 <= len(value) <= 2000
+        and all(type(x) is float and math.isfinite(x) for x in value)
+    ):
+        return b"V" + struct.pack("<" + str(len(value)) + "f", *value).hex().encode("ascii")
     if type(value) is Decimal and value.is_finite():
         return b"D" + str(value).encode("ascii")
     if type(value) is float and math.isfinite(value):
@@ -124,7 +131,18 @@ class PostgreSQLSnapshot:
             with self._connection.cursor(name="snapshot_" + uuid4().hex) as cursor:
                 cursor.execute(
                     sql.SQL("SELECT {} FROM {} ORDER BY {}").format(
-                        sql.SQL(",").join(map(sql.Identifier, columns)),
+                        sql.SQL(",").join(
+                            sql.SQL("{}::real[] AS {}").format(
+                                sql.Identifier(column), sql.Identifier(column)
+                            )
+                            if column == "vector_data"
+                            and any(
+                                obj["table"] == table and obj["present"]
+                                for obj in catalog.get("native_vectors", ())
+                            )
+                            else sql.Identifier(column)
+                            for column in columns
+                        ),
                         sql.Identifier(table),
                         sql.SQL(",").join(sql.Identifier(row["name"]) for row in primary),
                     )

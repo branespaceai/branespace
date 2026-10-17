@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from psycopg import sql
 
+from branespace.data_layer.postgresql.database.archive_envelope import unpack
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.database.native_tools import (
     TOOL_VERSION,
@@ -56,7 +57,8 @@ class PostgreSQLNativeToolsTests(fixture.PostgreSQLRestoreFixture):
     def test_actual_archive_reproduces_packaged_object_roster(self):
         history, namespace, departed, path, tools = self.prepare()
         artifact = self.export(history, namespace, departed, path, tools)
-        with path.open("rb") as archive:
+        with path.open("rb") as source, tempfile.TemporaryFile(buffering=0) as archive:
+            self.assertEqual(unpack(source, archive, time.monotonic() + 10), [])
             raw = tools._run(
                 "pg_restore", ["--list"], source=archive, deadline=time.monotonic() + 10
             )

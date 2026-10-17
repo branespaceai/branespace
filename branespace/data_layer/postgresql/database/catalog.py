@@ -8,6 +8,10 @@ from branespace.data_layer.postgresql.database.migrations import (
     manifest_digest,
     require_migration_history,
 )
+from branespace.data_layer.postgresql.database.native_catalog import (
+    fixed_catalog,
+    read_native_objects,
+)
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
@@ -40,6 +44,8 @@ def read_catalog(connection):
     version = connection.execute("SHOW server_version_num").fetchone()["server_version_num"]
     if int(version) // 10000 != 17:
         raise CoreStorageUnavailable("Native restore requires the admitted PostgreSQL 17 profile.")
+    native = read_native_objects(connection)
+    native_tables = {obj["table"] for obj in native if obj["present"]}
     relations = connection.execute(
         "SELECT c.relname AS name, c.relkind AS kind, c.relpersistence AS persistence, "
         "c.relrowsecurity AS row_security, c.relforcerowsecurity AS force_security, "
@@ -65,7 +71,11 @@ def read_catalog(connection):
         'ORDER BY c.relname COLLATE "C", a.attnum',
         (namespace,),
     ).fetchall()
-    if any(not supported_value_type(row["type"]) for row in columns):
+    if any(
+        not supported_value_type(row["type"])
+        and not (row["table_name"] in native_tables and row["name"] == "vector_data")
+        for row in columns
+    ):
         raise CoreStorageUnavailable("Core schema contains an unsupported native value type.")
     constraints = connection.execute(
         "SELECT c.relname AS table_name, k.conname AS name, k.contype AS kind, "
@@ -159,11 +169,15 @@ def read_catalog(connection):
     # The namespace is an exact validated lowercase identifier. Normalize only
     # its SQL qualification, never ownership, data, role or credential strings.
     raw = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return json.loads(raw.replace(namespace + ".", "<core>."))
+    result = json.loads(raw.replace(namespace + ".", "<core>."))
+    if native:
+        result["native_vectors"] = native
+    return result
 
 
 def catalog_profile(catalog):
     """Used only by the explicit disposable regeneration test/tooling."""
+    catalog = fixed_catalog(catalog)
     return {
         "schema_version": 1,
         "postgres_major": 17,

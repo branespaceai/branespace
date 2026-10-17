@@ -170,3 +170,33 @@ class PostgreSQLNativeMemoryRebuildTests(
                 self.assertEqual(snapshot.generation, self.generation)
                 self.assertEqual(self.model_calls(), 2)
         self.assertEqual(len(attempts), 1)
+
+    def test_promoted_native_rebuild_survives_closed_database_replacement(self):
+        from tests.integration.substrate.restore.native_vectors.fixture import NativeRecoveryFixture
+
+        job_id = self.queue_http()
+        driver = self.remount()
+        with self.target():
+            self.assertEqual(driver.recover_startup().terminal_count, 1)
+        self.assert_terminal(job_id, "completed")
+        NativeRecoveryFixture.begin_recovery(self)
+        artifact = NativeRecoveryFixture.capture(self)
+        objects = NativeRecoveryFixture.manifest(self)
+        self.assertEqual([item["family"] for item in objects], ["memory-rebuild"])
+        self.assertEqual(dict(artifact.fingerprint.table_counts)[layout_name(job_id)], 10)
+        NativeRecoveryFixture.restore(self, artifact)
+        with open_connection(self.operator) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT state FROM memory_corpus_rebuilds WHERE job_id=%s", (job_id,)
+                ).fetchone()["state"],
+                "promoted",
+            )
+            self.assertEqual(
+                connection.execute(
+                    sql.SQL("SELECT COUNT(*) AS n FROM {}").format(
+                        sql.Identifier(layout_name(job_id))
+                    )
+                ).fetchone()["n"],
+                10,
+            )

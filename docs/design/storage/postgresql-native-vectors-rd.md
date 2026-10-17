@@ -62,8 +62,9 @@ confirmed the ordered index scan, five eligible results and the result bound.
 This small rehearsal does not establish large-corpus performance.
 
 The plugin retains its existing 4,096 source-item bound for lexical statistics.
-Record ANN, managed/native restore and retirement integration, and the remaining
-database ANN profiles remain open.
+Record ANN, managed online provisioning, retirement integration and the remaining
+database ANN profiles remain open. The recovery checkpoint below covers native
+PostgreSQL database replacement in disposable closed maintenance.
 No claim is made that a native vector column alone completes those workflows.
 
 ## Focused verification
@@ -238,3 +239,110 @@ These are disposable R&D observations, not canonical release evidence.
 Full product suites, complete packaged installation/recovery, remaining database
 ANN profiles, public release and release qualification were not run. The live dev
 home was neither reset nor activated, and no backward-compatibility path was added.
+
+
+## Native vector backup and restore checkpoint
+
+This is focused R&D under ADR-175's existing closed recovery boundary. The source
+failure is retained in `/private/tmp/brane-pg-vector-backup-baseline.log`: a real
+initial Memory observation prepared and retained native vectors successfully, but
+the recovery catalog rejected its vector column as an unsupported value type.
+
+The adapter now inspects all three journaled layouts: message generations,
+initial Memory generations and Memory rebuild generations. Canonical entered and
+settled events are checked against the normalized journal; native columns,
+constraints, foreign keys, indexes and grants are inspected against the adapter's
+closed templates. Only those verified objects are separated from the fixed
+migration profile. Unknown tables, altered definitions, untracked grants and
+missing settled effects still prevent capture. Native snapshot fingerprints use
+exact float32 bytes, preserving negative zero and subnormal values.
+
+A versioned archive envelope contains a bounded, canonical, inert native-object
+manifest followed by the existing PostgreSQL custom archive. This is backup
+metadata, not a runtime ledger or another database. The complete envelope remains
+bound to the existing authenticated backup digest. Its manifest records actual
+object/grant/index presence independently of journal completion, including
+entered-but-absent effects. It cannot choose SQL, arbitrary object identifiers,
+foreign runtime roles or an unqualified extension. The current pre-release format
+requires this envelope; no legacy raw-archive compatibility path was added.
+
+Replacement retains the existing closed namespace and independent application
+intent. After entry, it removes only the currently inspected derived tables using
+`DROP TABLE` with `RESTRICT`, replaces the native archive, and restores only the
+observed SELECT/INSERT/DELETE grants for the exact runtime role. Current derived
+objects can therefore be removed even when they were created after the backup.
+Each cleanup/grant statement shares the remaining bounded replacement budget.
+A failure after entry remains outcome-unknown and closed; it never retries the
+replacement. Foreign dependent objects are not cascaded away. Final fingerprint
+readback must match before the existing canonical history transition can proceed.
+
+`pg_restore` rebuilds the native HNSW indexes from the captured vector rows and
+index definitions. This preserves vector values and the admitted index recipe;
+it does not claim byte-identical HNSW graph pages or re-embed any content. Existing
+provisioning and model-effect records are restored unchanged, including unresolved
+attempts. Capturing/restoring an object does not settle its earlier DDL receipt,
+promote a generation, replay a model call or reopen a product session.
+
+### Verification and limits
+
+The already downloaded `pgvector/pgvector:0.8.7-pg17` image supplied PostgreSQL
+17.11 tools with the exact suffix `Debian 17.11-1.pgdg12+2`. The fixture explicitly
+checks that build and creates temporary catalog/archive profiles for the fresh
+schema. Bundled tool admission, qualification profiles and release artifacts were
+not changed. The fixture prepares native objects under the existing personal
+profile, then enters operator-owned managed maintenance; it does not bypass the
+current managed online-provisioning deferral.
+
+The final native group passed **11 tests in 40.004 seconds**:
+
+```sh
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-native-postgresql.py \
+  tests.integration.substrate.restore.native_vectors.test_postgresql.PostgreSQLVectorRecoveryTests \
+  tests.integration.memory.operations.native_vectors.test_rebuild.PostgreSQLNativeMemoryRebuildTests.test_promoted_native_rebuild_survives_closed_database_replacement
+```
+
+Evidence: `/private/tmp/brane-pg-vector-recovery-closeout.log`. It covers initial
+Memory, simultaneous message/Memory spaces, an actual plugin's promoted rebuild,
+exact vector bytes, restored tombstones enforced by a real native recall, all
+three lost-acknowledgement and entered-but-absent steps, a schema without dynamic
+vectors, unknown/missing objects, authenticated held archive bytes, failure after
+native removal and a foreign-schema dependency that must survive.
+
+Another **14 checks passed in 0.358 seconds**:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.substrate.restore.native_vectors.test_manifest \
+  tests.integration.substrate.restore.native.test_native_process \
+  tests.integration.substrate.restore.custody.test_backup_archive -v
+```
+
+Evidence: `/private/tmp/brane-pg-vector-recovery-boundaries.log`. These exercise
+manifest size, truncation, duplicate/noncanonical JSON, exact names/roles/object
+sets, finite copy deadlines, existing subprocess credential/cancellation custody
+and authenticated outer backup provenance. The new truncation test found a missing
+comparison between the declared manifest length and bytes actually read; that
+check is now explicit.
+
+Three architecture checks passed in **7.724 seconds**:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces -v
+```
+
+Evidence: `/private/tmp/brane-pg-vector-recovery-architecture.log`. Ruff and format
+checks passed for all 12 affected Python files; the strict structure checker
+passed for the PostgreSQL adapter and recovery-test subtree without exceptions
+(`/private/tmp/brane-pg-vector-recovery-structure.json` and
+`/private/tmp/brane-pg-vector-recovery-test-structure.json`).
+
+This checkpoint does not qualify production utilities, large datasets, managed
+online provisioning, native object retirement, Oracle's dynamic-vector archive,
+or a complete packaged application recovery workflow. The remaining database ANN
+profiles and release qualification are still open. No live development home was
+reset, migrated, restarted or activated.

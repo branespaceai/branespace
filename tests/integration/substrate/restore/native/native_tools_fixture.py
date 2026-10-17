@@ -36,7 +36,7 @@ class DockerPostgreSQLTools(PostgreSQLTools):
             "-e",
             "PGDATABASE=" + self._destination.database,
             self._container,
-            "/usr/local/bin/" + kind,
+            kind,
             *arguments,
         ]
 
