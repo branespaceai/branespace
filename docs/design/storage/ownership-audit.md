@@ -97,15 +97,14 @@ APIs; pointing a server at Oracle must not require a client's local SQLite file.
   [SQLite migration custody](../../../branespace/data_layer/sqlite/extensions/plugins/migrations.py)
   determines the per-plugin physical file and owns its migration ledger.
 - [Memory database preparation](../../../branespace/app/services/memory/provider_databases/commands.py)
-  imports the SQLite controller directly. The
-  [Memory schema](../../../../branespace_plugins/memory/migrations/001_memory.sql)
-  stores retained text and vectors; its
-  [manager schema](../../../../branespace_plugins/memory/migrations/003_memory_manager.sql)
-  stores logical deletion and idempotency records.
+  imports the SQLite controller directly. At audit time the plugin's
+  `memory/migrations/001_memory.sql` stored retained text/vectors and
+  `003_memory_manager.sql` stored deletion/idempotency records. Those private
+  migrations have since been removed; see the current checkpoint below.
 - [Relevance context preparation](../../../branespace/app/services/relevance/runtime/database.py)
   seals a private SQLite file. The
-  [relevance schema](../../../../branespace_plugins/relevance.local_vector/migrations/001_local_vector_relevance.sql)
-  includes vector bytes and exact recovery evidence. Its foreign keys link private
+  original `relevance.local_vector/migrations/001_local_vector_relevance.sql`
+  schema included vector bytes and exact recovery evidence. Its foreign keys linked private
   generations/operations, not the selected Core message or record tables.
 - [Message content writes](../../../branespace/app/services/agents/conversations/messages/message_graph.py)
   use `store_text_blocks_content` and `LocalObjectStore`. The
@@ -124,7 +123,8 @@ APIs; pointing a server at Oracle must not require a client's local SQLite file.
   [Adobe PDF](../../../../branespace_plugins/skill.adobe_pdf/skills/adobe-pdf/adobe_pdf.py),
   [Mailopoly](../../../../branespace_plugins/skill.mailopoly/skills/mailopoly/mailopoly_store.py),
   [Zoom](../../../../branespace_plugins/skill.zoom/skills/zoom/zoom_store.py),
-  [Higgsfield working-tree source](../../../../branespace_plugins/skill.higgsfield/skills/higgsfield/hf_store.py).
+  and the audited `skill.higgsfield/skills/higgsfield/hf_store.py` working-tree source
+  (not present in this paired plugins checkout).
 - Native endpoint custody:
   [Signal](../../../../branespace_plugins/channel.signal/signal_channel/devices.py),
   [WhatsApp](../../../../branespace_plugins/channel.whatsapp/whatsapp_helper/auth_state.mjs).
@@ -306,8 +306,10 @@ This rehearsal corrected missing binary and bounded-text value support in the
 PostgreSQL/MySQL archive readers. Actual first-party Memory installation and
 activation now use no private migrations; retention, remount/recall and forgetting
 pass on all four tested engines without a second database. Binding seals retain
-the exact absence of plugin migrations. Native Memory ANN, SQL Server execution
-and recovery, legacy SQL cleanup and the complete installed workflow remain
-unfinished; no live plugin activation or dev-home cutover has occurred. See the
+the exact absence of plugin migrations. The plugin's unused private SQL,
+migrations and obsolete SQL fixtures have now been removed; typed strategy tests
+and selected-store integration replace them. Native Memory ANN, SQL Server
+execution/recovery, remaining legacy Core facets and the complete installed
+workflow remain unfinished; no live plugin activation or dev-home cutover has occurred. See the
 [Memory corpus checkpoint](memory-corpus-storage-rd.md) for exact scope and
 verification limits.

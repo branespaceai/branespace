@@ -73,9 +73,11 @@ selected storage too, with actual-plugin checks on four engines. Current-version
 Memory snapshot/archive replacement has focused evidence on SQLite, PostgreSQL,
 Oracle and MySQL, including unfinished rebuilds and tombstones. Actual Memory
 installation/activation, retention, remount/recall and forgetting now pass on
-those four engines without creating a private database. Native Memory ANN,
-SQL Server execution/recovery, legacy SQL cleanup and the full installed workflow
-remain unfinished.
+those four engines without creating a private database. The Memory plugin no
+longer contains private SQL or migrations; its current tests use typed storage
+interfaces and the selected-database Core workflows. Native Memory ANN,
+SQL Server execution/recovery, remaining legacy Core storage facets and the full
+installed workflow remain unfinished.
 Physical artifact files intentionally remain outside relational storage.
 Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
 [cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)

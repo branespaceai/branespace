@@ -634,11 +634,81 @@ plugin migration absence does not authorize model access, SQL, DDL or automatic
 replay. Legacy private-SQL test fixtures and unused strategy implementations remain
 separate cleanup work, with no claim that the full plugin verifier now passes.
 
+## Private-SQL plugin retirement — 2026-10-17
+
+The paired R&D coordinates are Core `ab044a593` and plugins `5c95ff4`; this
+Core follow-up changes documentation only. The plugin's registered handlers
+already used the selected database. This slice
+removes the unregistered legacy SQL implementation from `strategy.py`, the three
+unused private migrations, ordinary-retention compatibility parsing, and the
+obsolete SQL fixtures and process probes. The remaining strategy value helpers
+preserve their existing validation and ranking semantics. No plugin SQL or driver
+imports remain. No old-home importer or alternative storage path is introduced.
+
+The new corpus/rebuild fixtures supply only typed callback facts. They model the
+plugin's strategy inputs, not foreign keys, permissions, transactions or durable
+recovery. The actual selected adapter and Core tests continue to prove those
+boundaries. Plugin checks cover replay identity, content-free decline, exact model
+space, generation drift, vector shape/finiteness/normalization, bounded pages,
+manager byte limits, exact forget outcomes and host-owned rebuild reconciliation.
+The source acceptance module now calls eight current Core scenarios through four
+explicit tests: full-manifest activation/retention/recall/forgetting and permission
+denial, plus actual-handler rebuild promotion, remount, lost acknowledgement,
+cancellation before/after a batch and rejection of early promotion. Rebuild cases
+use a synthetic capability fixture; they do not claim full-manifest or fresh-process
+installation/recovery coverage.
+
+Run the following from the plugins checkout, with Python 3.14. `CORE` and
+`PLUGIN` below mean the isolated Core checkout and its paired `memory` folder;
+they are documentation placeholders, not environment variables used by the product:
+
+```sh
+PYTHONPATH="$CORE:$PLUGIN:$PLUGIN/tests" python -B -m unittest test_local_vector_memory_strategy -v
+PYTHONPATH="$CORE:$PLUGIN:$PLUGIN/tests" python -B -m unittest test_local_vector_memory_revectorization test_local_vector_memory_management -v
+PYTHONPATH="$CORE:$PLUGIN:$PLUGIN/tests" python -B -m unittest test_local_vector_memory_contract test_local_vector_memory_structured_retention test_local_vector_memory_verification -v
+PYTHONPATH="$CORE:$PLUGIN:$PLUGIN/tests" python -B -m unittest test_local_vector_memory_core_acceptance -v
+```
+
+Results: 14 strategy checks, 24 rebuild/manager checks, 22 contract/structured/
+verifier checks and four source integration checks all passed, with no skips.
+Those are 64 distinct plugin inventory tests; the four integration tests execute
+eight Core cases and passed in 17.570 seconds. Logs are
+`/private/tmp/brane-memory-cleanup-strategy.log`,
+`/private/tmp/brane-memory-cleanup-rebuild-manager.log`,
+`/private/tmp/brane-memory-cleanup-final-contracts.log` and
+`/private/tmp/brane-memory-cleanup-integration.log`.
+The obsolete-fixture failure is preserved in
+`/private/tmp/brane-memory-cleanup-before.log`. Native PostgreSQL, Oracle and MySQL
+checks were not repeated for this removal of unused code; their earlier evidence
+above remains bounded to the commits tested then. SQL Server was not run.
+
+The exact test count is unchanged by coincidence; the verifier inventory test now
+also checks discovered test counts, preventing an AST-only count from treating a
+nested non-test function as an executable check. Frozen historical evidence and
+compatibility coordinates remain unchanged. Full candidate/installed verification
+was not run: the parent verifier still requires a standalone `.git` directory at
+the Memory folder and rejects managed worktrees, so monorepo adaptation is pending.
+Direct source tests are not a substitute for that gate.
+
+Review confirmed that every retained production helper has an identical AST to
+its previous definition. Ruff check and formatting pass for all 20 current Python
+files under the plugin (frozen history remains excluded by its existing policy).
+Both runtime and current test directory scopes pass the strict structure checker
+without exceptions; their largest files are 449 and 466 lines respectively.
+Reports are `/private/tmp/brane-memory-cleanup-runtime-structure.json` and
+`/private/tmp/brane-memory-cleanup-tests-structure.json`. This is not a whole-plugin
+structural claim: the unchanged release script remains oversized. Final review
+also checked that removed migration files have no current manifest declaration,
+that current tests discover the expected inventory, and that permissions, model
+calls, generation fences and storage outcomes have not moved into test doubles
+in place of their real Core integration coverage.
+
 ## Remaining before dev activation
 
-The converted runtime and actual activation now have focused evidence. Older
-private-SQL lifecycle fixtures and unused plugin SQL helpers have not all been
-removed or converted. The current-version adapter archive/snapshot checks above
+The converted runtime, actual activation and plugin SQL retirement now have
+focused evidence. Legacy private-SQL Core facets and their synthetic fixtures
+still require review/removal; this cleanup covered the Memory plugin. The
+current-version adapter archive/snapshot checks above
 do not replace the full installed-plugin backup/restore rehearsal.
 Server-database Job recovery/cancellation workflows beyond the tested promotion
 path still need coverage before qualification.
