@@ -996,3 +996,9 @@ recovery schema profiles for the new model; successful inventory checks alone do
 not prove restore. Reset only the approved development environment when the
 replacement is ready. No dev reset, live data migration or Core restart has yet
 been performed. Release qualification and public publication remain separate.
+
+The captured schedule submissions named as next work in the earlier checkpoint
+are now implemented; see [the scheduled-command checkpoint](scheduled-command-storage-rd.md).
+Saved router fields are also normalized; see [the saved-router checkpoint](saved-router-storage-rd.md).
+The remaining plugin business-field and standalone operation-ledger decisions
+are tracked in [the ownership audit](ownership-audit.md).

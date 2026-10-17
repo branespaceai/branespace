@@ -1,7 +1,7 @@
 """Disposable R&D rehearsal using explicit real plugin sources; no network models.
 
 Run with ``python -m tools.development.reliability_rehearsal --plugin-root PATH``.
-The only substituted provider is the deterministic embedding test plugin. All
+Model providers are deterministic local embedding and retention fixtures. All
 lifecycle, settings, authority, HTTP, maintenance and storage owners are real.
 """
 
@@ -612,6 +612,18 @@ def rehearse(root: Path, plugin_root: Path) -> None:
     assert positive["state"] == "complete" and positive["results"], positive
     print("PASS real cross-conversation relevance with validated nonempty claims", flush=True)
     client, maintenance = rehearse_query_availability(client, session_id, fixture, mount)
+    from tools.development.selected_memory_rehearsal import rehearse_memory
+
+    client, maintenance = rehearse_memory(
+        home=home,
+        catalog=catalog,
+        plugin_root=plugin_root,
+        storage=storage,
+        client=client,
+        mount=mount,
+        session_id=session_id,
+        fixture=fixture,
+    )
     print(
         json.dumps({"embedding_calls": fixture.provider_call_count, "indexes": len(indexes())}),
         flush=True,

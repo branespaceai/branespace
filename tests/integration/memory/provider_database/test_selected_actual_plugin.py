@@ -93,7 +93,7 @@ class InstalledMemoryContract:
             materialize = _materialize_memory_recall_participant
         return materialize(
             home=self.home,
-            plugin_source_roots=(self.source_root,),
+            plugin_source_roots=self.mounted.runtime_inspection.source_roots,
             mounted_runtime=self.mounted,
             caller_plugin_id=source.CALLER_PLUGIN_ID,
             selection=selection,
@@ -110,13 +110,13 @@ class InstalledMemoryContract:
             caller_plugin_id=source.CALLER_PLUGIN_ID,
             selection=participant.participant.selection,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            plugin_source_roots=(self.source_root,),
+            plugin_source_roots=self.mounted.runtime_inspection.source_roots,
         )
 
     def invoke(self, participant, kind):
         arguments = dict(
             app_home=self.home,
-            plugin_source_roots=(self.source_root,),
+            plugin_source_roots=self.mounted.runtime_inspection.source_roots,
             mounted_runtime=self.mounted,
             participant=participant,
             operation_id=participant.operation_nonce,

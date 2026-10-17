@@ -678,3 +678,56 @@ The successful log is
 Earlier failures and the focused recovery-order probe are retained in temporary
 logs. Final review checked removed-module callers, selected-store custody,
 revocation/deadline withholding, uncertainty preservation and verification scope.
+
+
+## Combined Memory and relevance rehearsal — 2026-10-17
+
+The complete disposable rehearsal now installs the unmodified first-party Memory
+plugin beside conversation relevance in the same selected SQLite instance. It
+uses the normal lifecycle, settings, permission and mounted-runtime owners; only
+embedding and retention models are deterministic local fixtures. A missing Memory
+grant rejects observation before a receipt or embedding call. An exact grant
+allows retention, and recomposing the server preserves the fact without
+re-embedding. Recall and the HTTP management routes read that fact; idempotent
+forgetting removes it from both management and subsequent recall. Conversation
+search returns the same nonempty results before and after these Memory operations.
+The scenario asserts no private plugin SQLite database and no files in the
+structured-content object directory.
+
+Two initial fixture failures were preserved rather than relaxing admission. The
+existing relevance rehearsal upgrades its model to an 8-dimensional successor,
+so Memory setup must use the currently saved embedding selection. The combined
+server also captures more plugin roots than the isolated Memory test; the shared
+request helper now uses that mounted runtime's exact roots. Production model
+selection and runtime-identity checks are unchanged.
+
+The focused continuation passed, followed by a new complete run from an empty
+owned directory:
+
+```bash
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  -m tools.development.reliability_rehearsal \
+  --plugin-root /private/tmp/branespace-unified-plugin-storage-20261017 \
+  --work-dir /private/tmp/brane-combined-instance-3b7ebaf97795
+
+PYTHONPATH=. \
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.provider_database.test_selected_actual_plugin.SelectedActualPluginTests
+```
+
+Both commands exited 0; the focused class ran two tests. Logs are
+`/private/tmp/brane-combined-instance-fresh.log` and
+`/private/tmp/brane-combined-memory-helper-regression.log`. Earlier setup failures
+and the successful continuation remain in `brane-combined-memory-*.log` in that
+directory. The full run also retains the preceding indexing, promotion, source
+change, permission, uncertain-operation recovery and dimension-change coverage.
+Its three warm SQLite queries took 0.9453, 0.9533 and 1.0395 seconds; those are
+synthetic diagnostics, not native-engine performance qualification.
+
+Ruff lint/format, Python parsing, diff whitespace and the default structure checks
+passed for the changed code scopes. No limits, exclusions or production checks
+changed. This is a combined R&D check, not completion of plugin business-field
+normalization, standalone operation-ledger conversion, native-engine verification
+or release qualification. Both owned disposable instances were removed after
+their logs were retained. The live dev home and main checkout were not modified.
