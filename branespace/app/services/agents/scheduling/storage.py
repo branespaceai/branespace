@@ -103,6 +103,9 @@ class PrivateSchedules:
             actor_id="local.node.operator",
         )
 
+    def conversation_deleted(self, session_id):
+        return self.store.conversation_deleted(session_id)
+
     def turn(self, turn_id):
         value = self.context.session.turns.get(turn_id)
         if value is not None:

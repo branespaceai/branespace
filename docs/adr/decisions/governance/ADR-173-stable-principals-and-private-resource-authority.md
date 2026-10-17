@@ -6,6 +6,11 @@ Date: 2026-10-05
 
 Accepted
 
+Amended by ADR-172 on 2026-10-17: exact content-free deletion facts may validate
+retained scheduled occurrence references. The same deletion transaction pauses
+current reuse tasks; no content read, restoration, replay or new effect authority
+is granted. Existing private scope, receipt and active-work checks remain.
+
 The owner approved optional identity, private enterprise data and the managed
 service direction, then authorized implementation on 2026-10-05. Acceptance
 defines the boundary; it is not evidence of implemented isolation or production

@@ -15,6 +15,7 @@ from branespace.data_layer.oracle.runtime.objects import capture_object_roster
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.agents.pending_inputs.test_queue import PersonalPendingContract
+from tests.integration.agents.pending_inputs.test_scheduled_tasks import ScheduledDeletionContract
 from tests.integration.agents.runs.lifecycle.test_managed_execution_http import (
     ManagedContextualHttpContract,
 )
@@ -204,3 +205,11 @@ class OracleRecordContentBackupTests(OracleRestoreFixture):
             )
         with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
             capture_object_roster(snapshot)
+
+
+class OracleScheduledDeletionTests(ScheduledDeletionContract, SelectedOracleFixture):
+    fixture_execute = staticmethod(native_fixture_execute)
+
+    def setUp(self):
+        super().setUp()
+        self.prepare_deletion(self.storage)

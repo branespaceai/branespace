@@ -309,7 +309,15 @@ owns replaceable calendar calculation, canonical scheduled occurrence admission,
 skipped missed runs, and finite deferred local presentation custody. It adds the
 first-party local scheduler to onboarding; existing Profile, model and effect
 authority remain separate. Conversation reuse is configurable and defaults to
-a fresh conversation per run.
+a fresh conversation per run. Its owner-approved 2026-10-17 amendment, coordinated
+with ADR-143/173, retains content-free, relationally enforced deleted-conversation
+references and terminal occurrence outcomes. Deletion pauses current reuse tasks
+for explicit review; new-conversation tasks retain their state. No replay or
+conversation access is granted. The reproduced delete/reopen failure supplies
+concrete pressure; retained history and future admission are durable consequences.
+Keeping live branes, cascading history and forbidding deletion are alternatives.
+Existing scheduling/deletion owners cover this engine-independent choice, so no
+new decision number, retired identity or normative companion is required.
 
 ADR-148's owner-approved 2026-10-03 Web-budget amendment, coordinated with
 ADR-081/159, separates a finite configurable provider request budget from result

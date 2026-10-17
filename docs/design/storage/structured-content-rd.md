@@ -545,6 +545,24 @@ implementation and fresh schema but no native execution evidence on this host.
 These checks are R&D evidence; no live dev restart/reset, release qualification
 or canonical recovery-profile repin occurred.
 
+## Scheduled conversation deletion checkpoint — 2026-10-17
+
+The owner-approved ADR-172 amendment now coordinates permanent conversation
+removal with retained scheduling history. Native keys in all five fresh schemas
+link scheduled targets to live conversation/turn projections or exact content-free
+deletion tombstones. Reuse tasks pause for deliberate edit/save; new-conversation
+tasks keep their state. Historical outcomes remain unchanged and no work replays.
+SQL and DDL remain in the selected adapters behind the scheduling port.
+
+The [focused checkpoint](scheduled-conversation-deletion.md#implementation-checkpoint--2026-10-17)
+records the reproduced defect, 53 passing Python checks across SQLite, PostgreSQL,
+Oracle and MySQL, five Web Shell interactions, type checking, and the disposable
+PostgreSQL native backup/restore rehearsal. SQL Server native execution remains
+outstanding. Release profiles remain unchanged; the native rehearsal uses exact
+temporary profiles from an independent fresh schema. Command and schedule-field
+normalization and standalone skill ledgers are still unfinished. No live dev
+home reset, storage migration, runtime activation or release build occurred.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas

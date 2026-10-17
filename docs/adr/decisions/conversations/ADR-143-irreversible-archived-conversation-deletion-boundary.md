@@ -6,6 +6,11 @@ Date: 2026-08-26
 
 Accepted
 
+Amended by ADR-172 on 2026-10-17: exact content-free deletion facts may validate
+retained scheduled occurrence references. The same deletion transaction pauses
+current reuse tasks; no content read, restoration, replay or new effect authority
+is granted. Existing private scope, receipt and active-work checks remain.
+
 Amended by ADR-173 on 2026-10-05 to retain content-free private deletion authority
 after the owned conversation graph is removed, without widening deletion or access.
 

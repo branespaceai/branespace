@@ -65,7 +65,6 @@ CREATE TABLE scheduled_tasks (
         REFERENCES scheduled_task_definitions(schedule_id, definition_id),
     CHECK (state<>'active' OR next_at IS NOT NULL),
     FOREIGN KEY (schedule_id) REFERENCES branes(id),
-    FOREIGN KEY (conversation_id) REFERENCES branes(id),
     FOREIGN KEY (latest_event_id) REFERENCES events(id),
     CHECK (DATALENGTH(schedule_id)<=72),
     CHECK (DATALENGTH(definition_id)<=72),

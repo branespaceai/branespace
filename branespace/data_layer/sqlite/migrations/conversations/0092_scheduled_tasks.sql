@@ -15,7 +15,7 @@ CREATE TABLE scheduled_tasks (
     definition_id TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('active','paused','completed','missed','deleted')),
     next_at TEXT,
-    conversation_id TEXT,
+    conversation_id TEXT REFERENCES scheduled_conversation_refs(conversation_id),
     reason TEXT,
     latest_event_id TEXT NOT NULL REFERENCES events(id),
     FOREIGN KEY(schedule_id, definition_id)
@@ -29,10 +29,11 @@ CREATE TABLE scheduled_occurrences (
     revision INTEGER NOT NULL CHECK(revision > 0),
     due_at TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('claimed','running','completed','failed','cancelled','outcome_unknown','skipped')),
-    session_id TEXT,
+    session_id TEXT REFERENCES scheduled_conversation_refs(conversation_id),
     turn_id TEXT,
     reason TEXT,
     latest_event_id TEXT NOT NULL REFERENCES events(id),
+    FOREIGN KEY(turn_id, session_id) REFERENCES scheduled_turn_refs(turn_id, conversation_id),
     UNIQUE(definition_id, due_at),
     CHECK(turn_id IS NULL OR session_id IS NOT NULL)
 );

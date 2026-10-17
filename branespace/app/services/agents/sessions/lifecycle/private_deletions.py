@@ -150,6 +150,15 @@ def delete_owned_conversation_in_transaction(
         scope=transaction_scope,
     )
     try:
+        from branespace.app.services.agents.scheduling.deletion import retire_scheduled_conversation
+
+        retire_scheduled_conversation(
+            session,
+            scope=transaction_scope,
+            principal_scope=principal_scope,
+            session_id=conversation_id,
+            deletion_event_id=event.id,
+        )
         session.deletions.delete_archived_session(
             session_id=conversation_id,
             deletion_event_id=event.id,

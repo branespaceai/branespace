@@ -42,6 +42,16 @@ class ScheduleStore(Protocol):
     def link_submission(
         self, session_id: str, key: str, turn_id: str, *, scope: TransactionScope
     ) -> None: ...
+    def conversation_deleted(self, session_id: str) -> bool:
+        """Validate the retained target and return its deletion status."""
+        ...
+
+    def retire_conversation(
+        self, session_id: str, deletion_event_id: str, *, scope: TransactionScope
+    ) -> None:
+        """Retire exact references inside the authorized conversation deletion writer."""
+        ...
+
     def rebuild(self, *, scope: TransactionScope) -> None:
         """Rebuild only projections from validated canonical facts in the exact writer."""
         ...

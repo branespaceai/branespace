@@ -11,7 +11,12 @@ default, skipped missed runs, and configurable conversation reuse with a new
 conversation per occurrence as the default. Implementation and release
 qualification remain separate evidence.
 
-Amends: ADR-004, ADR-123, ADR-133, ADR-134, ADR-159, ADR-162, ADR-171
+Amends: ADR-004, ADR-123, ADR-133, ADR-134, ADR-143, ADR-159, ADR-162, ADR-171, ADR-173
+
+Amended in place on 2026-10-17 with owner approval: permanent conversation
+deletion retains content-free occurrence references and pauses reuse tasks.
+ADR-143/173 permit those exact deletion facts to validate retained scheduling
+history; they confer no conversation access, restoration or execution authority.
 
 ## Context
 
@@ -97,6 +102,34 @@ run. A user may choose one conversation per schedule. That choice is captured
 for an occurrence before admission. Existing conversation busy fences apply;
 the scheduler cannot steer a manually running turn or bypass its input queue.
 
+### Deleted conversations and retained occurrence history
+
+The owner-approved 2026-10-17 amendment replaces the assumption that an admitted
+occurrence always has live conversation/turn relations. Permanent deletion keeps
+its terminal outcome and content-free identity references, validated against the
+exact canonical submission and deletion facts. Database-enforced relationships
+resolve each target to its live projection or the existing conversation-deletion
+tombstone; missing graph relations alone never prove deletion. Turn references
+must belong to the same conversation. These are projections in the selected
+ADR-175 database, not another durable identity universe.
+
+The authorized deletion transaction retires those references before removing live
+projections. Active occurrence custody blocks deletion, including a claimed reuse
+occurrence that has not yet bound its conversation. A task whose current definition
+reuses the deleted conversation pauses for review. An explicit subsequent save can
+start a new conversation series with the same selected Profile and grants; Resume
+alone cannot substitute context. Tasks selecting a new conversation per occurrence
+continue under their existing state. Deleted or completed tasks never reactivate.
+Deletion neither edits a terminal outcome nor replays work, including uncertain
+work. Rebuild and current-version restoration must preserve these distinctions.
+
+Retaining every live conversation brane would broaden deletion, cascading away
+history would hide outcomes, and permanently forbidding deletion would strand the
+user's data. Content-free retired references preserve history while allowing
+ordinary deletion; reuse requires a deliberate review before future admission.
+This is a bounded amendment to the existing scheduling and deletion owners, with
+no new ADR identity, normative companion, or permission grant.
+
 ### Deferred local submission and later human presentation
 
 A host-owned, generation-bound scheduled admission binds one canonical
@@ -142,5 +175,5 @@ concrete engine, model or remote tool directly.
 This adds a small durable admission mechanism and a dedicated authority path.
 It deliberately does not generalize a job orchestrator, add a distributed
 queue, promise exactly-once external effects, or permit plugin-owned timers.
-Local SQLite transactions provide occurrence deduplication, not proof of
+Selected-database transactions provide occurrence deduplication, not proof of
 remote non-execution after a crash.

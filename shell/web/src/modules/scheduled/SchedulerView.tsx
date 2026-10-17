@@ -106,7 +106,8 @@ export function SchedulerView(props: {
         <Show when={current().occurrences.length} fallback={<p class="scheduled__muted">Results will appear here after the first run.</p>}>
           <ul class="scheduled__history"><For each={current().occurrences}>{run => <li>
             <div><strong>{stateLabel(run.state)}</strong><time datetime={run.due_at}>{date(run.due_at, current().definition.rule.timezone)}</time><Show when={run.reason}><p>{run.reason}</p></Show></div>
-            <Show when={run.session_id}><Button size="small" variant="quiet" onClick={() => props.onOpenConversation(run.session_id!, current().definition.title)}>Open conversation <Icon name="arrow" /></Button></Show>
+            <Show when={run.conversation_deleted}><span class="scheduled__muted">Conversation deleted</span></Show>
+            <Show when={run.session_id && !run.conversation_deleted}><Button size="small" variant="quiet" onClick={() => props.onOpenConversation(run.session_id!, current().definition.title)}>Open conversation <Icon name="arrow" /></Button></Show>
           </li>}</For></ul>
         </Show>
       </article>}</Show>

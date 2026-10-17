@@ -110,6 +110,8 @@ _LEGACY_SUBSTRATE_TABLES = frozenset(
         "scheduled_occurrences",
         "scheduled_tasks",
         "scheduled_task_definitions",
+        "scheduled_conversation_refs",
+        "scheduled_turn_refs",
         "scoped_permission_grants",
         "settings",
     ]

@@ -4,6 +4,7 @@ import socket
 from unittest.mock import patch
 
 from tests.integration.agents.pending_inputs.test_queue import PersonalPendingContract
+from tests.integration.agents.pending_inputs.test_scheduled_tasks import ScheduledDeletionContract
 from tests.integration.agents.runs.composition.test_sequential_presets import (
     SelectedSequentialProfileContract,
 )
@@ -180,3 +181,11 @@ class SQLServerManagedContextListingTests(SelectedSQLServerFixture):
         )
         self.assertEqual(inspect_managed_contexts(**options), (left,))
         self.assertEqual(left.state, "left")
+
+
+class SQLServerScheduledDeletionTests(ScheduledDeletionContract, SelectedSQLServerFixture):
+    fixture_execute = staticmethod(native_fixture_execute)
+
+    def setUp(self):
+        super().setUp()
+        self.prepare_deletion(self.storage)

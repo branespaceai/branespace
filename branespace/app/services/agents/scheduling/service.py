@@ -36,7 +36,16 @@ class ScheduledTasks:
                 dict(
                     **r.payload(),
                     definition=store.definition_content(r.definition_id),
-                    occurrences=[o.payload() for o in store.occurrences(r.schedule_id, limit=20)],
+                    occurrences=[
+                        dict(
+                            o.payload(),
+                            conversation_deleted=(
+                                o.session_id is not None
+                                and store.conversation_deleted(o.session_id)
+                            ),
+                        )
+                        for o in store.occurrences(r.schedule_id, limit=20)
+                    ],
                 )
                 for r in records
             ]
@@ -128,6 +137,13 @@ class ScheduledTasks:
         elif action not in {"pause", "delete"}:
             raise ScheduleConflict("Unsupported schedule action.")
         with self.transaction() as store:
+            if (
+                action == "resume"
+                and definition["conversation_mode"] == "reuse"
+                and previous.conversation_id is not None
+                and store.conversation_deleted(previous.conversation_id)
+            ):
+                raise ScheduleConflict("Edit and save this task to start a new conversation.")
             if store.occurrences(schedule_id, active=True) and action in {"resume", "delete"}:
                 raise ScheduleConflict("Wait for this task's active run before continuing.")
             store.put(

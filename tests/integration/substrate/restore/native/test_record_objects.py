@@ -14,6 +14,7 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.integration.agents.pending_inputs.test_scheduled_tasks import ScheduledDeletionContract
 from tests.integration.domain_records import test_selected_records as records
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 
@@ -317,6 +318,71 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
             self.assertRaisesRegex(CoreStorageUnavailable, "unsupported contract"),
         ):
             capture_object_roster(snapshot)
+
+
+class PostgreSQLScheduledHistoryRestoreTests(PostgreSQLRestoreFixture):
+    prepare_deletion = ScheduledDeletionContract.prepare_deletion
+    save = ScheduledDeletionContract.save
+    due = ScheduledDeletionContract.due
+    cancelled_occurrence = ScheduledDeletionContract.cancelled_occurrence
+    command_scope = ScheduledDeletionContract.command_scope
+    delete_conversation = ScheduledDeletionContract.delete_conversation
+
+    def test_native_backup_restore_preserves_retired_targets_and_reuse_pause(self):
+        from branespace.app.services.agents.scheduling.service import ScheduledTasks
+        from branespace.app.services.agents.sessions import AgentSessionService
+        from branespace.data_layer.postgresql.database.native_tools import (
+            export_core,
+            prepare_replacement,
+        )
+        from tests.integration.agents.pending_inputs.test_scheduled_tasks import Calendar
+        from tests.integration.substrate.restore.native.native_tools_fixture import (
+            DockerPostgreSQLTools,
+        )
+        from tests.support.agents.runs.session_service import CORE_PLUGIN_SOURCE_ROOT
+
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
+        history = self.enroll()
+        self.prepare_deletion(self.provider(history))
+        occurrence = self.cancelled_occurrence("reuse")
+        self.delete_conversation(occurrence)
+        before = self.service.snapshot()
+        namespace = self.bound_namespace(history)
+        departed = namespace.drain()
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = directory / "schedules.dump"
+        tools = DockerPostgreSQLTools(self.operator)
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            artifact = export_core(snapshot, tools, self.operator, path)
+        transition = replace(
+            self.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+        )
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with prepare_replacement(
+                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
+            ) as prepared:
+                self.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_session, scope):
+                restored = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, restored)
+        sessions = AgentSessionService(
+            app_home=self.home,
+            plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+            storage_provider=self.provider(restored),
+        )
+        reopened = ScheduledTasks(
+            self.home, Calendar(), execution=sessions._execution, clock=lambda: self.now
+        )
+        self.assertEqual(reopened.snapshot(), before)
+        with reopened.transaction() as store:
+            store.rebuild()
+        self.assertEqual(reopened.snapshot(), before)
+        self.assertEqual(reopened.claim_due(), [])
 
 
 if __name__ == "__main__":

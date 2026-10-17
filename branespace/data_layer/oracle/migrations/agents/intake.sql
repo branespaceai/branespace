@@ -41,7 +41,7 @@ CREATE TABLE scheduled_tasks (
     definition_id VARCHAR2(36 BYTE) NOT NULL,
     state VARCHAR2(9 BYTE) NOT NULL CHECK (state IN ('active','paused','completed','missed','deleted')),
     next_at VARCHAR2(64 BYTE),
-    conversation_id VARCHAR2(36 BYTE) REFERENCES branes(id),
+    conversation_id VARCHAR2(36 BYTE),
     reason CLOB,
     latest_event_id VARCHAR2(36 BYTE) NOT NULL REFERENCES events(id),
     FOREIGN KEY(schedule_id, definition_id)

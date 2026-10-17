@@ -12,7 +12,11 @@ from uuid import uuid4
 from branespace.app.services.agents.scheduling.service import ScheduledTasks
 from branespace.kernel.domain.agents.scheduling.contract import timestamp, utc_time
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
-from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
+from tests.support.agents.runs.session_service import (
+    AUTHORITY_SCOPE,
+    CORE_PLUGIN_SOURCE_ROOT,
+    configured_service,
+)
 
 
 class Calendar:
@@ -36,7 +40,7 @@ class ScheduledTaskTests(unittest.TestCase):
         )
         self.schedule = str(uuid4())
 
-    def save(self, *, once=False):
+    def save(self, *, once=False, mode="new"):
         return self.service.save(
             schedule_id=self.schedule,
             expected_revision=0,
@@ -53,7 +57,7 @@ class ScheduledTaskTests(unittest.TestCase):
                     monthday=1,
                     once_at=timestamp(self.now + timedelta(hours=1)) if once else "",
                 ),
-                conversation_mode="new",
+                conversation_mode=mode,
                 family="ordinary",
                 submission=dict(
                     preset_id=self.profile,
@@ -424,6 +428,350 @@ class SelectedPostgreSQLScheduledTasks(SelectedSchedulingContract, unittest.Test
 
         PostgreSQLConversationStorageTests.setUp(self)
         self.prepare_schedule()
+
+    def reopen(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        return PostgreSQLConversationStorageTests.reopen(self)
+
+
+class ScheduledDeletionContract:
+    """The same real save/submit/cancel/delete workflow on every selected adapter."""
+
+    save = ScheduledTaskTests.save
+    due = ScheduledTaskTests.due
+
+    def prepare_deletion(self, provider):
+        from branespace.app.services.agents.composition_presets import (
+            create_agent_run_composition_preset,
+        )
+        from branespace.app.services.agents.sessions import AgentSessionService
+        from branespace.bootstrap.home.paths import ensure_home
+
+        ensure_home(self.home)
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+
+        with provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        self.deletion_storage = provider
+        self.sessions = AgentSessionService(
+            app_home=self.home,
+            plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+            storage_provider=provider,
+        )
+        profile = create_agent_run_composition_preset(
+            home=self.home,
+            storage_provider=provider,
+            display_name="Schedule deletion test",
+            agent_provider_id="example.agent",
+            agent_provider_plugin_id="example.agent",
+            model_provider_id="example.model",
+            model_provider_plugin_id="example.model",
+            model_id="synthetic",
+            command_origin="local.cli",
+            actor_id="local.node.operator",
+        )
+        self.profile, self.revision = profile.preset.preset_id, profile.preset.revision
+        self.now = datetime(2026, 10, 4, 9, tzinfo=UTC)
+        self.schedule = str(uuid4())
+        self.service = ScheduledTasks(
+            self.home, Calendar(), execution=self.sessions._execution, clock=lambda: self.now
+        )
+
+    def cancelled_occurrence(self, mode="new", *, unknown=False):
+        self.save(mode=mode)
+        (occurrence,) = self.due()
+        session_id = self.sessions.create_session(
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="deletion-create",
+        ).session.session_id
+        occurrence = self.service.bind_session(occurrence, session_id)
+        accepted = self.sessions.submit_turn(
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            session_id=session_id,
+            preset_id=self.profile,
+            preset_revision=self.revision,
+            model_id=None,
+            text_blocks=("Hello from the scheduler",),
+            idempotency_key="scheduled-" + occurrence.occurrence_id,
+        )
+        self.sessions.cancel_turn(
+            **self.command_scope(session_id),
+            turn_id=accepted.turn.turn_id,
+            idempotency_key="deletion-cancel",
+        )
+        if unknown:
+            self.service.fail(occurrence.occurrence_id)
+        else:
+            self.service.reconcile()
+        task = self.service.snapshot()[0]
+        self.service.control(
+            schedule_id=self.schedule, expected_revision=task["revision"], action="resume"
+        )
+        return task["occurrences"][0]
+
+    def command_scope(self, session_id):
+        return dict(
+            session_id=session_id, command_origin="local.http", authority_scope=AUTHORITY_SCOPE
+        )
+
+    def delete_conversation(self, occurrence):
+        values = self.command_scope(occurrence["session_id"])
+        self.sessions.archive_session(**values, idempotency_key="deletion-archive")
+        return self.sessions.delete_archived_session(**values, idempotency_key="deletion-delete")
+
+    def test_deleted_new_conversation_keeps_history_rebuild_and_future_admission(self):
+        occurrence = self.cancelled_occurrence()
+        result = self.delete_conversation(occurrence)
+        self.assertFalse(result.content_cleanup_pending)
+        before = self.service.snapshot()
+        self.assertEqual(before[0]["state"], "active")
+        self.assertEqual(before[0]["occurrences"][0], occurrence | {"conversation_deleted": True})
+        duplicate = self.sessions.delete_archived_session(
+            **self.command_scope(occurrence["session_id"]), idempotency_key="deletion-delete"
+        )
+        self.assertTrue(duplicate.duplicate)
+        with self.service.transaction() as store:
+            store.rebuild()
+        reopened = ScheduledTasks(
+            self.home, Calendar(), execution=self.sessions._execution, clock=lambda: self.now
+        )
+        self.assertEqual(reopened.snapshot(), before)
+        self.assertEqual(len(self.due()), 1)
+
+    def test_deleted_reuse_requires_explicit_save_and_preserves_profile(self):
+        occurrence = self.cancelled_occurrence("reuse")
+        definition = self.service.snapshot()[0]["definition"]
+        self.delete_conversation(occurrence)
+        task = self.service.snapshot()[0]
+        self.assertEqual(task["state"], "paused")
+        self.assertIn("Conversation deleted", task["reason"])
+        with self.assertRaisesRegex(ScheduleConflict, "Edit and save"):
+            self.service.control(
+                schedule_id=self.schedule, expected_revision=task["revision"], action="resume"
+            )
+        saved = self.service.save(
+            schedule_id=self.schedule,
+            expected_revision=task["revision"],
+            definition=definition,
+            active=True,
+        )[0]
+        self.assertIsNone(saved["conversation_id"])
+        self.assertEqual(saved["definition"], definition)
+        with self.service.transaction() as store:
+            store.rebuild()
+        self.assertEqual(self.service.snapshot()[0], saved)
+        self.assertEqual(len(self.due()), 1)
+
+    def test_deletion_preserves_unknown_occurrence_without_replay(self):
+        occurrence = self.cancelled_occurrence(unknown=True)
+        self.delete_conversation(occurrence)
+        self.assertEqual(self.service.snapshot()[0]["occurrences"][0]["state"], "outcome_unknown")
+        self.assertEqual(self.service.claim_due(), [])
+
+    def test_unbound_reuse_claim_blocks_deletion_atomically(self):
+        from branespace.app.services.agents.sessions.contracts.errors import AgentSessionBusy
+
+        occurrence = self.cancelled_occurrence("reuse")
+        (claim,) = self.due()
+        self.assertIsNone(claim.session_id)
+        before = self.service.snapshot()
+        with self.assertRaises(AgentSessionBusy):
+            self.delete_conversation(occurrence)
+        self.assertEqual(self.service.snapshot(), before)
+        with self.service.transaction() as store:
+            self.assertFalse(store.conversation_deleted(occurrence["session_id"]))
+        # The rolled-back receipt and tombstone do not strand a later valid deletion.
+        self.service.fail(claim.occurrence_id)
+        self.sessions.delete_archived_session(
+            **self.command_scope(occurrence["session_id"]), idempotency_key="deletion-delete"
+        )
+        records = {
+            value["occurrence_id"]: value for value in self.service.snapshot()[0]["occurrences"]
+        }
+        self.assertTrue(records[occurrence["occurrence_id"]]["conversation_deleted"])
+
+    def test_failure_after_reference_retirement_rolls_back_deletion_and_pause(self):
+        occurrence = self.cancelled_occurrence("reuse")
+        before = self.service.snapshot()
+        with self.deletion_storage.session(readonly=True) as session:
+            owner = type(session.schedules)
+        retire = owner.retire_conversation
+
+        def fail(store, *args, **kwargs):
+            retire(store, *args, **kwargs)
+            raise RuntimeError("Synthetic failure after reference retirement")
+
+        with patch.object(owner, "retire_conversation", fail), self.assertRaises(RuntimeError):
+            self.delete_conversation(occurrence)
+        self.assertEqual(self.service.snapshot(), before)
+        self.sessions.delete_archived_session(
+            **self.command_scope(occurrence["session_id"]), idempotency_key="deletion-delete"
+        )
+        self.assertEqual(self.service.snapshot()[0]["state"], "paused")
+
+    def test_concurrent_deletion_and_reuse_admission_cannot_orphan_a_claim(self):
+        from threading import Event
+
+        occurrence = self.cancelled_occurrence("reuse")
+        self.now += timedelta(hours=1)
+        entered, release, admission_started = Event(), Event(), Event()
+        with self.deletion_storage.session(readonly=True) as session:
+            owner = type(session.schedules)
+        retire = owner.retire_conversation
+
+        def held_retirement(store, *args, **kwargs):
+            retire(store, *args, **kwargs)
+            entered.set()
+            if not release.wait(10):
+                raise RuntimeError("Disposable deletion barrier timed out")
+
+        def claim():
+            admission_started.set()
+            return self.service.claim_due()
+
+        with (
+            patch.object(owner, "retire_conversation", held_retirement),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            deletion = pool.submit(self.delete_conversation, occurrence)
+            try:
+                self.assertTrue(entered.wait(10))
+                admission = pool.submit(claim)
+                self.assertTrue(admission_started.wait(5))
+            finally:
+                release.set()
+            deletion.result(15)
+            self.assertEqual(admission.result(15), [])
+        task = self.service.snapshot()[0]
+        self.assertEqual(task["state"], "paused")
+        self.assertEqual(len(task["occurrences"]), 1)
+        self.assertTrue(task["occurrences"][0]["conversation_deleted"])
+
+    def constraint_rejects(self, sql, values):
+        with (
+            self.assertRaises(Exception) as raised,
+            self.deletion_storage.session() as session,
+            session.transaction(),
+        ):
+            self.fixture_execute(session, sql, values)
+        current, names, codes = raised.exception, [], []
+        while current:
+            names.append(type(current).__name__)
+            codes.extend(str(current).splitlines())
+            current = current.__context__
+        self.assertTrue(
+            any(
+                name in {"IntegrityError", "ForeignKeyViolation", "CheckViolation"}
+                for name in names
+            )
+            or any("ORA-0229" in line for line in codes),
+            names,
+        )
+
+    def test_native_references_reject_orphans_cross_conversation_and_forged_retirement(self):
+        occurrence = self.cancelled_occurrence()
+        other = self.sessions.create_session(
+            command_origin="local.http", authority_scope=AUTHORITY_SCOPE, idempotency_key="other"
+        ).session.session_id
+        with self.service.transaction() as store:
+            task = store.get(self.schedule)
+            store.put(task.advance(conversation_id=other), previous=task)
+        self.constraint_rejects(
+            "UPDATE scheduled_occurrences SET session_id = ? WHERE occurrence_id = ?",
+            (str(uuid4()), occurrence["occurrence_id"]),
+        )
+        self.constraint_rejects(
+            "UPDATE scheduled_occurrences SET session_id = ? WHERE occurrence_id = ?",
+            (other, occurrence["occurrence_id"]),
+        )
+        self.constraint_rejects(
+            "UPDATE scheduled_turn_refs SET conversation_id = ? WHERE turn_id = ?",
+            (other, occurrence["turn_id"]),
+        )
+        self.constraint_rejects(
+            "UPDATE scheduled_conversation_refs SET live_conversation_id = NULL, "
+            "deletion_event_id = ? WHERE conversation_id = ?",
+            (str(uuid4()), occurrence["session_id"]),
+        )
+        self.constraint_rejects(
+            "DELETE FROM conversation_agent_turns WHERE turn_id = ?",
+            (occurrence["turn_id"],),
+        )
+        self.constraint_rejects(
+            "DELETE FROM conversation_agent_sessions WHERE conversation_id = ?",
+            (occurrence["session_id"],),
+        )
+        self.delete_conversation(occurrence)
+        self.constraint_rejects(
+            "DELETE FROM private_conversation_deletions WHERE conversation_id = ?",
+            (occurrence["session_id"],),
+        )
+        # A valid event FK is insufficient: these identities must still prove
+        # the original conversation creation and turn acceptance. Each rejected
+        # substitution rolls back so retained history remains readable.
+        for sql, target in (
+            (
+                "UPDATE scheduled_turn_refs SET accepted_event_id = ? WHERE turn_id = ?",
+                occurrence["turn_id"],
+            ),
+            (
+                "UPDATE scheduled_conversation_refs SET creation_event_id = ? "
+                "WHERE conversation_id = ?",
+                occurrence["session_id"],
+            ),
+        ):
+            with (
+                self.assertRaises(ScheduleConflict),
+                self.deletion_storage.session() as session,
+                session.transaction(),
+            ):
+                self.fixture_execute(session, sql, (occurrence["definition_id"], target))
+                session.schedules.occurrence(occurrence["occurrence_id"])
+        self.assertTrue(self.service.snapshot()[0]["occurrences"][0]["conversation_deleted"])
+
+    def fixture_execute(self, session, statement, values):
+        return session._connection.execute(statement.replace("?", self.marker), values)
+
+
+class SQLiteScheduledDeletionTests(ScheduledDeletionContract, unittest.TestCase):
+    marker = "?"
+
+    def setUp(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            SQLiteConversationStorageTests,
+        )
+
+        SQLiteConversationStorageTests.setUp(self)
+        self.prepare_deletion(self.provider)
+
+    def reopen(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            SQLiteConversationStorageTests,
+        )
+
+        return SQLiteConversationStorageTests.reopen(self)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLScheduledDeletionTests(ScheduledDeletionContract, unittest.TestCase):
+    marker = "%s"
+
+    def setUp(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        PostgreSQLConversationStorageTests.setUp(self)
+        self.prepare_deletion(self.provider)
 
     def reopen(self):
         from tests.integration.substrate.persistence.test_conversation_storage import (

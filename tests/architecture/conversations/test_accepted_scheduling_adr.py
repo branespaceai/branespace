@@ -18,7 +18,7 @@ class AcceptedSchedulingAdrTests(unittest.TestCase):
         self.assertEqual(adr_status(records["172"]), "Accepted")
         self.assertEqual(
             adr_declared_amendment_targets(records["172"]),
-            {"004", "123", "133", "134", "159", "162", "171"},
+            {"004", "123", "133", "134", "143", "159", "162", "171", "173"},
         )
         for n in adr_declared_amendment_targets(records["172"]):
             self.assertIn("Amended by ADR-172", markdown_section(records[n], "Status"))

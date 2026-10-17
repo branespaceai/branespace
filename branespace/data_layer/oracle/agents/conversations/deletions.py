@@ -404,7 +404,7 @@ class OracleAgentSessionDeletionStore:
         return tuple(relation_ids)
 
     def _executemany(self, statement, parameters):
-        values = tuple(parameters)
+        values = list(parameters)
         if values:
             with self._connection.cursor() as cursor:
                 cursor.executemany(statement, values)

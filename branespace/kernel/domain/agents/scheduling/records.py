@@ -16,6 +16,10 @@ class ScheduleConflict(ValueError):
     pass
 
 
+class ScheduledConversationBusy(ScheduleConflict):
+    """A live scheduled admission still owns the conversation being deleted."""
+
+
 def identity(value):
     if not isinstance(value, str) or str(UUID(value)) != value:
         raise ScheduleConflict("Invalid schedule identity.")
@@ -110,3 +114,17 @@ def require_schedule_transition(value, previous):
         or (previous.state == "running" and value.state == "claimed")
     ):
         raise ScheduleConflict("Occurrence custody cannot change.")
+
+
+def after_conversation_deletion(task, *, conversation_mode, active_occurrence):
+    """Deletion cannot redirect a reuse task or alter an occurrence's outcome."""
+    if conversation_mode != "reuse":
+        return task
+    if active_occurrence:
+        raise ScheduledConversationBusy("A scheduled occurrence still owns this conversation.")
+    if task.state not in {"active", "paused"}:
+        return task
+    return task.advance(
+        state="paused",
+        reason="Conversation deleted. Edit and save this task to start a new conversation.",
+    )

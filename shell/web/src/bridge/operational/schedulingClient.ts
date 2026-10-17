@@ -60,6 +60,7 @@ export function parseSnapshot(value: unknown): SchedulerSnapshot {
     requireRecord(definition.rule, "Recurrence"); requireRecord(definition.submission, "Scheduled instructions");
     for (const rawOccurrence of task.occurrences) {
       const run = requireRecord(rawOccurrence, "Scheduled occurrence"); uuid(run.occurrence_id);
+      if (typeof run.conversation_deleted !== "boolean") throw new Error("Invalid conversation deletion status.");
       if (run.session_id !== null) uuid(run.session_id);
       if (run.turn_id !== null) uuid(run.turn_id);
       if (typeof run.due_at !== "string" || !Number.isFinite(Date.parse(run.due_at))) throw new Error("Invalid occurrence time.");

@@ -289,6 +289,26 @@ class SelectedQueueContract:
             self.assertEqual(self.durable_state(), before)
             self.assertEqual(len(self.calls()), 1)
 
+            deletion_args = dict(
+                session_id=session_id,
+                command_origin="local.http",
+                authority_scope=f"app_home:{self.home}",
+            )
+            harness.service.archive_session(
+                **deletion_args, idempotency_key="completed-schedule-archive"
+            )
+            harness.service.delete_archived_session(
+                **deletion_args, idempotency_key="completed-schedule-delete"
+            )
+            after = schedules.snapshot()[0]
+            self.assertEqual(after["state"], "active")
+            self.assertEqual(after["occurrences"][0]["state"], "completed")
+            self.assertTrue(after["occurrences"][0]["conversation_deleted"])
+            with schedules.transaction() as store:
+                store.rebuild()
+            self.assertEqual(schedules.snapshot()[0], after)
+            self.assertEqual(len(self.calls()), 1)
+
     def test_http_edits_order_actual_worker_and_reloaded_receipts(self):
         self.prepare()
         removed, edited, first = (

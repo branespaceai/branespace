@@ -4,6 +4,7 @@ import socket
 from unittest.mock import patch
 
 from tests.integration.agents.pending_inputs.test_queue import PersonalPendingContract
+from tests.integration.agents.pending_inputs.test_scheduled_tasks import ScheduledDeletionContract
 from tests.integration.agents.runs.lifecycle.test_managed_execution_http import (
     ManagedContextualHttpContract,
 )
@@ -97,3 +98,11 @@ class MySQLManagedContextualHttpTests(ManagedContextualHttpContract, MySQLRestor
         self.provider = native.provider()
         self.operator_provider = native.provider(operator=True)
         self.namespace = native.namespace
+
+
+class MySQLScheduledDeletionTests(ScheduledDeletionContract, SelectedMySQLFixture):
+    fixture_execute = staticmethod(native_fixture_execute)
+
+    def setUp(self):
+        super().setUp()
+        self.prepare_deletion(self.storage)

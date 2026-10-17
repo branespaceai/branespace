@@ -12,6 +12,7 @@ export interface ScheduledOccurrence {
   occurrence_id: string; definition_id: string; revision: number; due_at: string;
   state: "claimed" | "running" | "completed" | "failed" | "cancelled" | "outcome_unknown" | "skipped";
   session_id: string | null; turn_id: string | null; reason: string | null;
+  conversation_deleted: boolean;
 }
 export interface ScheduledTask {
   schedule_id: string; revision: number; definition_id: string;

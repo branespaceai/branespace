@@ -21,7 +21,7 @@ function task(): ScheduledTask {
     definition: { title: "Morning report", provider_id: "fixture.scheduler", conversation_mode: "reuse", family: "ordinary",
       rule: { frequency: "daily", timezone: "Europe/Warsaw", hour: 9, minute: 0, weekday: 0, monthday: 1, once_at: "" },
       submission: { preset_id: profile.id, preset_revision: profile.revision, goal: [{ type: "text", text: "Check updates." }] } },
-    occurrences: [{ occurrence_id: id, definition_id: id, revision: 3, due_at: "2026-10-03T07:00:00Z", state: "completed", session_id: id, turn_id: id, reason: null }],
+    occurrences: [{ occurrence_id: id, definition_id: id, revision: 3, due_at: "2026-10-03T07:00:00Z", state: "completed", session_id: id, turn_id: id, reason: null, conversation_deleted: false }],
   };
 }
 async function mount(tasks: ScheduledTask[] = []) {
@@ -70,4 +70,15 @@ test("next run and history use the task's time zone rather than the browser's zo
   row.click();
   expect(f.host.querySelector(".scheduled__next")?.textContent).toBe(`Next run ${expected(scheduled.next_at!)} · Pacific/Honolulu`);
   expect(f.host.querySelector("time")?.textContent).toBe(expected(scheduled.occurrences[0]!.due_at));
+});
+
+test("deleted conversation history keeps its outcome without an unavailable link", async () => {
+  const scheduled = task();
+  scheduled.occurrences[0]!.conversation_deleted = true;
+  const f = await mount([scheduled]);
+  document.querySelector<HTMLButtonElement>(".scheduled__list-item")!.click();
+  expect(f.host.querySelector(".scheduled__history")?.textContent).toContain("Completed");
+  expect(f.host.querySelector(".scheduled__history")?.textContent).toContain("Conversation deleted");
+  expect([...f.host.querySelectorAll("button")].some(b => b.textContent?.includes("Open conversation"))).toBe(false);
+  expect(f.open).not.toHaveBeenCalled();
 });

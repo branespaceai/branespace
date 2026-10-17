@@ -31,6 +31,7 @@ from branespace.kernel.domain.agents.scheduling.records import (
     Occurrence,
     Schedule,
     ScheduleConflict,
+    ScheduledConversationBusy,
     identity,
     require_schedule_transition,
 )
@@ -44,6 +45,8 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.objects import ObjectId, structured_content_identity
 from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
+from .references import ScheduledReferences
+
 
 class MySQLScheduleStore:
     def __init__(self, connection, transactions, *, content=None):
@@ -51,6 +54,7 @@ class MySQLScheduleStore:
         self._transactions = transactions
         self._content = content
         self.events = MySQLEventStore(connection, transactions)
+        self._references = ScheduledReferences(connection, self.events)
         self._branes = MySQLBraneStore(connection, transactions)
         self._relations = MySQLRelationStore(connection, transactions)
         self._routing = MySQLRoutingAttemptStore(connection, transactions)
@@ -122,7 +126,13 @@ class MySQLScheduleStore:
             definition_id,
             state,
             next_at,
-            None if previous is None else previous.conversation_id,
+            None
+            if previous is None
+            or (
+                previous.conversation_id is not None
+                and self.conversation_deleted(previous.conversation_id)
+            )
+            else previous.conversation_id,
         )
         require_schedule_transition(value, previous)
         return self._write(value, previous, self.definition(definition_id))
@@ -181,6 +191,7 @@ class MySQLScheduleStore:
                 brane_type="core.scheduled." + kind + ".v1",
             )
             definition = self.definition(value.definition_id)
+            deleted = self._references.require(value)
             if cls is Schedule:
                 if definition["schedule_id"] != value.schedule_id:
                     raise ScheduleConflict("Schedule definition belongs to another task.")
@@ -195,7 +206,7 @@ class MySQLScheduleStore:
                 self._require_relation(value, "schedule", "schedule", definition["schedule_id"])
                 for role in ("session_id", "turn_id"):
                     target = getattr(value, role)
-                    if target is not None:
+                    if target is not None and not deleted:
                         self._require_relation(value, role, role.removesuffix("_id"), target)
             return value
 
@@ -442,6 +453,7 @@ class MySQLScheduleStore:
         )
 
     def _project(self, value, event_id):
+        self._references.ensure(value)
         table = "scheduled_tasks" if type(value) is Schedule else "scheduled_occurrences"
         fields = value.__dataclass_fields__
         project(
@@ -480,10 +492,26 @@ class MySQLScheduleStore:
             raise ScheduleConflict("Scheduled admission is no longer current.")
         self.put(value.advance(state="running", turn_id=turn_id), previous=value, scope=scope)
 
+    def conversation_deleted(self, session_id):
+        with self._snapshot():
+            return self._references.conversation(session_id)["deletion_event_id"] is not None
+
+    def retire_conversation(self, session_id, deletion_event_id, *, scope):
+        self._writer(scope)
+        if any(value.session_id == session_id for value in self.occurrences(active=True)):
+            raise ScheduledConversationBusy("A scheduled occurrence still owns this conversation.")
+        self._references.retire(session_id, deletion_event_id)
+
     def rebuild(self, *, scope=None):
         self._writer(scope)
         with self._transactions.savepoint():
-            for table in ("scheduled_occurrences", "scheduled_tasks", "scheduled_task_definitions"):
+            for table in (
+                "scheduled_occurrences",
+                "scheduled_tasks",
+                "scheduled_task_definitions",
+                "scheduled_turn_refs",
+                "scheduled_conversation_refs",
+            ):
                 native_execute(self._connection, "DELETE FROM " + table)
             with closing(
                 iter_rows(
