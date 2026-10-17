@@ -109,6 +109,41 @@ class MemoryRecallCandidate:
         return self.mutation_sequence, self.item.memory_id
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryManagedItem:
+    memory_id: str
+    memory_scope_id: str
+    revision: int
+    retained_sequence: int
+    proposition: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryForgetAction:
+    action_id: str
+    memory_id: str
+    expected_revision: int
+
+    def __post_init__(self):
+        from uuid import UUID
+
+        require_identifier(self.action_id)
+        require_identifier(self.memory_id)
+        if str(UUID(self.action_id)) != self.action_id or (
+            type(self.expected_revision) is not int
+            or not 1 <= self.expected_revision <= 9_007_199_254_740_991
+        ):
+            raise MemoryCorpusStorageError("Memory forget coordinates are invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryForgetState:
+    replayed_outcome: str | None
+    current_revision: int | None
+    forgotten_revision: int | None
+    rebuild_phase: str | None
+
+
 class MemoryCorpusStore(Protocol):
     def snapshot(self, *, owner: MemoryCorpusOwner) -> MemoryCorpusSnapshot: ...
 
@@ -155,3 +190,28 @@ class MemoryCorpusStore(Protocol):
         after: tuple[int, str] | None = None,
         limit: int = 8,
     ) -> tuple[MemoryRecallCandidate, ...]: ...
+
+    def query_items(
+        self, *, plugin_id: str, before: tuple[int, str] | None = None, limit: int = 51
+    ) -> tuple[MemoryManagedItem, ...]: ...
+
+    def forget_state(
+        self, *, owner: MemoryCorpusOwner, action: MemoryForgetAction, scope: TransactionScope
+    ) -> MemoryForgetState: ...
+
+    def record_forget(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        action: MemoryForgetAction,
+        outcome: str,
+        scope: TransactionScope,
+    ) -> str: ...
+
+    def set_write_fence(
+        self, *, owner: MemoryCorpusOwner, job_id: str, phase: str, scope: TransactionScope
+    ) -> None: ...
+
+    def clear_write_fence(
+        self, *, owner: MemoryCorpusOwner, job_id: str, scope: TransactionScope
+    ) -> None: ...

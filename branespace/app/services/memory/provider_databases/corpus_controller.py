@@ -55,38 +55,14 @@ class _CorpusContext:
         return "<scoped Memory corpus context>"
 
 
-class SelectedMemoryCorpusController:
-    """Host-only object; only provider_context crosses the plugin boundary."""
+class _SelectedMemoryTransactionController:
+    """Shared transaction custody for corpus and manager views; host-only."""
 
-    def __init__(
-        self,
-        *,
-        storage_provider,
-        owner,
-        purpose,
-        generation_pin,
-        causal_exclusion_id,
-        observation=None,
-        require_authority,
-    ):
-        if (
-            type(owner) is not MemoryCorpusOwner
-            or purpose not in {"observe", "recall", "pin"}
-            or not callable(require_authority)
-            or (purpose == "observe" and type(observation) is not MemoryObservationIdentity)
-            or (purpose != "observe" and observation is not None)
-        ):
+    def __init__(self, *, storage_provider, mode, require_authority):
+        if type(mode) is not Mode or not callable(require_authority):
             raise unavailable()
-        require_identifier(causal_exclusion_id)
-        if generation_pin is not None:
-            require_identifier(generation_pin)
-        if observation is not None and observation.causal_exclusion_id != causal_exclusion_id:
-            raise unavailable()
-        self.owner, self.purpose = owner, purpose
-        self.generation_pin, self.causal_exclusion_id = generation_pin, causal_exclusion_id
-        self.observation, self.high_water = observation, None
         self._provider, self._authority = storage_provider, require_authority
-        self._mode = Mode.WRITE if purpose == "observe" else Mode.READ
+        self._mode = mode
         self._lock, self._thread = Lock(), get_ident()
         self._busy, self._active, self._entered = False, False, False
         self._session_manager, self._session = None, None
@@ -165,10 +141,10 @@ class SelectedMemoryCorpusController:
                     if not view_active:
                         raise unavailable()
                     self._require_live()
-                    return dispatch_corpus(self, self._session, scope, action, **kwargs)
+                    return self._dispatch(self._session, scope, action, **kwargs)
 
                 try:
-                    result = synchronous(work(SelectedMemoryCorpusView(dispatch)))
+                    result = synchronous(work(self._view_type(dispatch)))
                     self._require_live()
                     self._check_authority()
                 finally:
@@ -242,3 +218,45 @@ class SelectedMemoryCorpusController:
 
     def __exit__(self, *_exc):
         self.freeze_and_revoke()
+
+
+class SelectedMemoryCorpusController(_SelectedMemoryTransactionController):
+    """Host-only corpus controller; only its scoped view reaches the plugin."""
+
+    _view_type = SelectedMemoryCorpusView
+
+    def __init__(
+        self,
+        *,
+        storage_provider,
+        owner,
+        purpose,
+        generation_pin,
+        causal_exclusion_id,
+        observation=None,
+        require_authority,
+    ):
+        if (
+            type(owner) is not MemoryCorpusOwner
+            or purpose not in {"observe", "recall", "pin"}
+            or not callable(require_authority)
+            or (purpose == "observe" and type(observation) is not MemoryObservationIdentity)
+            or (purpose != "observe" and observation is not None)
+        ):
+            raise unavailable()
+        require_identifier(causal_exclusion_id)
+        if generation_pin is not None:
+            require_identifier(generation_pin)
+        if observation is not None and observation.causal_exclusion_id != causal_exclusion_id:
+            raise unavailable()
+        self.owner, self.purpose = owner, purpose
+        self.generation_pin, self.causal_exclusion_id = generation_pin, causal_exclusion_id
+        self.observation, self.high_water = observation, None
+        super().__init__(
+            storage_provider=storage_provider,
+            mode=Mode.WRITE if purpose == "observe" else Mode.READ,
+            require_authority=require_authority,
+        )
+
+    def _dispatch(self, session, scope, action, **kwargs):
+        return dispatch_corpus(self, session, scope, action, **kwargs)

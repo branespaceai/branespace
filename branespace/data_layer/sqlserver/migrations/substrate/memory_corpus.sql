@@ -89,3 +89,41 @@ CREATE TRIGGER memory_corpus_immutable_2 ON memory_corpus_revisions AFTER UPDATE
 /
 CREATE TRIGGER memory_corpus_immutable_3 ON memory_corpus_vectors AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Memory facts are immutable',1; END
 /
+CREATE TABLE memory_corpus_forget_actions (
+    action_key NVARCHAR(64) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY NONCLUSTERED,
+    scope_key NVARCHAR(64) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    action_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    memory_id NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    expected_revision BIGINT NOT NULL CHECK(expected_revision BETWEEN 1 AND 9007199254740991),
+    outcome NVARCHAR(24) COLLATE Latin1_General_100_BIN2 NOT NULL CHECK(outcome IN ('forgotten','already_forgotten','not_found','revision_conflict')),
+    UNIQUE(action_key,scope_key,memory_id,expected_revision,outcome),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key)
+)
+/
+CREATE TABLE memory_corpus_tombstones (
+    scope_key NVARCHAR(64) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    memory_id NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    forgotten_revision BIGINT NOT NULL,
+    action_key NVARCHAR(64) COLLATE Latin1_General_100_BIN2 NOT NULL UNIQUE,
+    outcome NVARCHAR(24) COLLATE Latin1_General_100_BIN2 NOT NULL CHECK(outcome='forgotten'),
+    PRIMARY KEY NONCLUSTERED(scope_key,memory_id),
+    FOREIGN KEY(scope_key,memory_id,forgotten_revision) REFERENCES memory_corpus_revisions(scope_key,memory_id,revision),
+    FOREIGN KEY(action_key,scope_key,memory_id,forgotten_revision,outcome) REFERENCES memory_corpus_forget_actions(action_key,scope_key,memory_id,expected_revision,outcome)
+)
+/
+CREATE TABLE memory_corpus_write_fences (
+    scope_key NVARCHAR(64) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY NONCLUSTERED,
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL UNIQUE,
+    phase NVARCHAR(8) COLLATE Latin1_General_100_BIN2 NOT NULL CHECK(phase IN ('building','ready')),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key),
+    FOREIGN KEY(job_id) REFERENCES jobs(id)
+)
+/
+CREATE TRIGGER memory_corpus_immutable_4_update ON memory_corpus_forget_actions AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Memory facts are immutable',1; END
+/
+CREATE TRIGGER memory_corpus_immutable_4_delete ON memory_corpus_forget_actions AFTER DELETE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Memory facts are immutable',1; END
+/
+CREATE TRIGGER memory_corpus_immutable_5_update ON memory_corpus_tombstones AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Memory facts are immutable',1; END
+/
+CREATE TRIGGER memory_corpus_immutable_5_delete ON memory_corpus_tombstones AFTER DELETE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Memory facts are immutable',1; END
+/

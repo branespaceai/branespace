@@ -89,3 +89,41 @@ CREATE TRIGGER memory_corpus_immutable_2 BEFORE UPDATE ON memory_corpus_revision
 /
 CREATE TRIGGER memory_corpus_immutable_3 BEFORE UPDATE ON memory_corpus_vectors BEGIN RAISE_APPLICATION_ERROR(-20024,'Memory facts are immutable'); END;
 /
+CREATE TABLE memory_corpus_forget_actions (
+    action_key VARCHAR2(64 CHAR) NOT NULL PRIMARY KEY,
+    scope_key VARCHAR2(64 CHAR) NOT NULL,
+    action_id VARCHAR2(36 CHAR) NOT NULL,
+    memory_id VARCHAR2(255 CHAR) NOT NULL,
+    expected_revision NUMBER(19) NOT NULL CHECK(expected_revision BETWEEN 1 AND 9007199254740991),
+    outcome VARCHAR2(24 CHAR) NOT NULL CHECK(outcome IN ('forgotten','already_forgotten','not_found','revision_conflict')),
+    UNIQUE(action_key,scope_key,memory_id,expected_revision,outcome),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key)
+)
+/
+CREATE TABLE memory_corpus_tombstones (
+    scope_key VARCHAR2(64 CHAR) NOT NULL,
+    memory_id VARCHAR2(255 CHAR) NOT NULL,
+    forgotten_revision NUMBER(19) NOT NULL,
+    action_key VARCHAR2(64 CHAR) NOT NULL UNIQUE,
+    outcome VARCHAR2(24 CHAR) NOT NULL CHECK(outcome='forgotten'),
+    PRIMARY KEY(scope_key,memory_id),
+    FOREIGN KEY(scope_key,memory_id,forgotten_revision) REFERENCES memory_corpus_revisions(scope_key,memory_id,revision),
+    FOREIGN KEY(action_key,scope_key,memory_id,forgotten_revision,outcome) REFERENCES memory_corpus_forget_actions(action_key,scope_key,memory_id,expected_revision,outcome)
+)
+/
+CREATE TABLE memory_corpus_write_fences (
+    scope_key VARCHAR2(64 CHAR) NOT NULL PRIMARY KEY,
+    job_id VARCHAR2(36 BYTE) NOT NULL UNIQUE,
+    phase VARCHAR2(8 CHAR) NOT NULL CHECK(phase IN ('building','ready')),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key),
+    FOREIGN KEY(job_id) REFERENCES jobs(id)
+)
+/
+CREATE OR REPLACE TRIGGER memory_corpus_immutable_4_update BEFORE UPDATE ON memory_corpus_forget_actions BEGIN RAISE_APPLICATION_ERROR(-20024,'Memory facts are immutable'); END;
+/
+CREATE OR REPLACE TRIGGER memory_corpus_immutable_4_delete BEFORE DELETE ON memory_corpus_forget_actions BEGIN RAISE_APPLICATION_ERROR(-20024,'Memory facts are immutable'); END;
+/
+CREATE OR REPLACE TRIGGER memory_corpus_immutable_5_update BEFORE UPDATE ON memory_corpus_tombstones BEGIN RAISE_APPLICATION_ERROR(-20024,'Memory facts are immutable'); END;
+/
+CREATE OR REPLACE TRIGGER memory_corpus_immutable_5_delete BEFORE DELETE ON memory_corpus_tombstones BEGIN RAISE_APPLICATION_ERROR(-20024,'Memory facts are immutable'); END;
+/

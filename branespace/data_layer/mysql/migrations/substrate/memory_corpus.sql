@@ -89,3 +89,41 @@ CREATE TRIGGER memory_corpus_immutable_2 BEFORE UPDATE ON memory_corpus_revision
 /
 CREATE TRIGGER memory_corpus_immutable_3 BEFORE UPDATE ON memory_corpus_vectors FOR EACH ROW SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Memory facts are immutable'
 /
+CREATE TABLE memory_corpus_forget_actions (
+    action_key VARCHAR(64) NOT NULL PRIMARY KEY,
+    scope_key VARCHAR(64) NOT NULL,
+    action_id VARCHAR(36) NOT NULL,
+    memory_id VARCHAR(255) NOT NULL,
+    expected_revision BIGINT NOT NULL CHECK(expected_revision BETWEEN 1 AND 9007199254740991),
+    outcome VARCHAR(24) NOT NULL CHECK(outcome IN ('forgotten','already_forgotten','not_found','revision_conflict')),
+    UNIQUE(action_key,scope_key,memory_id,expected_revision,outcome),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE TABLE memory_corpus_tombstones (
+    scope_key VARCHAR(64) NOT NULL,
+    memory_id VARCHAR(255) NOT NULL,
+    forgotten_revision BIGINT NOT NULL,
+    action_key VARCHAR(64) NOT NULL UNIQUE,
+    outcome VARCHAR(24) NOT NULL CHECK(outcome='forgotten'),
+    PRIMARY KEY(scope_key,memory_id),
+    FOREIGN KEY(scope_key,memory_id,forgotten_revision) REFERENCES memory_corpus_revisions(scope_key,memory_id,revision),
+    FOREIGN KEY(action_key,scope_key,memory_id,forgotten_revision,outcome) REFERENCES memory_corpus_forget_actions(action_key,scope_key,memory_id,expected_revision,outcome)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE TABLE memory_corpus_write_fences (
+    scope_key VARCHAR(64) NOT NULL PRIMARY KEY,
+    job_id VARCHAR(36) NOT NULL UNIQUE,
+    phase VARCHAR(8) NOT NULL CHECK(phase IN ('building','ready')),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key),
+    FOREIGN KEY(job_id) REFERENCES jobs(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE TRIGGER memory_corpus_immutable_4_update BEFORE UPDATE ON memory_corpus_forget_actions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Memory facts are immutable'
+/
+CREATE TRIGGER memory_corpus_immutable_4_delete BEFORE DELETE ON memory_corpus_forget_actions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Memory facts are immutable'
+/
+CREATE TRIGGER memory_corpus_immutable_5_update BEFORE UPDATE ON memory_corpus_tombstones FOR EACH ROW SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Memory facts are immutable'
+/
+CREATE TRIGGER memory_corpus_immutable_5_delete BEFORE DELETE ON memory_corpus_tombstones FOR EACH ROW SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Memory facts are immutable'
+/

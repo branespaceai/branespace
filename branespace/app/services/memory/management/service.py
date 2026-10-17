@@ -21,6 +21,7 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
 )
+from branespace.app.services.memory.provider_databases.manager_binding import manager_corpus_binding
 from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
 )
@@ -209,7 +210,9 @@ class MemoryManagerService:
             )
             if self._mounted_runtime.loading_result is not runtime_snapshot:
                 raise ValueError
-            operation = _open_memory_provider_database(prepared_database)
+            operation = _open_memory_provider_database(
+                prepared_database, corpus_binding=manager_corpus_binding(prepared_database, request)
+            )
             operation.__enter__()
             _revalidate_exact_provider_runtime_route(
                 runtime_snapshot=runtime_snapshot,

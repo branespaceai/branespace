@@ -67,7 +67,8 @@ record the scope and remaining work. The [Memory runtime checkpoint](docs/design
 now connects retention, generation reads and recall to selected storage through
 existing runtime and profile permissions. Mounted-runtime checks pass on SQLite;
 plugin workflows pass on four real database engines. All five adapters implement
-corpus persistence, while Memory management and revectorization remain unfinished.
+corpus persistence. Memory management and logical forgetting now use that same
+store; revectorization remains unfinished.
 Physical artifact files intentionally remain outside relational storage.
 Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
 [cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)

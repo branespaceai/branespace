@@ -27,13 +27,14 @@ from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
 from branespace.kernel.domain.memory.memory_operations import MemoryProviderDatabaseMode
 
 from .corpus_binding import MemoryCorpusOperationBinding
-from .corpus_controller import SelectedMemoryCorpusController
+from .corpus_controller import _SelectedMemoryTransactionController
 from .dtos import (
     MemoryProviderDatabaseOperationSnapshot,
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
     MemoryProviderDatabaseSessionSnapshot,
 )
+from .manager_binding import MemoryManagerOperationBinding
 from .queries import (
     MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON,
     MemoryProviderDatabaseFacetUnavailable,
@@ -79,13 +80,16 @@ class MemoryProviderDatabaseOperation:
 
     def __init__(self, prepared: _PreparedMemoryProviderDatabase, *, corpus_binding=None) -> None:
         self._closed = False
-        if corpus_binding is not None and type(corpus_binding) is not MemoryCorpusOperationBinding:
+        if corpus_binding is not None and type(corpus_binding) not in {
+            MemoryCorpusOperationBinding,
+            MemoryManagerOperationBinding,
+        }:
             raise MemoryProviderDatabaseFacetUnavailable(
                 MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
             )
         self._corpus_binding = corpus_binding
         self._controller: (
-            SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController | None
+            SQLiteMemoryProviderDatabaseController | _SelectedMemoryTransactionController | None
         ) = None
         self._entered = False
         self._lock = RLock()
@@ -161,7 +165,7 @@ class MemoryProviderDatabaseOperation:
             self._entered = True
         scope: PluginRuntimeOperationScope | None = None
         controller: (
-            SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController | None
+            SQLiteMemoryProviderDatabaseController | _SelectedMemoryTransactionController | None
         ) = None
         context: MemoryProviderDatabaseContext | None = None
         try:
@@ -220,8 +224,8 @@ class MemoryProviderDatabaseOperation:
     def _open_controller(self, *, revalidate, scope):
         if self._corpus_binding is not None:
             return self._corpus_binding.open(self._prepared, require_authority=revalidate)
-        # Manager/revectorization still use their old facet until their typed
-        # lifecycle ports are complete. Selected-corpus failure never falls back.
+        # Revectorization still uses its old facet until its typed lifecycle
+        # operations are complete. Selected-corpus failure never falls back.
         sqlite_binding = seal_existing_memory_provider_database(
             app_home=self._prepared._app_home, binding=self._prepared.binding
         )
@@ -336,7 +340,7 @@ class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
             self._entered = True
         scope: PluginRuntimeOperationScope | None = None
         controller: (
-            SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController | None
+            SQLiteMemoryProviderDatabaseController | _SelectedMemoryTransactionController | None
         ) = None
         context: MemoryProviderDatabaseContext | None = None
         try:
@@ -418,7 +422,7 @@ def _open_memory_profile_provider_database(
 
 def _invoke_provider_transaction(
     *,
-    controller: SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController,
+    controller: SQLiteMemoryProviderDatabaseController | _SelectedMemoryTransactionController,
     context: MemoryProviderDatabaseContext,
     work: Callable[[Any], Any],
 ) -> Any:
@@ -540,7 +544,9 @@ def _revoked_database_work(_work: Callable[[Any], Any]) -> Any:
 
 
 def _interrupt_controller_no_raise(
-    controller: SQLiteMemoryProviderDatabaseController | SelectedMemoryCorpusController | None,
+    controller: SQLiteMemoryProviderDatabaseController
+    | _SelectedMemoryTransactionController
+    | None,
 ) -> None:
     if controller is None:
         return

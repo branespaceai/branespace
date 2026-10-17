@@ -89,3 +89,41 @@ CREATE TRIGGER memory_corpus_immutable_1 BEFORE UPDATE ON memory_corpus_retentio
 CREATE TRIGGER memory_corpus_immutable_2 BEFORE UPDATE ON memory_corpus_revisions BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;
 
 CREATE TRIGGER memory_corpus_immutable_3 BEFORE UPDATE ON memory_corpus_vectors BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;
+
+CREATE TABLE memory_corpus_forget_actions (
+    action_key TEXT NOT NULL PRIMARY KEY,
+    scope_key TEXT NOT NULL,
+    action_id TEXT NOT NULL,
+    memory_id TEXT NOT NULL,
+    expected_revision INTEGER NOT NULL CHECK(expected_revision BETWEEN 1 AND 9007199254740991),
+    outcome TEXT NOT NULL CHECK(outcome IN ('forgotten','already_forgotten','not_found','revision_conflict')),
+    UNIQUE(action_key,scope_key,memory_id,expected_revision,outcome),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key)
+) STRICT;
+
+CREATE TABLE memory_corpus_tombstones (
+    scope_key TEXT NOT NULL,
+    memory_id TEXT NOT NULL,
+    forgotten_revision INTEGER NOT NULL,
+    action_key TEXT NOT NULL UNIQUE,
+    outcome TEXT NOT NULL CHECK(outcome='forgotten'),
+    PRIMARY KEY(scope_key,memory_id),
+    FOREIGN KEY(scope_key,memory_id,forgotten_revision) REFERENCES memory_corpus_revisions(scope_key,memory_id,revision),
+    FOREIGN KEY(action_key,scope_key,memory_id,forgotten_revision,outcome) REFERENCES memory_corpus_forget_actions(action_key,scope_key,memory_id,expected_revision,outcome)
+) STRICT;
+
+CREATE TABLE memory_corpus_write_fences (
+    scope_key TEXT NOT NULL PRIMARY KEY,
+    job_id TEXT NOT NULL UNIQUE,
+    phase TEXT NOT NULL CHECK(phase IN ('building','ready')),
+    FOREIGN KEY(scope_key) REFERENCES memory_corpus_scopes(scope_key),
+    FOREIGN KEY(job_id) REFERENCES jobs(id)
+) STRICT;
+
+CREATE TRIGGER memory_corpus_immutable_4_update BEFORE UPDATE ON memory_corpus_forget_actions BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;
+
+CREATE TRIGGER memory_corpus_immutable_4_delete BEFORE DELETE ON memory_corpus_forget_actions BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;
+
+CREATE TRIGGER memory_corpus_immutable_5_update BEFORE UPDATE ON memory_corpus_tombstones BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;
+
+CREATE TRIGGER memory_corpus_immutable_5_delete BEFORE DELETE ON memory_corpus_tombstones BEGIN SELECT RAISE(ABORT,'Memory facts are immutable'); END;

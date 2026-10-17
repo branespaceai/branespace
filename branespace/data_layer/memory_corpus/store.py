@@ -26,6 +26,8 @@ from branespace.kernel.ports.memory.corpus import (
     require_identifier,
 )
 
+from .management import MemoryCorpusManagement
+
 
 def require_vector_bytes(raw, space):
     try:
@@ -34,7 +36,7 @@ def require_vector_bytes(raw, space):
         raise MemoryCorpusStorageError("Memory vector dimensions or values differ.") from None
 
 
-class SelectedMemoryCorpusStore:
+class SelectedMemoryCorpusStore(MemoryCorpusManagement):
     def __init__(self, connection, transactions, *, require_readable):
         self._connection, self._transactions = connection, transactions
         self._require_readable = require_readable
@@ -181,6 +183,13 @@ class SelectedMemoryCorpusStore:
                 if receipt.generation_pin != generation.generation_pin or receipt.items != items:
                     raise MemoryCorpusStorageError("Memory retained facts conflict.")
                 return receipt
+            # Existing receipts and decline remain usable while promotion is
+            # ready; only new retained content must stop at this interlock.
+            fence = self._write_fence(key)
+            if fence is not None and fence["phase"] == "ready":
+                raise MemoryCorpusStorageError(
+                    "Memory retention is fenced for generation promotion."
+                )
             if current is None:
                 self._retain_space(generation.vector_space)
                 self._insert_generation(key, generation, observation.observation_id)

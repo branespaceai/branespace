@@ -172,11 +172,108 @@ class PostgreSQLMemoryCorpusStore(SelectedMemoryCorpusStore):
                 "memory_corpus_retentions t ON t.scope_key=r.scope_key AND t.observation_id=r.observation_id "
                 "JOIN memory_corpus_observations o ON o.scope_key=r.scope_key AND "
                 "o.observation_id=r.observation_id JOIN memory_corpus_vectors v ON v.scope_key=r.scope_key AND "
-                "v.memory_id=r.memory_id AND v.revision=r.revision WHERE r.scope_key=%s AND v.generation_pin=%s "
+                "v.memory_id=r.memory_id AND v.revision=r.revision WHERE NOT EXISTS(SELECT 1 FROM "
+                "memory_corpus_tombstones d WHERE d.scope_key=r.scope_key AND d.memory_id=r.memory_id) "
+                "AND r.scope_key=%s AND v.generation_pin=%s "
                 "AND t.mutation_sequence<=%s AND o.causal_exclusion_id<>%s AND (t.mutation_sequence>%s OR "
                 "(t.mutation_sequence=%s AND r.memory_id>%s)) ORDER BY t.mutation_sequence, r.memory_id LIMIT %s"
             ),
             (key, pin, high_water, exclusion, after[0], after[0], after[1], limit),
+        )
+
+    def _manager_rows(self, plugin_id, before, limit):
+        cursor = before or (9_007_199_254_740_992, "")
+        return self._rows(
+            (
+                "SELECT r.memory_id, s.memory_scope_id, r.revision, t.mutation_sequence, r.proposition_text "
+                "FROM memory_corpus_scopes s JOIN memory_corpus_items i ON i.scope_key=s.scope_key JOIN "
+                "memory_corpus_revisions r ON r.scope_key=i.scope_key AND r.memory_id=i.memory_id AND "
+                "r.revision=i.current_revision JOIN memory_corpus_retentions t ON t.scope_key=r.scope_key "
+                "AND t.observation_id=r.observation_id WHERE s.plugin_id=%s AND NOT EXISTS(SELECT 1 FROM "
+                "memory_corpus_tombstones d WHERE d.scope_key=i.scope_key AND d.memory_id=i.memory_id) AND "
+                "(t.mutation_sequence<%s OR (t.mutation_sequence=%s AND r.memory_id<%s)) ORDER BY "
+                "t.mutation_sequence DESC, r.memory_id DESC LIMIT %s"
+            ),
+            (plugin_id, cursor[0], cursor[0], cursor[1], limit),
+        )
+
+    def _current_item(self, key, memory_id):
+        return self._row(
+            (
+                "SELECT current_revision FROM memory_corpus_items WHERE scope_key=%s AND memory_id=%s"
+            ),
+            (key, memory_id),
+        )
+
+    def _tombstone(self, key, memory_id):
+        return self._row(
+            (
+                "SELECT forgotten_revision FROM memory_corpus_tombstones WHERE scope_key=%s AND "
+                "memory_id=%s"
+            ),
+            (key, memory_id),
+        )
+
+    def _forget_action(self, action_key):
+        return self._row(
+            (
+                "SELECT scope_key, action_id, memory_id, expected_revision, outcome FROM "
+                "memory_corpus_forget_actions WHERE action_key=%s"
+            ),
+            (action_key,),
+        )
+
+    def _insert_forget_action(self, key, action_key, action, outcome):
+        self._execute(
+            (
+                "INSERT INTO "
+                "memory_corpus_forget_actions(action_key,scope_key,action_id,memory_id,expected_revision,outcome) "
+                "VALUES (%s,%s,%s,%s,%s,%s)"
+            ),
+            (
+                action_key,
+                key,
+                action.action_id,
+                action.memory_id,
+                action.expected_revision,
+                outcome,
+            ),
+        )
+
+    def _insert_tombstone(self, key, action_key, action):
+        self._execute(
+            (
+                "INSERT INTO "
+                "memory_corpus_tombstones(scope_key,memory_id,forgotten_revision,action_key,outcome) VALUES "
+                "(%s,%s,%s,%s,'forgotten')"
+            ),
+            (key, action.memory_id, action.expected_revision, action_key),
+        )
+
+    def _write_fence(self, key):
+        return self._row(
+            ("SELECT job_id, phase FROM memory_corpus_write_fences WHERE scope_key=%s"),
+            (key,),
+        )
+
+    def _insert_write_fence(self, key, job_id, phase):
+        self._execute(
+            ("INSERT INTO memory_corpus_write_fences(scope_key,job_id,phase) VALUES (%s,%s,%s)"),
+            (key, job_id, phase),
+        )
+
+    def _ready_write_fence(self, key, job_id):
+        self._execute(
+            (
+                "UPDATE memory_corpus_write_fences SET phase='ready' WHERE scope_key=%s AND job_id=%s"
+            ),
+            (key, job_id),
+        )
+
+    def _delete_write_fence(self, key, job_id):
+        self._execute(
+            ("DELETE FROM memory_corpus_write_fences WHERE scope_key=%s AND job_id=%s"),
+            (key, job_id),
         )
 
     def _row(self, statement, values):

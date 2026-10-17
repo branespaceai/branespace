@@ -48,6 +48,9 @@ existing recall scan/ranking bound is not changed by this storage port.
 | `memory_corpus_revisions` | Versioned proposition text with a unique observation ordinal and a foreign key to its retention result. |
 | `memory_corpus_items` | Current revision pointer with an exact same-owner revision foreign key. |
 | `memory_corpus_vectors` | Exact generation/revision vector with foreign keys to both records. |
+| `memory_corpus_forget_actions` | Immutable exact-action receipts, scoped to one plugin and requested owner/item/revision. Stable missing/conflict outcomes do not invent a retained item. |
+| `memory_corpus_tombstones` | Logical removal, referencing both the exact source revision and its matching successful forget receipt. |
+| `memory_corpus_write_fences` | The existing rebuild interlock, referencing the selected-store Job and exact corpus owner. This is not a new Job lifecycle. |
 
 The existing normalized `relevance_vector_spaces` relation retains the embedding
 descriptor once; Memory generations reference it rather than copying its model,
@@ -215,8 +218,8 @@ provider, including profile and revectorization pin discovery.
 
 The staged plugin's `runtime.py` registers `selected_corpus.py` for observe, recall
 and generation resolution. No plugin SQL or concrete storage adapter crosses this
-interface. Manager and rebuild entrypoints still await conversion; this is an
-intermediate source checkpoint, **not a usable complete plugin cutover**. Failed
+interface. The manager conversion below follows this slice; rebuild entrypoints
+still await conversion. This remains **an incomplete plugin cutover**. Failed
 selected-store access never falls back to private SQLite.
 
 The mounted runtime exposed a first-generation bug: the new handler confirmed
@@ -270,14 +273,98 @@ The plugin runtime still has the same two pre-existing size violations in
 `strategy.py` and `revectorization.py`; neither was changed or excepted. Report:
 `/private/tmp/brane-memory-runtime-structure.json`.
 
+## Manager and logical-forget integration
+
+The selected storage port now includes bounded manager pages, exact forget facts
+and receipt publication. The plugin still owns search filtering, cursor encoding,
+response bounds and the forget decision. Its manager module contains no SQL.
+The public [`MemoryManagerContext`](../../../branespace/plugin_api/memory/management_v1.py)
+exposes a callback-lifetime view captured by the host: listing is restricted to
+the selected provider plugin, and forgetting is restricted to the exact incoming
+action, scope, item and expected revision. It has no SQL or writable owner argument.
+
+Core's existing `MemoryManagerService` supplies that view through the existing
+route validation and outcome tracking. Corpus and manager views share transaction
+custody; callback expiry, revocation, model/transaction separation and unknown
+commit outcomes retain the earlier checks. A failed selected-store operation
+cannot reopen private SQLite. The SQL Server adapter has the same methods/schema,
+but native SQL Server execution is still unverified.
+
+A successful forget atomically records an immutable action and tombstone. Native
+foreign keys tie the tombstone to the exact retained revision and matching
+successful receipt. Listing and recall exclude it; observation replay still reads
+its original receipt/vector facts. Missing and revision-conflict outcomes are
+stable receipts; repeating an action with different coordinates fails. Forget
+remains logical removal, not physical history/vector erasure.
+
+The existing rebuild write interlock now has a typed selected-store representation
+linked to a real Job. Forget defers while it is `building` or `ready`, without a
+stable forget receipt. `ready` blocks new retained content; completed receipt
+replay and decline remain allowed, matching the previous plugin behavior.
+The interlock transitions and forget/retention publication serialize on the exact
+scope row. The future rebuilt-generation lifecycle must use these ports before
+activation; manager plugins cannot acquire or release this interlock.
+
+These changes amend only the unpublished fresh R&D schema baselines. No old-home
+migration or maintenance/admission against the dev database was performed.
+
+### Manager evidence
+
+Seven shared selected-store scenarios pass on SQLite, PostgreSQL, Oracle and
+MySQL: bounded plugin-scoped paging; exact forget/replay and recall exclusion;
+stable negative outcomes; caught-error rollback; tombstone reference integrity;
+Job-linked rebuild interlocks; and immutable forget history. Three mounted SQLite
+checks execute the actual first-party manager: query/search/forget/replay without
+the private file, deferred forget followed by explicit retry, and purpose/plugin
+substitution rejection. The fixture's initial contract-key and registration API
+mistakes are preserved in the host diagnostic logs; they required fixture fixes,
+not relaxing runtime validation.
+
+The shared controller's 12 checks, three mounted retention/recall checks, actual
+structured-retention check, three profile-custody checks and two import-boundary
+checks also pass. In total this slice has **50 distinct focused behavior checks
+and two import-boundary checks**, not release qualification or a full product suite.
+
+The final SQLite command (Python 3.14; `BRANESPACE_MEMORY_PLUGIN_SOURCE` points to
+the paired isolated plugin source) was:
+
+```sh
+python -B -m unittest tests.integration.memory.provider_database.test_selected_management.SQLiteMemoryManagementTests tests.integration.memory.manager.test_selected_manager -v
+```
+
+The existing native runners ran
+`tests.integration.memory.provider_database.test_selected_management.<Engine>MemoryManagementTests`
+for `PostgreSQL`, `Oracle` and `MySQL` (the initial six cases). Each then ran
+`.test_forget_receipts_and_tombstones_are_immutable` and the refined
+`.test_rebuild_fence_links_job_and_blocks_forget_and_ready_retention` separately.
+The custody command was:
+
+```sh
+python -B -m unittest tests.integration.memory.provider_database.test_corpus_controller tests.integration.memory.provider_database.test_selected_runtime tests.integration.memory.provider_database.test_selected_actual_plugin -v
+python -B -m unittest tests.integration.memory.provider_database.test_selected_profile tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces -v
+```
+
+Logs: `/private/tmp/brane-memory-manager-final-sqlite.log`,
+`/private/tmp/brane-memory-management-{postgresql,oracle,mysql}.log`,
+`/private/tmp/brane-memory-forget-immutable-{postgresql,oracle,mysql}.log`,
+`/private/tmp/brane-memory-manager-ready-replay-{sqlite,postgresql,oracle,mysql}.log`,
+`/private/tmp/brane-memory-management-custody.log` and
+`/private/tmp/brane-memory-manager-profile-architecture.log`.
+
+Ruff, formatting, AST parsing and diff/link checks pass. All 20 affected Core
+source-directory scopes pass the strict structure checker. The plugin runtime
+still has the same two unchanged size violations: `strategy.py` (1,411 lines) and
+`revectorization.py` (1,358 lines); no exception was added. Structure report:
+`/private/tmp/brane-memory-management-structure.json`.
+
 ## Remaining before dev activation
 
-Manager tombstones/forget receipts, revectorization shadow generations,
-checkpoints and promotion still need their selected-store operations and runtime
-integration. Initial generation establishment alone cannot replace that lifecycle.
-The old ready-revectorization write fence must move with promotion and
-reconciliation before a complete plugin can be activated. Legacy SQL-facade test
-fixtures for those paths have not been ported or exhaustively rerun.
+Revectorization shadow generations, checkpoints, promotion and reconciliation
+still need their selected-store operations and runtime integration. The manager
+and retention interlock is ready for that integration, but the existing rebuild
+entrypoint still uses its old private SQL lifecycle. Legacy SQL-facade fixtures
+for that path have not been ported or exhaustively rerun. Current-version backup
+and restore of the new corpus tables also remain unverified.
 
 Native Memory ANN layouts/provisioning, SQL Server execution, current-version
 backup/restore and the complete disposable installed workflow remain unverified.

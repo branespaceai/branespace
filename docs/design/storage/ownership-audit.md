@@ -291,7 +291,10 @@ retention, replay, pin reads and recall on SQLite, PostgreSQL, Oracle and MySQL.
 The isolated branch now connects those operations to real runtime and profile
 custody, and the staged plugin registers the new handlers. Mounted-runtime and
 permission checks pass on SQLite without the old private database file.
-Manager/forget and revectorization state remain unfinished, so no live plugin
-activation or dev-home cutover has occurred. See the
+Manager listing/search and exact-revision forgetting now use the same selected
+store, with native tombstone/receipt references and Job-linked rebuild interlocks.
+The actual manager passes mounted-runtime checks without its private file.
+Revectorization shadow/checkpoint/promotion state remains unfinished, so no live
+plugin activation or dev-home cutover has occurred. See the
 [Memory corpus checkpoint](memory-corpus-storage-rd.md) for exact scope and
 verification limits.
