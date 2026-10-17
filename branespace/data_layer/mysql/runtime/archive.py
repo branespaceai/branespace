@@ -18,6 +18,7 @@ from branespace.data_layer.mysql.database.catalog import (
     sequence_states,
     validate_foreign_references,
 )
+from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES
 from branespace.data_layer.mysql.database.snapshot import (
     _part,
     _value,
@@ -25,6 +26,13 @@ from branespace.data_layer.mysql.database.snapshot import (
     table_columns,
 )
 from branespace.data_layer.mysql.database.statements import execute
+from branespace.data_layer.mysql.extensions.record_recovery import (
+    create_record_tables,
+    drop_record_tables,
+    fixed_record_catalog,
+    restore_record_objects,
+    validate_record_catalog,
+)
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import (
@@ -33,7 +41,7 @@ from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
 
-TOOL_VERSION = "branespace-mysql-logical-v1"
+TOOL_VERSION = "branespace-mysql-logical-v2"
 _MAX_LINE = 64 * 1024 * 1024
 
 
@@ -158,12 +166,17 @@ def _decode(value, column):
 def export_core(snapshot, archive_path):
     snapshot.require_active()
     fingerprint = snapshot.fingerprint()
-    catalog = require_catalog(snapshot._connection)
+    catalog = require_catalog(
+        snapshot._connection,
+        transactions=snapshot._transactions,
+        runtime=snapshot._owner._namespace._runtime,
+    )
     sequences = sequence_states(snapshot._connection)
     header = {
         "format": TOOL_VERSION,
         "fingerprint": fingerprint.to_payload(),
         "sequences": sequences,
+        "catalog": catalog,
     }
     with _archive(archive_path, create=True) as stream:
         _write(stream, header)
@@ -221,9 +234,10 @@ def _header(stream, fingerprint, deadline):
     expected = json.loads(json.dumps(fingerprint.to_payload()))
     if (
         type(header) is not dict
-        or set(header) != {"format", "fingerprint", "sequences"}
+        or set(header) != {"format", "fingerprint", "sequences", "catalog"}
         or header["format"] != TOOL_VERSION
         or header["fingerprint"] != expected
+        or storage_payload_digest(header["catalog"]) != fingerprint.schema_digest
         or storage_payload_digest(header["sequences"]) != fingerprint.sequences_digest
     ):
         raise CoreStorageUnavailable("MySQL archive differs from its admitted fingerprint.")
@@ -281,10 +295,26 @@ def _verify(stream, catalog, fingerprint, deadline):
     return sequences
 
 
+def _archive_catalog(header, current, runtime_account):
+    catalog = header["catalog"]
+    if type(catalog) is not dict or set(catalog) != set(current):
+        raise CoreStorageUnavailable("MySQL archive catalog shape is invalid.")
+    try:
+        validate_record_catalog(catalog, _SUBSTRATE_TABLES, runtime_account=runtime_account)
+        if fixed_record_catalog(catalog) != fixed_record_catalog(current):
+            raise CoreStorageUnavailable(
+                "MySQL archive fixed schema differs from its admitted profile."
+            )
+    except KeyError, TypeError, ValueError:
+        raise CoreStorageUnavailable("MySQL archive native catalog is invalid.") from None
+    return catalog
+
+
 class PreparedNativeReplacement:
-    def __init__(self, lease, archive, fingerprint, catalog, sequences, deadline):
+    def __init__(self, lease, archive, fingerprint, catalog, sequences, deadline, current_catalog):
         self._lease, self._archive, self._fingerprint = lease, archive, fingerprint
         self._catalog, self._sequences, self._deadline = catalog, sequences, deadline
+        self._current_catalog = current_catalog
         self._closed = self._entered = False
 
     def _require_open(self):
@@ -298,16 +328,30 @@ class PreparedNativeReplacement:
         if self._entered:
             raise CoreStorageUnavailable("MySQL replacement cannot be dispatched again.")
         connection = self._lease._connection
-        if in_transaction(connection) or require_catalog(connection) != self._catalog:
+        if (
+            in_transaction(connection)
+            or require_catalog(connection, runtime=self._lease._namespace._runtime)
+            != self._current_catalog
+        ):
             raise CoreStorageUnavailable("MySQL replacement target changed after preparation.")
         self._entered = True
         try:
             # MySQL DDL commits implicitly and has no DISABLE TRIGGER. Retain the
             # exact admitted definitions and restore them in native ACTION_ORDER.
             # Any interruption retains unknown custody and keeps admission closed.
-            for item in self._catalog["triggers"]:
+            for item in self._current_catalog["triggers"]:
                 self._require_open()
                 execute(connection, "DROP TRIGGER " + identifier(item["trigger_name"]))
+            drop_record_tables(
+                connection,
+                self._current_catalog.get("record_fields", []),
+                require_current=self._require_open,
+            )
+            create_record_tables(
+                connection,
+                self._catalog.get("record_fields", []),
+                require_current=self._require_open,
+            )
             execute(connection, "SET SESSION FOREIGN_KEY_CHECKS=0")
             execute(connection, "START TRANSACTION")
             for table, _count in self._fingerprint.table_counts:
@@ -345,9 +389,14 @@ class PreparedNativeReplacement:
                     + " AUTO_INCREMENT="
                     + str(item["last_number"]),
                 )
-            for item in self._catalog["triggers"]:
+            for item in fixed_record_catalog(self._catalog)["triggers"]:
                 self._require_open()
                 execute(connection, item["definition"])
+            restore_record_objects(
+                connection,
+                self._catalog.get("record_fields", []),
+                require_current=self._require_open,
+            )
             remaining = int(self._deadline - time.monotonic())
             if remaining < 1:
                 raise CoreStorageUnavailable("MySQL replacement inspection deadline elapsed.")
@@ -384,7 +433,7 @@ def prepare_replacement(
     ):
         raise CoreStorageUnavailable("MySQL replacement belongs to another deployment.")
     deadline = time.monotonic() + timeout
-    catalog = require_catalog(lease._connection)
+    current_catalog = require_catalog(lease._connection, runtime=lease._namespace._runtime)
     with _archive(archive_path) as source, tempfile.TemporaryFile() as archive:
         # An inode is not immutable. Authenticate a private, unlinked copy and
         # retain that exact descriptor through dispatch, never reopen the path.
@@ -395,9 +444,14 @@ def prepare_replacement(
         digest, _size = _hash(archive, deadline)
         if type(expected_archive_digest) is not str or digest != expected_archive_digest:
             raise CoreStorageUnavailable("MySQL archive differs from retained provenance.")
+        header = _header(archive, expected_fingerprint, deadline)
+        runtime = lease._namespace._runtime
+        catalog = _archive_catalog(
+            header, current_catalog, runtime.user + "@" + runtime.account_host
+        )
         sequences = _verify(archive, catalog, expected_fingerprint, deadline)
         prepared = PreparedNativeReplacement(
-            lease, archive, expected_fingerprint, catalog, sequences, deadline
+            lease, archive, expected_fingerprint, catalog, sequences, deadline, current_catalog
         )
         try:
             yield prepared

@@ -308,7 +308,15 @@ class MySQLManagedNamespace(_RuntimeNamespace):
                 barrier.require_held()
                 control.require_held()
 
-            session = MySQLMaintenanceSession(connection, require_custody)
+            def record_current(transactions):
+                require_custody()
+                current, phase = self._state(connection, transactions=transactions)
+                if current != stamp or phase != "migrating":
+                    raise NamespaceAdmissionError("MySQL record maintenance custody changed.")
+
+            session = MySQLMaintenanceSession(
+                connection, require_custody, self._runtime, record_current
+            )
             try:
                 yield session
                 session.require_settled()
@@ -494,7 +502,7 @@ class MySQLManagedNamespace(_RuntimeNamespace):
             self._require_current_core(connection, transactions=transactions)
             reader = MySQLHistoryReader(connection, transactions)
             reader.require_current(admission)
-            require_catalog(connection)
+            require_catalog(connection, runtime=self._runtime)
             # MySQL replacement preserves objects and their owner. Privileges
             # are nevertheless restored from this deployment's trusted binding.
             grant_runtime_access(connection, self._runtime)
@@ -654,7 +662,8 @@ class MySQLManagedService:
 
 
 class MySQLMaintenanceSession:
-    def __init__(self, connection, require_custody):
+    def __init__(self, connection, require_custody, runtime, record_current):
+        self._runtime, self._record_current = runtime, record_current
         self._connection, self._require_custody = connection, require_custody
         self._closed = False
 
@@ -664,6 +673,12 @@ class MySQLMaintenanceSession:
         self._require_custody()
         if idle and in_transaction(self._connection):
             raise NamespaceAdmissionError("MySQL DDL cannot enter an application transaction.")
+
+    def prepare_record_schema(self, request):
+        from branespace.data_layer.mysql.extensions.record_preparation import prepare_under_custody
+
+        self._require_open()
+        return prepare_under_custody(self._connection, self._runtime, request, self._record_current)
 
     def grant_runtime_access(self, runtime):
         self._require_open()

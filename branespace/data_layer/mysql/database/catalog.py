@@ -61,7 +61,15 @@ def _definition(connection, kind, name):
     return value
 
 
-def read_catalog(connection):
+def read_catalog(connection, *, transactions=None, runtime=None):
+    from branespace.data_layer.mysql.extensions.record_recovery import (
+        manifest_objects,
+        read_record_objects,
+    )
+
+    records = read_record_objects(connection, transactions=transactions, runtime=runtime)
+    record_tables = {obj.name for obj, _, _ in manifest_objects(records) if obj.kind == "table"}
+    admitted_tables = _SUBSTRATE_TABLES | record_tables
     version = row(connection, "SELECT VERSION() AS version")["version"]
     if not version.startswith("8.4.") or "mariadb" in version.lower():
         raise CoreStorageUnavailable("MySQL recovery requires its admitted 8.4 profile.")
@@ -71,9 +79,13 @@ def read_catalog(connection):
         "CREATE_OPTIONS AS options FROM information_schema.TABLES "
         "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME",
     )
-    if {item["table_name"] for item in tables} != set(_SUBSTRATE_TABLES) or any(
-        item["engine"] != "InnoDB" or item["collation"] != "utf8mb4_0900_bin" or item["options"]
-        for item in tables
+    if (
+        {item["table_name"] for item in tables} != admitted_tables
+        or len(tables) != len(admitted_tables)
+        or any(
+            item["engine"] != "InnoDB" or item["collation"] != "utf8mb4_0900_bin" or item["options"]
+            for item in tables
+        )
     ):
         raise CoreStorageUnavailable("MySQL recovery table profile is unsupported.")
     columns = rows(
@@ -84,7 +96,7 @@ def read_catalog(connection):
         "EXTRA AS extra,GENERATION_EXPRESSION AS expression FROM information_schema.COLUMNS "
         "WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME,ORDINAL_POSITION",
     )
-    columns = [item for item in columns if item["table_name"] in _SUBSTRATE_TABLES]
+    columns = [item for item in columns if item["table_name"] in admitted_tables]
     if any(
         item["data_type"]
         not in {
@@ -159,7 +171,7 @@ def read_catalog(connection):
         "DATABASE_COLLATION AS database_collation FROM information_schema.TRIGGERS "
         "WHERE TRIGGER_SCHEMA=DATABASE() ORDER BY EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION,ACTION_ORDER",
     )
-    if not triggers or any(item["table_name"] not in _SUBSTRATE_TABLES for item in triggers):
+    if not triggers or any(item["table_name"] not in admitted_tables for item in triggers):
         raise CoreStorageUnavailable("MySQL recovery trigger inventory differs.")
     for item in tables:
         item["definition"] = _definition(connection, "TABLE", item["table_name"])
@@ -174,6 +186,7 @@ def read_catalog(connection):
     ]
     return {
         "mysql_series": "8.4",
+        "record_fields": records,
         "tables": tables,
         "columns": columns,
         "foreign": foreign,
@@ -216,6 +229,9 @@ def validate_foreign_references(connection, catalog):
 
 
 def catalog_profile(catalog):
+    from branespace.data_layer.mysql.extensions.record_recovery import fixed_record_catalog
+
+    catalog = fixed_record_catalog(catalog)
     return {
         "schema_version": 1,
         "mysql_series": "8.4",
@@ -225,9 +241,9 @@ def catalog_profile(catalog):
     }
 
 
-def require_catalog(connection):
+def require_catalog(connection, *, transactions=None, runtime=None):
     require_migration_history(connection, complete=True)
-    catalog = read_catalog(connection)
+    catalog = read_catalog(connection, transactions=transactions, runtime=runtime)
     try:
         expected = json.loads(
             resources.files(__package__).joinpath("fingerprint_profile.json").read_text()

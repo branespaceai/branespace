@@ -21,6 +21,15 @@ from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
+_RECORD_FIELD_TABLES = frozenset(
+    {
+        "plugin_record_field_layouts",
+        "plugin_record_field_objects",
+        "plugin_record_field_steps",
+        "plugin_record_schema_preparations",
+        "plugin_record_preparation_layouts",
+    }
+)
 _LEGACY_SUBSTRATE_TABLES = frozenset(
     [
         "agent_run_function_tool_preset_bindings",
@@ -187,6 +196,7 @@ _SUBSTRATE_TABLES = (
     | _STRUCTURED_CONTENT_TABLES
     | _MESSAGE_VECTOR_TABLES
     | _MEMORY_CORPUS_TABLES
+    | _RECORD_FIELD_TABLES
 )
 
 

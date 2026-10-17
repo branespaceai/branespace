@@ -55,7 +55,9 @@ class MySQLNativeRecoveryTests(MySQLRestoreFixture):
             namespace.capture(expected_history=history, departed=departed) as lease,
             lease.snapshot() as snapshot,
         ):
-            catalog = require_catalog(snapshot._connection)
+            catalog = require_catalog(
+                snapshot._connection, transactions=snapshot._transactions, runtime=self.runtime
+            )
             first = snapshot.fingerprint()
             self.assertEqual(first, snapshot.fingerprint())
             self.assertEqual({name for name, _ in first.table_counts}, _SUBSTRATE_TABLES)

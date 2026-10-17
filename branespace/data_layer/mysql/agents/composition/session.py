@@ -48,7 +48,10 @@ from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.extensions.agent_activity import (
     MySQLPluginLifecycleActivityReader,
 )
-from branespace.data_layer.mysql.extensions.domain_records import MySQLDomainRecordProjectionStore
+from branespace.data_layer.mysql.extensions.domain_records import (
+    MySQLDomainRecordFieldStore,
+    MySQLDomainRecordProjectionStore,
+)
 from branespace.data_layer.mysql.extensions.plugin_registry_sources import (
     MySQLPluginRegistrySourceStore,
 )
@@ -203,6 +206,9 @@ class MySQLConversationSession:
         self.idempotency = MySQLCommandIdempotencyRegistry(connection, self.transactions)
         self.ownership = MySQLResourceOwnershipStore(connection, self.transactions)
         self.domain_records = MySQLDomainRecordProjectionStore(
+            connection, transactions=self.transactions, ownership=self.ownership
+        )
+        self.record_fields = MySQLDomainRecordFieldStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
         self.local_identity = MySQLLocalIdentityStore(connection, transactions=self.transactions)
@@ -535,6 +541,7 @@ class MySQLConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
@@ -643,6 +650,7 @@ class MySQLConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,

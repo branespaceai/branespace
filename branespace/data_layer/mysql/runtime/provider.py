@@ -49,6 +49,9 @@ def compose_core_storage(context):
     from branespace.data_layer.mysql.extensions.composition import (
         MySQLPluginConfigurationProofProvider,
     )
+    from branespace.data_layer.mysql.extensions.record_preparation import (
+        MySQLRecordSchemaMaintenance,
+    )
     from branespace.data_layer.mysql.governance.identity.browser_bindings import (
         MySQLLocalShellBrowserBindingStore,
     )
@@ -86,6 +89,7 @@ def compose_core_storage(context):
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
+        record_schemas=MySQLRecordSchemaMaintenance(operator, runtime, revision),
         location=f"{target.host}:{target.port}/{target.database}",
     )
 

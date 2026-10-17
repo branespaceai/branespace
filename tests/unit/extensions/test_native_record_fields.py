@@ -355,3 +355,65 @@ class OracleRecordDefinitionTests(unittest.TestCase):
         for state in changed[0]["states"]:
             state[1:] = ["entered", False, "absent", False]
         self.assertEqual(validate_manifest(changed), changed)
+
+
+class MySQLRecordDefinitionTests(unittest.TestCase):
+    def test_logical_names_in_two_plugins_have_distinct_bounded_native_identifiers(self):
+        from branespace.data_layer.mysql.extensions.record_schema import schema_plan
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+
+        names = []
+        for plugin in ("fixture.alpha", "fixture.beta"):
+            plan = schema_plan(
+                RecordSchemaRequest(
+                    plugin, "1.0.0", "sha256:" + "a" * 64, None, (record_declaration(),)
+                )
+            )
+            for group in plan.objects:
+                for obj in group:
+                    self.assertLessEqual(len(obj.name), 64)
+                    self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_ins|_upd|_del)?$")
+                    names.append(obj.name)
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_recovery_is_closed_and_declaration_text_cannot_become_sql(self):
+        import copy
+
+        from branespace.data_layer.mysql.extensions.record_schema import (
+            identifier,
+            plan_from_facts,
+            preparation_facts,
+            schema_plan,
+        )
+        from branespace.kernel.domain.domain_records.storage import (
+            RecordSchemaRequest,
+            RecordSchemaUnavailable,
+        )
+
+        malicious = "x'); DROP TABLE branes; --"
+        declaration = record_declaration()
+        schema = dict(declaration.record_schema)
+        schema["properties"] = dict(schema["properties"]) | {
+            malicious: {"type": "string", "const": malicious + "\x00😀"}
+        }
+        request = RecordSchemaRequest(
+            PLUGIN,
+            "1.0.0",
+            "sha256:" + "a" * 64,
+            None,
+            (replace(declaration, record_schema=schema),),
+        )
+        plan = schema_plan(request)
+        facts = preparation_facts(plan)
+        self.assertEqual(plan_from_facts(facts), plan)
+        for obj in plan.objects[0]:
+            self.assertNotIn(malicious, obj.sql)
+        for invalid in ("a;DROP TABLE branes", "a`", "a.b", "a" * 65):
+            with self.subTest(identifier=invalid), self.assertRaises(RecordLayoutUnsupported):
+                identifier(invalid)
+        changed = copy.deepcopy(facts)
+        changed["native_declarations"][0]["record_schema"]["properties"]["count"]["maximum"] = 100
+        self.assertNotEqual(plan_from_facts(changed).digest, plan.digest)
+        changed["native_declarations"][0]["arbitrary_sql"] = "DROP TABLE branes"
+        with self.assertRaises(RecordSchemaUnavailable):
+            plan_from_facts(changed)

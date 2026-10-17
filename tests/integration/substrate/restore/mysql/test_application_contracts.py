@@ -33,6 +33,20 @@ def native_fixture_execute(session, statement, values=()):
 
 
 class MySQLDomainRecordContractTests(SelectedRecordContract, SelectedMySQLFixture):
+    def test_http_read_uses_native_fields_without_decoding_the_retained_document(self):
+        from branespace.data_layer.mysql.substrate.content import (
+            MySQLStructuredContentStore,
+        )
+
+        self.prepare()
+        created, _ = self.create()
+        with patch.object(
+            MySQLStructuredContentStore, "read", side_effect=AssertionError("JSON document read")
+        ):
+            response = self.send("read", record_id=created["record_id"])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["document"]["title"], "Private selected item")
+
     def edit_projection(self, statement, values):
         with self.storage.session() as session, session.transaction():
             native_fixture_execute(session, statement, values)

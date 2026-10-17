@@ -105,7 +105,11 @@ class MySQLSnapshot:
             require_selected_revision(
                 self._connection, self.revision, transactions=self._transactions
             )
-        catalog = require_catalog(self._connection)
+        catalog = require_catalog(
+            self._connection,
+            transactions=self._transactions,
+            runtime=self._owner._namespace._runtime,
+        )
         sequences = sequence_states(self._connection)
         digest, counts = hashlib.sha256(), []
         for table in sorted(item["table_name"] for item in catalog["tables"]):

@@ -575,3 +575,97 @@ automatic idle-service activation maintenance, the CRM historical-report schema
 and declared historical references, and owner-level normalization review of the
 CRM/ERP models. The external plugin-database option remains separately selected
 under ADR-154; this adapter adds no external mirror or fallback.
+
+
+## MySQL R&D checkpoint — 2026-10-18
+
+MySQL 8.4 now implements the same typed native record-field and schema-maintenance
+ports as SQLite, PostgreSQL and Oracle. Each admitted declaration produces native
+scalar columns and ordered child tables in the selected database. Generated names
+include the plugin identity and exact declaration; two plugins may reuse logical
+record names without choosing or sharing physical table names. The adapter creates
+explicit InnoDB foreign keys, immutable-version guards and bounded field checks.
+Ordinary records and the HTTP read path reconstruct native fields without a
+serialized-document fallback.
+
+Preparation runs under existing personal or managed maintenance custody. Five
+normalized journals retain projections of canonical branes and events. Each DDL
+or grant intent commits before MySQL's implicit DDL commit. A lost acknowledgement
+may settle an observed exact effect without repeating it; an entered operation
+with an absent effect remains unresolved. Existing names are never adopted merely
+because their spelling matches. Runtime grants on native fields are SELECT/INSERT
+only; the journals are read-only. A separate connection using the existing runtime
+binding observes its own grants because a database-scoped MySQL operator cannot
+inspect another account's table grants. No system-table authority was added.
+
+Native inserts participate in both the committed mutation clock and the session's
+nonrollback activity counter. Cache eligibility compares the complete native
+insert-trigger definition with the operator-owned journal. An altered trigger
+cannot pass merely by retaining the clock text inside a comment.
+
+The version-2 logical archive includes closed inert declarations and exact native
+catalog facts. Recovery compiles native DDL through the trusted adapter, verifies
+references, restores narrow grants and checks the resulting fingerprint before
+publishing a new history. Restoring an earlier archive removes later native tables
+and explicitly revokes their grants; MySQL would otherwise retain grants after a
+table is dropped. Recovery requires no installed plugin source. Unknown replacement
+outcomes remain closed and cannot be silently retried.
+
+The 36 distinct native scenarios below passed in bounded cohorts against a fresh
+cached `mysql:8.4` container limited to two CPUs and 2 GiB, with verified loopback
+TLS and random disposable database/owner/runtime accounts. Containers and fixture
+accounts were removed after each cohort. No development-home or existing Oracle
+data was changed.
+
+```sh
+python -B -m unittest -v \
+  tests.integration.substrate.restore.mysql.test_record_fields.MySQLNativeRecordFieldTests \
+  tests.integration.substrate.restore.mysql.test_record_lifecycle.MySQLRecordPreparationTests \
+  tests.integration.substrate.restore.mysql.test_record_lifecycle.MySQLPersonalRecordPreparationTests \
+  tests.integration.substrate.restore.mysql.test_application_contracts.MySQLDomainRecordContractTests \
+  tests.integration.substrate.restore.mysql.test_record_archive.MySQLRecordArchiveTests \
+  tests.integration.substrate.restore.mysql.test_guards.MySQLAvailabilityGuardTests
+
+python -B -m unittest -v \
+  tests.integration.substrate.restore.mysql.test_core_storage.MySQLNativeRecoveryTests.test_catalog_and_snapshot_are_complete_exact_and_lifetime_bound \
+  tests.integration.substrate.restore.mysql.test_core_storage.MySQLNativeRecoveryTests.test_corrupt_archive_fails_before_replacement_and_correct_archive_is_held_once \
+  tests.integration.substrate.restore.mysql.test_core_storage.MySQLNativeRecoveryTests.test_replacement_publishes_new_history_and_never_replays_newer_work \
+  tests.integration.substrate.restore.mysql.test_core_storage.MySQLNativeRecoveryTests.test_unknown_native_replacement_cannot_retry_or_reopen
+```
+
+The existing recovery cases used the test-only `disposable_profile` helper during
+setup, as did the new archive cases. The shipped fingerprint profile was not
+repinned. A trigger-header quoting mismatch was corrected after observing actual
+MySQL metadata; its stored body is still compared exactly. The mixed-schema test
+fixture was also corrected to bind the backup's event head rather than a later
+preparation event. These are R&D findings, not release evidence.
+
+The following pure/architecture checks passed: 26 cases in the first command and
+49 in the second. Python 3.14, `-B` and `PYTHONPATH=.` were used in the isolated
+checkout. The second command needed ordinary write access to its temporary
+repository fixtures; the initial restricted run could not create them.
+
+```sh
+python -B -m unittest -q \
+  tests.unit.extensions.test_native_record_fields \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+
+python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.application.test_backup_storage_boundary \
+  tests.architecture.capabilities.test_domain_record_external_authority_invocation_architecture
+```
+
+Ruff checks, formatting and `git diff --check` passed. Structural checks passed for
+the eight affected source/test/tool directories. The test inventory uses its
+existing owner-approved line allowance; no exception or exclusion was added.
+The three new MySQL modules are registered, while the previously reported global
+inventory count/digest reconciliation and baseline architecture failures remain
+open. No exhaustive suite, complete product rehearsal, release repin or live
+activation was performed.
+
+Remaining product work is SQL Server native fields/recovery, automatic idle-service
+activation maintenance, CRM historical-report references, and owner-level
+normalization review of the CRM/ERP models. Optional explicitly configured
+plugin-owned external databases remain available under ADR-154. This checkpoint
+adds no hidden alternate store or fallback.

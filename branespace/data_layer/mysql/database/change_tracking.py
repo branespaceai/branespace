@@ -60,19 +60,37 @@ def change_tracking_eligible(connection):
         grants = tuple(_grants(connection))
     except CoreStorageUnavailable:
         return False
+    record_objects = rows(
+        connection,
+        "SELECT object_name,object_kind,definition_digest FROM plugin_record_field_objects",
+    )
+    record_tables = {
+        item["object_name"] for item in record_objects if item["object_kind"] == "table"
+    }
+    definitions = {
+        item["object_name"]: item["definition_digest"]
+        for item in record_objects
+        if item["object_kind"] == "trigger"
+    }
     for privileges, target in grants:
         if target == "*.*" and privileges == {"USAGE"}:
             continue
         if runtime_routine_grant(privileges, target, database):
             continue
         match = re.fullmatch(r'[`"]([^`"]+)[`"]\.[`"]([^`"]+)[`"]', target)
-        if match is None or match[1] != database or match[2] not in _SUBSTRATE_TABLES:
+        if (
+            match is None
+            or match[1] != database
+            or match[2] not in _SUBSTRATE_TABLES | record_tables
+        ):
             return False
         allowed = (
             {"SELECT"}
             if match[2] in CORE_PROTECTED_TABLES
             else {"SELECT", "INSERT", "UPDATE", "DELETE"}
         )
+        if match[2] in record_tables:
+            allowed = {"SELECT", "INSERT"}
         if not privileges <= allowed:
             return False
     present = {r["trigger_name"]: r for r in rows(connection, "CALL core_trigger_inventory()")}
@@ -88,4 +106,24 @@ def change_tracking_eligible(connection):
                 "body": _GUARD_BODY,
             }:
                 return False
+    for table in record_tables:
+        name = table + "_ins"
+        trigger = present.get(name)
+        if trigger is None or trigger != {
+            "trigger_name": name,
+            "table_name": table,
+            "operation": "INSERT",
+            "timing": "BEFORE",
+            "orientation": "ROW",
+            "body": trigger["body"],
+        }:
+            return False
+        # The operator-owned journal retains the exact compiled definition.
+        # Merely finding clock text in a body could accept an altered trigger
+        # that comments out or conditionally skips the mutation observation.
+        definition = (
+            f"CREATE TRIGGER `{name}` BEFORE INSERT ON `{table}` FOR EACH ROW " + trigger["body"]
+        )
+        if definitions.get(name) != "sha256:" + sha256(definition.encode()).hexdigest():
+            return False
     return True

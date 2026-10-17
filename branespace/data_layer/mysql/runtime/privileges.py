@@ -3,6 +3,7 @@
 import re
 
 from branespace.data_layer.mysql.database.connection import (
+    _RECORD_FIELD_TABLES,
     _SUBSTRATE_TABLES,
     MySQLDestination,
     open_connection,
@@ -12,6 +13,7 @@ from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 CORE_PROTECTED_TABLES = (
+    *sorted(_RECORD_FIELD_TABLES),
     "core_write_serialization",
     "managed_namespace_history",
     "managed_migration_steps",
@@ -50,19 +52,32 @@ def require_runtime_privileges(
         "db": None if credential_probe else runtime.database,
     }:
         raise CoreStorageUnavailable("MySQL runtime principal differs from its binding.")
+    record_tables = set()
+    if not credential_probe:
+        record_tables = {
+            item["object_name"]
+            for item in rows(
+                connection,
+                "SELECT object_name FROM plugin_record_field_objects WHERE object_kind='table'",
+            )
+        }
     for privileges, target in _grants(connection):
         if target == "*.*" and privileges == {"USAGE"}:
             continue
         if runtime_routine_grant(privileges, target, runtime.database):
             continue
         match = re.fullmatch(r'[`"]([^`"]+)[`"]\.[`"]([^`"]+)[`"]', target)
-        if match is None or match[1] != runtime.database or match[2] not in _SUBSTRATE_TABLES:
+        if (
+            match is None
+            or match[1] != runtime.database
+            or match[2] not in _SUBSTRATE_TABLES | record_tables
+        ):
             raise CoreStorageUnavailable("MySQL runtime has authority outside its selected tables.")
         table = match[2]
         allowed = (
             {"SELECT"} if table in protected_tables else {"SELECT", "INSERT", "UPDATE", "DELETE"}
         )
-        if table == "events":
+        if table == "events" or table in record_tables:
             allowed = {"SELECT", "INSERT"}
         if not privileges <= allowed:
             raise CoreStorageUnavailable(
@@ -149,9 +164,22 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
             "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()",
         )
     }
-    if present != _SUBSTRATE_TABLES:
+    native_tables = set()
+    if present - _SUBSTRATE_TABLES:
+        from branespace.data_layer.mysql.extensions.record_recovery import (
+            manifest_objects,
+            read_record_objects,
+        )
+
+        native_tables = {
+            obj.name
+            for obj, _, _ in manifest_objects(read_record_objects(connection, runtime=runtime))
+            if obj.kind == "table"
+        }
+    if present != _SUBSTRATE_TABLES | native_tables:
         raise CoreStorageUnavailable("MySQL runtime schema inventory differs.")
-    for table in sorted(present):
+    # Dynamic grants keep their own exact journal; never broaden them here.
+    for table in sorted(present - native_tables):
         privileges = "SELECT" if table in protected_tables else "SELECT, INSERT, UPDATE, DELETE"
         if table == "events":
             privileges = "SELECT, INSERT"
