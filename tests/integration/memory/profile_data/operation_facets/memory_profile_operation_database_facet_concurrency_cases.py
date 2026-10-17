@@ -28,10 +28,7 @@ from branespace.app.services.memory.operation_databases.profile_database_facets 
 from branespace.app.services.memory.provider_databases import (
     commands as provider_database_commands,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
-    MemoryProviderDatabaseUnavailable,
-)
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _prepare_joined,
@@ -493,11 +490,11 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     nonlocal task_7_callback_called
                     task_7_callback_called = True
 
-                with self.assertRaises(MemoryProviderDatabaseUnavailable) as raised:
+                with self.assertRaises(MemoryCorpusUnavailable) as raised:
                     task_7_context.with_transaction(forbidden_task_7_callback)
                 self.assertEqual(
                     str(raised.exception),
-                    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
+                    "Memory corpus operation is unavailable.",
                 )
                 self.assertIsNone(raised.exception.__cause__)
                 self.assertFalse(task_7_callback_called)
@@ -513,7 +510,7 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     self,
                     lambda: outer_context.with_transaction(lambda _database: None),
                 )
-                with self.assertRaises(MemoryProviderDatabaseUnavailable):
+                with self.assertRaises(MemoryCorpusUnavailable):
                     task_7_context.with_transaction(forbidden_task_7_callback)
                 self.assertFalse(task_7_callback_called)
                 self.assertIs(operation.snapshot, snapshot)

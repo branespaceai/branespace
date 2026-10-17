@@ -35,9 +35,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseUnavailable,
-)
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
@@ -45,6 +42,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _JoinFixture,
@@ -220,7 +218,7 @@ class _MemoryProfileOperationDatabaseFacetAssertions:
                 self.assertNotIn("transaction_returned", shared)
                 self.assertIsInstance(
                     shared.get("callback_error"),
-                    MemoryProviderDatabaseUnavailable,
+                    MemoryCorpusUnavailable,
                 )
                 self.assertIsInstance(
                     shared.get("transaction_error"),

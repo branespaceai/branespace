@@ -49,10 +49,8 @@ from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
     plugin_database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseUnavailable,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.providers.plugin import (
     ACTIVE_SCOPE_ID,
     CALLER_PLUGIN_ID,
@@ -784,7 +782,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         self.assertIsNotNone(database)
         with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
             _ = context.provider_database
-        with self.assertRaises(MemoryProviderDatabaseUnavailable):
+        with self.assertRaises(MemoryCorpusUnavailable):
             database.fetch_one(
                 "SELECT generation_pin FROM active_generations WHERE memory_scope_id = ?",
                 (ACTIVE_SCOPE_ID,),

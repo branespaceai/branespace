@@ -23,15 +23,9 @@ from branespace.app.services.memory.operation_databases.profile_database_facets 
     _prepare_memory_observe_profile_database_facet,
     _prepare_memory_recall_profile_database_facet,
 )
-from branespace.app.services.memory.provider_databases import (
-    commands as database_commands,
-)
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MEMORY_PROVIDER_DATABASE_FAULT_AFTER_COMMIT,
 )
 from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
@@ -141,71 +135,6 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                 self.assertEqual(
                     _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
                     (),
-                )
-            finally:
-                _release_and_stop(joined, owner=owner, other=other, custody=custody)
-
-    def test_task_7_commit_uncertainty_preserves_outcome_unknown_evidence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_join_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=1,
-                with_memory_provider_databases=True,
-            )
-            owner = other = custody = None
-            try:
-                owner, other, custody, lane = _claim_observe_lane(joined)
-                original_controller_init = (
-                    database_commands.SQLiteMemoryProviderDatabaseController.__init__
-                )
-
-                def initialize_with_commit_fault(
-                    controller: Any,
-                    *args: Any,
-                    **kwargs: Any,
-                ) -> None:
-                    original_controller_init(controller, *args, **kwargs)
-
-                    def fail_after_commit(point: str) -> None:
-                        if point == MEMORY_PROVIDER_DATABASE_FAULT_AFTER_COMMIT:
-                            raise RuntimeError("uncertain commit readback")
-
-                    controller._fault_hook = fail_after_commit
-
-                with patch.object(
-                    database_commands.SQLiteMemoryProviderDatabaseController,
-                    "__init__",
-                    new=initialize_with_commit_fault,
-                ):
-                    prepared = _prepare_memory_observe_profile_database_facet(
-                        prepared_owner=owner,
-                        lane_custody=custody,
-                        admitted_lane=lane,
-                    )
-                    operation = _open_memory_profile_operation_database_facet(prepared)
-                    with operation:
-                        _assert_profile_facet_unavailable(
-                            self,
-                            lambda: operation.provider_context.with_transaction(
-                                lambda database: database.execute(
-                                    "INSERT INTO memory_items(item_key) VALUES (?)",
-                                    ("outcome-unknown",),
-                                )
-                            ),
-                        )
-
-                snapshot = operation.snapshot
-                self.assertIsNotNone(snapshot)
-                self.assertTrue(snapshot.outcome_unknown)  # type: ignore[union-attr]
-                self.assertEqual(len(snapshot.sessions), 1)  # type: ignore[union-attr]
-                self.assertIs(
-                    snapshot.sessions[0].mode,  # type: ignore[union-attr]
-                    MemoryProviderDatabaseSessionMode.WRITE,
-                )
-                self.assertIs(
-                    snapshot.sessions[0].outcome,  # type: ignore[union-attr]
-                    MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
                 )
             finally:
                 _release_and_stop(joined, owner=owner, other=other, custody=custody)

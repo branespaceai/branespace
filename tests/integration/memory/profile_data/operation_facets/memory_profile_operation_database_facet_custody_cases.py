@@ -38,10 +38,7 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
-    MemoryProviderDatabaseUnavailable,
-)
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
 )
@@ -688,11 +685,11 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                 self.assertNotIn("transaction_returned", shared)
                 self.assertIsInstance(
                     shared.get("callback_error"),
-                    MemoryProviderDatabaseUnavailable,
+                    MemoryCorpusUnavailable,
                 )
                 self.assertEqual(
                     str(shared["callback_error"]),
-                    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
+                    "Memory corpus operation is unavailable.",
                 )
                 self.assertIsInstance(
                     shared.get("transaction_error"),

@@ -757,11 +757,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_private_memory_sql_implementation_is_retired(self):
+        storage = PACKAGE_ROOT / "data_layer/sqlite/extensions/plugins"
+        for module in (
+            "provider_database.py",
+            "provider_database_access.py",
+            "provider_database_bindings.py",
+        ):
+            with self.subTest(module=module):
+                self.assertFalse((storage / module).exists())
+
     def test_core_consumers_receive_ports_instead_of_native_storage(self):
-        # These are plugin-owned stores, filesystem health markers, and the
+        # These are plugin migration metadata, filesystem health markers, and the
         # explicitly SQLite file-backup format. None selects or opens Core.
         separate_storage = {
-            "branespace.data_layer.sqlite.extensions.plugins.provider_database",
             "branespace.data_layer.sqlite.extensions.plugins.active_generation_fences",
             "branespace.data_layer.sqlite.extensions.plugins.migrations",
             "branespace.data_layer.sqlite.operational_failures.reporting_health",

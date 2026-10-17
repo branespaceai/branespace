@@ -2,8 +2,11 @@
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -24,6 +27,7 @@ from branespace.app.services.memory.provider_databases.dtos import (
 )
 from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.memory.profile_data.operation_facets.memory_profile_operation_database_facet_support import (
     _claim_observe_lane,
     _claim_recall_lane,
@@ -86,6 +90,62 @@ class SelectedMemoryProfileTests(unittest.TestCase):
                     owner=binding.owner, observation_id=envelope.observation_id
                 ),
                 receipt,
+            )
+        self.assertFalse(private.exists())
+
+    def test_profile_commit_ack_loss_preserves_receipt_and_uncertainty_without_retry(self):
+        joined, _participant, private, prepared, envelope, binding = self.fixture("observe")
+        provider = select_core_storage(joined.fixture.memory.app_home).conversation_storage()
+        commits = []
+
+        @contextmanager
+        def session(**kwargs):
+            with provider.session(**kwargs) as native:
+
+                @contextmanager
+                def transaction():
+                    with native.transaction() as scope:
+                        yield scope
+                    commits.append("commit")
+                    raise TransactionCommitOutcomeUnknownError(
+                        "Synthetic lost commit acknowledgement"
+                    )
+
+                yield SimpleNamespace(
+                    memory_corpus=native.memory_corpus,
+                    transaction=transaction,
+                    require_rolled_back=native.require_rolled_back,
+                )
+
+        with (
+            patch(
+                "branespace.app.services.memory.provider_databases.corpus_binding.runtime_storage_provider",
+                return_value=SimpleNamespace(session=session),
+            ),
+            _open_memory_profile_operation_database_facet(
+                prepared, corpus_binding=binding
+            ) as operation,
+        ):
+
+            def decline(view):
+                view.reserve()
+                return view.decline()
+
+            with self.assertRaises(RuntimeError):
+                operation.provider_context.with_transaction(decline)
+            with self.assertRaises(RuntimeError):
+                operation.provider_context.with_transaction(
+                    lambda view: self.fail("Uncertain operation cannot be reused")
+                )
+        self.assertEqual(commits, ["commit"])
+        self.assertTrue(operation.snapshot.outcome_unknown)
+        self.assertEqual(operation.snapshot.sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
+        with provider.session(readonly=True) as native, native.read_snapshot():
+            self.assertEqual(
+                native.memory_corpus.read_receipt(
+                    owner=binding.owner, observation_id=envelope.observation_id
+                ).disposition,
+                "declined",
             )
         self.assertFalse(private.exists())
 

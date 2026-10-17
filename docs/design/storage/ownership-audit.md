@@ -868,3 +868,85 @@ retire. The pending plugin business-field and standalone-ledger decisions, nativ
 SQL Server execution and release qualification remain outstanding. Jump Desktop
 again returned `cgWindowNotFound`; no remote command ran. The live dev home, main
 checkout, plugin source, release pins and artifacts were not changed.
+
+
+## Private Memory SQL implementation retirement — 2026-10-17
+
+The old `provider_database.py`, `provider_database_access.py` and
+`provider_database_bindings.py` under `data_layer/sqlite/extensions/plugins`
+had no production callers. They are now removed (1,724 implementation lines),
+including arbitrary-SQL facades, private-file seals and migration-ledger admission.
+The architecture-test exemption for that implementation is removed, and a new
+check prevents those three files from returning. Ordinary Memory operations retain
+the typed selected-corpus controller. Content-free active-generation filesystem
+locks remain; they are runtime coordination, not a second relational store.
+
+Five test modules coupled to private databases and two cases coupled to the old
+controller's fault/finalization hooks were retired with it. Private filenames,
+private migration seals, unrestricted SQL bounds and per-plugin rollback-journal
+behavior no longer describe an admitted product interface. Their generic lifetime,
+authority, rollback and uncertain-outcome requirements remain covered by selected
+storage tests. Remaining fixture imports use `MemoryCorpusUnavailable` from the
+current plugin API; no compatibility facade or old exception alias was added.
+Some other historical raw-SQL fixtures still need conversion; importing them is
+not a claim that their old scenarios pass.
+
+Before removal, three focused selected-store cases passed. They establish real
+concurrent reads, retained high-water visibility, control-flow rollback and lost
+commit-acknowledgement behavior. After removal, the complete selected controller
+and profile modules plus three architecture checks passed **24 tests** in
+36.602 seconds:
+
+```bash
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.provider_database.test_corpus_controller \
+  tests.integration.memory.provider_database.test_selected_profile \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_private_memory_sql_implementation_is_retired \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces
+```
+
+The concurrent-write test holds a real selected-database transaction while three
+readers obtain only the committed Memory rows. After commit, the existing
+operation still observes its captured high water; a fresh operation sees the new
+rows. A separate race interrupts after native commit but before controller
+finalization: the receipt persists, the frozen outcome remains unknown and no
+retry occurs. At the profile boundary, lost acknowledgement also preserves the
+receipt, closes the operation and records only one commit.
+
+The installed first-party plugin and real Agent consumer then passed **four more
+tests** in 21.175 seconds (28 distinct passing tests in this checkpoint):
+
+```bash
+PYTHONPATH=. \
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.provider_database.test_selected_actual_plugin.SelectedActualPluginTests \
+  tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_memory_corpus_and_conversation_use_the_same_selected_database \
+  tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_terminal_readback_keeps_independent_readers_live_with_a_waiting_writer
+```
+
+Logs are `/private/tmp/brane-memory-retirement-new-boundaries.log`,
+`/private/tmp/brane-memory-retired-selected-boundaries.log` and
+`/private/tmp/brane-memory-retired-installed-workflows.log`. Source search finds no
+remaining imports or references to the removed controller/sealer API in Core,
+tests or tools. All 12 modified test modules import; Python parsing, Ruff
+lint/format and diff whitespace pass. The import/inventory report is
+`/private/tmp/brane-memory-retirement-import-inventory.json`.
+
+Only the five retired modules' inventory assignments were removed. Comparing the
+same rooted categories before and after shows the existing **60 missing and one
+stale module assignments** unchanged. The first comparison accidentally included
+an excluded fixture-catalog test; using the repository's own category definition
+corrected that diagnostic. Global test-count/digest reconciliation and the full
+suite were not run. The unchanged structure policy passes for all nine changed
+Python scopes. `tools/repository/test-tiers.toml` retains a pre-existing line-limit
+violation, reduced from 1,684 to 1,679 lines; no exception or limit change was
+introduced. See `/private/tmp/brane-memory-retirement-structure.json`.
+
+This removes dead implementation and verifies the selected paths on disposable
+SQLite instances. It does not newly qualify Oracle, MySQL, PostgreSQL, SQL Server,
+public deployment or release artifacts. Plugin business-field and standalone
+operation-ledger corrections remain outstanding, as do the remaining legacy test
+fixtures. The live home, main checkout, paired plugin repository and release pins
+remain untouched.

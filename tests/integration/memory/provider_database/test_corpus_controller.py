@@ -3,6 +3,8 @@
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
+from threading import Event
 from types import SimpleNamespace
 
 from branespace.app.services.memory.provider_databases.corpus_controller import (
@@ -290,6 +292,147 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertEqual(
             operation.freeze_and_revoke().sessions[0].outcome, Outcome.KNOWN_ROLLED_BACK
         )
+
+    def test_committed_reads_and_frozen_high_water_survive_a_concurrent_writer(self):
+        facts = self.facts()
+        self.publish(facts)
+        incoming = self.facts(owner=facts[0], generation=facts[2], count=1)
+        # Recall excludes the current operation, not the previously retained facts.
+        reader_facts = (facts[0], replace(facts[1], causal_exclusion_id="reader"), *facts[2:])
+        started, release = Event(), Event()
+
+        def write():
+            with self.provider.session() as session, session.transaction() as scope:
+                store = session.memory_corpus
+                store.reserve(
+                    owner=incoming[0],
+                    observation=incoming[1],
+                    expected_generation_pin=facts[2].generation_pin,
+                    scope=scope,
+                )
+                store.retain(
+                    owner=incoming[0],
+                    observation=incoming[1],
+                    expected_generation_pin=facts[2].generation_pin,
+                    generation=incoming[2],
+                    items=incoming[3],
+                    scope=scope,
+                )
+                started.set()
+                if not release.wait(5):
+                    raise AssertionError("Selected reader did not release fixture writer")
+
+        def read(operation):
+            return operation.provider_context.with_transaction(lambda view: view.read_page())
+
+        def independent_read():
+            with self.controller(
+                reader_facts, purpose="recall", pin=facts[2].generation_pin
+            ) as operation:
+                return read(operation)
+
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            writer = executor.submit(write)
+            try:
+                self.assertTrue(started.wait(3))
+                with self.controller(
+                    reader_facts, purpose="recall", pin=facts[2].generation_pin
+                ) as operation:
+                    first = read(operation)
+                    readers = [executor.submit(independent_read) for _ in range(2)]
+                    for reader in readers:
+                        self.assertEqual(reader.result(timeout=2), first)
+                    self.assertEqual({row.item for row in first}, set(facts[3]))
+                    release.set()
+                    writer.result(timeout=3)
+                    self.assertEqual(read(operation), first)
+                self.assertTrue(
+                    all(
+                        session.outcome is Outcome.KNOWN_READ
+                        for session in operation.freeze_and_revoke().sessions
+                    )
+                )
+            finally:
+                release.set()
+                writer.result(timeout=3)
+        self.assertEqual({row.item for row in independent_read()}, set((*facts[3], *incoming[3])))
+
+    def test_interrupt_after_commit_keeps_frozen_uncertainty(self):
+        facts = self.facts()
+        committed, release = Event(), Event()
+        operations = []
+
+        @contextmanager
+        def session(**kwargs):
+            with self.provider.session(**kwargs) as native:
+
+                @contextmanager
+                def transaction():
+                    with native.transaction() as scope:
+                        yield scope
+                    committed.set()
+                    if not release.wait(5):
+                        raise AssertionError("Fixture commit finalization was not released")
+
+                yield SimpleNamespace(
+                    memory_corpus=native.memory_corpus,
+                    transaction=transaction,
+                    require_rolled_back=native.require_rolled_back,
+                )
+
+        def write():
+            with self.controller(facts, provider=SimpleNamespace(session=session)) as operation:
+                operations.append(operation)
+
+                def decline(view):
+                    view.reserve()
+                    return view.decline()
+
+                with self.assertRaises(MemoryCorpusUnavailable):
+                    operation.provider_context.with_transaction(decline)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            writer = executor.submit(write)
+            try:
+                self.assertTrue(committed.wait(3))
+                snapshot = operations[0].interrupt_and_revoke()
+                self.assertTrue(snapshot.outcome_unknown)
+                self.assertEqual(snapshot.sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
+            finally:
+                release.set()
+                writer.result(timeout=3)
+        self.assertIs(operations[0].freeze_and_revoke(), snapshot)
+        with self.provider.session(readonly=True) as native, native.read_snapshot():
+            self.assertEqual(
+                native.memory_corpus.read_receipt(
+                    owner=facts[0], observation_id=facts[1].observation_id
+                ).disposition,
+                "declined",
+            )
+
+    def test_fatal_callback_rolls_back_and_preserves_control_flow(self):
+        class StopProbe(BaseException):
+            pass
+
+        facts, failure = self.facts(), StopProbe()
+        with self.controller(facts) as operation:
+
+            def stop(view):
+                view.reserve()
+                raise failure
+
+            with self.assertRaises(StopProbe) as caught:
+                operation.provider_context.with_transaction(stop)
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(
+            operation.freeze_and_revoke().sessions[0].outcome, Outcome.KNOWN_ROLLED_BACK
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(
+                session.memory_corpus.read_receipt(
+                    owner=facts[0], observation_id=facts[1].observation_id
+                )
+            )
 
     def test_native_query_scope_is_captured_and_view_expires(self):
         from unittest.mock import patch

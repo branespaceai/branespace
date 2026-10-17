@@ -8,10 +8,7 @@ from branespace.app.services.memory.operation_coordination.active_generation.adm
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
-    MemoryProviderDatabaseUnavailable,
-)
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.profiles.profile_coordination import _prepare_joined
 from tests.support.memory.providers.provider_database import _grant_exact_authority
 
@@ -22,9 +19,9 @@ class _FatalProbe(BaseException):
 
 class MemoryProfileProviderDatabaseAdmissionSupport:
     def _assert_provider_unavailable(self, work: object) -> None:
-        with self.assertRaises(MemoryProviderDatabaseUnavailable) as raised:
+        with self.assertRaises(MemoryCorpusUnavailable) as raised:
             work()  # type: ignore[operator]
-        self.assertEqual(str(raised.exception), MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON)
+        self.assertEqual(str(raised.exception), "Memory corpus operation is unavailable.")
         self.assertIsNone(raised.exception.__cause__)
 
 

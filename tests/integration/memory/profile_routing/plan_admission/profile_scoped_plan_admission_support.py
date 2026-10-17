@@ -88,9 +88,6 @@ from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseUnavailable,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operations import (
@@ -106,6 +103,7 @@ from branespace.kernel.domain.models.model_inference_composites import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
@@ -266,7 +264,7 @@ __all__ = (
     "MemoryActiveGenerationPinResolverReference",
     "MemoryLimitsProfile",
     "MemoryPolicyProfile",
-    "MemoryProviderDatabaseUnavailable",
+    "MemoryCorpusUnavailable",
     "ModelInferenceDownstreamProviderRequirementDescriptor",
     "Path",
     "Thread",
