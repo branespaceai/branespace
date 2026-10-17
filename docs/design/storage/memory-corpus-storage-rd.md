@@ -1157,3 +1157,110 @@ bounded candidate scan until the native candidate query is connected. Initial
 model selection, native eligibility/ranking queries, managed composition, other
 adapters and a complete disposable installed workflow remain outstanding. No
 live home, release artifact, dependency pin or canonical qualification changed.
+
+
+## Native Memory recall through selected-store interfaces (R&D, 2026-10-17)
+
+Native Oracle candidate nomination now reaches the actual Memory plugin through
+its existing callback-scoped selected-store view. The host captures the owner,
+active generation, causal exclusion and snapshot high water. The plugin receives
+only an immutable native-search profile and bounded candidates; it cannot supply
+SQL, object names, another owner, credentials or a DDL callback. This implements
+the accepted selected-database/native-provisioning boundary. The additional port
+value is a persistence fact needed to keep the admitted index recipe explicit,
+not a kernel ranking service.
+
+The active generation's canonical preparation facts seal the exact index-kind
+identity and digest. A generation with no native intent explicitly retains the
+existing bounded 4,096-candidate scan. A native generation cannot fall back to
+that scan when its index is missing, unsettled or changed. The first-party plugin
+admits the tested float32/cosine IVF profile, requests at most 32 candidates, and
+keeps its existing exact cosine reranking, 0.20 threshold, text deduplication and
+eight-item output limit. Unsupported profiles fail before embedding the query.
+Approximate nomination can return fewer than eight distinct propositions; this
+is not an exact global top-eight guarantee.
+
+The adapter checks exact native catalog metadata through a read-only definer
+view limited to completed adapter-owned indexes. The restricted runtime has
+SELECT access, not DDL, view mutation or a catalog-wide role. Query custody shares
+the exact object's maintenance lock. Owner, active generation, current revision,
+high water, tombstones and causal exclusion are predicates inside the native
+query, before its candidate limit. Text and vectors are hydrated in that same
+bounded statement. No second database or application-wide corpus scan is used.
+
+The query uses Oracle's explicit lower/upper candidate bounds for
+[terminable IVF iteration](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/terminable-iteration-ivf.html).
+An actual restricted-runtime execution plan included `VECTOR INDEX / IVF ITERATOR`.
+The source and embedding-generation checks still surround model use and result
+release through the scoped host controller.
+
+### Post-DDL read readiness correction
+
+The ordered real-Oracle cases exposed `ORA-01466` immediately after construction
+of a fresh index. Repeating the failing cases independently could pass, so the
+ordered failure was reproduced with sanitized error-code/stack-site diagnostics.
+The native candidate query was the failing operation. The earlier feasibility
+fixture had a readiness wait; the actual provisioner did not.
+
+The provisioner now waits at most five seconds for a fresh read-only native query
+snapshot before returning its construction receipt to the host. Only ORA-01466
+read snapshots retry; DDL, model calls and content publication are outside that
+loop. Other errors propagate, the driver timeout is restored, and exact Job
+custody is rechecked before returning. Failed readiness cannot permit the
+invocation's promotion step. This is the same bounded read-settling principle as
+the existing Oracle schema readiness path, not a query fallback or effect retry.
+
+### Focused verification
+
+All runs used isolated worktrees, fresh disposable schemas and synthetic model
+responses. The successful Oracle commands used Python 3.14 `-B`,
+`BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory`,
+and `PYTHONPATH=<isolated-core>:<isolated-plugin>/memory`.
+
+- The native query module's six new cases and seventeen existing preparation
+  cases passed as **23 checks in 49.692 seconds** in
+  `/private/tmp/brane-memory-native-search-final.log`. The imported preparation
+  test class was initially discovered too; the test now imports its module so
+  later module-only runs remain scoped. The executed native plans were verified
+  for eligible top-k filtering, empty-then-populated indexes and actual-plugin
+  recall through the scoped host controller. The other cases reject wrong
+  owner/generation/profile, oversized limits, missing indexes, changed physical
+  recipes and runtime metadata mutation; revoked authority stops the plugin.
+- A targeted readiness regression plus the actual-plugin rebuild happy path
+  and cancellation during index construction passed as **three checks in
+  42.140 seconds** in
+  `/private/tmp/brane-memory-native-search-readiness-lifecycle.log`. The injected
+  readiness case proves one ORA-01466 read retry, no retry of another native
+  error, and timeout restoration. The rebuild still embeds exactly its committed
+  batches and cancellation preserves the old generation.
+- `-B -m unittest tests.integration.memory.provider_database.test_corpus_controller
+  tests.integration.memory.provider_database.test_selected_corpus.SQLiteMemoryCorpusTests -v`
+  passed **25 checks in 13.139 seconds** in
+  `/private/tmp/brane-memory-native-search-scoped.log`. Added checks prove exact
+  host-bound scope forwarding, expired view rejection and recall-only access.
+- `PYTHONPATH=<isolated-core>:memory:memory/tests` with
+  `-B -m unittest discover -s memory/tests -p test_local_vector_memory_strategy.py -v`
+  passed **17 checks in 0.179 seconds** in
+  `/private/tmp/brane-memory-native-search-plugin-preflight.log`. They include
+  native reranking/deduplication, no scan after native failure and no embedding
+  for an unsupported native profile.
+- The three `ArchitectureBoundaryTests` SQL/kernel/data-layer checks passed in
+  **7.537 seconds** in `/private/tmp/brane-memory-native-search-boundaries.log`.
+  Ruff, formatting, diff checks and twelve affected strict directory scopes
+  passed; the structure report is
+  `/private/tmp/brane-memory-native-search-structure.json`.
+
+Oracle used the existing disposable runner
+`/private/tmp/brane-run-oracle-record-vectors.py`, or its temporary diagnostic
+copy, with the exact module/methods above. Initial failed fixture wiring, the
+ordered ORA-01466 evidence and one invalid test selector are retained in the
+`brane-memory-native-search-*` logs and are not counted as successful runs.
+All 27 exact temporary Oracle principals from this slice were verified absent;
+see `/private/tmp/brane-memory-native-search-cleanup-check.txt`.
+
+Native Memory recall is now connected for promoted Oracle rebuilds. Initial
+embedding-model setup still needs native provisioning before the first active
+Memory generation; managed composition and the other native adapters remain
+outstanding. The complete fresh-instance/installed workflow, backup/restore and
+release qualification are not claimed. The live dev home was not reset,
+restarted, migrated or activated, and no release artifact or dependent pin changed.

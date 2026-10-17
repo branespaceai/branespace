@@ -114,6 +114,39 @@ class MemoryRecallCandidate:
         return self.mutation_sequence, self.item.memory_id
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryNativeSearchProfile:
+    """Inert identity of the promoted native index; no schema or SQL authority."""
+
+    index_kind_id: str
+    index_kind_digest: str
+    algorithm: str
+    representation: str
+    metric: str
+
+    def __post_init__(self):
+        import re
+
+        if (
+            any(
+                type(v) is not str
+                for v in (
+                    self.index_kind_id,
+                    self.index_kind_digest,
+                    self.algorithm,
+                    self.representation,
+                    self.metric,
+                )
+            )
+            or re.fullmatch(r"[a-z][a-z0-9._-]{0,127}", self.index_kind_id) is None
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", self.index_kind_digest) is None
+            or re.fullmatch(r"[a-z][a-z0-9._-]{0,127}", self.algorithm) is None
+            or self.representation != "float32"
+            or self.metric != "cosine"
+        ):
+            raise MemoryCorpusStorageError("Memory native search profile is invalid.")
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class MemoryManagedItem:
     memory_id: str
@@ -195,6 +228,31 @@ class MemoryCorpusStore(Protocol):
         after: tuple[int, str] | None = None,
         limit: int = 8,
     ) -> tuple[MemoryRecallCandidate, ...]: ...
+
+    def native_search_profile(
+        self, *, owner: MemoryCorpusOwner, generation_pin: str
+    ) -> MemoryNativeSearchProfile | None:
+        """None only for a generation with no native preparation intent."""
+        ...
+
+    def search_native(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        generation_pin: str,
+        high_water_sequence: int,
+        exclude_causal_id: str,
+        profile: MemoryNativeSearchProfile,
+        query_f32le: bytes,
+        limit: int = 32,
+    ) -> tuple[MemoryRecallCandidate, ...]:
+        """Nominate bounded eligible candidates; the plugin owns exact ranking.
+
+        Owner, active generation, high water, current revision, tombstone and
+        causal exclusion constrain native nomination before its candidate limit.
+        An unavailable or changed index raises; no implicit exact-scan fallback.
+        """
+        ...
 
     def query_items(
         self, *, plugin_id: str, before: tuple[int, str] | None = None, limit: int = 51

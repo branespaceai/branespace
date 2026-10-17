@@ -209,6 +209,26 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
         elif space_from_row(row) != space:
             raise MemoryCorpusStorageError("Memory embedding space conflicts.")
 
+    def native_search_profile(self, *, owner, generation_pin):
+        self._require_readable()
+        require_identifier(generation_pin)
+        self._expect(self._key(owner), generation_pin)
+        return None
+
+    def search_native(
+        self,
+        *,
+        owner,
+        generation_pin,
+        high_water_sequence,
+        exclude_causal_id,
+        profile,
+        query_f32le,
+        limit=32,
+    ):
+        self._require_readable()
+        raise MemoryCorpusStorageError("Memory native search is unavailable.")
+
     def read_page(
         self, *, owner, generation_pin, high_water_sequence, exclude_causal_id, after=None, limit=8
     ):

@@ -5,7 +5,11 @@ from contextlib import contextmanager
 from branespace.data_layer.oracle.database.connection import open_connection
 from branespace.data_layer.oracle.database.locks import session_lock
 from branespace.data_layer.oracle.database.statements import row
-from branespace.data_layer.oracle.memory.native_indexes import create_index_sql, inspect_index
+from branespace.data_layer.oracle.memory.native_indexes import (
+    create_index_sql,
+    inspect_index,
+    require_readable_index,
+)
 from branespace.data_layer.oracle.memory.native_journal import MemoryLayoutJournal
 from branespace.data_layer.oracle.memory.native_layout import (
     create_layout_sql,
@@ -112,6 +116,9 @@ class OracleMemoryNativeVectorLayoutProvisioner:
                 ),
                 create_index_sql(table),
             )
+            require_readable_index(connection, table, rebuild.target.vector_space.dimensions)
+            with transactions.transaction():
+                current()
             return MemoryNativeVectorIndexReceipt(request.job_id, journal.digest, completion)
 
     @contextmanager

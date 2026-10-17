@@ -183,3 +183,13 @@ CREATE TABLE memory_native_vector_steps (
     CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
 )
 /
+
+-- Expose exact completed Memory index definitions without catalog-wide privileges.
+CREATE VIEW memory_vector_index_metadata BEQUEATH DEFINER AS
+SELECT job_id,
+    DBMS_METADATA.GET_DDL('VECTOR_INDEX',
+        'BMV_' || SUBSTR(RAWTOHEX(STANDARD_HASH(job_id,'SHA256')),1,24) || '_A') AS definition
+FROM memory_native_vector_steps
+WHERE step='index' AND completion_event_id IS NOT NULL
+WITH READ ONLY
+/

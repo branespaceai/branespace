@@ -174,6 +174,20 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
             vectors=tuple((item.memory_id, item.revision, item.vector_f32le) for item in items),
         )
 
+    def native_search_profile(self, *, owner, generation_pin):
+        from branespace.data_layer.oracle.memory.native_query import search_profile
+        from branespace.kernel.ports.memory.corpus import require_identifier
+
+        self._require_readable()
+        require_identifier(generation_pin)
+        self._expect(self._key(owner), generation_pin)
+        return search_profile(self, owner=owner, pin=generation_pin)
+
+    def search_native(self, **request):
+        from branespace.data_layer.oracle.memory.native_query import search_candidates
+
+        return search_candidates(self, **request)
+
     def _page(self, key, pin, high_water, exclusion, after, limit):
         return self._rows(
             (

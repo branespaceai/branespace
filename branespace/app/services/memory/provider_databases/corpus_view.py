@@ -32,6 +32,14 @@ class SelectedMemoryCorpusView:
     def read_page(self, *, after=None, limit=8):
         return self.__dispatch("read_page", after=after, limit=limit)
 
+    def native_search_profile(self):
+        return self.__dispatch("native_search_profile")
+
+    def search_native(self, *, profile, query_f32le, limit=32):
+        return self.__dispatch(
+            "search_native", profile=profile, query_f32le=query_f32le, limit=limit
+        )
+
     def __repr__(self):
         return "<scoped Memory corpus transaction>"
 
@@ -49,10 +57,14 @@ def dispatch_corpus(controller, session, scope, action, **kwargs):
         controller.high_water = snapshot.high_water_sequence
     if action == "snapshot":
         return MemoryCorpusSnapshot(generation, controller.high_water)
-    if action == "read_page" and controller.purpose == "recall":
+    if action == "native_search_profile" and controller.purpose == "recall":
         if generation is None:
             raise unavailable()
-        return store.read_page(
+        return store.native_search_profile(owner=owner, generation_pin=controller.generation_pin)
+    if action in {"read_page", "search_native"} and controller.purpose == "recall":
+        if generation is None:
+            raise unavailable()
+        return getattr(store, action)(
             owner=owner,
             generation_pin=controller.generation_pin,
             high_water_sequence=controller.high_water,

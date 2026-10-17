@@ -31,3 +31,41 @@ def inspect_index(connection, table, *, empty_at_build=False):
         recipe=INDEX_RECIPE,
         empty_at_build=empty_at_build,
     )
+
+
+def require_readable_index(connection, table, dimensions):
+    """Settle only fresh read snapshots after DDL, never replay construction."""
+    import time
+    from array import array
+
+    from oracledb import DatabaseError
+
+    from branespace.data_layer.oracle.database.statements import rows
+    from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    deadline = time.monotonic() + 5
+    previous_timeout = connection.call_timeout
+    transactions = OracleUnitOfWork(connection, readonly=True)
+    statement = (
+        f"SELECT /*+ IVF_ITERATION VECTOR_INDEX_TRANSFORM(v {index_name(table)} "
+        f'PRE_FILTER_WITHOUT_JOIN_BACK) */ 1 FROM "{table}" v '
+        "ORDER BY VECTOR_DISTANCE(v.vector_data,:query,COSINE) "
+        f"FETCH FIRST 1 TO 1 ROWS ONLY WITH TARGET ACCURACY {INDEX_RECIPE['target_accuracy']}"
+    )
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CoreStorageUnavailable("Memory native index read readiness timed out.")
+            connection.call_timeout = max(1, int(remaining * 1000))
+            try:
+                with transactions.read_snapshot():
+                    rows(connection, statement, {"query": array("f", [1] + [0] * (dimensions - 1))})
+                return
+            except DatabaseError as error:
+                if error.args[0].code != 1466 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+    finally:
+        connection.call_timeout = previous_timeout

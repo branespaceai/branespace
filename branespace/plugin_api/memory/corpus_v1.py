@@ -12,6 +12,7 @@ from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVector
 from branespace.kernel.ports.memory.corpus import (
     MemoryCorpusGeneration,
     MemoryCorpusSnapshot,
+    MemoryNativeSearchProfile,
     MemoryObservationReceipt,
     MemoryRecallCandidate,
     MemoryRetainedItem,
@@ -20,6 +21,7 @@ from branespace.kernel.ports.memory.corpus import (
 __all__ = (
     "MemoryCorpusGeneration",
     "MemoryCorpusSnapshot",
+    "MemoryNativeSearchProfile",
     "MemoryObservationReceipt",
     "MemoryRecallCandidate",
     "MemoryRetainedItem",
@@ -53,6 +55,12 @@ class MemoryCorpusTransaction(Protocol):
 
     def read_page(
         self, *, after: tuple[int, str] | None = None, limit: int = 8
+    ) -> tuple[MemoryRecallCandidate, ...]: ...
+
+    def native_search_profile(self) -> MemoryNativeSearchProfile | None: ...
+
+    def search_native(
+        self, *, profile: MemoryNativeSearchProfile, query_f32le: bytes, limit: int = 32
     ) -> tuple[MemoryRecallCandidate, ...]: ...
 
 

@@ -290,3 +290,61 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertEqual(
             operation.freeze_and_revoke().sessions[0].outcome, Outcome.KNOWN_ROLLED_BACK
         )
+
+    def test_native_query_scope_is_captured_and_view_expires(self):
+        from unittest.mock import patch
+
+        from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
+        from branespace.kernel.ports.memory.corpus import MemoryNativeSearchProfile
+
+        facts = self.facts()
+        self.publish(facts)
+        profile = MemoryNativeSearchProfile(
+            "test.ivf.v1", "sha256:" + "a" * 64, "ivf", "float32", "cosine"
+        )
+        with self.controller(facts, purpose="recall", pin=facts[2].generation_pin) as operation:
+            context = operation.provider_context
+            self.assertIsNone(context.with_transaction(lambda view: view.native_search_profile()))
+            snapshot = context.with_transaction(lambda view: view.snapshot())
+            with patch.object(
+                SelectedMemoryCorpusStore, "search_native", return_value=()
+            ) as search:
+
+                def work(view):
+                    self.assertEqual(
+                        view.search_native(
+                            profile=profile, query_f32le=facts[3][0].vector_f32le, limit=8
+                        ),
+                        (),
+                    )
+                    return view
+
+                stale = context.with_transaction(work)
+                search.assert_called_once_with(
+                    owner=facts[0],
+                    generation_pin=facts[2].generation_pin,
+                    high_water_sequence=snapshot.high_water_sequence,
+                    exclude_causal_id=facts[1].causal_exclusion_id,
+                    profile=profile,
+                    query_f32le=facts[3][0].vector_f32le,
+                    limit=8,
+                )
+            with self.assertRaises(MemoryCorpusUnavailable):
+                stale.native_search_profile()
+
+    def test_native_profile_and_search_are_recall_only(self):
+        facts = self.facts()
+        self.publish(facts)
+        for purpose in ("observe", "pin"):
+            for action in (
+                lambda view: view.native_search_profile(),
+                lambda view: view.search_native(profile=None, query_f32le=b""),
+            ):
+                with (
+                    self.subTest(purpose=purpose),
+                    self.controller(
+                        facts, purpose=purpose, pin=facts[2].generation_pin
+                    ) as operation,
+                    self.assertRaises(MemoryCorpusUnavailable),
+                ):
+                    operation.provider_context.with_transaction(action)

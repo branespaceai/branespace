@@ -20,7 +20,7 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
     error; there is no partial publication or silent omission of the mirror.
     """
     transactions.require_writable(connection)
-    prepared = _prepared_layout(connection, transactions, key=key, pin=pin)
+    prepared = prepared_layout(connection, transactions, key=key, pin=pin)
     if prepared is None:
         return
     job_id, _journal = prepared
@@ -44,7 +44,7 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
 
 def require_promotable_index(connection, transactions, *, key, pin):
     transactions.require_writable(connection)
-    prepared = _prepared_layout(connection, transactions, key=key, pin=pin)
+    prepared = prepared_layout(connection, transactions, key=key, pin=pin)
     if prepared is None:
         return
     _job_id, journal = prepared
@@ -53,7 +53,7 @@ def require_promotable_index(connection, transactions, *, key, pin):
         raise MemoryCorpusStorageError("Native Memory index has not settled.")
 
 
-def _prepared_layout(connection, transactions, *, key, pin):
+def prepared_layout(connection, transactions, *, key, pin):
     transactions.require_readable(connection)
     parent = row(
         connection,
