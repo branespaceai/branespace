@@ -102,11 +102,13 @@ APIs; pointing a server at Oracle must not require a client's local SQLite file.
   `memory/migrations/001_memory.sql` stored retained text/vectors and
   `003_memory_manager.sql` stored deletion/idempotency records. Those private
   migrations have since been removed; see the current checkpoint below.
-- [Relevance context preparation](../../../branespace/app/services/relevance/runtime/database.py)
-  seals a private SQLite file. The
-  original `relevance.local_vector/migrations/001_local_vector_relevance.sql`
-  schema included vector bytes and exact recovery evidence. Its foreign keys linked private
-  generations/operations, not the selected Core message or record tables.
+- At audit time, `branespace/app/services/relevance/runtime/database.py` sealed
+  a private SQLite file. That helper is now retired; current
+  [query composition](../../../branespace/app/services/relevance/query/local_execution.py)
+  uses selected-storage interfaces. The original
+  `relevance.local_vector/migrations/001_local_vector_relevance.sql` schema
+  included vector bytes and exact recovery evidence. Its foreign keys linked
+  private generations/operations, not the selected Core message or record tables.
 - [Message content writes](../../../branespace/app/services/agents/conversations/messages/message_graph.py)
   use `store_text_blocks_content` and `LocalObjectStore`. The
   [domain-record commands](../../../branespace/app/services/extensions/domain_records/commands.py)
@@ -654,7 +656,6 @@ diff whitespace checks passed for the changed code.
 All checks above are disposable SQLite R&D evidence. Native server-engine tests,
 release qualification, live-home cutover and the remaining ownership/normalization
 work are separate; this cleanup does not establish whole-instance completion.
-
 
 The complete disposable relevance rehearsal then passed:
 `PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m tools.development.reliability_rehearsal --plugin-root /private/tmp/branespace-unified-plugin-storage-20261017`.
