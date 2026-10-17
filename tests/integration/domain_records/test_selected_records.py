@@ -649,3 +649,241 @@ class PostgreSQLSelectedRecordTests(SelectedRecordContract, PostgreSQLRestoreFix
             self.assertEqual(
                 capture_object_roster(snapshot), ((record.record_id, record.content_object_id),)
             )
+
+
+class SQLiteNativeRecordFieldsTests(unittest.TestCase):
+    """Adapter slice in a real disposable Core DB; activation is not yet wired."""
+
+    def setUp(self):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import (
+            record_schema_objects,
+        )
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+        from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
+
+        retrieval.SQLiteSelectedRetrievalTests.setUp(self)
+        with self.storage.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+            self.principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+        self.layout = compile_record_layout(PLUGIN, record_declaration(reference=True))
+        self.target = compile_record_layout(PLUGIN, record_declaration("target"))
+        # Explicit disposable operator preparation, with no mounted runtime.
+        # Production catalog custody and activation are intentionally not implied.
+        with self.storage.session() as session:
+            for layout in (self.target, self.layout):
+                for obj in record_schema_objects(layout, declarations=(self.target, self.layout)):
+                    session._connection.execute(obj.sql)
+
+    def publish(self, document, *, layout=None, record=None, principal=None, fail_child=False):
+        from branespace.data_layer.domain_record_fields.rows import (
+            content_identity,
+            decompose_record,
+        )
+        from branespace.data_layer.sqlite.extensions.domain_records import fields as native
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        layout, principal = layout or self.layout, principal or self.principal
+        with self.storage.session() as session, session.transaction() as scope:
+            registry = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            record_id = (
+                record.record_id
+                if record
+                else registry.create_brane_in_current_transaction(
+                    scope=scope,
+                    brane_type=layout.declaration.stable_brane_type,
+                    actor_id=principal.principal_id,
+                ).id
+            )
+            if record is None:
+                record_resource_ownership(
+                    registry=registry,
+                    ownership=session.ownership,
+                    transaction_scope=scope,
+                    principal_scope=principal,
+                    resource_id=record_id,
+                    actor_id=principal.principal_id,
+                )
+            version_id = registry.create_brane_in_current_transaction(
+                scope=scope,
+                brane_type=layout.declaration.version_brane_type,
+                actor_id=principal.principal_id,
+            ).id
+            session.structured_content.publish(
+                brane_id=version_id,
+                schema_id=layout.declaration.record_schema_id,
+                scope=scope,
+                content=canonical_json_bytes(
+                    {"record_schema_id": layout.declaration.record_schema_id, "value": document}
+                ),
+            )
+            event = session.events.append(
+                event_type=layout.declaration.created_event_type
+                if record is None
+                else layout.declaration.replaced_event_type,
+                actor_id=principal.principal_id,
+                source="fixture.native_fields",
+                payload={"record_id": record_id},
+            )
+            version = native.RecordVersion(
+                record_id,
+                1 if record is None else record.revision + 1,
+                version_id,
+                content_identity(layout, document),
+                event.id,
+            )
+            store = native.SQLiteRecordFields(
+                session._connection, layout=layout, principal=principal
+            )
+            import sqlite3
+
+            try:
+                if fail_child:
+                    rows = decompose_record(layout, document)
+                    corrupt = replace(
+                        rows, rows=(*rows.rows[:-1], replace(rows.rows[-1], values=("x" * 90,)))
+                    )
+                    with patch.object(native, "decompose_record", return_value=corrupt):
+                        store.publish(version, document)
+                else:
+                    store.publish(version, document)
+            except sqlite3.IntegrityError:
+                self.native_integrity_failure = True
+                raise
+        return version
+
+    @contextmanager
+    def native_failure(self):
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        self.native_integrity_failure = False
+        with self.assertRaises(ConversationStorageError):
+            yield
+        self.assertTrue(self.native_integrity_failure)
+
+    def read(self, version, *, principal=None, layout=None):
+        from branespace.data_layer.sqlite.extensions.domain_records.fields import SQLiteRecordFields
+
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            store = SQLiteRecordFields(
+                session._connection,
+                layout=layout or self.layout,
+                principal=principal or self.principal,
+            )
+            with patch(
+                "json.loads", side_effect=AssertionError("Record decoded a saved JSON document")
+            ):
+                return store.read(version)
+
+    def test_native_round_trip_preserves_values_without_json_document_reads(self):
+        from tests.unit.extensions.test_native_record_fields import sample_document
+
+        doc = sample_document()
+        first = self.publish(doc)
+        changed = {"label": "Changed", "detail": {}, "tags": []}
+        second = self.publish(changed, record=first)
+        self.assertEqual(dict(self.read(first)), doc)
+        self.assertEqual(dict(self.read(second)), changed)
+        self.assertFalse((self.home / "data" / "plugins").exists())
+
+    def test_missing_child_fails_even_while_canonical_content_is_intact(self):
+        from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
+
+        version = self.publish({"label": "Child", "tags": ["a", "b"]})
+        array = next(field.child for field in self.layout.root.fields if field.name == "tags")
+        items = array.fields[0].child
+        with self.storage.session() as session, session.transaction():
+            session._connection.execute(
+                f"DELETE FROM {identifier(items.name)} WHERE version_id=? AND i0=1",
+                (version.version_id,),
+            )
+            self.assertIsNotNone(
+                session._connection.execute(
+                    "SELECT 1 FROM structured_content_objects WHERE object_id=?",
+                    (version.content_object_id,),
+                ).fetchone()
+            )
+        with self.assertRaises(RecordFieldsIntegrityError):
+            self.read(version)
+
+    def test_native_foreign_key_rejects_missing_or_wrong_record_type(self):
+        target = self.publish({"label": "Correct"}, layout=self.target)
+        own_type = self.publish({"label": "Other type"})
+        good = self.publish({"label": "Linked", "target": target.record_id})
+        self.assertEqual(self.read(good)["target"], target.record_id)
+        for record_id in (str(uuid4()), own_type.record_id):
+            with self.native_failure():
+                self.publish({"label": "Invalid", "target": record_id})
+
+    def test_private_owner_cannot_read_or_reference_another_owners_native_record(self):
+        from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
+
+        foreign = ConversationStorageContract.provision_scope(
+            SimpleNamespace(provider=self.storage)
+        )
+        target = self.publish({"label": "Foreign"}, layout=self.target, principal=foreign)
+        with self.assertRaises(RecordFieldsIntegrityError):
+            self.read(target, layout=self.target)
+        with self.native_failure():
+            self.publish({"label": "Cross owner", "target": target.record_id})
+
+    def test_failed_native_child_write_rolls_back_graph_content_and_fields(self):
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
+
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            before = len(session.events.list_events())
+        with self.native_failure():
+            self.publish({"label": "Rollback", "tags": ["ok"]}, fail_child=True)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(len(session.events.list_events()), before)
+            for table in self.layout.tables:
+                self.assertEqual(
+                    session._connection.execute(
+                        f"SELECT count(*) FROM {identifier(table.name)}"
+                    ).fetchone()[0],
+                    0,
+                )
+
+    def test_native_scalar_bounds_reject_type_range_and_nul_length_bypasses(self):
+        import sqlite3
+
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
+
+        version = self.publish({"label": "Bounds", "text": "a\x00b", "count": 1, "enabled": True})
+        columns = {field.name: identifier(field.column) for field in self.layout.root.fields}
+        for name, value in (
+            ("text", "a\x00" + "b" * 8),
+            ("count", -1),
+            ("count", 1.5),
+            ("enabled", 2),
+        ):
+            with (
+                self.subTest(name=name, value=repr(value)),
+                self.storage.session() as session,
+                session.transaction(),
+                self.assertRaises(sqlite3.IntegrityError),
+            ):
+                session._connection.execute(
+                    f"UPDATE {identifier(self.layout.root.name)} SET {columns[name]}=? WHERE version_id=?",
+                    (value, version.version_id),
+                )
+        self.assertEqual(self.read(version)["text"], "a\x00b")
+
+    def test_field_dml_requires_the_callers_transaction(self):
+        from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
+        from branespace.data_layer.sqlite.extensions.domain_records.fields import SQLiteRecordFields
+
+        version = self.publish({"label": "Scope"})
+        with self.storage.session() as session, self.assertRaises(RecordFieldsIntegrityError):
+            SQLiteRecordFields(
+                session._connection, layout=self.layout, principal=self.principal
+            ).read(version)

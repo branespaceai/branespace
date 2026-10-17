@@ -216,3 +216,69 @@ The focused record/storage ADR tests and eleven corpus structural checks passed
 those two document-length failures, retained in
 `/private/tmp/brane-record-storage-adr-focused.log`. This records architecture
 approval and structural conformance, not implementation or engine qualification.
+
+
+## Native SQLite field foundation — 2026-10-17
+
+The first adapter slice is implemented in `data_layer/domain_record_fields` and
+`data_layer/sqlite/extensions/domain_records`. It compiles an already validated
+inert declaration into bounded, deterministic per-shape field/child tables and
+explicit reference keys. The compiler performs no DDL. SQLite schema construction
+returns an exact plan; the DML adapter neither creates tables nor commits. Only
+disposable tests apply the plan at this checkpoint. No runtime eligibility follows
+from constructing either component.
+
+The selected Core SQLite transaction now has a tested internal adapter path for
+native scalar/child writes, exact historical reads, native target-type foreign
+keys, owner equality and canonical version identity verification. The test builds
+real Core branes, ownership, retained encoding and lifecycle events, then publishes
+fields in that same transaction. A failing child write rolls it all back. Reads
+succeed while JSON-document decoding is disabled and fail on missing native rows
+instead of reading the retained encoding. Optional, absent, empty, null, Unicode,
+embedded NUL, ordered/duplicate array items and exact 64-bit integers are covered.
+
+Focused command, using the development Python 3.14 interpreter with `-B` and
+`PYTHONPATH=.` from this isolated checkout:
+
+```sh
+python -B -m unittest -v \
+  tests.unit.extensions.test_native_record_fields \
+  tests.integration.domain_records.test_selected_records.SQLiteNativeRecordFieldsTests \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs.AcceptedPluginDomainRecordAdrTests.test_generic_core_and_shell_implementation_has_no_domain_vocabulary
+```
+
+**17 checks passed** in 7.594 seconds; evidence:
+`/private/tmp/brane-native-record-fields-final-verified.log`. Initial failures
+revealed a tuple used in the compiler's canonical identity and fixture assertions
+that expected a raw SQLite exception outside the deliberately sanitized Core
+session. Their logs remain in `/private/tmp/brane-native-record-fields-unit-before.log`,
+`/private/tmp/brane-native-record-fields-first.log` and
+`/private/tmp/brane-native-record-fields-wrapped-errors.log`. A disposable test
+connection warning was corrected before the final run.
+
+A separate probe parsed the actual unchanged CRM/ERP manifests at plugin commit
+`95e152f568246b74e8f56c3da6d28b28c5bc6c6c`, generated schema-valid synthetic values,
+and round-tripped all **14 types**, **30 field/child tables** and **17 declared
+references** through this native adapter in disposable Core databases. Evidence:
+`/private/tmp/brane-native-record-manifest-probe.py` and `.log`. This preserves the
+current declarations mechanically; it does not normalize the opaque legacy CRM
+report query or establish that the business schemas satisfy 3NF.
+
+Ruff lint/format and the four affected Python structure scopes pass. Parent
+`data_layer` and SQLite extension directories remain within the 15-entry limit.
+The explicit test inventory adds the new unit module and removes one assignment
+whose module no longer exists; ordering is intact, 60 pre-existing unassigned
+modules remain, and the inventory's pre-existing 1,680-line violation is unchanged.
+No size exception or limit was added. Full test inventory or exhaustive suites
+were not run.
+
+Still required: the host-only session port and ordinary CRUD composition; exact
+catalog intent/reconciliation, controlled maintenance and activation; native
+mutation/recovery guards; PostgreSQL/Oracle/MySQL/SQL Server implementations; the
+new CRM historical report/reference grammar and each owner's functional-dependency
+review. Presence/cardinality fields in this prototype are structural projections
+of an exact version, not a claim that schema conversion proves 3NF. Application
+reads still use the old document decoder until that integration is complete.
+This is focused R&D evidence, not release qualification, a live-home migration or
+permission to activate an incomplete schema.
