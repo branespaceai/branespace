@@ -583,3 +583,92 @@ that legacy remediation remains open. Reports are
 `/private/tmp/brane-native-capabilities-plugin-structure.json`.
 SQL Server native execution, complete product suites and release qualification
 were not run. No release coordinates or recovery-profile fingerprints were repinned.
+
+## R&D checkpoint: scoped native query access (2026-10-17)
+
+The existing selected-database plugin query view now exposes two closed reads:
+`native_candidates(query_f32le, limit)` and `candidate_vectors(candidates)`.
+The host supplies the captured promoted generation, exact embedding space and
+maintenance authorization digest. The caller supplies neither a database nor an
+index, Job, SQL statement, operator credential or provisioning callback.
+
+Native nomination returns at most 2,048 exact message/content references; hydration
+returns at most 32 original float32 vectors with lexical term counts, preserving
+input order and excluding ineligible sources. Conflicting identities fail. Adapter
+results are checked for closed types, cardinality, duplicates, content identity,
+vector width and requested ordering before crossing the plugin boundary.
+Ranking, lexical weighting, score interpretation and candidate budgets remain
+provider responsibilities. In particular, corpus-wide lexical document frequencies
+must not become candidate-only statistics when native ranking is connected.
+
+Both methods inherit the callback's selected history, current promotion,
+publication readiness, thread, deadline and authorization checks. A caught read
+failure still poisons the callback. Retained views, revoked authority and missing
+indexes cannot release results. Read failures do not start DDL or fall back to a
+scan. The existing bounded exact reader remains unchanged.
+
+The new Oracle fixture exercises real native layout preparation, publication,
+index construction, promotion, nomination and hydration using disposable
+principals and synthetic messages. Its host authority callbacks are deliberately
+controlled test guards; this is not a full production native-ranking HTTP flow.
+Seven focused Oracle cases passed: the initial six in **21.045 seconds**, then
+adapter-output validation in **9.750 seconds**. They cover a 64-vector corpus,
+40 nominations and two hydration batches without calling the full-page reader;
+malformed requests and adapter results; wrong content/history; expired and
+cross-thread invocation; revocation before release; and a removed native index.
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py \
+  tests.integration.relevance.storage.test_native_query_context.OracleNativeQueryContextTests
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py \
+  tests.integration.relevance.storage.test_native_query_context.OracleNativeQueryContextTests.test_malformed_adapter_results_are_not_released_to_plugin
+```
+
+Logs: `/private/tmp/brane-native-query-context-first.log` and
+`/private/tmp/brane-native-query-context-output-validation.log`. The initial
+fixture incorrectly omitted the history reader's required `None` argument;
+that fixture-only failure is retained in
+`/private/tmp/brane-native-query-context-before.log`.
+
+Three real SQLite HTTP/query checks passed in **13.078 seconds**: existing private
+message retrieval, callback/model separation, and rejection when an exact-only
+generation is incorrectly asked for native nomination. The last case deliberately
+catches the read error inside the callback and proves that no HTTP results escape.
+
+```sh
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests.test_native_query_of_exact_generation_cannot_fall_back_or_release_partial_results \
+  tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests.test_real_query_returns_indexed_private_target \
+  tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests.test_selected_query_view_is_readonly_scoped_and_excludes_model_dispatch
+```
+
+Evidence: `/private/tmp/brane-native-query-context-sqlite.log`. Ruff, formatting,
+AST parsing and the four affected source/test directory structure checks passed;
+the structural report is `/private/tmp/brane-native-query-context-structure.json`.
+This checkpoint adds no native-ranking construction choice and does not compose
+operator provisioning into the production worker. The plugin's fresh recipe
+continues to use bounded exact retrieval. Native ranking and whole-corpus lexical
+facts, standard mixed-facet support, retirement/recovery, other native database
+profiles and complete fresh-instance rehearsal remain open. The live dev home,
+release pins and qualification state are unchanged.
+
+The two layer-import checks passed in **1.125 seconds**, and the Core consumer
+port check passed in **1.992 seconds**:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage
+```
+
+Logs: `/private/tmp/brane-native-query-context-boundaries.log` and
+`/private/tmp/brane-native-query-context-port-boundary.log`. PostgreSQL, MySQL and
+SQL Server native execution, whole-product suites and release qualification were
+not run for this query-view slice.

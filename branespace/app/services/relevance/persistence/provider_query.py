@@ -10,6 +10,11 @@ from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_PLUGIN_ID,
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.relevance.message_vectors import (
+    MessageVector,
+    MessageVectorCandidate,
+    MessageVectorSearch,
+)
 from branespace.kernel.ports.relevance.projection_generations import ProjectionPublicationState
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
@@ -214,6 +219,59 @@ class _MessageQuerySnapshot:
             return self.__count
 
         return self.__invoke(count)
+
+    def native_candidates(self, *, query_f32le, limit=64):
+        def read():
+            request = MessageVectorSearch(
+                self.__generation.promoted,
+                self.__owner._record.authorization_digest,
+                self.__owner._space,
+                query_f32le,
+                limit,
+            )
+            candidates = self.__session.message_vectors.search_native(request)
+            if (
+                type(candidates) is not tuple
+                or len(candidates) > limit
+                or any(type(item) is not MessageVectorCandidate for item in candidates)
+                or len({item.message_id for item in candidates}) != len(candidates)
+            ):
+                raise ProjectionStorageUnavailable("Native message nomination is invalid.")
+            return candidates
+
+        return self.__invoke(read)
+
+    def candidate_vectors(self, candidates):
+        def read():
+            if (
+                type(candidates) is not tuple
+                or len(candidates) > 32
+                or any(type(item) is not MessageVectorCandidate for item in candidates)
+                or len({item.message_id for item in candidates}) != len(candidates)
+            ):
+                raise ProjectionStorageUnavailable("Message candidate batch is invalid.")
+            values = self.__session.message_vectors.read_candidates(
+                job_id=self.__generation.promoted.job_id,
+                vector_space=self.__owner._space,
+                candidates=candidates,
+            )
+            if type(values) is not tuple or any(type(item) is not MessageVector for item in values):
+                raise ProjectionStorageUnavailable("Message candidate values are invalid.")
+            expected = {item.message_id: item.content_object_id for item in candidates}
+            positions = {item.message_id: index for index, item in enumerate(candidates)}
+            identifiers = tuple(item.message_id for item in values)
+            if (
+                any(expected.get(item.message_id) != item.content_object_id for item in values)
+                or len(set(identifiers)) != len(identifiers)
+                or any(
+                    len(item.vector_f32le) != self.__owner._space.dimensions * 4 for item in values
+                )
+                or identifiers != tuple(sorted(identifiers, key=positions.__getitem__))
+            ):
+                raise ProjectionStorageUnavailable("Message candidate identity differs.")
+            return values
+
+        return self.__invoke(read)
 
     def vectors(self, *, after_message_id=None):
         def read():

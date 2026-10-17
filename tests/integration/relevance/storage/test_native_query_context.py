@@ -1,0 +1,226 @@
+"""Real native ANN through the revocable, selected-generation plugin read view."""
+
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.relevance.persistence.provider_query import (
+    SelectedMessageQueryController,
+)
+from branespace.kernel.ports.relevance.message_vectors import MessageVectorCandidate
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    ProjectionStorageUnavailable,
+)
+from tests.integration.relevance.storage import test_native_vector_query as native_queries
+from tests.integration.relevance.storage.native_oracle_fixture import NativeOracleVectorFixture
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleNativeQueryContextTests(NativeOracleVectorFixture, unittest.TestCase):
+    ready = native_queries.OracleNativeVectorQueryTests.ready
+
+    def bind(self, *, count=16):
+        request, query, vectors, parent = self.ready(count=count)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
+            self.store_type = type(session.message_vectors)
+        self.allowed, self.checks = True, []
+
+        def require_authority():
+            self.checks.append("authority")
+            if not self.allowed:
+                raise ProjectionStorageUnavailable("Synthetic revocation")
+
+        def require_selected_authority(storage):
+            storage.source.session.require_coherent_read()
+            self.checks.append("selected")
+            require_authority()
+
+        @contextmanager
+        def open_snapshot():
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                yield SimpleNamespace(source=SimpleNamespace(session=session))
+
+        controller = SelectedMessageQueryController(
+            operation=SimpleNamespace(
+                deadline_unix_ms=int(time.time() * 1000) + 60_000,
+                authority_id=parent.authorization.payload["source_authority_id"],
+                authority_binding_digest="sha256:" + "a" * 64,
+            ),
+            record=parent,
+            vector_space=request.vector_space,
+            history=history,
+            open_snapshot=open_snapshot,
+            require_authority=require_authority,
+            require_selected_authority=require_selected_authority,
+        )
+        self.addCleanup(controller.revoke)
+        return controller, request, query, vectors
+
+    def test_native_nomination_and_exact_hydration_share_authorized_snapshot(self):
+        controller, request, query, vectors = self.bind(count=64)
+        expected = {item.message_id: item for item in vectors}
+        retained = []
+
+        def read(view):
+            retained.append(view)
+            self.assertEqual(view.generation().promoted.job_id, request.job_id)
+            found = view.native_candidates(query_f32le=query.query_f32le, limit=40)
+            self.assertEqual(len(found), 40)
+            hydrated = view.candidate_vectors(found[:32]) + view.candidate_vectors(found[32:])
+            self.assertEqual(hydrated, tuple(expected[item.message_id] for item in found))
+            self.assertEqual(hydrated[0], vectors[0])
+            for name in ("execute", "connection", "transaction", "publish_vectors", "prepare"):
+                self.assertFalse(hasattr(view, name), name)
+            return found
+
+        with patch.object(self.store_type, "read_page", side_effect=AssertionError("full scan")):
+            found = controller.with_snapshot(read)
+        self.assertEqual(len(found), 40)
+        self.assertGreaterEqual(self.checks.count("selected"), 2)
+        for method in (
+            lambda: retained[0].native_candidates(query_f32le=query.query_f32le),
+            lambda: retained[0].candidate_vectors(found[:1]),
+        ):
+            with self.assertRaises(ProjectionStorageUnavailable):
+                method()
+
+    def test_bad_inputs_poison_snapshot_even_when_plugin_catches_error(self):
+        controller, _, query, vectors = self.bind()
+        candidate = MessageVectorCandidate(vectors[0].message_id, vectors[0].content_object_id)
+        bad_calls = (
+            lambda view: view.native_candidates(query_f32le=query.query_f32le, limit=True),
+            lambda view: view.native_candidates(query_f32le=query.query_f32le, limit=2049),
+            lambda view: view.native_candidates(query_f32le=b"wrong dimension"),
+            lambda view: view.candidate_vectors([candidate]),
+            lambda view: view.candidate_vectors((candidate, candidate)),
+            lambda view: view.candidate_vectors((candidate,) * 33),
+        )
+        for call in bad_calls:
+            with self.subTest(call=bad_calls.index(call)):
+
+                def read(view, call=call):
+                    with self.assertRaises((ValueError, ProjectionStorageUnavailable)):
+                        call(view)
+                    return "must not be released"
+
+                with (
+                    patch.object(
+                        self.store_type, "search_native", side_effect=AssertionError("SQL")
+                    ),
+                    patch.object(
+                        self.store_type, "read_candidates", side_effect=AssertionError("SQL")
+                    ),
+                    self.assertRaises(ProjectionStorageUnavailable),
+                ):
+                    controller.with_snapshot(read)
+
+    def test_malformed_adapter_results_are_not_released_to_plugin(self):
+        controller, _, query, vectors = self.bind()
+        candidates = tuple(
+            MessageVectorCandidate(item.message_id, item.content_object_id) for item in vectors[:2]
+        )
+        bad_nominations = ([candidates[0]], candidates * 2, candidates)
+        for result in bad_nominations:
+            with (
+                self.subTest(nomination=type(result).__name__, count=len(result)),
+                patch.object(self.store_type, "search_native", return_value=result),
+                self.assertRaises(ProjectionStorageUnavailable),
+            ):
+                controller.with_snapshot(
+                    lambda view: view.native_candidates(query_f32le=query.query_f32le, limit=1)
+                )
+        bad_vectors = (
+            list(vectors[:2]),
+            (vectors[1], vectors[0]),
+            (vectors[0], vectors[0]),
+            (vectors[2],),
+            (replace(vectors[0], vector_f32le=b"\x00" * 4),),
+        )
+        for result in bad_vectors:
+            with (
+                self.subTest(values=bad_vectors.index(result)),
+                patch.object(self.store_type, "read_candidates", return_value=result),
+                self.assertRaises(ProjectionStorageUnavailable),
+            ):
+                controller.with_snapshot(lambda view: view.candidate_vectors(candidates))
+
+    def test_wrong_content_identity_and_foreign_history_cannot_release_vectors(self):
+        controller, _, query, vectors = self.bind()
+        changed = MessageVectorCandidate(vectors[0].message_id, vectors[1].content_object_id)
+        with self.assertRaises(ProjectionStorageUnavailable):
+            controller.with_snapshot(lambda view: view.candidate_vectors((changed,)))
+        foreign_id = str(uuid4())
+        foreign = replace(
+            controller._history,
+            history_id=foreign_id,
+            identity=replace(controller._history.identity, history_id=foreign_id),
+        )
+        with (
+            patch.object(controller, "_history", foreign),
+            patch.object(self.store_type, "search_native", side_effect=AssertionError("ANN")),
+            self.assertRaises(ProjectionStorageUnavailable),
+        ):
+            controller.with_snapshot(
+                lambda view: view.native_candidates(query_f32le=query.query_f32le)
+            )
+
+    def test_revocation_after_native_read_withholds_result_and_blocks_later_sql(self):
+        controller, _, query, _ = self.bind()
+
+        def read(view):
+            result = view.native_candidates(query_f32le=query.query_f32le)
+            self.assertTrue(result)
+            self.allowed = False
+            return result
+
+        with self.assertRaises(ProjectionStorageUnavailable):
+            controller.with_snapshot(read)
+        with (
+            patch.object(self.store_type, "search_native", side_effect=AssertionError("ANN")),
+            self.assertRaises(ProjectionStorageUnavailable),
+        ):
+            controller.with_snapshot(
+                lambda view: view.native_candidates(query_f32le=query.query_f32le)
+            )
+
+    def test_wrong_thread_and_expired_invocation_cannot_enter_native_query(self):
+        controller, _, query, _ = self.bind()
+
+        def read(view):
+            return view.native_candidates(query_f32le=query.query_f32le)
+
+        with (
+            patch.object(self.store_type, "search_native", side_effect=AssertionError("ANN")),
+            ThreadPoolExecutor(max_workers=1) as worker,
+        ):
+            with self.assertRaises(ProjectionStorageUnavailable):
+                worker.submit(controller.with_snapshot, read).result(timeout=5)
+            controller._operation.deadline_unix_ms = 0
+            with self.assertRaises(ProjectionStorageUnavailable):
+                controller.with_snapshot(read)
+
+    def test_missing_index_is_unavailable_without_scan_or_hydration_fallback(self):
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import execute
+        from branespace.data_layer.oracle.models.native_vector_indexes import index_name
+
+        controller, request, query, _ = self.bind()
+        with open_connection(self.owner) as connection:
+            execute(connection, f'DROP INDEX "{index_name(request.job_id)}"')
+        with (
+            patch.object(self.store_type, "read_page", side_effect=AssertionError("full scan")),
+            patch.object(
+                self.store_type, "read_candidates", side_effect=AssertionError("fallback")
+            ),
+            self.assertRaises(ProjectionStorageUnavailable),
+        ):
+            controller.with_snapshot(
+                lambda view: view.native_candidates(query_f32le=query.query_f32le)
+            )

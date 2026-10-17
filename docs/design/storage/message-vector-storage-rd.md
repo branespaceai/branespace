@@ -953,9 +953,11 @@ Ordinary plugin activation still needs removal of its private schema records.
 Operator retirement, other facets and record sources must also move to selected
 storage. Native capability discovery now reaches the pure planner (see the
 [native provisioning checkpoint](native-vector-space-provisioning.md)). Native
-recipe selection and provisioning still need composition with the actual worker
-and query; adapter-level ANN evidence alone is insufficient. PostgreSQL/MySQL
-evidence above covers bounded exact text retrieval, not their native ANN profiles.
+candidate nomination and exact hydration now also pass through the scoped plugin
+query view. Recipe selection and provisioning still need composition with the
+actual worker and ranking handler; adapter-level and scoped-view ANN evidence
+alone are insufficient. PostgreSQL/MySQL evidence above covers bounded exact
+text retrieval, not their native ANN profiles.
 
 Memory's proposition/version/vector/forget state, skill operation ledgers and
 remaining relational normalization in the audit are unfinished. SQL Server native

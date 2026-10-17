@@ -385,6 +385,40 @@ class SelectedRetrievalContract:
             contexts[0].embed_query()
         self.assertEqual(model_calls, [])
 
+    def test_native_query_of_exact_generation_cannot_fall_back_or_release_partial_results(self):
+        from branespace.app.services.relevance.persistence.provider_query import (
+            SelectedMessageQueryController,
+        )
+        from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+            ProjectionStorageUnavailable,
+        )
+
+        self.prepare_index()
+        self.authorize_query()
+        original = SelectedMessageQueryController.with_snapshot
+        attempts = []
+
+        def invalid(controller, work):
+            def read(view):
+                (vector, *_) = view.vectors()
+                attempts.append(True)
+                with self.assertRaises(ValueError):
+                    view.native_candidates(query_f32le=vector.vector_f32le)
+                # Catching unsupported native nomination cannot release another
+                # result or turn this descriptor into a full-scan fallback.
+                with self.assertRaises(ProjectionStorageUnavailable):
+                    view.vector_count()
+                return "must not be released"
+
+            return original(controller, read)
+
+        with patch.object(SelectedMessageQueryController, "with_snapshot", invalid):
+            response = self.query()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(attempts, [True])
+        self.assertNotIn("results", response.json())
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
     def test_caught_invalid_vector_read_cannot_release_a_query_snapshot(self):
         from branespace.app.services.relevance.persistence.provider_query import (
             SelectedMessageQueryController,

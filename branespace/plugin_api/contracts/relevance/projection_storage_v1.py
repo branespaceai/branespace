@@ -128,6 +128,29 @@ class MessageProjectionQuerySnapshot(Protocol):
 
     def vector_count(self) -> int: ...
 
+    def native_candidates(
+        self, *, query_f32le: bytes, limit: int = 64
+    ) -> tuple[MessageVectorCandidate, ...]:
+        """Nominate up to 2,048 exact references in the captured generation.
+
+        The host supplies generation, space and authorization; callers cannot
+        select a database, index or Job. Requires its completed native index.
+        Missing/unsupported indexes fail without provisioning or a scan fallback.
+        These are nominations, not ranking scores or independent authority.
+        """
+        ...
+
+    def candidate_vectors(
+        self, candidates: tuple[MessageVectorCandidate, ...]
+    ) -> tuple[MessageVector, ...]:
+        """Hydrate at most 32 unique exact references in this same generation.
+
+        Preserve input order; omit sources no longer eligible in this snapshot.
+        Conflicting content identity fails. Returns original float32 values and
+        lexical term counts for provider-owned ranking, never source bodies.
+        """
+        ...
+
     def vectors(self, *, after_message_id: str | None = None) -> tuple[MessageVector, ...]:
         """At most 32 eligible vectors, within the bounded exact-read profile.
 
@@ -151,6 +174,7 @@ __all__ = (
     "ProjectionQueryGeneration",
     "MessageLexicalTerm",
     "MessageVector",
+    "MessageVectorCandidate",
     "ProjectionGenerationRecord",
     "ProjectionOperationRecord",
     "ProjectionOperationState",
