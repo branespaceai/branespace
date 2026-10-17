@@ -1230,6 +1230,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.substrate.restore.sqlserver.test_core_storage" = "integration"
 "tests.integration.substrate.restore.sqlserver.test_guards" = "integration"
 "tests.integration.substrate.restore.sqlserver.test_json_keys" = "integration"
+"tests.integration.substrate.restore.sqlserver.test_record_shapes" = "integration"
 "tests.integration.substrate.restore.sqlserver.test_relevance_contracts" = "integration"
 "tests.integration.substrate.restore.sqlserver.test_setup" = "integration"
 "tests.integration.substrate.restore.sqlserver.test_startup" = "integration"

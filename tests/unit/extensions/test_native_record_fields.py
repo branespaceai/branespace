@@ -417,3 +417,52 @@ class MySQLRecordDefinitionTests(unittest.TestCase):
         changed["native_declarations"][0]["arbitrary_sql"] = "DROP TABLE branes"
         with self.assertRaises(RecordSchemaUnavailable):
             plan_from_facts(changed)
+
+
+class SQLServerRecordDefinitionTests(unittest.TestCase):
+    def test_names_are_owner_scoped_and_declaration_text_cannot_become_sql(self):
+        from branespace.data_layer.sqlserver.extensions.record_schema import (
+            identifier,
+            record_schema_objects,
+        )
+
+        malicious = "x'); DROP TABLE branes; --"
+        declaration = record_declaration()
+        schema = dict(declaration.record_schema)
+        schema["properties"] = dict(schema["properties"]) | {
+            malicious: {"type": "string", "const": malicious + "\x00😀"}
+        }
+        names = []
+        for plugin in ("fixture.alpha", "fixture.beta"):
+            layout = compile_record_layout(plugin, replace(declaration, record_schema=schema))
+            objects = record_schema_objects(layout, declarations=(layout,))
+            names.append({obj.name for obj in objects})
+            for obj in objects:
+                self.assertNotIn(malicious, obj.sql)
+                self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_g)?$")
+                self.assertIn("[__core__].", obj.sql)
+        self.assertTrue(names[0].isdisjoint(names[1]))
+        for value in ("a]; DROP TABLE branes", "a.b", "a" * 129, "", None):
+            with self.subTest(value=value), self.assertRaises(RecordLayoutUnsupported):
+                identifier(value)
+
+    def test_schema_plan_is_inert_deterministic_and_binds_every_native_object(self):
+        from branespace.data_layer.sqlserver.extensions.record_schema import schema_plan
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+
+        request = RecordSchemaRequest(
+            PLUGIN,
+            "1.0.0",
+            "sha256:" + "a" * 64,
+            None,
+            (record_declaration(reference=True), record_declaration("target")),
+        )
+        plan = schema_plan(request)
+        self.assertEqual(plan, schema_plan(request))
+        self.assertEqual(plan.digest, schema_plan(request).digest)
+        names = [obj.name for objects in plan.objects for obj in objects]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertNotEqual(
+            plan.digest,
+            schema_plan(replace(request, plugin_id="another.owner")).digest,
+        )

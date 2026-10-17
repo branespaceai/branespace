@@ -7,11 +7,12 @@ release qualification.
 
 ## Concrete remaining gap
 
-SQLite, PostgreSQL and Oracle ordinary record writes and reads now use prepared
-native fields through a typed selected-session port. Create/replace publish fields
-atomically with the canonical graph and retained encoding; reads no longer decode that encoding.
-MySQL and SQL Server still need this native-field implementation and currently
-refuse record preparation rather than use a serialized fallback. The
+SQLite, PostgreSQL, Oracle and MySQL ordinary record writes and reads now use
+prepared native fields through a typed selected-session port. Create/replace
+publish fields atomically with the canonical graph and retained encoding; reads
+no longer decode that encoding. SQL Server still needs native-field runtime,
+preparation and recovery integration and currently refuses record preparation
+rather than using a serialized fallback. The
 existing `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
 projection, separate from complete native business fields. Running-service
 maintenance orchestration and the report/reference correction below also remain.
@@ -669,3 +670,74 @@ activation maintenance, CRM historical-report references, and owner-level
 normalization review of the CRM/ERP models. Optional explicitly configured
 plugin-owned external databases remain available under ADR-154. This checkpoint
 adds no hidden alternate store or fallback.
+
+
+## SQL Server schema R&D checkpoint — 2026-10-18
+
+An inert SQL Server compiler now generates native scalar columns, ordered child
+tables, foreign keys and guards from the same admitted record declarations. The
+physical names remain scoped to the declaring plugin and exact record shape.
+This compiler is not yet connected to record sessions, activation maintenance,
+catalog admission, runtime grants or recovery. SQL Server record preparation
+continues to refuse admission; this checkpoint does not claim usable native
+business-record persistence on that adapter.
+
+The first 24 generated cases passed on SQL Server 2025 Express 64-bit
+`17.0.1000.7` in the authorized Windows test VM, through the existing local
+integrated identity and .NET SqlClient. The probe created a random schema in
+`tempdb` inside one transaction, used a savepoint per case and rolled everything
+back. Readback confirmed that the temporary schema was absent afterward. It
+created no login or persistent grant and changed no existing application schema.
+The minimal graph fixture is not the complete provider schema or a privilege,
+ODBC/TLS, activation, backup or recovery rehearsal.
+
+The tested cases covered nested/ordered native values, absent/empty/null fields,
+NUL and supplementary Unicode characters, exact integers, field bounds,
+foreign-key existence, private ownership, exact stable/version types, child
+membership, immutable versions and set-based trigger rejection. SQL Server's
+binary `nvarchar` collation counts supplementary characters as two units; native
+field-length checks therefore use its supplementary-character-aware collation,
+while stored values retain binary collation. The probe's initial generated JSON
+SHA-256 was `fc08d62aada5adf839e1eb61f112a6ee95d26b34ba4035a3adfe7e6acc39bac7`.
+
+Final source review added explicit byte-length equality alongside binary equality
+and five terminal-NUL cases. The resulting 29-case probe has SHA-256
+`64ec29a3521e9aae0c48fc88bd20206fc65c918cfe601f64017ab5f37af6fa65`.
+Its native rerun is pending because the Mac locked after the initial successful
+probe. The initial 24 passes must not be reported as validation of this later
+revision. The registered ODBC integration test itself has not run in this session.
+The probe SQL comes from
+`tests.integration.substrate.restore.sqlserver.test_record_shapes.probe_plan`.
+
+Local Python 3.14 checks passed: 28 cases from the following command, plus Ruff,
+formatting, `git diff --check` and structural checks on the four changed
+source/test/tool directories. No new structural allowance was added.
+
+```sh
+PYTHONPATH=. python -B -m unittest -q \
+  tests.unit.extensions.test_native_record_fields \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+```
+
+The 44 import/core-boundary checks also passed:
+
+```sh
+PYTHONPATH=. python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries
+```
+
+Their initial restricted run could not create temporary source fixtures; the
+rerun used ordinary write access to the isolated checkout. The new integration
+module is registered in the existing test-tier inventory; the previously
+documented global inventory reconciliation remains open. No release artifact,
+compatibility profile or development home was changed.
+
+## Deletion API gap
+
+The current typed record API supports `tombstone()`. It removes a record from
+active use but retains its versions and content. It is not physical deletion.
+The owner's 2026-10-18 question correctly identifies permanent deletion as a
+legitimate operation that is absent from the present implementation. A separate
+bounded design must specify its references, retained history and deletion
+semantics before changing the accepted immutable-version boundary. This note
+records the gap and does not authorize a purge or reinterpret tombstoning as one.
