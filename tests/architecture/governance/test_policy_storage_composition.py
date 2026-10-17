@@ -401,6 +401,7 @@ class StartupStorageFactoryTests(unittest.TestCase):
         storage = Path(
             "docs/adr/decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md"
         ).read_text()
+        storage = " ".join(storage.split())
         self.assertIn("transient exact-reference credentials", storage)
         self.assertIn("a pass never authorizes creation", storage)
 

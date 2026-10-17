@@ -44,11 +44,18 @@ def _parts(
     provider_plugin_id: str = "ai.branespace.memory.fixture",
     memory_scope_id: str = "agent.memory.scope.personal.v1",
     memory_scope_digest: str = _digest("3"),
+    source_space=None,
+    target_space=None,
 ) -> _AuthorizationParts:
     target_provider_id = "fixture.ollama.embedding"
     target_provider_plugin_id = "ai.branespace.provider.ollama"
     target_model_id = "qwen3-embedding:0.6b"
     target_vector_space_digest = _digest("7")
+    if target_space is not None:
+        target_provider_id = target_space.payload["provider_id"]
+        target_provider_plugin_id = target_space.payload["provider_plugin_id"]
+        target_model_id = target_space.model_id
+        target_vector_space_digest = target_space.digest
     target_connection_type_id = "ollama.local.runtime"
     target_scope = ModelEmbeddingAuthorityScope.from_parts(
         provider_id=target_provider_id,
@@ -95,9 +102,13 @@ def _parts(
         provider_runtime_artifact_revision=_digest("2"),
         memory_scope_id=memory_scope_id,
         memory_scope_digest=memory_scope_digest,
-        source_embedding_provider_id="fixture.previous.embedding",
-        source_embedding_model_id="nomic-embed-text-v2-moe:latest",
-        source_vector_space_digest=_digest("4"),
+        source_embedding_provider_id="fixture.previous.embedding"
+        if source_space is None
+        else source_space.payload["provider_id"],
+        source_embedding_model_id="nomic-embed-text-v2-moe:latest"
+        if source_space is None
+        else source_space.model_id,
+        source_vector_space_digest=_digest("4") if source_space is None else source_space.digest,
         target_embedding_binding_payload=target_binding,
         target_embedding_authority_scope=target_scope,
         target_connection_type_digest=_digest("9"),

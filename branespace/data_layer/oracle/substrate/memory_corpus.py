@@ -164,6 +164,15 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
                 for item in items
             ),
         )
+        from branespace.data_layer.oracle.memory.native_publication import publish_layout
+
+        publish_layout(
+            self._connection,
+            self._transactions,
+            key=key,
+            pin=pin,
+            vectors=tuple((item.memory_id, item.revision, item.vector_f32le) for item in items),
+        )
 
     def _page(self, key, pin, high_water, exclusion, after, limit):
         return self._rows(
@@ -412,6 +421,15 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
                 "VALUES (:1, :2, :3, :4, :5)"
             ),
             ((key, pin, candidate.memory_id, candidate.revision, self._encode(raw)),),
+        )
+        from branespace.data_layer.oracle.memory.native_publication import publish_layout
+
+        publish_layout(
+            self._connection,
+            self._transactions,
+            key=key,
+            pin=pin,
+            vectors=((candidate.memory_id, candidate.revision, raw),),
         )
 
     def _update_rebuild_checkpoint(self, job_id, state, sequence, memory_id):

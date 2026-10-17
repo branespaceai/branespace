@@ -34,6 +34,31 @@ from branespace.kernel.ports.relevance.native_vector_layouts import (
 )
 
 
+def require_separate_targets(operator, runtime, revision):
+    if (
+        type(operator) is not OracleDestination
+        or type(runtime) is not OracleDestination
+        or type(revision) is not CoreStorageRevision
+        or operator.user != operator.namespace
+        or runtime.user == operator.user
+        or any(
+            getattr(operator, name) != getattr(runtime, name)
+            for name in (
+                "host",
+                "port",
+                "service_name",
+                "sid",
+                "namespace",
+                "tls_ca_certificate",
+                "local_tcp",
+                "tls_root_certificate",
+                "tls_root_sha256",
+            )
+        )
+    ):
+        raise NativeVectorLayoutUnavailable("Native vector preparation target is invalid.")
+
+
 class OracleNativeVectorLayoutProvisioner:
     """Inert constructor; opening this port requires an explicit acquired Job.
 
@@ -42,28 +67,7 @@ class OracleNativeVectorLayoutProvisioner:
     """
 
     def __init__(self, operator, runtime, revision):
-        if (
-            type(operator) is not OracleDestination
-            or type(runtime) is not OracleDestination
-            or type(revision) is not CoreStorageRevision
-            or operator.user != operator.namespace
-            or runtime.user == operator.user
-            or any(
-                getattr(operator, name) != getattr(runtime, name)
-                for name in (
-                    "host",
-                    "port",
-                    "service_name",
-                    "sid",
-                    "namespace",
-                    "tls_ca_certificate",
-                    "local_tcp",
-                    "tls_root_certificate",
-                    "tls_root_sha256",
-                )
-            )
-        ):
-            raise NativeVectorLayoutUnavailable("Native vector preparation target is invalid.")
+        require_separate_targets(operator, runtime, revision)
         self._operator, self._runtime, self._revision = operator, runtime, revision
 
     def prepare_message_layout(self, request):

@@ -161,3 +161,25 @@ BEGIN
     IF :NEW.job_id<>:OLD.job_id OR :NEW.scope_key<>:OLD.scope_key OR :NEW.source_generation_pin<>:OLD.source_generation_pin OR :NEW.target_generation_pin<>:OLD.target_generation_pin OR :NEW.source_high_water<>:OLD.source_high_water OR :OLD.state IN ('promoted','abandoned') OR NOT ((:OLD.state='building' AND :NEW.state IN ('building','ready','abandoned')) OR (:OLD.state='ready' AND :NEW.state IN ('promoted','abandoned'))) OR :NEW.checkpoint_sequence<:OLD.checkpoint_sequence OR (:OLD.state='ready' AND (:NEW.checkpoint_sequence<>:OLD.checkpoint_sequence OR COALESCE(:NEW.last_memory_id,'-')<>COALESCE(:OLD.last_memory_id,'-'))) OR (:NEW.checkpoint_sequence=:OLD.checkpoint_sequence AND :OLD.last_memory_id IS NOT NULL AND (:NEW.last_memory_id IS NULL OR :NEW.last_memory_id<:OLD.last_memory_id)) THEN RAISE_APPLICATION_ERROR(-20001,'Memory rebuild transition conflicts'); END IF;
 END;
 /
+
+-- Operator-only DDL intent; all owners and generation coordinates remain in the referenced rebuild.
+CREATE TABLE memory_native_vector_layouts (
+    job_id VARCHAR2(36 BYTE) NOT NULL PRIMARY KEY,
+    request_digest VARCHAR2(71 CHAR) NOT NULL,
+    FOREIGN KEY(job_id) REFERENCES memory_revectorization_job_authorizations(job_id),
+    FOREIGN KEY(job_id) REFERENCES memory_corpus_rebuilds(job_id),
+    CHECK(REGEXP_LIKE(request_digest,'^sha256:[0-9a-f]{64}$','c'))
+)
+/
+CREATE TABLE memory_native_vector_steps (
+    job_id VARCHAR2(36 BYTE) NOT NULL,
+    step VARCHAR2(8 CHAR) NOT NULL CHECK(step IN ('table','grant')),
+    intent_event_id VARCHAR2(36 CHAR) NOT NULL UNIQUE,
+    completion_event_id VARCHAR2(36 CHAR) UNIQUE,
+    PRIMARY KEY(job_id,step),
+    FOREIGN KEY(job_id) REFERENCES memory_native_vector_layouts(job_id),
+    FOREIGN KEY(intent_event_id) REFERENCES events(id),
+    FOREIGN KEY(completion_event_id) REFERENCES events(id),
+    CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
+)
+/

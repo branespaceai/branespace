@@ -887,3 +887,96 @@ Native Memory ANN layouts/provisioning, SQL Server execution/recovery, qualified
 recovery profiles and the complete disposable installed workflow remain unverified.
 No live dev home, plugin activation, Core process, compatibility pin or release
 artifact was changed. No old-home import or backward-compatibility layer is added.
+
+## Oracle Memory native preparation and atomic mirror (R&D, 2026-10-17)
+
+This implements another bounded slice of accepted ADR-175/ADR-161 online
+provisioning. It is not release qualification or completion of automatic Memory
+ANN setup. No configured development home was reset, migrated or activated.
+
+The selected-storage factory now has an optional, closed
+`MemoryNativeVectorLayoutProvisioner` port. The personal Oracle adapter implements
+it using the separately captured operator/runtime principals. The request contains
+only an existing Memory rebuild Job, its authorization digest/acquisition fence,
+and the target generation pin. The adapter resolves dimensions and the complete
+vector-space identity from the selected database; plugins receive no SQL, DDL or
+operator credential. Managed Oracle composition does not expose this port yet.
+
+Before every intent/settlement transaction, the adapter checks selected
+store/history admission, personal namespace custody, the live acquired Job and
+its metadata, the exact source and target embedding spaces, the selected source
+generation and the rebuild write fence. Preparation precedes shadow publication.
+Reinspection of a settled layout remains possible after atomic publication while
+the rebuild is still building. Changing acquisition invalidates the old caller;
+a newly acquired caller can reconcile the same retained intent.
+
+The physical table has `VECTOR(n,FLOAT32,DENSE)` with the model's actual width,
+a complete `(scope_key,generation_pin,memory_id,revision)` foreign key to
+`memory_corpus_vectors`, and a constraint fixing its owner and generation. Native
+catalog inspection checks column shape, constraints, references, indexes, absence
+of triggers and exact runtime grants. Both 768 and 1,536 dimensions were exercised,
+including an identifier containing a quote and rejection of another same-width
+generation. The runtime receives SELECT/INSERT/DELETE on this derived table, no DDL
+or writes to the preparation ledger.
+
+Preparation intent and completion are canonical events with protected, normalized
+projections in the same selected database. Those projections reference the existing
+Memory authorization, rebuild and event records. Reconciliation adopts only the
+exact entered object/grant; an absent object after an entered step remains unknown
+and is never automatically recreated. Shared Oracle catalog/journal mechanics are
+also used by existing message-vector provisioning, with separate concrete corpus
+definitions and authority checks.
+
+Oracle Memory publication now mirrors new vectors into a prepared table inside
+the existing corpus savepoint. The native values are checked against the validated
+bytes. An unresolved table/grant blocks publication without advancing the rebuild
+checkpoint. Rollback removes both base and derived rows, including when a caller
+catches a failure after the second copy and commits the surrounding transaction.
+After promotion, subsequent ordinary retention continues the same atomic mirror.
+Generations with no native preparation intent retain their existing declared path;
+this change does not silently change ranking or select an ANN index.
+
+### Focused evidence
+
+All 14 Oracle cases in
+`tests.integration.memory.revectorization_storage.test_oracle_native_provisioning.OracleMemoryNativeProvisioningTests`
+and the closed-request validation case passed across focused disposable runs.
+The first combined run passed nine Memory cases, then Oracle's listener refused
+new connections with ORA-12516. Its failures remain recorded; it is not reported
+as a green run. A read-only resource inspection did not show exhaustion of the
+configured process/session limits, so the precise transient listener cause remains
+unestablished. Smaller fresh-namespace batches passed without database-setting
+changes, automatic DDL retries or touching application sessions.
+
+Commands use Python 3.14 from the isolated worktree, with `PYTHONPATH="$PWD"` and
+`/private/tmp/brane-run-oracle-record-vectors.py` followed by exact unittest names.
+The module-wide command and the existing
+`tests.integration.relevance.storage.test_oracle_vector_provisioning` module were
+captured in `/private/tmp/brane-memory-native-preparation-regression.log`.
+The four interrupted Memory cases, the new caught-failure test and request
+validation passed as six cases in 15.777 seconds in
+`/private/tmp/brane-memory-native-preparation-remainder.log`.
+
+All 15 existing message provisioning cases passed across that combined log and
+the eight rerun cases in `/private/tmp/brane-memory-native-message-regression-a.log`
+(four cases, 15.181 seconds) and
+`/private/tmp/brane-memory-native-message-regression-b.log` (four cases plus the
+existing native-index plan/reopen/deletion check, five cases in 33.570 seconds).
+The latter still executed Oracle's native IVF plan on its disposable 128-vector
+fixture. This is a regression check, not a performance or recall guarantee.
+
+Three import-boundary checks and the 21 storage-composition checks ran in
+`/private/tmp/brane-memory-native-boundaries.log`. The only failure was an existing
+ADR sentence assertion sensitive to line wrapping; whitespace normalization
+preserves its requirement. That corrected case, two existing SQLite authorization
+fixture checks and request validation passed as four cases in 1.189 seconds in
+`/private/tmp/brane-memory-native-focused-contracts.log`. Ruff, formatting, diff
+checks and five strict structure scopes passed without exceptions. All 22 exact
+temporary Oracle principals were verified absent afterward; see
+`/private/tmp/brane-memory-native-cleanup-check.txt`.
+
+Remaining: automatic host invocation from the configured-model/rebuild workflow,
+initial-generation preparation, a sealed Memory index recipe and index-construction
+phase, native candidate search under the existing eligibility/ranking contract,
+managed composition and the other selected adapters. This slice neither promotes
+an index nor claims full installed-plugin, mixed-engine or release qualification.

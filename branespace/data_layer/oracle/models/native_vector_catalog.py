@@ -22,7 +22,39 @@ def _condition(value):
 
 def inspect_layout(connection, request, *, allow_index=False):
     """Return False only for absence; any partial/conflicting definition fails."""
-    table = layout_name(request.job_id)
+    return inspect_definition(
+        connection,
+        table=layout_name(request.job_id),
+        columns=(
+            ("JOB_ID", "VARCHAR2", 36),
+            ("MESSAGE_ID", "VARCHAR2", 36),
+            ("VECTOR_DATA", "VECTOR", request.vector_space.dimensions),
+        ),
+        checks={
+            "J": "JOB_ID IS NOT NULL",
+            "M": "MESSAGE_ID IS NOT NULL",
+            "V": "VECTOR_DATA IS NOT NULL",
+            "S": "JOB_ID='" + request.job_id + "'",
+        },
+        key_columns=("JOB_ID", "MESSAGE_ID"),
+        referenced_table="RELEVANCE_MESSAGE_VECTORS",
+        vector_index_name=index_name(request.job_id) if allow_index else None,
+        inspect_vector_index=lambda: inspect_index(connection, request),
+    )
+
+
+def inspect_definition(
+    connection,
+    *,
+    table,
+    columns,
+    checks,
+    key_columns,
+    referenced_table,
+    vector_index_name=None,
+    inspect_vector_index=None,
+):
+    """Adapter-owned definitions only; this is not a plugin catalog API."""
     objects = rows(
         connection,
         "SELECT object_type,status FROM user_objects WHERE object_name=:name",
@@ -45,15 +77,16 @@ def inspect_layout(connection, request, *, allow_index=False):
             "secondary": "N",
         }
     )
-    columns = rows(
+    actual_columns = rows(
         connection,
         "SELECT column_name,data_type,char_length,char_used,nullable,hidden_column,"
-        "virtual_column,default_length,vector_info FROM user_tab_cols WHERE table_name=:name "
+        "virtual_column,default_length,vector_info,data_precision,data_scale "
+        "FROM user_tab_cols WHERE table_name=:name "
         "ORDER BY column_id",
         {"name": table},
     )
-    _require(len(columns) == 3)
-    for column, name in zip(columns, ("JOB_ID", "MESSAGE_ID", "VECTOR_DATA"), strict=True):
+    _require(len(actual_columns) == len(columns))
+    for column, (name, kind, size) in zip(actual_columns, columns, strict=True):
         _require(
             column["column_name"] == name
             and column["nullable"] == "N"
@@ -61,18 +94,25 @@ def inspect_layout(connection, request, *, allow_index=False):
             and column["virtual_column"] == "NO"
             and column["default_length"] is None
         )
-        if name != "VECTOR_DATA":
+        if kind == "VARCHAR2":
             _require(
                 column["data_type"] == "VARCHAR2"
-                and column["char_length"] == 36
+                and column["char_length"] == size
                 and column["char_used"] == "C"
                 and column["vector_info"] is None
             )
+        elif kind == "NUMBER":
+            _require(
+                column["data_type"] == "NUMBER"
+                and column["data_precision"] == size
+                and column["data_scale"] == 0
+                and column["vector_info"] is None
+            )
         else:
+            _require(kind == "VECTOR")
             _require(
                 column["data_type"] == "VECTOR"
-                and column["vector_info"]
-                == f"VECTOR({request.vector_space.dimensions},FLOAT32,DENSE)"
+                and column["vector_info"] == f"VECTOR({size},FLOAT32,DENSE)"
             )
     constraints = rows(
         connection,
@@ -85,19 +125,14 @@ def inspect_layout(connection, request, *, allow_index=False):
         {"name": table},
     )
     by_name = {item["constraint_name"]: item for item in constraints}
-    _require(set(by_name) == {table + "_" + suffix for suffix in "JMVPSF"})
+    _require(set(by_name) == {table + "_" + suffix for suffix in (*checks, "P", "F")})
     for item in constraints:
         _require(
             item["status"] == "ENABLED"
             and item["validated"] == "VALIDATED"
             and item["deferrable"] == "NOT DEFERRABLE"
         )
-    for suffix, condition in (
-        ("J", "JOB_ID IS NOT NULL"),
-        ("M", "MESSAGE_ID IS NOT NULL"),
-        ("V", "VECTOR_DATA IS NOT NULL"),
-        ("S", "JOB_ID='" + request.job_id + "'"),
-    ):
+    for suffix, condition in checks.items():
         item = by_name[table + "_" + suffix]
         _require(item["constraint_type"] == "C")
         _require(_condition(item["search_condition_vc"]) == _condition(condition))
@@ -105,7 +140,7 @@ def inspect_layout(connection, request, *, allow_index=False):
     foreign = by_name[table + "_F"]
     _require(
         foreign["constraint_type"] == "R"
-        and foreign["referenced_table"] == "RELEVANCE_MESSAGE_VECTORS"
+        and foreign["referenced_table"] == referenced_table
         and foreign["referenced_owner"] == connection.username.upper()
         and foreign["delete_rule"] == "CASCADE"
     )
@@ -120,7 +155,7 @@ def inspect_layout(connection, request, *, allow_index=False):
                     {"name": name},
                 )
             )
-            == ("JOB_ID", "MESSAGE_ID")
+            == key_columns
         )
     indexes = rows(
         connection,
@@ -143,11 +178,11 @@ def inspect_layout(connection, request, *, allow_index=False):
         in indexes
     )
     indexes = tuple(item for item in indexes if item["index_name"] != vector_lobs[0]["index_name"])
-    if allow_index and any(item["index_name"] == index_name(request.job_id) for item in indexes):
-        _require(inspect_index(connection, request))
-        indexes = tuple(
-            item for item in indexes if item["index_name"] != index_name(request.job_id)
-        )
+    if vector_index_name is not None and any(
+        item["index_name"] == vector_index_name for item in indexes
+    ):
+        _require(inspect_vector_index())
+        indexes = tuple(item for item in indexes if item["index_name"] != vector_index_name)
     _require(
         indexes
         == (
@@ -167,10 +202,14 @@ def inspect_layout(connection, request, *, allow_index=False):
 
 
 def inspect_grants(connection, request, runtime_user):
+    return inspect_table_grants(connection, layout_name(request.job_id), runtime_user)
+
+
+def inspect_table_grants(connection, table, runtime_user):
     actual = rows(
         connection,
         "SELECT grantee,privilege,grantable FROM user_tab_privs_made WHERE table_name=:name",
-        {"name": layout_name(request.job_id)},
+        {"name": table},
     )
     expected = {(runtime_user, privilege, "NO") for privilege in ("SELECT", "INSERT", "DELETE")}
     grants = {(item["grantee"], item["privilege"], item["grantable"]) for item in actual}
@@ -182,7 +221,7 @@ def inspect_grants(connection, request, runtime_user):
         not rows(
             connection,
             "SELECT 1 FROM user_col_privs_made WHERE table_name=:name",
-            {"name": layout_name(request.job_id)},
+            {"name": table},
         )
     )
     return grants == expected

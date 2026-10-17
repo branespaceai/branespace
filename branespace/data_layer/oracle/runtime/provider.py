@@ -52,6 +52,9 @@ def compose_core_storage(context):
     from branespace.data_layer.oracle.governance.identity.browser_bindings import (
         OracleLocalShellBrowserBindingStore,
     )
+    from branespace.data_layer.oracle.memory.native_provisioning import (
+        OracleMemoryNativeVectorLayoutProvisioner,
+    )
     from branespace.data_layer.oracle.models.native_vector_provisioning import (
         OracleNativeVectorLayoutProvisioner,
     )
@@ -90,6 +93,9 @@ def compose_core_storage(context):
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
         native_vector_layouts=OracleNativeVectorLayoutProvisioner(operator, runtime, revision),
+        memory_native_vector_layouts=OracleMemoryNativeVectorLayoutProvisioner(
+            operator, runtime, revision
+        ),
         location=f"{target.host}:{target.port}/{target.service_name or 'sid=' + target.sid}/{target.namespace}",
     )
 

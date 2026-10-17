@@ -10,6 +10,9 @@ EVENT_SOURCE = "kernel.storage.native_vector_layout"
 
 
 class LayoutJournal:
+    layouts_table = "relevance_native_vector_layouts"
+    steps_table = "relevance_native_vector_steps"
+
     def __init__(self, connection, transactions, request, facts):
         self.connection, self.transactions = connection, transactions
         self.request, self.facts = request, to_json_compatible(facts)
@@ -43,7 +46,7 @@ class LayoutJournal:
         self.transactions.require_readable(self.connection)
         parent = row(
             self.connection,
-            "SELECT request_digest FROM relevance_native_vector_layouts WHERE job_id=:id",
+            f"SELECT request_digest FROM {self.layouts_table} WHERE job_id=:id",
             {"id": self.request.job_id},
         )
         if parent is not None and parent["request_digest"] != self.digest:
@@ -51,7 +54,7 @@ class LayoutJournal:
         result = row(
             self.connection,
             "SELECT intent_event_id,completion_event_id "
-            "FROM relevance_native_vector_steps WHERE job_id=:job_id AND step=:step",
+            f"FROM {self.steps_table} WHERE job_id=:job_id AND step=:step",
             {"job_id": self.request.job_id, "step": step},
         )
         if result is None:
@@ -70,20 +73,20 @@ class LayoutJournal:
         if (
             row(
                 self.connection,
-                "SELECT 1 FROM relevance_native_vector_layouts WHERE job_id=:id",
+                f"SELECT 1 FROM {self.layouts_table} WHERE job_id=:id",
                 {"id": self.request.job_id},
             )
             is None
         ):
             execute(
                 self.connection,
-                "INSERT INTO relevance_native_vector_layouts(job_id,request_digest) VALUES (:id,:digest)",
+                f"INSERT INTO {self.layouts_table}(job_id,request_digest) VALUES (:id,:digest)",
                 {"id": self.request.job_id, "digest": self.digest},
             )
         event = self._append(step, "entered")
         execute(
             self.connection,
-            "INSERT INTO relevance_native_vector_steps "
+            f"INSERT INTO {self.steps_table} "
             "(job_id,step,intent_event_id) VALUES (:job_id,:step,:event)",
             {"job_id": self.request.job_id, "step": step, "event": event.id},
         )
@@ -98,7 +101,7 @@ class LayoutJournal:
         event = self._append(step, "settled")
         changed = execute(
             self.connection,
-            "UPDATE relevance_native_vector_steps SET completion_event_id=:event "
+            f"UPDATE {self.steps_table} SET completion_event_id=:event "
             "WHERE job_id=:job_id AND step=:step AND completion_event_id IS NULL",
             {"job_id": self.request.job_id, "step": step, "event": event.id},
         )
