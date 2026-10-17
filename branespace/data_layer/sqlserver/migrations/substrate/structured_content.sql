@@ -134,3 +134,26 @@ CREATE TABLE personal_steering_commands (
     CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),command_text COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 16384)
 )
 /
+
+-- Schedule-owned metadata is a relational projection of retained definitions.
+CREATE TABLE scheduled_definition_metadata (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL,
+    title NVARCHAR(320) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK ((LEN((title+N'#') COLLATE Latin1_General_100_CI_AS_SC)-1) BETWEEN 1 AND 160 AND (LEN((TRIM(title)+N'#') COLLATE Latin1_General_100_CI_AS_SC)-1)>0),
+    provider_id NVARCHAR(510) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK ((LEN((provider_id+N'#') COLLATE Latin1_General_100_CI_AS_SC)-1) BETWEEN 1 AND 255 AND (LEN((TRIM(provider_id)+N'#') COLLATE Latin1_General_100_CI_AS_SC)-1)>0),
+    conversation_mode NVARCHAR(5) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (conversation_mode IN ('new','reuse')),
+    family NVARCHAR(14) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (family IN ('ordinary','function_tools','routing')),
+    frequency NVARCHAR(7) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (frequency IN ('once','hourly','daily','weekly','monthly')),
+    timezone NVARCHAR(200) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK ((LEN((timezone+N'#') COLLATE Latin1_General_100_CI_AS_SC)-1) BETWEEN 1 AND 100 AND (LEN((TRIM(timezone)+N'#') COLLATE Latin1_General_100_CI_AS_SC)-1)>0),
+    hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23),
+    minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59),
+    weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    monthday INTEGER NOT NULL CHECK (monthday BETWEEN 1 AND 31),
+    once_at NVARCHAR(20) COLLATE Latin1_General_100_BIN2_UTF8,
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    CHECK ((frequency='once' AND once_at IS NOT NULL AND DATALENGTH(once_at)=40 AND REGEXP_LIKE(once_at,N'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$','c'))
+        OR (frequency<>'once' AND once_at IS NULL))
+)
+/
+ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_metadata_fk
+    FOREIGN KEY(content_object_id) REFERENCES scheduled_definition_metadata(object_id)
+/

@@ -8,6 +8,10 @@ from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 class ScheduleStore(Protocol):
     def definition(self, definition_id: str) -> dict[str, str]: ...
+    def definition_content(self, definition_id: str) -> dict:
+        """Read typed schedule metadata and its exact captured execution command."""
+        ...
+
     def save(
         self,
         schedule_id: str,

@@ -1,16 +1,13 @@
 """Private local schedule access through the startup-supplied session."""
 
-import json
 from contextlib import contextmanager
 
 from branespace.app.services.agents.sessions.personal.projections import require_session
 from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
 from branespace.kernel.domain.agents.scheduling.records import (
-    SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
     Schedule,
     ScheduleConflict,
 )
-from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 
 
@@ -51,16 +48,8 @@ class PrivateSchedules:
         return value
 
     def definition_content(self, definition_id):
-        value = self.definition(definition_id)
-        raw = self.context.session.structured_content.read(
-            brane_id=value["schedule_id"],
-            schema_id=SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
-            object_id=ObjectId(value["content_object_id"]),
-            max_bytes=65_536,
-        )
-        if raw is None:
-            raise ScheduleConflict("Scheduled instructions are unavailable.")
-        return json.loads(raw)
+        self.definition(definition_id)
+        return self.store.definition_content(definition_id)
 
     def get(self, schedule_id):
         return self._owned(self.store.get(schedule_id))

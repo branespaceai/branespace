@@ -129,6 +129,7 @@ _STRUCTURED_CONTENT_TABLES = frozenset(
         "captured_artifact_versions",
         "managed_input_commands",
         "personal_steering_commands",
+        "scheduled_definition_metadata",
         "managed_input_text_blocks",
         "managed_input_attachments",
     )

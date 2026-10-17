@@ -563,6 +563,89 @@ temporary profiles from an independent fresh schema. Command and schedule-field
 normalization and standalone skill ledgers are still unfinished. No live dev
 home reset, storage migration, runtime activation or release build occurred.
 
+## Normalized schedule metadata checkpoint — 2026-10-17
+
+The schedule owner now reads title, calendar-provider selection, conversation
+mode, execution family and the closed recurrence fields from native relational
+columns in the selected database. `scheduled_definition_metadata` has the exact
+captured content identity as its candidate key. A foreign key from each retained
+schedule definition requires that metadata; another key binds it to the immutable
+content object. Native constraints enforce bounded text, supported enum values,
+calendar ranges and the distinction between one-time and recurring schedules.
+There is no EAV representation or second database.
+
+`ScheduleStore.definition_content` keeps this behind the existing storage port.
+Private reads retain their ownership check, and conversation deletion uses the
+same port. The shared deterministic `ScheduleMetadata` value is consumed by
+application admission and all five adapters; it adds no provider behavior or SQL
+to the kernel. Saving validates metadata before creating a parent, then captures
+it in the existing writer transaction. Titles retain whitespace and Unicode
+within a maximum of 160 characters including whitespace.
+
+A read reconstructs metadata from typed fields and checks the resulting exact
+encoding against the retained definition. It cannot silently use the JSON copy
+if fields are missing or altered. Rebuild restores all historical metadata from
+canonical definition events and their retained bodies in the existing writer.
+Identical content across revisions shares one metadata row. **The captured
+execution submission is still read from its exact JSON encoding.** Normalizing
+its profile selections, text and family-specific controls is the next separate
+owner task; this checkpoint does not claim the full schedule command is 3NF.
+
+Focused R&D verification, using the main checkout's Python 3.14 with `-B`, passed
+37 distinct checks (32 behavior/recovery checks and five architecture checks):
+
+- `PYTHONPATH=. python -B -m unittest
+  tests.integration.substrate.objects.test_object_store.<Engine>StructuredContentTests.<case>`
+  ran these six cases on SQLite, PostgreSQL, Oracle and MySQL:
+  `test_scheduled_definition_uses_selected_database_without_files`,
+  `test_database_enforces_schedule_parent_content_and_current_definition`,
+  `test_rejected_schedule_save_leaves_no_partial_parent`,
+  `test_schedule_metadata_retains_revisions_and_rebuilds_native_fields`,
+  `test_schedule_metadata_native_constraints_protect_shape_and_custody`, and
+  `test_schedule_metadata_rollback_and_admission_leave_no_partial_parent`.
+  Native fixtures ran through `/private/tmp/brane-run-native-postgresql.py`,
+  `/private/tmp/brane-run-schedule-oracle.py` and
+  `/private/tmp/brane-run-mysql-retirement-observed.py` with those exact selectors.
+  Logs: `/private/tmp/brane-schedule-metadata-{sqlite,postgresql,oracle,mysql}.log`.
+  These use disposable databases/schemas. The last case was strengthened with
+  malformed enum types and rerun on SQLite; its final log is
+  `/private/tmp/brane-schedule-metadata-admission-final.log`.
+- `tests.integration.agents.pending_inputs.test_scheduled_tasks.ScheduledTaskTests`
+  cases `test_definition_revisions_stay_in_database` and
+  `test_projection_rebuild_restores_definition_and_occurrences` passed in
+  `/private/tmp/brane-schedule-metadata-first.log`. Its two injected save/edit
+  rollback cases also passed, alongside `SQLiteScheduledDeletionTests` cases
+  `test_deleted_reuse_requires_explicit_save_and_preserves_profile` and
+  `test_deleted_new_conversation_keeps_history_rebuild_and_future_admission`,
+  and `test_selected_queue.SQLiteSelectedQueueTests.test_scheduled_dispatch_executes_once_and_is_inspected_over_http`.
+  The latter uses the existing deterministic local Engine fixture. Log:
+  `/private/tmp/brane-schedule-metadata-integration.log`.
+- `PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py
+  /private/tmp/brane-schedule-restore-profile-rehearsal.py` passed the native
+  `PostgreSQLScheduledHistoryRestoreTests` scenario, including reading retained
+  definitions, rebuilding, and keeping reuse paused after restoration. Log:
+  `/private/tmp/brane-schedule-metadata-restore.log`. Expected native profiles
+  come from an independent fresh disposable schema; release profiles are unchanged.
+- `tests.architecture.conversations.test_accepted_scheduling_adr` passed both
+  checks. Three selected `ArchitectureBoundaryTests` in
+  `tests.architecture.repository.test_import_and_core_boundaries` passed:
+  `test_sqlite_code_lives_only_in_data_layer`,
+  `test_kernel_does_not_import_concrete_layers`, and
+  `test_data_layer_does_not_import_app_bootstrap_or_surfaces`. Log:
+  `/private/tmp/brane-schedule-metadata-boundaries.log`.
+
+The review challenged JSON fallback, shared-content identity, rebuild order under
+foreign keys, transaction rollback, invalid input types, read ownership and native
+grants. Ruff, changed-file AST parsing and whitespace checks pass. The default
+structure checker passes all 21 affected parent scopes; the report is
+`/private/tmp/brane-schedule-metadata-structure.json`. Oracle cleanup was verified
+with zero remaining principals from this disposable fixture. SQL Server's statement and schema changes are present but have not run on
+its native engine. Its predicate syntax was checked against the
+[SQL Server REGEXP_LIKE reference](https://learn.microsoft.com/en-us/sql/t-sql/functions/regexp-like-transact-sql?view=sql-server-ver17);
+this is not execution evidence. Fresh full-instance rehearsal and release
+qualification are still outstanding. No live dev reset/restart, legacy migration,
+plugin activation, release build or compatibility repin occurred.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas

@@ -45,6 +45,7 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.objects import ObjectId, structured_content_identity
 from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
+from .definitions import ScheduleDefinitions
 from .references import ScheduledReferences
 
 
@@ -53,6 +54,7 @@ class SQLServerScheduleStore:
         self._connection = self.db = connection
         self._transactions = transactions
         self._content = content
+        self._definitions = ScheduleDefinitions(connection, content)
         self.events = SQLServerEventStore(connection, transactions)
         self._references = ScheduledReferences(connection, self.events)
         self._branes = SQLServerBraneStore(connection, transactions)
@@ -94,6 +96,10 @@ class SQLServerScheduleStore:
                 raise ScheduleConflict("Schedule definition does not match canonical state.")
             return value
 
+    def definition_content(self, definition_id):
+        with self._snapshot():
+            return self._definitions.read(self.definition(definition_id))
+
     def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
         """Create the parent, retained body, definition and current state in one writer."""
         self._writer(scope)
@@ -111,6 +117,7 @@ class SQLServerScheduleStore:
         structured_content_identity(content)
         if len(content) > 65_536:
             raise ScheduleConflict("Scheduled instructions are too large.")
+        metadata = self._definitions.parse(content)
         if previous is None:
             self._create_brane(schedule_id, "schedule")
         stored = self._content.publish(
@@ -119,6 +126,7 @@ class SQLServerScheduleStore:
             content=content,
             scope=scope,
         )
+        self._definitions.capture(stored.object_id.value, metadata)
         definition_id = self._define(schedule_id, stored.object_id.value, scope=scope)
         value = Schedule(
             schedule_id,
@@ -504,6 +512,7 @@ class SQLServerScheduleStore:
                 "scheduled_occurrences",
                 "scheduled_tasks",
                 "scheduled_task_definitions",
+                "scheduled_definition_metadata",
                 "scheduled_turn_refs",
                 "scheduled_conversation_refs",
             ):
@@ -528,6 +537,7 @@ class SQLServerScheduleStore:
                     if kind == "definition":
                         identity(value["schedule_id"])
                         ObjectId(value["content_object_id"])
+                        self._definitions.rebuild(value)
                         insert(
                             self._connection,
                             "scheduled_task_definitions",

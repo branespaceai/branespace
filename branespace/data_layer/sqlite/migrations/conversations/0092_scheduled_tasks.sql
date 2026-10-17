@@ -3,7 +3,7 @@
 CREATE TABLE scheduled_task_definitions (
     definition_id TEXT PRIMARY KEY REFERENCES events(id),
     schedule_id TEXT NOT NULL,
-    content_object_id TEXT NOT NULL,
+    content_object_id TEXT NOT NULL REFERENCES scheduled_definition_metadata(object_id),
     UNIQUE(schedule_id, definition_id),
     FOREIGN KEY(schedule_id, content_object_id)
         REFERENCES structured_content_references(brane_id, object_id)

@@ -10,6 +10,7 @@ from branespace.kernel.domain.substrate.objects import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.agents.scheduling.definitions import ScheduleDefinitionContract
 
 
 def create_managed_command(session, scope, *, text="Synthetic queued command"):
@@ -56,7 +57,7 @@ def create_managed_command(session, scope, *, text="Synthetic queued command"):
     return ManagedInputCommand(profile.preset_id, profile.revision, (text,))
 
 
-class StructuredContentContract:
+class StructuredContentContract(ScheduleDefinitionContract):
     def publish_steering(self, command, *, parent=None):
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
@@ -341,140 +342,6 @@ class StructuredContentContract:
             self.assertEqual(session.events.list_events(), before)
         self.assertEqual(self.body_count(object_id), 0)
         self.assertFalse((self.home / "objects").exists())
-
-    def test_scheduled_definition_uses_selected_database_without_files(self):
-        from datetime import UTC, datetime
-        from types import SimpleNamespace
-        from unittest.mock import patch
-
-        from branespace.app.services.agents.scheduling.service import ScheduledTasks
-        from branespace.app.services.agents.sessions.personal.storage import (
-            PersonalExecutionStorage,
-        )
-        from branespace.app.services.governance.identity.local import (
-            initialize_local_identity_in_session,
-        )
-        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-
-        with self.provider.session() as session, session.transaction() as scope:
-            initialize_local_identity_in_session(session, scope=scope)
-        tasks = ScheduledTasks(
-            self.home,
-            SimpleNamespace(next=lambda *_: "2030-01-01T00:00:00Z"),
-            execution=PersonalExecutionStorage(self.provider),
-            clock=lambda: datetime(2026, 10, 16, tzinfo=UTC),
-        )
-        definition = {
-            "title": "Native database schedule",
-            "provider_id": "test.calendar",
-            "conversation_mode": "new",
-            "family": "ordinary",
-            "rule": {
-                "frequency": "once",
-                "timezone": "UTC",
-                "hour": 0,
-                "minute": 0,
-                "weekday": 0,
-                "monthday": 1,
-                "once_at": "2030-01-01T00:00:00Z",
-            },
-            "submission": {
-                "preset_id": "preset_" + "a" * 32,
-                "preset_revision": "rev_" + "b" * 32,
-                "goal": [{"type": "text", "text": "Scheduled native command"}],
-            },
-        }
-        with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
-            first = tasks.save(
-                schedule_id=str(uuid4()), expected_revision=0, definition=definition, active=True
-            )[0]
-            self.assertEqual(tasks.definition(first["definition_id"]), definition)
-        self.assertFalse((self.home / "objects").exists())
-
-    def test_database_enforces_schedule_parent_content_and_current_definition(self):
-        from branespace.kernel.domain.agents.scheduling.records import Occurrence
-
-        with self.provider.session() as session, session.transaction() as scope:
-            first = session.schedules.save(
-                str(uuid4()), b'{"title":"First"}', state="paused", next_at=None, scope=scope
-            )
-            other = session.schedules.save(
-                str(uuid4()), b'{"title":"Other"}', state="paused", next_at=None, scope=scope
-            )
-            occurrence = session.schedules.put(
-                Occurrence(str(uuid4()), first.definition_id, 1, "2030-01-01T00:00:00Z", "claimed"),
-                scope=scope,
-            )
-        for table, column, value, key, selected in (
-            (
-                "scheduled_task_definitions",
-                "schedule_id",
-                str(uuid4()),
-                "definition_id",
-                first.definition_id,
-            ),
-            (
-                "scheduled_task_definitions",
-                "content_object_id",
-                "a" * 64,
-                "definition_id",
-                first.definition_id,
-            ),
-            (
-                "scheduled_tasks",
-                "definition_id",
-                other.definition_id,
-                "schedule_id",
-                first.schedule_id,
-            ),
-            (
-                "scheduled_occurrences",
-                "occurrence_id",
-                str(uuid4()),
-                "occurrence_id",
-                occurrence.occurrence_id,
-            ),
-        ):
-            with (
-                self.subTest(table=table, column=column),
-                self.provider.session() as session,
-                self.assertRaises(self.constraint_error),
-                session.transaction(),
-            ):
-                self.native_update(session, table, column, value, key, selected)
-        with (
-            self.provider.session() as session,
-            self.assertRaises(self.constraint_error),
-            session.transaction(),
-        ):
-            self.native_delete(
-                session, "structured_content_references", "brane_id", first.schedule_id
-            )
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.schedules.get(first.schedule_id), first)
-            self.assertEqual(session.schedules.occurrence(occurrence.occurrence_id), occurrence)
-        # Native fixtures may share their disposable namespace between cases.
-        # Retire the deliberately ownerless low-level records before an app test.
-        with self.provider.session() as session, session.transaction() as scope:
-            session.schedules.put(
-                occurrence.advance(state="cancelled"), previous=occurrence, scope=scope
-            )
-            for value in (first, other):
-                session.schedules.put(value.advance(state="deleted"), previous=value, scope=scope)
-
-    def test_rejected_schedule_save_leaves_no_partial_parent(self):
-        for content, state, due in (
-            (b"[]", "paused", None),
-            (b"{}", "active", None),
-            (b"{}", "paused", "not-a-date"),
-            (b"{}", "deleted", None),
-        ):
-            identity = str(uuid4())
-            with self.provider.session() as session, session.transaction() as scope:
-                with self.assertRaises(ValueError):
-                    session.schedules.save(identity, content, state=state, next_at=due, scope=scope)
-                self.assertIsNone(session.branes.get_brane(identity))
-                self.assertIsNone(session.schedules.get(identity))
 
     def test_message_graph_publishes_body_in_same_database_without_files(self):
         from branespace.app.services.agents.conversations.messages.content import (

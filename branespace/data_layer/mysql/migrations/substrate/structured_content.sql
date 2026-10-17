@@ -135,3 +135,26 @@ CREATE TABLE personal_steering_commands (
     CHECK (OCTET_LENGTH(command_text) BETWEEN 1 AND 16384)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
 /
+
+-- Schedule-owned metadata is a relational projection of retained definitions.
+CREATE TABLE scheduled_definition_metadata (
+    object_id VARCHAR(64) PRIMARY KEY NOT NULL,
+    title VARCHAR(160) NOT NULL CHECK (CHAR_LENGTH(title) BETWEEN 1 AND 160 AND CHAR_LENGTH(TRIM(title))>0),
+    provider_id VARCHAR(255) NOT NULL CHECK (CHAR_LENGTH(provider_id) BETWEEN 1 AND 255 AND CHAR_LENGTH(TRIM(provider_id))>0),
+    conversation_mode VARCHAR(5) NOT NULL CHECK (conversation_mode IN ('new','reuse')),
+    family VARCHAR(14) NOT NULL CHECK (family IN ('ordinary','function_tools','routing')),
+    frequency VARCHAR(7) NOT NULL CHECK (frequency IN ('once','hourly','daily','weekly','monthly')),
+    timezone VARCHAR(100) NOT NULL CHECK (CHAR_LENGTH(timezone) BETWEEN 1 AND 100 AND CHAR_LENGTH(TRIM(timezone))>0),
+    hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23),
+    minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59),
+    weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    monthday INTEGER NOT NULL CHECK (monthday BETWEEN 1 AND 31),
+    once_at VARCHAR(20),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
+    CHECK ((frequency='once' AND once_at IS NOT NULL AND CHAR_LENGTH(once_at)=20 AND REGEXP_LIKE(once_at,'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$','c'))
+        OR (frequency<>'once' AND once_at IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_metadata_fk
+    FOREIGN KEY(content_object_id) REFERENCES scheduled_definition_metadata(object_id)
+/

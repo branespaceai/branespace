@@ -5,7 +5,8 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid5
 
 from branespace.app.services.agents.scheduling.storage import schedule_session
-from branespace.kernel.domain.agents.scheduling.contract import recurrence, timestamp
+from branespace.kernel.domain.agents.scheduling.contract import timestamp
+from branespace.kernel.domain.agents.scheduling.definitions import ScheduleMetadata
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
     Occurrence,
@@ -86,26 +87,7 @@ class ScheduledTasks:
 
     @staticmethod
     def _validate_definition(value):
-        if set(value) != {
-            "title",
-            "provider_id",
-            "rule",
-            "conversation_mode",
-            "family",
-            "submission",
-        }:
-            raise ScheduleConflict("Invalid scheduled task fields.")
-        if not isinstance(value["title"], str) or not 1 <= len(value["title"].strip()) <= 160:
-            raise ScheduleConflict("A task title is required (up to 160 characters).")
-        if value["conversation_mode"] not in {"new", "reuse"} or value["family"] not in {
-            "ordinary",
-            "function_tools",
-            "routing",
-        }:
-            raise ScheduleConflict("Invalid scheduled execution selection.")
-        if not isinstance(value["provider_id"], str) or not 1 <= len(value["provider_id"]) <= 255:
-            raise ScheduleConflict("A scheduling provider is required.")
-        recurrence(value["rule"])
+        ScheduleMetadata.from_definition(value)
         submission = value["submission"]
         text = "\n".join(block["text"] for block in submission["goal"])
         if not text.strip() or len(text.encode()) > 16_384:
