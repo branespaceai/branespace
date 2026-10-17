@@ -11,8 +11,13 @@ EVENT_SOURCE = "kernel.storage.native_vector_layout"
 
 
 class LayoutJournal:
+    layouts_table = "relevance_native_vector_layouts"
+    steps_table = "relevance_native_vector_steps"
+    identity_column = "job_id"
+
     def __init__(self, connection, transactions, request, facts):
         self.connection, self.transactions, self.request = connection, transactions, request
+        self.identity = getattr(request, self.identity_column)
         self.facts = to_json_compatible(facts)
         self.digest = "sha256:" + storage_payload_digest(self.facts)
         self.events = PostgreSQLEventStore(connection, transactions)
@@ -44,15 +49,15 @@ class LayoutJournal:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise NativeVectorLayoutUnavailable("Native vector inspection requires a snapshot.")
         parent = self.connection.execute(
-            "SELECT request_digest FROM relevance_native_vector_layouts WHERE job_id=%s",
-            (self.request.job_id,),
+            f"SELECT request_digest FROM {self.layouts_table} WHERE {self.identity_column}=%s",
+            (self.identity,),
         ).fetchone()
         if parent is not None and parent["request_digest"] != self.digest:
             raise NativeVectorLayoutUnavailable("Native vector intent identity differs.")
         result = self.connection.execute(
-            "SELECT intent_event_id,completion_event_id FROM relevance_native_vector_steps "
-            "WHERE job_id=%s AND step=%s",
-            (self.request.job_id, step),
+            f"SELECT intent_event_id,completion_event_id FROM {self.steps_table} "
+            f"WHERE {self.identity_column}=%s AND step=%s",
+            (self.identity, step),
         ).fetchone()
         if result is None:
             return None
@@ -68,14 +73,14 @@ class LayoutJournal:
     def enter(self, step):
         self.transactions.require_writable(self.connection)
         self.connection.execute(
-            "INSERT INTO relevance_native_vector_layouts(job_id,request_digest) VALUES (%s,%s) "
-            "ON CONFLICT(job_id) DO NOTHING",
-            (self.request.job_id, self.digest),
+            f"INSERT INTO {self.layouts_table}({self.identity_column},request_digest) VALUES (%s,%s) "
+            f"ON CONFLICT({self.identity_column}) DO NOTHING",
+            (self.identity, self.digest),
         )
         event = self._append(step, "entered")
         self.connection.execute(
-            "INSERT INTO relevance_native_vector_steps(job_id,step,intent_event_id) VALUES (%s,%s,%s)",
-            (self.request.job_id, step, event.id),
+            f"INSERT INTO {self.steps_table}({self.identity_column},step,intent_event_id) VALUES (%s,%s,%s)",
+            (self.identity, step, event.id),
         )
 
     def settle(self, step):
@@ -87,9 +92,9 @@ class LayoutJournal:
             return current["completion_event_id"]
         event = self._append(step, "settled")
         changed = self.connection.execute(
-            "UPDATE relevance_native_vector_steps SET completion_event_id=%s "
-            "WHERE job_id=%s AND step=%s AND completion_event_id IS NULL",
-            (event.id, self.request.job_id, step),
+            f"UPDATE {self.steps_table} SET completion_event_id=%s "
+            f"WHERE {self.identity_column}=%s AND step=%s AND completion_event_id IS NULL",
+            (event.id, self.identity, step),
         ).rowcount
         if changed != 1:
             raise NativeVectorLayoutUnavailable("Native vector settlement lost its fence.")

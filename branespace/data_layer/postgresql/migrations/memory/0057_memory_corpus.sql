@@ -160,3 +160,55 @@ BEGIN
     RETURN NEW;
 END $$;
 CREATE TRIGGER memory_corpus_rebuild_guard BEFORE UPDATE OR DELETE ON memory_corpus_rebuilds FOR EACH ROW EXECUTE FUNCTION memory_corpus_rebuild_guard_fn();
+
+-- Operator-only DDL intent; all owners and generation coordinates remain in the referenced rebuild.
+CREATE TABLE memory_native_vector_layouts (
+    job_id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
+    request_digest TEXT COLLATE "C" NOT NULL,
+    FOREIGN KEY(job_id) REFERENCES memory_revectorization_job_authorizations(job_id),
+    FOREIGN KEY(job_id) REFERENCES memory_corpus_rebuilds(job_id),
+    CHECK(request_digest ~ '^sha256:[0-9a-f]{64}$')
+);
+CREATE TABLE memory_native_vector_steps (
+    job_id TEXT COLLATE "C" NOT NULL,
+    step TEXT COLLATE "C" NOT NULL CHECK(step IN ('table','grant','index')),
+    intent_event_id TEXT COLLATE "C" NOT NULL UNIQUE,
+    completion_event_id TEXT COLLATE "C" UNIQUE,
+    PRIMARY KEY(job_id,step),
+    FOREIGN KEY(job_id) REFERENCES memory_native_vector_layouts(job_id),
+    FOREIGN KEY(intent_event_id) REFERENCES events(id),
+    FOREIGN KEY(completion_event_id) REFERENCES events(id),
+    CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
+);
+
+CREATE TABLE memory_initial_vector_origins (
+    operation_id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
+    intent_event_id TEXT COLLATE "C" NOT NULL UNIQUE,
+    scope_key TEXT COLLATE "C" NOT NULL,
+    observation_id TEXT COLLATE "C" NOT NULL,
+    generation_pin TEXT COLLATE "C" NOT NULL,
+    space_digest TEXT COLLATE "C" NOT NULL,
+    desired_settings_revision TEXT COLLATE "C" NOT NULL,
+    UNIQUE(scope_key,observation_id),
+    UNIQUE(scope_key,generation_pin),
+    FOREIGN KEY(intent_event_id) REFERENCES events(id),
+    FOREIGN KEY(scope_key,observation_id) REFERENCES memory_corpus_observations(scope_key,observation_id),
+    FOREIGN KEY(space_digest) REFERENCES relevance_vector_spaces(space_digest)
+);
+CREATE TABLE memory_initial_vector_layouts (
+    operation_id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
+    request_digest TEXT COLLATE "C" NOT NULL,
+    FOREIGN KEY(operation_id) REFERENCES memory_initial_vector_origins(operation_id),
+    CHECK(request_digest ~ '^sha256:[0-9a-f]{64}$')
+);
+CREATE TABLE memory_initial_vector_steps (
+    operation_id TEXT COLLATE "C" NOT NULL,
+    step TEXT COLLATE "C" NOT NULL CHECK(step IN ('table','grant','index')),
+    intent_event_id TEXT COLLATE "C" NOT NULL UNIQUE,
+    completion_event_id TEXT COLLATE "C" UNIQUE,
+    PRIMARY KEY(operation_id,step),
+    FOREIGN KEY(operation_id) REFERENCES memory_initial_vector_layouts(operation_id),
+    FOREIGN KEY(intent_event_id) REFERENCES events(id),
+    FOREIGN KEY(completion_event_id) REFERENCES events(id),
+    CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
+);

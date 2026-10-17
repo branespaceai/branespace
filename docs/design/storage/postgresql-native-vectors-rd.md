@@ -1,4 +1,4 @@
-# PostgreSQL native message vectors — R&D checkpoint
+# PostgreSQL native message and Memory vectors — R&D checkpoint
 
 Date: 2026-10-17. This is implementation evidence for the approved
 [online provisioning design](native-vector-space-provisioning.md), not a new
@@ -38,9 +38,10 @@ owner. The extension schema permits no other role to create objects; the runtime
 needs usage of that schema and vector type. Online preparation never installs or
 upgrades extensions. Managed namespace preparation is not exposed in this slice.
 
-The profile uses float32, unit-L2 normalization, cosine and HNSW for dimensions
-1–2,000. This matches the documented float32 HNSW limit in
-[pgvector](https://github.com/pgvector/pgvector#hnsw). A known native profile that
+The message profile uses float32, unit-L2 normalization, cosine and HNSW for
+dimensions 1–2,000. Memory also admits its existing unnormalized cosine spaces;
+the stored float32 values are unchanged. This matches the documented float32 HNSW limit in
+[pgvector](https://github.com/pgvector/pgvector#hnsw). A message-indexing configuration that
 cannot represent the selected model is rejected before embedding or DDL. There
 is no automatic truncation, half-precision conversion or switch to exact search.
 
@@ -61,8 +62,8 @@ confirmed the ordered index scan, five eligible results and the result bound.
 This small rehearsal does not establish large-corpus performance.
 
 The plugin retains its existing 4,096 source-item bound for lexical statistics.
-Record ANN, PostgreSQL Memory native indexing, managed/native restore and
-retirement integration, and the remaining database ANN profiles remain open.
+Record ANN, managed/native restore and retirement integration, and the remaining
+database ANN profiles remain open.
 No claim is made that a native vector column alone completes those workflows.
 
 ## Focused verification
@@ -128,3 +129,112 @@ principals remaining (`/private/tmp/brane-pg-oracle-cleanup.json`). The disposab
 PostgreSQL runner completed its container cleanup. Whole-product suites, canonical
 release evidence and release qualification were not run. Fresh-schema work introduces no import path for the abandoned private
 plugin databases.
+
+
+## Native Memory workflow
+
+PostgreSQL now implements the existing `MemoryNativeVectorLayoutProvisioner`
+port for both first retention and an acquired revectorization Job. The personal
+startup factory captures it without opening a connection or reading credentials.
+The adapter implementation lives under `postgresql/agents/memory`; the Memory
+plugin continues to use only its scoped corpus and generation interfaces.
+
+After a successful first embedding response supplies its exact space, the host
+prepares an empty, fixed-width `vector(n)` table and HNSW index before the initial
+retention transaction. The parent Observe intent, reserved observation, owner,
+binding, space and generation must match. Separate operator-only tables retain
+normalized initial and rebuild origins and entered/settled events. Runtime roles
+can read these records but cannot modify them or execute DDL.
+
+Both base vectors and the native projection remain in the selected PostgreSQL
+database. A composite foreign key binds each native row to the exact Memory
+scope, generation, item and revision. Native insertion, proposition retention,
+generation publication and the observation receipt share the existing atomic
+transaction. Changing an initial generation after preparation cannot silently
+omit the native projection. Failed native insertion rolls the retention back.
+
+For model changes, the existing host Job prepares a shadow table before embedding,
+publishes each completed batch with its checkpoint, and constructs the index only
+after readiness. The old generation stays active until the existing authorized
+promotion. A completed index with a lost acknowledgement can be inspected and
+settled by a reacquired owner without embedding or constructing it again. An
+entered but absent index remains unresolved and cannot promote or be retried.
+
+Recall admits a distinct HNSW profile through the existing typed interface. Its
+ordered native scan applies current revision, tombstone, causal-exclusion and
+high-water predicates before the result limit. The adapter checks the ordered
+HNSW plan and hydrates only the exact nominated revisions, in the same snapshot,
+with at most 32 candidates. The plugin still performs exact cosine ranking,
+thresholding, deduplication and its eight-result limit. Failure cannot select the
+bounded exact-scan recipe. Oracle's existing IVF recipe remains supported.
+
+This slice retains the PostgreSQL 17 / preinstalled pgvector 0.8.7 profile and
+1–2,000 float32 dimensions. Memory accepts both `none` and `unit_l2` normalization
+because both are existing Memory contract values and cosine HNSW supports their
+unchanged values. No extension installation, dimension truncation, precision
+conversion, managed provisioning, dynamic restore or retirement is introduced.
+
+### Memory verification commands
+
+The following selected group exercises first retention, actual plugin remount and
+recall, model-changing rebuild, source eligibility, interrupted DDL, runtime grants,
+foreign keys, rollback and shared PostgreSQL message-vector regressions:
+
+```sh
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-native-postgresql.py \
+  tests.integration.memory.operations.native_vectors.test_postgresql \
+  tests.integration.memory.operations.native_vectors.test_actual_plugin \
+  tests.integration.memory.operations.native_vectors.test_rebuild.PostgreSQLNativeMemoryRebuildTests.test_native_rebuild_prepares_before_embedding_indexes_then_promotes \
+  tests.integration.memory.operations.native_vectors.test_rebuild.PostgreSQLNativeMemoryRebuildTests.test_lost_index_ack_reconciles_without_reembedding_or_ddl_replay \
+  tests.integration.memory.operations.native_vectors.test_rebuild.PostgreSQLNativeMemoryRebuildTests.test_unknown_absent_index_keeps_source_active_and_is_not_retried \
+  tests.integration.relevance.native_vectors.test_postgresql \
+  tests.integration.relevance.native_vectors.test_postgresql_plugin
+```
+
+The plugin strategy checks use Core, `memory` and `memory/tests` on `PYTHONPATH`:
+
+```sh
+python -B -m unittest discover -s memory/tests -p test_local_vector_memory_strategy.py -v
+```
+
+The existing Oracle real-plugin initial-observation workflow is also rerun with
+only temporary test users:
+
+```text
+tests.integration.memory.revectorization_execution.test_initial_native_observation.OracleInitialMemoryObservationTests.test_first_retention_prepares_native_index_before_publication_and_recall
+```
+
+
+The final PostgreSQL group passed **29 checks in 136.629 seconds**
+(`/private/tmp/brane-pg-memory-closeout.log`). The 17 Memory strategy checks passed
+in 0.180 seconds, including both IVF and HNSW nomination and failure handling
+(`/private/tmp/brane-pg-memory-strategy.log`). Oracle's actual-plugin scenario
+passed in 30.948 seconds (`/private/tmp/brane-pg-memory-oracle-regression.log`).
+Read-only verification found none of its three exact temporary principals left
+(`/private/tmp/brane-pg-memory-oracle-cleanup.json`). The PostgreSQL runner also
+completed cleanup of its own disposable container.
+
+Three architecture checks passed in 7.731 seconds: SQL remains in data adapters,
+the kernel does not import concrete layers, and data adapters do not import app,
+bootstrap or surfaces (`/private/tmp/brane-pg-memory-architecture.log`). This turn
+therefore passed **50 distinct focused checks**. Ruff, formatting and AST parsing
+passed for all 24 changed/new Core Python files; strict structure checks passed
+for the PostgreSQL adapter and affected test subtrees
+(`/private/tmp/brane-pg-memory-structure-closeout.json`). Plugin runtime/test lint
+and formatting passed too.
+
+Failure evidence is retained: `brane-pg-memory-plugin-first.log` records the initial
+overly narrow reuse of the message normalization requirement. Memory's existing
+raw-vector contract is now preserved, with the real plugin scenario passing.
+`brane-pg-memory-adversarial.log` records a test's incorrect expectation that an
+acknowledged-lost index would remain ready: the existing Job owner can reacquire,
+verify it and promote within the same recovery call. The corrected test checks
+that no DDL or embedding repeats; a separate absent-index case remains blocked.
+These are disposable R&D observations, not canonical release evidence.
+
+Full product suites, complete packaged installation/recovery, remaining database
+ANN profiles, public release and release qualification were not run. The live dev
+home was neither reset nor activated, and no backward-compatibility path was added.

@@ -11,6 +11,11 @@ CORE_PROTECTED_TABLES = (
     "core_history_deletion_exclusions",
     "relevance_native_vector_layouts",
     "relevance_native_vector_steps",
+    "memory_native_vector_layouts",
+    "memory_native_vector_steps",
+    "memory_initial_vector_origins",
+    "memory_initial_vector_layouts",
+    "memory_initial_vector_steps",
 )
 
 
@@ -25,7 +30,9 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         (runtime.namespace,),
     ).fetchall()
     names = [
-        sql.Identifier(item["relname"]) for item in tables if not item["relname"].startswith("bnv_")
+        sql.Identifier(item["relname"])
+        for item in tables
+        if not item["relname"].startswith(("bnv_", "bmv_", "bmo_"))
     ]
     if names:
         connection.execute(

@@ -586,6 +586,11 @@ _PROTECTED_TABLES = (
     "core_history_deletion_exclusions",
     "relevance_native_vector_layouts",
     "relevance_native_vector_steps",
+    "memory_native_vector_layouts",
+    "memory_native_vector_steps",
+    "memory_initial_vector_origins",
+    "memory_initial_vector_layouts",
+    "memory_initial_vector_steps",
     "managed_namespace_history",
     "managed_migration_steps",
 )

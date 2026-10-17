@@ -53,7 +53,7 @@ class NativePostgreSQLVectorFixture(NativeMessageVectorFixture):
                     sql.Identifier(self.role), sql.Literal(password)
                 )
             )
-        self.addCleanup(self._cleanup)
+        self.addCleanup(self._cleanup, self.owner, self.role)
         PostgreSQLPersonalCoreStorageBootstrap(self.owner, self.runtime).initialize(
             self.initialization_identity
         )
@@ -70,14 +70,12 @@ class NativePostgreSQLVectorFixture(NativeMessageVectorFixture):
             self.owner, self.runtime, self.revision
         )
 
-    def _cleanup(self):
-        with open_connection(self.owner, namespace_required=False) as connection:
+    def _cleanup(self, owner, role):
+        with open_connection(owner, namespace_required=False) as connection:
             connection.execute(
-                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
-                    sql.Identifier(self.owner.namespace)
-                )
+                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(owner.namespace))
             )
-            connection.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(self.role)))
+            connection.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
 
     def steps(self, request):
         with open_connection(self.owner) as connection:

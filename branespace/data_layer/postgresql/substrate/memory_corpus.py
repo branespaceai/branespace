@@ -163,6 +163,30 @@ class PostgreSQLMemoryCorpusStore(SelectedMemoryCorpusStore):
             ),
         )
 
+        from branespace.data_layer.postgresql.agents.memory.native_publication import publish_layout
+
+        publish_layout(
+            self._connection,
+            self._transactions,
+            key=key,
+            pin=pin,
+            vectors=tuple((item.memory_id, item.revision, item.vector_f32le) for item in items),
+        )
+
+    def native_search_profile(self, *, owner, generation_pin):
+        from branespace.data_layer.postgresql.agents.memory.native_query import search_profile
+        from branespace.kernel.ports.memory.corpus import require_identifier
+
+        self._require_readable()
+        require_identifier(generation_pin)
+        self._expect(self._key(owner), generation_pin)
+        return search_profile(self, owner=owner, pin=generation_pin)
+
+    def search_native(self, **request):
+        from branespace.data_layer.postgresql.agents.memory.native_query import search_candidates
+
+        return search_candidates(self, **request)
+
     def _page(self, key, pin, high_water, exclusion, after, limit):
         return self._rows(
             (
@@ -408,6 +432,16 @@ class PostgreSQLMemoryCorpusStore(SelectedMemoryCorpusStore):
             ((key, pin, candidate.memory_id, candidate.revision, self._encode(raw)),),
         )
 
+        from branespace.data_layer.postgresql.agents.memory.native_publication import publish_layout
+
+        publish_layout(
+            self._connection,
+            self._transactions,
+            key=key,
+            pin=pin,
+            vectors=((candidate.memory_id, candidate.revision, raw),),
+        )
+
     def _update_rebuild_checkpoint(self, job_id, state, sequence, memory_id):
         self._execute(
             "UPDATE memory_corpus_rebuilds SET state=%s,checkpoint_sequence=%s,last_memory_id=%s WHERE job_id=%s",
@@ -421,6 +455,11 @@ class PostgreSQLMemoryCorpusStore(SelectedMemoryCorpusStore):
         )
 
     def _switch_generation(self, key, source_pin, target_pin):
+        from branespace.data_layer.postgresql.agents.memory.native_publication import (
+            require_promotable_index,
+        )
+
+        require_promotable_index(self._connection, self._transactions, key=key, pin=target_pin)
         self._execute(
             "UPDATE memory_corpus_active SET generation_pin=%s WHERE scope_key=%s AND generation_pin=%s",
             (target_pin, key, source_pin),

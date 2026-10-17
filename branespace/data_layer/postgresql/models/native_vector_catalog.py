@@ -1,6 +1,6 @@
 """Exact PostgreSQL native definitions; no adoption by object name alone."""
 
-from branespace.data_layer.postgresql.models.native_vector_layout import index_name, layout_name
+from branespace.data_layer.postgresql.models.native_vector_layout import layout_name
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
 
 
@@ -56,6 +56,26 @@ def _relation(connection, name):
 
 def inspect_layout(connection, request, *, allow_index=False):
     table = layout_name(request.job_id)
+    return inspect_definition(
+        connection,
+        table=table,
+        columns=(
+            ("job_id", "text", -1, "C"),
+            ("message_id", "text", -1, "C"),
+            ("vector_data", "vector", request.vector_space.dimensions, None),
+        ),
+        check_definition=f"CHECK (job_id = '{request.job_id}'::text)",
+        referenced_table="relevance_message_vectors",
+        allow_index=allow_index,
+    )
+
+
+def inspect_definition(
+    connection, *, table, columns, check_definition, referenced_table, allow_index=False
+):
+    # Definitions come only from this adapter's closed message/Memory layouts.
+    expected_columns = columns
+    keys = list(range(1, len(columns)))
     relation = _relation(connection, table)
     if relation is None:
         return False
@@ -75,17 +95,13 @@ def inspect_layout(connection, request, *, allow_index=False):
         "WHERE a.attrelid=%s AND attnum>0 ORDER BY attnum",
         (relation["oid"],),
     ).fetchall()
-    _require(len(columns) == 3)
-    text_type = connection.execute("SELECT 'text'::regtype::oid AS oid").fetchone()["oid"]
-    for column, (name, kind, size, collation) in zip(
-        columns,
-        (
-            ("job_id", text_type, -1, "C"),
-            ("message_id", text_type, -1, "C"),
-            ("vector_data", profile["vector_type"], request.vector_space.dimensions, None),
-        ),
-        strict=True,
-    ):
+    _require(len(columns) == len(expected_columns))
+    types = connection.execute(
+        "SELECT 'text'::regtype::oid AS text, 'bigint'::regtype::oid AS bigint"
+    ).fetchone()
+    types["vector"] = profile["vector_type"]
+    for column, (name, kind, size, collation) in zip(columns, expected_columns, strict=True):
+        kind = types[kind]
         _require(
             (column["attname"], column["atttypid"], column["atttypmod"], column["collname"])
             == (name, kind, size, collation)
@@ -110,17 +126,14 @@ def inspect_layout(connection, request, *, allow_index=False):
         )
     )
     primary, check, foreign = (by_name[table + s] for s in ("_p", "_s", "_f"))
-    _require(primary["contype"] == "p" and primary["conkey"] == [1, 2])
-    _require(
-        check["contype"] == "c"
-        and check["definition"] == f"CHECK (job_id = '{request.job_id}'::text)"
-    )
-    base = connection.execute(
-        "SELECT 'relevance_message_vectors'::regclass::oid AS oid"
-    ).fetchone()["oid"]
+    _require(primary["contype"] == "p" and primary["conkey"] == keys)
+    _require(check["contype"] == "c" and check["definition"] == check_definition)
+    base = connection.execute("SELECT %s::regclass::oid AS oid", (referenced_table,)).fetchone()[
+        "oid"
+    ]
     _require(
         foreign["contype"] == "f"
-        and foreign["conkey"] == foreign["confkey"] == [1, 2]
+        and foreign["conkey"] == foreign["confkey"] == keys
         and foreign["confrelid"] == base
         and foreign["confdeltype"] == "c"
         and foreign["confupdtype"] == "a"
@@ -132,15 +145,17 @@ def inspect_layout(connection, request, *, allow_index=False):
         "JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid=%s",
         (relation["oid"],),
     ).fetchall()
-    native = [i for i in indexes if i["relname"] == index_name(request.job_id)]
+    native = [i for i in indexes if i["relname"] == table + "_a"]
     if native:
-        _require(allow_index and inspect_index(connection, request))
+        _require(
+            allow_index and inspect_native_index(connection, table, vector_column=len(columns))
+        )
         indexes = [i for i in indexes if i not in native]
     _require(len(indexes) == 1)
     index = indexes[0]
     _require(
         index["relname"] == table + "_p"
-        and index["keys"] == [1, 2]
+        and index["keys"] == keys
         and all(
             index[k]
             for k in ("indisvalid", "indisready", "indislive", "indisprimary", "indisunique")
@@ -159,12 +174,16 @@ def inspect_layout(connection, request, *, allow_index=False):
 
 
 def inspect_index(connection, request):
-    name = index_name(request.job_id)
+    return inspect_native_index(connection, layout_name(request.job_id), vector_column=3)
+
+
+def inspect_native_index(connection, table_name, *, vector_column):
+    name = table_name + "_a"
     relation = _relation(connection, name)
     if relation is None:
         return False
     profile = extension_profile(connection)
-    table = _relation(connection, layout_name(request.job_id))
+    table = _relation(connection, table_name)
     _require(
         table is not None
         and relation["relkind"] == "i"
@@ -187,7 +206,7 @@ def inspect_index(connection, request):
         and not index["indisunique"]
         and not index["indisprimary"]
         and index["indnkeyatts"] == index["indnatts"] == 1
-        and index["keys"] == [3]
+        and index["keys"] == [vector_column]
         and index["classes"] == [profile["opclass"]]
         and index["options"] == [0]
         and index["indexprs"] is None
@@ -197,7 +216,11 @@ def inspect_index(connection, request):
 
 
 def inspect_grants(connection, request, runtime_user):
-    relation = _relation(connection, layout_name(request.job_id))
+    return inspect_table_grants(connection, layout_name(request.job_id), runtime_user)
+
+
+def inspect_table_grants(connection, table, runtime_user):
+    relation = _relation(connection, table)
     _require(relation is not None)
     actual = connection.execute(
         "SELECT a.grantee,a.privilege_type,a.is_grantable FROM "

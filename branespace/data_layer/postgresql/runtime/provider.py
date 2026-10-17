@@ -5,6 +5,9 @@ from functools import partial
 from branespace.data_layer.postgresql.agents.composition.session import (
     PostgreSQLConversationProofProvider,
 )
+from branespace.data_layer.postgresql.agents.memory.native_provisioning import (
+    PostgreSQLMemoryNativeVectorLayoutProvisioner,
+)
 from branespace.data_layer.postgresql.database.destination import PostgreSQLCoreDestination
 from branespace.data_layer.postgresql.database.migrations import manifest_digest
 from branespace.data_layer.postgresql.database.probe import probe_initialization_credentials
@@ -62,6 +65,9 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
         native_vector_layouts=PostgreSQLNativeVectorLayoutProvisioner(operator, runtime, revision),
+        memory_native_vector_layouts=PostgreSQLMemoryNativeVectorLayoutProvisioner(
+            operator, runtime, revision
+        ),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
     )
 
