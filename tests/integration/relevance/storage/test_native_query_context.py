@@ -3,7 +3,7 @@
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -62,6 +62,56 @@ class OracleNativeQueryContextTests(NativeOracleVectorFixture, unittest.TestCase
         )
         self.addCleanup(controller.revoke)
         return controller, request, query, vectors
+
+    def test_lexical_revision_fences_change_back_and_never_materializes_vectors(self):
+        controller, request, _, vectors = self.bind()
+        with patch.object(self.store_type, "read_page", side_effect=AssertionError("vectors")):
+            revision, actual = controller.with_snapshot(
+                lambda view: (view.lexical_revision(), view.lexical_documents())
+            )
+        self.assertEqual(len(actual), len(vectors))
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            conversation = session.relevance_messages.get(vectors[0].message_id).conversation_id
+        observed = [revision]
+        for action in ("archived", "restored"):
+            with self.provider.session() as session, session.transaction():
+                session.events.append(
+                    event_type="kernel.conversation.session." + action,
+                    source="kernel.conversation.runtime",
+                    actor_id=None,
+                    payload={"session_id": conversation},
+                )
+            changed, items = controller.with_snapshot(
+                lambda view: (view.lexical_revision(), view.lexical_documents())
+            )
+            self.assertNotIn(changed, observed)
+            observed.append(changed)
+            self.assertEqual(len(items), 0 if action == "archived" else len(vectors))
+        self.allowed = False
+        with self.assertRaises(ProjectionStorageUnavailable):
+            controller.with_snapshot(lambda view: view.lexical_revision())
+
+    def test_bad_lexical_adapter_results_and_counts_poison_snapshot(self):
+        controller, _, _, _ = self.bind()
+        rows = controller.with_snapshot(lambda view: view.lexical_documents())
+        for values in (list(rows), (rows[0], rows[0]), tuple(reversed(rows))):
+            with (
+                patch.object(self.store_type, "read_lexical_page", return_value=values),
+                self.assertRaises(ProjectionStorageUnavailable),
+            ):
+
+                def read(view):
+                    with suppress(ProjectionStorageUnavailable):
+                        view.lexical_documents()
+                    return "cannot release"
+
+                controller.with_snapshot(read)
+        for count in (True, -1, "16"):
+            with (
+                patch.object(self.store_type, "count", return_value=count),
+                self.assertRaises(ProjectionStorageUnavailable),
+            ):
+                controller.with_snapshot(lambda view: view.lexical_revision())
 
     def test_native_nomination_and_exact_hydration_share_authorized_snapshot(self):
         controller, request, query, vectors = self.bind(count=64)

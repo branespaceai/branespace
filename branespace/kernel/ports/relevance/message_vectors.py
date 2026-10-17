@@ -73,6 +73,28 @@ class MessageVector:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class MessageLexicalDocument:
+    """Exact eligible message identity and hashed counts, without vector bytes."""
+
+    message_id: str
+    content_object_id: ObjectId
+    lexical_terms: tuple[MessageLexicalTerm, ...]
+
+    def __post_init__(self):
+        require_message_vector_id(self.message_id)
+        if (
+            type(self.content_object_id) is not ObjectId
+            or type(self.lexical_terms) is not tuple
+            or len(self.lexical_terms) > 2048
+            or any(type(item) is not MessageLexicalTerm for item in self.lexical_terms)
+        ):
+            raise MessageVectorStorageError("Message lexical document is invalid.")
+        tokens = tuple(item.token for item in self.lexical_terms)
+        if tokens != tuple(sorted(set(tokens))):
+            raise MessageVectorStorageError("Message lexical terms must be unique and ordered.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class MessageVectorSearch:
     """Internal native nomination, pinned by the already-authorized query owner.
 
@@ -174,6 +196,16 @@ class MessageVectorStore(Protocol):
         body, vector or term set is an error. The ranking owner computes the
         terms; storage does not tokenize text or choose the ranking formula.
         A caught failure leaves none of this batch's rows behind.
+        """
+        ...
+
+    def read_lexical_page(
+        self, *, job_id: str, after_message_id: str | None = None, limit: int = 32
+    ) -> tuple[MessageLexicalDocument, ...]:
+        """Read eligible identities and hashed terms in the caller's snapshot.
+
+        The same exact generation/source/content constraints as vector reads
+        apply. No vectors, source bodies, model effects or ranking are involved.
         """
         ...
 

@@ -14,6 +14,7 @@ from branespace.kernel.domain.relevance.message_source import (
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.relevance.message_vectors import (
+    MessageLexicalDocument,
     MessageLexicalTerm,
     MessageVector,
     MessageVectorCandidate,
@@ -178,3 +179,7 @@ def candidate_vectors_from_rows(candidates, vector_space, values, terms):
         for item in values
     }
     return tuple(found[item.message_id] for item in candidates if item.message_id in found)
+
+
+def lexical_document_from_row(row, terms):
+    return MessageLexicalDocument(row["message_id"], ObjectId(row["content_object_id"]), terms)

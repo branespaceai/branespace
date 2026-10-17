@@ -7,6 +7,7 @@ from branespace.data_layer.mysql.database.statements import execute, execute_man
 from branespace.data_layer.relevance_vectors.records import (
     SPACE_COLUMNS,
     candidate_vectors_from_rows,
+    lexical_document_from_row,
     lexical_terms_from_rows,
     message_from_row,
     require_candidates,
@@ -170,6 +171,30 @@ class MySQLMessageVectorStore:
         )
         terms = self._read_terms(job_id, tuple(item["message_id"] for item in values))
         return candidate_vectors_from_rows(candidates, vector_space, values, terms)
+
+    def read_lexical_page(self, *, job_id, after_message_id=None, limit=32):
+        self._require_readable()
+        require_page(job_id, after_message_id, limit)
+        descriptor = self._row(
+            "SELECT s.* FROM relevance_text_vector_spaces s "
+            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%(1)s",
+            (job_id,),
+        )
+        if descriptor is None:
+            raise MessageVectorStorageError("Message vector generation is unavailable.")
+        comparison = ">=" if after_message_id is None else ">"
+        values = self._rows(
+            "SELECT v.message_id,m.content_object_id FROM relevance_message_vectors v "
+            "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
+            "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
+            "AND s.content_object_id=m.content_object_id WHERE v.job_id=%(1)s AND s.eligible=1 "
+            "AND v.message_id" + comparison + "%(2)s ORDER BY v.message_id LIMIT %(3)s",
+            (job_id, after_message_id or "00000000-0000-0000-0000-000000000000", limit),
+        )
+        terms = self._read_terms(job_id, tuple(item["message_id"] for item in values))
+        return tuple(
+            lexical_document_from_row(item, terms.get(item["message_id"], ())) for item in values
+        )
 
     def read_page(self, *, job_id, after_message_id=None, limit=32):
         self._require_readable()

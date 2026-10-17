@@ -643,6 +643,8 @@ class OracleNativeSelectedRetrievalTests(unittest.TestCase):
 
         self.prepare_index()
         self.authorize_query()
+        warm = self.query()
+        self.assertEqual(warm.status_code, 200, warm.text)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             parent = session.relevance_projections.get_promoted_for_route(
                 self.maintenance_authorization.source_coordinate.maintenance_route_digest(
@@ -662,6 +664,62 @@ class OracleNativeSelectedRetrievalTests(unittest.TestCase):
             response = self.query()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertNotIn("results", response.json())
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_revocation_after_warm_lexical_cache_hit_withholds_results(self):
+        from branespace.app.services.relevance.persistence.provider_query import (
+            SelectedMessageQueryController,
+        )
+
+        self.prepare_index()
+        self.authorize_query()
+        initial = self.query()
+        self.assertEqual(initial.status_code, 200, initial.text)
+        original = SelectedMessageQueryController.with_snapshot
+        hits = []
+
+        def read(controller, work):
+            result = original(controller, work)
+            if (
+                work.__module__.endswith(".native_lexical")
+                and "partition" in work.__code__.co_freevars
+            ):
+                hits.append(result[-1] is not None)
+                SelectedRetrievalContract.revoke(self, self.maintenance_authorization)
+            return result
+
+        with patch.object(SelectedMessageQueryController, "with_snapshot", read):
+            response = self.query()
+        self.assertEqual(hits, [True], "query did not reach a warm lexical cache")
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("results", response.json())
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_native_queries_reuse_lexical_snapshot_without_whole_corpus_vector_reads(self):
+        self.prepare_index()
+        self.authorize_query()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            store_type = type(session.message_vectors)
+        reads = []
+        lexical_page = store_type.read_lexical_page
+
+        def observe(store, **kwargs):
+            reads.append(kwargs)
+            return lexical_page(store, **kwargs)
+
+        with (
+            patch.object(store_type, "read_page", side_effect=AssertionError("whole vector scan")),
+            patch.object(store_type, "read_lexical_page", observe),
+        ):
+            first = self.query()
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertIn(self.target, first.text)
+            cold_reads = len(reads)
+            self.assertGreater(cold_reads, 0)
+            second = self.query()
+            self.assertEqual(second.status_code, 200, second.text)
+            self.assertIn(self.target, second.text)
+            self.assertEqual(len(reads), cold_reads, "unchanged generation reread lexical corpus")
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
     def test_configured_model_automatically_prepares_publishes_and_queries_native_index(self):

@@ -464,6 +464,46 @@ class MessageVectorContract:
                 self._native_statement(session, sql, args)
         self.assertEqual(self.read(job), vectors)
 
+    def test_lexical_pages_preserve_exact_sources_without_reading_vectors(self):
+        job, space, vectors, conversation = self.fixture(count=3)
+        self.publish(job, space, vectors)
+        with self.provider.session(readonly=True) as session:
+            with self.assertRaises(TransactionScopeError):
+                session.message_vectors.read_lexical_page(job_id=job)
+            with session.read_snapshot():
+                store = session.message_vectors
+                read_rows = store._rows
+                statements = []
+
+                def observe(statement, parameters):
+                    statements.append(statement)
+                    return read_rows(statement, parameters)
+
+                with patch.object(store, "_rows", observe):
+                    first = store.read_lexical_page(job_id=job, limit=2)
+                    last = store.read_lexical_page(
+                        job_id=job, after_message_id=first[-1].message_id
+                    )
+                actual = first + last
+                self.assertEqual(
+                    [(v.message_id, v.content_object_id, v.lexical_terms) for v in actual],
+                    [(v.message_id, v.content_object_id, v.lexical_terms) for v in vectors],
+                )
+                self.assertTrue(all(not hasattr(v, "vector_f32le") for v in actual))
+                self.assertTrue(all("vector_data" not in sql for sql in statements))
+                for kwargs in ({"limit": True}, {"limit": 33}, {"after_message_id": "bad"}):
+                    with self.assertRaises(MessageVectorStorageError):
+                        store.read_lexical_page(job_id=job, **kwargs)
+        with self.provider.session() as session, session.transaction():
+            session.events.append(
+                event_type="kernel.conversation.session.archived",
+                source="kernel.conversation.runtime",
+                actor_id=None,
+                payload={"session_id": conversation},
+            )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_lexical_page(job_id=job), ())
+
     def test_source_archive_filters_and_content_deletion_removes_vectors(self):
         job, space, vectors, conversation = self.fixture()
         with self.provider.session(readonly=True) as session, session.read_snapshot():

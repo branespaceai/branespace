@@ -16,6 +16,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionRankingDescriptor,
 )
 from branespace.kernel.ports.relevance.message_vectors import (
+    MessageLexicalDocument,
     MessageLexicalTerm,
     MessageVector,
     MessageVectorCandidate,
@@ -128,6 +129,23 @@ class MessageProjectionQuerySnapshot(Protocol):
 
     def vector_count(self) -> int: ...
 
+    def lexical_revision(self) -> str:
+        """Fresh selected history, generation, source revision and eligible count.
+
+        Only a derived-cache key, never authority. Rechecking still requires a
+        live authorized snapshot; source change-back also changes this key.
+        """
+        ...
+
+    def lexical_documents(
+        self, *, after_message_id: str | None = None
+    ) -> tuple[MessageLexicalDocument, ...]:
+        """At most 32 eligible identities and term counts; no vector bytes.
+
+        The current whole-corpus lexical profile retains the 4,096-item bound.
+        """
+        ...
+
     def native_candidates(
         self, *, query_f32le: bytes, limit: int = 64
     ) -> tuple[MessageVectorCandidate, ...]:
@@ -172,6 +190,7 @@ __all__ = (
     "MessageProjectionQuerySnapshot",
     "MessageProjectionQueryStorage",
     "ProjectionQueryGeneration",
+    "MessageLexicalDocument",
     "MessageLexicalTerm",
     "MessageVector",
     "MessageVectorCandidate",

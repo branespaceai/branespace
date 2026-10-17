@@ -9,8 +9,9 @@ from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_CORPUS_ID,
     MESSAGE_SOURCE_PLUGIN_ID,
 )
-from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, storage_payload_digest
 from branespace.kernel.ports.relevance.message_vectors import (
+    MessageLexicalDocument,
     MessageVector,
     MessageVectorCandidate,
     MessageVectorSearch,
@@ -216,9 +217,59 @@ class _MessageQuerySnapshot:
                 self.__count = self.__session.message_vectors.count(
                     job_id=self.__generation.promoted.job_id,
                 )
+                if type(self.__count) is not int or not 0 <= self.__count < 2**63:
+                    raise ProjectionStorageUnavailable("Message vector count is invalid.")
             return self.__count
 
         return self.__invoke(count)
+
+    def lexical_revision(self):
+        def read():
+            revision = self.__session.relevance_messages.current_revision()
+            if (
+                type(revision) is not tuple
+                or len(revision) != 2
+                or any(type(value) is not int or value < 0 for value in revision)
+            ):
+                raise ProjectionStorageUnavailable("Message source revision is invalid.")
+            return storage_payload_digest(
+                {
+                    "protocol": "relevance.lexical_snapshot.v1",
+                    "history": self.__owner._history.to_payload(),
+                    "generation": dict(self.__generation.promoted.payload),
+                    "source_revision": revision,
+                    "eligible_count": self.vector_count(),
+                }
+            )
+
+        return self.__invoke(read)
+
+    def lexical_documents(self, *, after_message_id=None):
+        def read():
+            if self.vector_count() > 4096 or self.__rows >= 4096:
+                raise ProjectionStorageUnavailable("Message lexical-read bound exceeded.")
+            rows = self.__session.message_vectors.read_lexical_page(
+                job_id=self.__generation.promoted.job_id,
+                after_message_id=after_message_id,
+            )
+            if (
+                type(rows) is not tuple
+                or len(rows) > 32
+                or len(rows) > self.vector_count()
+                or self.__rows + len(rows) > 4096
+                or any(type(item) is not MessageLexicalDocument for item in rows)
+            ):
+                raise ProjectionStorageUnavailable("Message lexical values are invalid.")
+            identifiers = tuple(item.message_id for item in rows)
+            if identifiers != tuple(sorted(set(identifiers))) or (
+                after_message_id is not None
+                and any(value <= after_message_id for value in identifiers)
+            ):
+                raise ProjectionStorageUnavailable("Message lexical page order is invalid.")
+            self.__rows += len(rows)
+            return rows
+
+        return self.__invoke(read)
 
     def native_candidates(self, *, query_f32le, limit=64):
         def read():

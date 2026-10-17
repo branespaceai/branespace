@@ -959,9 +959,14 @@ accepted for a text-only model. Disposable checks cover lost DDL acknowledgement
 incremental vector reuse, an existing published generation during replacement
 preparation, and refusal of a missing native index.
 
-The lexical path still reads the bounded corpus for global document frequencies
-and norms. The sealed 4,096-source-item admission limit remains, conservatively
-counting declared source facets; no large-corpus performance claim is established.
+Native queries now separate lexical metadata from dense-vector reads. A cold
+query derives full-corpus lexical statistics from hashed counts and identities;
+a current cache hit skips that corpus read, and dense values are hydrated only
+for focus and ranking candidates. Cache reuse still requires fresh history,
+generation, source-revision/count and authority checks. The sealed 4,096-source-item
+admission limit remains, conservatively counting declared source facets. Cold
+lexical construction beyond that bound is unfinished; no large-corpus performance
+claim is established.
 PostgreSQL/MySQL evidence above covers bounded exact text retrieval, not their
 native ANN profiles. Managed native provisioning is not connected.
 

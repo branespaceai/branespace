@@ -788,3 +788,129 @@ integration remain open. Legacy private-SQL plugin fixtures and the full verifie
 still need porting. No live-home reset, migration, restart or activation occurred.
 No release pins, plugin version, compatibility lock or qualification artifacts
 were changed. Whole-product suites and release qualification were not run.
+
+## R&D checkpoint: lexical reads without a dense corpus scan (2026-10-17)
+
+The native query path no longer reads every dense vector to construct its lexical
+index. All five selected-storage adapters now implement a bounded typed
+`read_lexical_page` returning exact eligible message/content references and hashed
+term counts, without selecting vector bytes or source bodies. Existing database
+source/version/generation relationships and coherent-read requirements apply.
+The SDK exposes these facts through the same revocable query callback; it does
+not expose SQL or another persistence owner.
+
+The host supplies a cache revision derived from the currently admitted store
+history, exact promoted generation, canonical message-source revision and current
+eligible vector count. The count also catches a content-reference cascade that
+removes retained vectors. Published vectors/terms are immutable through the
+ordinary writer, which accepts only an active building Job. Archive/restore
+advances the source revision even when counts return to their prior values.
+Provider runtime, authority binding, projection and target classes partition the
+provider cache. Every hit requires a fresh authorized snapshot; permission answers
+are never cached. Hydration checks the same revision again before combining facts.
+
+Local Vector constructs lexical frequencies and norms from all eligible indexed
+messages. Its native cache retains only bounded immutable identities, hashed term
+counts and derived lexical weights. Claims are reconstructed under the fresh
+snapshot. Dense vectors are read only for native candidates, independent lexical
+candidates, exact conversation focus and explicit positive-feedback targets.
+Vectors already hydrated by native nomination are reused within that invocation
+rather than fetched again. They do not enter the cross-invocation lexical cache.
+The ranking recipe, global IDF corpus, exact cosine and feedback ordering are
+unchanged. Pure comparison verifies that deferred hydration preserves candidate
+and feedback scores/order and rejects substituted candidate identities.
+
+The native cache has four entries at most, with aggregate retained-input budgets
+of 4,096 documents, 262,144 terms and 8 MiB of identity/token bytes. This describes
+input bounds rather than Python heap bytes. Cold construction still reads bounded
+lexical metadata, and the existing 4,096-source-item admission limit remains.
+This removes repeated dense transfer and warm lexical scans; it does not complete
+large-corpus lexical retrieval or establish an enterprise-scale latency guarantee.
+
+### Focused evidence
+
+All database tests use disposable fixtures. The real native HTTP check forbids
+`read_page`, verifies one initial lexical-page read and no additional lexical-page
+read on a fresh second query, returns the expected private target, and dispatches
+no additional document embedding. Its first standalone pass took **44.446 seconds**
+(`/private/tmp/brane-native-lexical-oracle-runtime.log`). After avoiding duplicate
+candidate hydration, three checks passed together in **94.487 seconds**:
+
+```sh
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py \
+  tests.integration.relevance.runtime.test_selected_retrieval.OracleNativeSelectedRetrievalTests.test_native_queries_reuse_lexical_snapshot_without_whole_corpus_vector_reads \
+  tests.integration.relevance.runtime.test_selected_retrieval.OracleNativeSelectedRetrievalTests.test_missing_promoted_index_does_not_trigger_ddl_embedding_or_exact_fallback \
+  tests.integration.relevance.storage.test_native_query_context.OracleNativeQueryContextTests.test_bad_lexical_adapter_results_and_counts_poison_snapshot
+```
+
+Evidence: `/private/tmp/brane-native-lexical-oracle-final.log`. The missing-index
+case first warms the cache, then removes only its disposable native index and
+requires HTTP 503 without results. Malformed adapter tuples/order/duplicates and
+invalid counts poison the scoped callback even when the provider catches an error.
+
+Using the same runner,
+`OracleNativeSelectedRetrievalTests.test_revocation_after_warm_lexical_cache_hit_withholds_results`
+passed in **41.051 seconds** (`/private/tmp/brane-native-lexical-revocation.log`).
+It proves a warm hit occurred, revokes the actual maintenance grant immediately
+after that callback, then requires no HTTP results and no model redispatch.
+
+The first Oracle run also passed
+`OracleNativeQueryContextTests.test_lexical_revision_fences_change_back_and_never_materializes_vectors`
+and `OracleMessageVectorTests.test_lexical_pages_preserve_exact_sources_without_reading_vectors`.
+Those cases cover archive/restore revisions, revocation, ordered pagination,
+exact content identity, bounds and coherent-read enforcement. That run's HTTP case
+failed because the new module was absent from the declared runtime artifacts;
+adding it to both manifest artifact lists corrected normal installation/loading.
+Failure evidence is retained in `/private/tmp/brane-native-lexical-oracle-first.log`.
+The analogous SQLite first run passed its storage contract but failed that same
+loading check (`/private/tmp/brane-native-lexical-sqlite-first.log`). Its corrected
+`SQLiteSelectedRetrievalTests.test_real_query_returns_indexed_private_target`
+passed in **4.608 seconds** (`/private/tmp/brane-native-lexical-sqlite-runtime.log`).
+
+The shared `test_lexical_pages_preserve_exact_sources_without_reading_vectors`
+contract also passed on PostgreSQL in **1.280 seconds** and MySQL in
+**5.101 seconds**, using the existing disposable `run_postgresql_content.py` and
+`run_mysql_content.py` runners with the corresponding
+`tests.integration.relevance.storage.test_message_vectors` class selector.
+Logs: `/private/tmp/brane-native-lexical-postgresql.log` and
+`/private/tmp/brane-native-lexical-mysql.log`. SQL Server's adapter was implemented
+and statically checked; its native execution was not run.
+
+The final critic pass found that an overlapping lexical candidate could replace
+an already hydrated native candidate, causing a redundant vector read. Preserving
+the native candidate fixed this without changing the candidate set or ranking;
+a focused regression verifies the original hydrated object reaches scoring.
+Plugin `test_conversation_ranking`, `test_hybrid_relevance.HybridRelevanceTests`,
+`HybridCosineMathTests`, `NativeLexicalCacheTests` and `CandidateHydrationTests`
+then passed **19 tests in 0.048 seconds** with this command from the isolated
+plugin worktree:
+
+```sh
+PYTHONPATH="/Users/ivansivak/.codex/worktrees/unified-instance-storage/branespace:$PWD/relevance.local_vector:$PWD/relevance.local_vector/tests" \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  test_hybrid_relevance.CandidateHydrationTests \
+  test_hybrid_relevance.NativeLexicalCacheTests \
+  test_conversation_ranking \
+  test_hybrid_relevance.HybridRelevanceTests \
+  test_hybrid_relevance.HybridCosineMathTests
+```
+
+Evidence: `/private/tmp/brane-native-lexical-provider-overlap.log`. The three
+previously named import/port architecture checks passed in **3.188 seconds**
+(`/private/tmp/brane-native-lexical-boundaries.log`). Ruff, format and AST checks
+cover 12 Core and five plugin Python files. All eleven affected Core directory
+scopes and the plugin runtime scope pass the default structure checker. The
+unchanged 2,180-line legacy lifecycle fixture still violates the test-directory
+limit; it is not waived. Current reports use the separate
+`/private/tmp/brane-native-lexical-{core,plugin}-structure.json` paths and
+`/private/tmp/brane-native-lexical-static.log`. The preceding checkpoint's temporary
+structure reports were refreshed from its committed Core/plugin source after the
+checker reused those filenames; those reports identify the exact source commits.
+
+No live dev home, runtime activation, schema migration, release coordinate,
+compatibility lock or qualification artifact was changed. Whole-product suites,
+the legacy private-SQL plugin verifier, SQL Server execution and release
+qualification were not run. The remaining storage-ownership correction and
+installation/lifecycle objective stay open.
