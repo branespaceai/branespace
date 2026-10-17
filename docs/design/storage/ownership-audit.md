@@ -564,3 +564,21 @@ Plugin-declared business-field normalization and standalone operation-ledger
 conversion remain unfinished. This constraint is not a claim that their complete
 relational models are implemented. No live home reset, migration, restart,
 activation, release repin, artifact rebuild or qualification occurred.
+
+
+## Plugin business-field preparation review — 2026-10-17
+
+The remaining field review found 14 current CRM/ERP record types, 123 top-level
+scalar fields, eight array fields and 17 declared references. Complete local
+record reads still decode their retained document. CRM reports additionally hide
+query structure in a string and retain historical result identities without an
+explicit reference declaration. These are remaining modeling work, not evidence
+that database placement finished the correction.
+
+The [bounded preparation proposal](../plugins/local-record-storage.md) keeps
+field meaning in inert plugin declarations and places native field tables, keys,
+constraints and preparation behind the selected adapter. It uses existing
+exclusive maintenance authority, with activation success after exact schema
+preparation, and proposes explicit historical references for saved reports.
+It requires ADR-150/175 amendments before implementation; this inventory and
+proposal perform no schema preparation, plugin activation or external operation.

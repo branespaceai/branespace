@@ -1,0 +1,193 @@
+# Plugin-declared relational record storage
+
+Status: proposed for owner review, 2026-10-17. This is a bounded design under the
+owner's one-database and 3NF correction, not architecture authority or release
+qualification.
+
+## Concrete remaining gap
+
+Core-local records now retain their documents inside the selected database. The
+current version has an exact native foreign key to its retained document. However,
+`app/services/extensions/domain_records/queries.py::_read_exact_document` still
+reconstructs the complete business record by decoding that document. The existing
+`DomainRecordProjectionStore` contains identity, lifecycle and derived display
+fields, not the complete relational business model.
+
+Source inspection of official plugin commit `95e152f568246b74e8f56c3da6d28b28c5bc6c6c`
+found these current consumers:
+
+| Plugin | Record types | Top-level scalar fields | Array fields | Declared references |
+| --- | ---: | ---: | ---: | ---: |
+| Simple CRM | 6 | 54 | 5 | 8 |
+| Simple ERP | 8 | 69 | 3 | 9 |
+
+The fields are declared in each plugin's inert `plugin.json`. Most arrays contain
+ordered tags. CRM also has a saved contact report with selected-field names and
+up to fifty historical result rows. Those rows contain record ID and revision
+values but currently have no declared historical reference. Its `query_json`
+string encodes a plugin-owned query structure. Treating those values as opaque
+would hide further relationships rather than complete the owner's correction.
+
+The two real consumers justify shared schema handling. Copying their field names
+into Core would break ADR-150's plugin ownership; using a generic EAV or JSON
+value table would not implement the required relational model.
+
+## Proposed durable boundary
+
+The trusted selected storage adapter materializes the admitted inert record
+schema into native relational tables. The plugin continues to define domain
+names, fields, bounded value shapes, references and behavior. Core supplies the
+existing record identity, immutable revision lifecycle, ownership, events and
+idempotency. Native SQL, type mapping, identifiers, constraints and transactions
+remain behind data-layer interfaces for SQLite, PostgreSQL, Oracle, MySQL and
+SQL Server.
+
+Introduce one typed, host-only record-fields port on the selected storage session.
+It reads or publishes a complete version against an exact prepared declaration;
+it is not a raw connection, table selector or arbitrary document writer. The
+host supplies record/version/event/owner identities and a validated immutable
+field tree. Plugins continue through the existing closed CRUD or same-plugin
+`DomainRecordServiceV1` boundary. The kernel cannot import the compiler or an
+engine adapter, and feature runtimes receive no DDL or operator credential.
+
+Native tables are specific to one admitted record shape. Scalar business facts
+use typed columns, nested records use owned child relations, and arrays use child
+rows with explicit order and keys. Candidate keys, functional dependencies,
+optional-value semantics and references are reviewed with the record owner;
+mechanical JSON-schema conversion alone is not proof of 3NF. The adapter rejects
+unsupported shapes or constraints before activation rather than retaining a
+serialized fallback. A missing field table or child row is an integrity failure,
+even if the old exact document encoding still exists.
+
+The initial supported shapes cover the two concrete manifests: bounded strings,
+closed enums, exact bounded integers, booleans, closed objects and bounded arrays
+of those values. Type/length/range constraints use engine-native enforcement.
+Absent, empty and null remain distinguishable wherever the admitted schema
+permits them, including Oracle's empty-string behavior. Table, column and index
+names come from the adapter's deterministic mapping of validated identities;
+plugin strings never become executable SQL or unchecked identifiers.
+
+No business uniqueness rule is inferred from a label such as `sku`,
+`invoice_number` or `email`. The existing demonstrations do not promise such
+uniqueness. Explicit candidate keys and foreign keys establish the declared model;
+new business rules require their owner's declared schema change.
+
+## Native preparation and activation
+
+Preparation uses ADR-175's existing exclusive maintenance authority and separate
+operator credentials. It consumes an exact installation candidate and its bounded
+validated declarations. Discovery still reads inert data and performs no effect.
+Activation orchestrates or verifies preparation before recording success, using
+the existing lifecycle maintenance path. It cannot succeed with missing native
+objects, mismatched declaration receipts or unverified partial DDL.
+
+This does not extend the online-vector exception to arbitrary record DDL.
+Ordinary runtime sessions are fenced while native record schema changes occur;
+active work postpones the maintenance phase through the approved normal-update
+workflow. Users need no new manual database provisioning step. A managed operator
+may prepare the same exact schema before allowing the feature to activate.
+
+Persist normalized preparation identity, exact declaration/artifact/compiler
+coordinates, expected catalog objects and outcome in the selected database.
+Reconcile partial native DDL against that finite plan before retrying. Database
+engines do not all provide transactional multi-statement DDL. An expired lease
+alone cannot prove completion or authorize deletion of unexplained objects.
+Activation is successful only after catalog verification and the existing receipt
+commit. Failure remains inspectable without starting a private store.
+
+Already prepared exact schemas are reused across restart. An ordinary record
+write performs DML only. Declaration meaning is immutable: changed meanings use a
+new record type as ADR-150 requires. Retained versions keep their old prepared
+shape available for inspection and recovery after plugin disable or uninstall.
+No destructive cleanup of historical schema follows merely from uninstall.
+
+## Version and reference integrity
+
+For each admitted type, native record and version identities have explicit keys
+and foreign keys to their branes and canonical lifecycle events. Every complete
+version references its exact retained content encoding. Typed business fields
+and child rows reference that version. Replacement creates a new version; it
+does not overwrite the prior version's fields or reference targets.
+
+Existing same-manifest record references become native relationships to the
+correct stable record type. The host still checks private ownership, selected
+authority and active-target status inside the writer transaction. A foreign key
+proves existence and type, not permission or current admissibility. Tombstoning a
+target preserves inbound historical references and forbids new current references
+according to the existing command contract.
+
+Create/replace commit the exact canonical encoding, native fields and children,
+brane graph, lifecycle event, current projection and idempotency outcome in one
+selected transaction. Failure in any participant rolls back the whole mutation.
+Reads reconstruct fields through the new port and verify the exact canonical
+version identity/digest. Historical reads and explicit projection reconstruction
+use the same prepared declaration; an intact JSON encoding never substitutes for
+missing native fields during an ordinary read.
+
+The existing display/semantic rows remain named rebuildable projections. They
+are verified against canonical versions and do not become the authoritative
+business tables. Canonical event and exact-document custody remain explicit.
+
+## CRM historical report correction
+
+The CRM owner must declare the report's structure instead of concealing a query
+inside a string. A new immutable report type will carry a bounded query object
+with normalized conditions/order/selection fields and ordered result references.
+Each result points to an exact retained contact version, not whichever contact
+is current when the report is opened. Reference metadata must state the target
+type and historical revision binding explicitly; Core must not infer references
+from names such as `record_id`.
+
+Result labels may be a documented historical projection of that exact captured
+version. Store its provenance and reconstruction rule, rather than claiming the
+snapshot is a second authoritative contact. The saved report retains its original
+coverage counts, partial-result status and ordering. Reading it does not rerun
+the query or overwrite source contacts. Preserve the existing authority separation
+for explicitly selected external datasets; this local correction is not a remote
+synchronization or migration.
+
+## Smallest implementation and proof
+
+1. Use disposable CRM Account/Contact declarations, including an ordered tag
+   list and exact account reference. Demonstrate through real install/activation
+   and HTTP CRUD that complete reads require no JSON document decode.
+2. Exercise native missing/wrong-type reference rejection, optional/empty values,
+   replacement history, tombstone retention, private scope, duplicate action and
+   rollback of a failed child write. Inspect native keys and field custody.
+3. Repeat the same port/HTTP behavior on the five engine adapters. Start with
+   SQLite and the available PostgreSQL/Oracle/MySQL fixtures; record SQL Server
+   as unverified until a native fixture actually runs.
+4. Cover the ERP reference graph and the revised historical report using the
+   same schema mechanism. Audit each owner's functional dependencies and record
+   explicit projection exceptions rather than declaring the compiler sufficient.
+5. Rehearse database-only native backup/restore with exact declaration/table
+   inventory, historical versions and old-history rejection. Native dynamic
+   objects must participate in the existing recovery catalog validation and
+   mutation guards; a broad table-name prefix is not an admission rule.
+
+These are focused R&D scenarios. Fresh schemas are the target; no legacy importer,
+release repin, public publication or live development-home reset is authorized by
+this design alone.
+
+## Authority review and alternatives
+
+ADR-150 currently states that activation creates no table and that the only
+current projection has no domain columns. ADR-175 requires normalized selected
+storage but has not specified preparation of arbitrary feature-owned record
+shapes. This proposal requires bounded in-place amendments to ADR-150 and ADR-175,
+coordinated with ADR-013's activation ordering. The nested exact historical
+reference extends ADR-150's top-level active-target reference grammar; existing
+reference meanings are not reinterpreted. ADR-159's service remains the execution
+boundary and receives no storage writer.
+
+The concrete consumers, durable schema/authority/recovery consequences and two
+alternatives are established. Embedding CRM/ERP tables directly in Core would
+sacrifice independent schema ownership. Retaining generic JSON/EAV storage would
+leave the required relational correction unfinished. The existing owners cover
+the decision, so no new ADR identity or normative companion is warranted.
+
+After owner approval, record reciprocal amendment metadata, the Current Decision
+Spine and executable boundary checks before implementing the new preparation or
+reference contract. This proposal is separate from the pending conversion of
+standalone integration operation ledgers in
+[plugin-operation-storage.md](../storage/plugin-operation-storage.md).
