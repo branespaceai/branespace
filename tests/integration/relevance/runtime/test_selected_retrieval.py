@@ -153,16 +153,8 @@ class SelectedRetrievalContract:
     def test_real_query_returns_indexed_private_target(self):
         self.prepare_index()
         self.authorize_query()
-        from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-            SQLiteRelevanceProviderDatabaseController,
-        )
-
-        with patch.object(
-            SQLiteRelevanceProviderDatabaseController,
-            "with_transaction",
-            side_effect=AssertionError("Private projection database is forbidden"),
-        ):
-            result = self.query()
+        result = self.query()
+        self.assertEqual(tuple((self.home / "data" / "plugins").rglob("plugin.sqlite3")), ())
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.headers["cache-control"], "no-store")
         self.assertTrue(result.json()["results"], result.text)

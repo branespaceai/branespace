@@ -1,95 +1,70 @@
-from __future__ import annotations
+"""Selected-database query custody for focused invocation and completion tests."""
 
-from pathlib import Path
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest import TestCase
 
+from branespace.app.services.relevance.persistence.provider_query import (
+    SelectedProjectionQueryController,
+)
 from branespace.app.services.relevance.runtime.context import (
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    PluginMigration,
-    connect_plugin_database,
-    plugin_database_path,
-    run_plugin_migrations,
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    ProjectionStorageUnavailable,
 )
-from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    RelevanceProviderDatabaseMigration,
-    RelevanceProviderDatabaseMode,
-    RelevanceProviderDatabaseOperationBinding,
-    SQLiteRelevanceProviderDatabaseController,
-    seal_existing_relevance_provider_database,
+from tests.integration.relevance.storage.test_projection_generations import (
+    ProjectionGenerationContract,
 )
-from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
-from tests.contract.relevance._query_v1_test_support import _sha
+
+
+class _PublishedProjection(ProjectionGenerationContract, TestCase):
+    """Reuse the real native generation lifecycle; no private SQL fixture."""
 
 
 def local_execution_binding(
-    home: Path,
+    provider,
     *,
-    provider_plugin_id: str,
-    plugin_version: str,
-    manifest_digest: str,
-    runtime_artifact_revision: str,
     embed_calls: list[tuple[str, ...]],
 ) -> RelevanceQueryLocalExecutionBinding:
-    migration = PluginMigration(
-        migration_path="migrations/001_relevance.sql",
-        sql="CREATE TABLE claims (value TEXT PRIMARY KEY);",
-    )
-    connection = connect_plugin_database(plugin_database_path(home, plugin_id=provider_plugin_id))
+    fixture = _PublishedProjection()
+    fixture.provider = provider
     try:
-        run_plugin_migrations(
-            connection,
-            plugin_id=provider_plugin_id,
-            plugin_version=plugin_version,
-            manifest_digest=manifest_digest,
-            migrations=(migration,),
-        )
+        reserved, building, space, vectors = fixture.initial(with_vectors=True)
+        with provider.session() as session, session.transaction() as scope:
+            session.message_vectors.publish(
+                job_id=reserved.job_id, vector_space=space, vectors=vectors, scope=scope
+            )
+        completed, progressed = fixture.advance(reserved, building)
+        finalized, _ready = fixture.finalize(completed, progressed)
+        parent = fixture.promote(finalized)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
     finally:
-        connection.close()
-    vector_space = ModelEmbeddingVectorSpace.from_parts(
-        provider_id="ai.branespace.models.fixture.embed",
-        provider_plugin_id="ai.branespace.models.fixture",
-        provider_artifact_digest=_sha("1"),
-        model_id="fixture-embed",
-        revision_kind="immutable",
-        revision_id="fixture-embed-v1",
-        dimensions=3,
-        query_preprocessing_id="fixture.query.v1",
-        document_preprocessing_id="fixture.document.v1",
-        normalization="unit_l2",
-    )
+        fixture.doCleanups()
 
-    def open_database(
+    @contextmanager
+    def snapshot():
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            yield SimpleNamespace(source=SimpleNamespace(session=session))
+
+    def open_storage(
         operation: RelevanceQueryOperationBindingContext,
         authority_guard: object,
-    ) -> SQLiteRelevanceProviderDatabaseController:
-        def revalidate() -> None:
+    ) -> SelectedProjectionQueryController:
+        def require_authority() -> None:
             if not callable(authority_guard) or authority_guard() is not True:
-                raise RuntimeError("operation authority unavailable")
+                raise ProjectionStorageUnavailable("Operation authority unavailable.")
 
-        database_binding = seal_existing_relevance_provider_database(
-            app_home=home,
-            binding=RelevanceProviderDatabaseOperationBinding(
-                provider_id=operation.provider_id,
-                provider_plugin_id=operation.provider_plugin_id,
-                plugin_version=plugin_version,
-                activated_manifest_digest=manifest_digest,
-                runtime_artifact_revision=runtime_artifact_revision,
-                provider_runtime_artifact_digest=operation.provider_runtime_artifact_digest,
-                operation_binding_digest=operation.request_digest,
-                mode=RelevanceProviderDatabaseMode.READ,
-                migrations=(
-                    RelevanceProviderDatabaseMigration(
-                        migration_path=migration.migration_path,
-                        checksum=migration.checksum,
-                    ),
-                ),
-            ),
-        )
-        return SQLiteRelevanceProviderDatabaseController(
-            binding=database_binding,
-            revalidate=revalidate,
+        return SelectedProjectionQueryController(
+            operation=operation,
+            record=parent,
+            vector_space=space,
+            history=history,
+            open_snapshot=snapshot,
+            require_authority=require_authority,
+            require_selected_authority=lambda _storage: require_authority(),
         )
 
     def embed_query(
@@ -98,13 +73,13 @@ def local_execution_binding(
         authority_guard: object,
     ) -> tuple[float, ...]:
         if not callable(authority_guard) or authority_guard() is not True:
-            raise RuntimeError("operation authority unavailable")
+            raise RuntimeError("Operation authority unavailable.")
         embed_calls.append(text_inputs)
         return (1.0, 0.0, 0.0)
 
     return RelevanceQueryLocalExecutionBinding(
-        vector_space=vector_space,
-        open_provider_database=open_database,
+        vector_space=space,
+        open_projection_storage=open_storage,
         embed_query=embed_query,
         revalidate_currentness=lambda: None,
     )

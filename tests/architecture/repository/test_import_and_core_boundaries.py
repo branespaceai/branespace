@@ -764,7 +764,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.data_layer.sqlite.extensions.plugins.provider_database",
             "branespace.data_layer.sqlite.extensions.plugins.active_generation_fences",
             "branespace.data_layer.sqlite.extensions.plugins.migrations",
-            "branespace.data_layer.sqlite.relevance.projections.provider_database",
             "branespace.data_layer.sqlite.operational_failures.reporting_health",
             "branespace.data_layer.sqlite.database.snapshot_inspection",
         }

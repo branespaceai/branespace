@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest import TestCase
 
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
+from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.app.services.relevance.query.invocations import (
     RelevanceProviderInvocationLane,
     invoke_relevance_query,
@@ -32,6 +34,11 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
     SemanticMaterialKind,
 )
 from branespace.kernel.domain.relevance.query_v1 import RelevanceQueryRequest
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionOrigin,
+    connection_binding_digest,
+)
+from branespace.kernel.services.connections.service import ConnectionLifecycleService
 from tests.contract.relevance._query_v1_test_support import (
     _authority_query_request,
     _bind_request_authority,
@@ -40,6 +47,7 @@ from tests.contract.relevance._query_v1_test_support import (
     _plugin_local_request,
     _sha,
 )
+from tests.integration.relevance.storage.fixture import SQLiteVectorFixture
 from tests.unit.app.services.relevance._route_fixtures import (
     mounted_runtime as _mounted_runtime,
 )
@@ -107,6 +115,7 @@ def _request(
     *,
     deadline_delta_ms: int = 5_000,
     nonce_suffix: int | None = None,
+    connection_record=None,
 ) -> RelevanceQueryRequest:
     if authority_kind == "external":
         payload = _authority_query_request()
@@ -122,6 +131,10 @@ def _request(
         }
     else:
         payload = _plugin_local_request(route_kind="host_local_projection")
+    if authority_kind == "external" and connection_record is not None:
+        payload["route"]["connection"]["binding_digest"] = connection_binding_digest(
+            connection_record
+        )
     payload["deadline_unix_ms"] = _NOW_UNIX_MS + deadline_delta_ms
     if nonce_suffix is not None:
         payload["operation_seal"]["operation_nonce"] = (  # type: ignore[index]
@@ -177,6 +190,7 @@ def _sealed_route(
     authority_kind: str,
     readiness_handler: object | None = None,
     readiness_corpus_id: str = "crm.simple.records.v1",
+    storage_provider=None,
 ):
     facet = SemanticFacetDeclaration(
         facet_id="crm.record.semantic_text.v1",
@@ -311,6 +325,7 @@ def _sealed_route(
         readiness_handler=readiness_handler,
         readiness_corpus_id=readiness_corpus_id,
         app_home=_APP_HOME,
+        storage_provider=storage_provider,
     )
     resolved = resolve_relevance_route(
         source=source,
@@ -323,3 +338,41 @@ def _sealed_route(
     )
     assert resolved.sealed_route is not None
     return mounted, resolved.sealed_route
+
+
+class SelectedInvocationFixture(SQLiteVectorFixture, TestCase):
+    """Invocation, connection custody and local projections share one disposable store."""
+
+    def setUp(self):
+        super().setUp()
+        with self.provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+            connections = ConnectionLifecycleService(
+                connections=session.connections,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            origin = ConnectionOrigin("cli", "trusted_local_command")
+            self.connection = connections.create_in_current_transaction(
+                connection_id="conn_" + "1" * 32,
+                display_name="Synthetic invocation connection",
+                connection_type_id="example.database",
+                declaring_plugin_id=_SOURCE_PLUGIN_ID,
+                connection_type_digest="sha256:" + "a" * 64,
+                settings={},
+                secret_refs={"api_key": "test:key"},
+                origin=origin,
+                actor_id=None,
+            )
+            connections.set_global_default_in_current_transaction(
+                connection_type_id=self.connection.connection_type_id,
+                connection_id=self.connection.connection_id,
+                origin=origin,
+                actor_id=None,
+            )
+
+    def sealed_route(self, **kwargs):
+        return _sealed_route(storage_provider=self.provider, **kwargs)
+
+    def make_request(self, authority_kind, **kwargs):
+        return _request(authority_kind, connection_record=self.connection, **kwargs)

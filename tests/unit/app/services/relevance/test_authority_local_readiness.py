@@ -24,14 +24,13 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
     _APP_HOME,
     _NOW_UNIX_MS,
     _SOURCE_PLUGIN_ID,
-    _request,
-    _sealed_route,
+    SelectedInvocationFixture,
 )
 
 _READINESS_NONCE = "00000000-0000-4000-8000-000000000777"
 
 
-class RelevanceAuthorityLocalReadinessInvocationTests(unittest.TestCase):
+class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture):
     def test_exact_facet_is_invoked_once_between_currentness_fences(self) -> None:
         calls: list[str] = []
         context_box: dict[str, RelevanceAuthorityLocalReadinessProviderContext] = {}
@@ -52,12 +51,12 @@ class RelevanceAuthorityLocalReadinessInvocationTests(unittest.TestCase):
             calls.append("handler")
             return _response(binding)
 
-        mounted, sealed = _sealed_route(
+        mounted, sealed = self.sealed_route(
             handler=lambda _request, _context: {},
             authority_kind="external",
             readiness_handler=handler,
         )
-        scope = _request("external").authority_scope
+        scope = self.make_request("external").authority_scope
 
         def currentness(*_args: object) -> bool:
             calls.append("currentness")
@@ -108,12 +107,12 @@ class RelevanceAuthorityLocalReadinessInvocationTests(unittest.TestCase):
             handler_calls += 1
             return {"secret": "not a readiness response"}
 
-        mounted, sealed = _sealed_route(
+        mounted, sealed = self.sealed_route(
             handler=lambda _request, _context: {},
             authority_kind="external",
             readiness_handler=malformed_handler,
         )
-        scope = _request("external").authority_scope
+        scope = self.make_request("external").authority_scope
         kwargs = {
             "app_home": _APP_HOME,
             "plugin_source_roots": (),
@@ -163,11 +162,11 @@ class RelevanceAuthorityLocalReadinessInvocationTests(unittest.TestCase):
         self.assertEqual(handler_calls, 1)
 
     def test_missing_readiness_facet_and_expired_deadline_do_not_dispatch(self) -> None:
-        mounted, sealed = _sealed_route(
+        mounted, sealed = self.sealed_route(
             handler=lambda _request, _context: {},
             authority_kind="external",
         )
-        scope = _request("external").authority_scope
+        scope = self.make_request("external").authority_scope
         result = invoke_relevance_authority_local_readiness(
             app_home=_APP_HOME,
             plugin_source_roots=(),
@@ -212,20 +211,14 @@ class RelevanceAuthorityLocalReadinessInvocationTests(unittest.TestCase):
                 settled.set()
             return _response(binding)
 
-        mounted, sealed = _sealed_route(
+        mounted, sealed = self.sealed_route(
             handler=lambda _request, _context: {},
             authority_kind="external",
             readiness_handler=handler,
         )
-        scope = _request("external").authority_scope
+        scope = self.make_request("external").authority_scope
         deadline = _NOW_UNIX_MS + 30
-        connection = SimpleNamespace(
-            connection_id="conn_" + "1" * 32,
-            connection_type_id="example.database",
-            declaring_plugin_id=_SOURCE_PLUGIN_ID,
-            settings={},
-            secret_refs={"api_key": "test:key"},
-        )
+        connection = self.connection
         default = SimpleNamespace(
             available=True,
             connection=connection,
@@ -278,14 +271,14 @@ class RelevanceAuthorityLocalReadinessInvocationTests(unittest.TestCase):
         self.assertIs(type(failures[0]), RuntimeConnectionResolutionError)
 
     def test_readiness_cannot_release_after_final_grant_crosses_deadline(self) -> None:
-        mounted, sealed = _sealed_route(
+        mounted, sealed = self.sealed_route(
             handler=lambda _request, _context: {},
             authority_kind="external",
             readiness_handler=lambda _request, context: _response(
                 context.operation_binding_context
             ),
         )
-        scope = _request("external").authority_scope
+        scope = self.make_request("external").authority_scope
         deadline = _NOW_UNIX_MS + 5_000
         current = [_NOW_UNIX_MS]
         grant_calls = 0

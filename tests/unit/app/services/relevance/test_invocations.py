@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import tempfile
 import threading
 import unittest
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -24,60 +22,74 @@ from branespace.app.services.relevance.runtime.context import (
     RelevanceQueryOperationBindingContext,
     RelevanceQueryProviderContext,
 )
-from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    RelevanceProviderDatabaseUnavailable,
-)
 from branespace.kernel.domain.substrate.secrets import SecretValue
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    ProjectionStorageUnavailable,
+)
 from tests.unit.app.services.relevance._invocation_execution_fixture import (
     local_execution_binding as _local_execution_binding,
 )
 from tests.unit.app.services.relevance.invocation_fixtures import (
     _APP_HOME,
     _NOW_UNIX_MS,
-    _SOURCE_MANIFEST_DIGEST,
     _SOURCE_PLUGIN_ID,
-    _SOURCE_RUNTIME_REVISION,
+    SelectedInvocationFixture,
     _invoke_ready,
-    _request,
     _response_for,
-    _sealed_route,
 )
 
 
-class RelevanceQueryInvocationTests(unittest.TestCase):
+@patch(
+    "branespace.app.services.relevance.persistence.provider_query.time",
+    new=lambda: _NOW_UNIX_MS / 1000,
+)
+class RelevanceQueryInvocationTests(SelectedInvocationFixture):
+    def test_runtime_without_selected_storage_cannot_dispatch_or_consume_nonce(self):
+        from tests.unit.app.services.relevance.invocation_fixtures import _sealed_route
+
+        called, nonce = Mock(), Mock(return_value=True)
+        mounted, sealed = _sealed_route(
+            handler=lambda request, context: called(request, context), authority_kind="core_query"
+        )
+        result = _invoke_ready(
+            mounted=mounted,
+            sealed=sealed,
+            request=self.make_request("core_query"),
+            consume_operation_nonce=nonce,
+        )
+        self.assertIs(result.reason, RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT)
+        self.assertIs(result.state, RelevanceQueryInvocationState.UNAVAILABLE)
+        called.assert_not_called()
+        nonce.assert_not_called()
+
     def test_local_database_setup_failure_does_not_record_provider_dispatch(self) -> None:
-        request = _request("core_query")
+        request = self.make_request("core_query")
         handler = Mock(return_value=_response_for(request))
         consume = Mock(return_value=True)
-        mounted, sealed = _sealed_route(
+        mounted, sealed = self.sealed_route(
             handler=lambda request, context: handler(request, context), authority_kind="core_query"
         )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            binding = _local_execution_binding(
-                Path(tmpdir).resolve(),
-                provider_plugin_id=_SOURCE_PLUGIN_ID,
-                plugin_version="1.2.3",
-                manifest_digest=_SOURCE_MANIFEST_DIGEST,
-                runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
-                embed_calls=[],
-            )
-            binding = replace(
-                binding,
-                open_provider_database=Mock(side_effect=RuntimeError("database unavailable")),
-            )
-            result = _invoke_ready(
-                mounted=mounted,
-                sealed=sealed,
-                request=request,
-                local_execution_binding=binding,
-                consume_operation_nonce=consume,
-            )
+        binding = _local_execution_binding(
+            self.provider,
+            embed_calls=[],
+        )
+        binding = replace(
+            binding,
+            open_projection_storage=Mock(side_effect=RuntimeError("database unavailable")),
+        )
+        result = _invoke_ready(
+            mounted=mounted,
+            sealed=sealed,
+            request=request,
+            local_execution_binding=binding,
+            consume_operation_nonce=consume,
+        )
         self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
         handler.assert_not_called()
         consume.assert_not_called()
 
     def test_host_local_connection_custody_never_proves_completion(self) -> None:
-        request = _request("core_query")
+        request = self.make_request("core_query")
         response = _response_for(request)
         calls = []
 
@@ -88,7 +100,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             calls.append(binding.operation_id)
             return response
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="core_query")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="core_query")
         operation_binding = invocations_module._operation_binding_context
 
         def with_connection(**kwargs):
@@ -101,43 +113,38 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
                 connection_binding_digest="sha256:" + "c" * 64,
             )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            local = _local_execution_binding(
-                Path(tmpdir).resolve(),
-                provider_plugin_id=_SOURCE_PLUGIN_ID,
-                plugin_version="1.2.3",
-                manifest_digest=_SOURCE_MANIFEST_DIGEST,
-                runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
-                embed_calls=[],
-            )
-            for accepted in (True, False):
-                with (
-                    self.subTest(accepted=accepted),
-                    patch.object(
-                        invocations_module,
-                        "_operation_binding_context",
-                        side_effect=with_connection,
-                    ),
-                ):
-                    result = _invoke_ready(
-                        mounted=mounted,
-                        sealed=sealed,
-                        request=request,
-                        local_execution_binding=local,
-                        revalidate_response=lambda *_args, value=accepted: value,
-                    )
-                self.assertIs(result.completion_proven, False)
-                self.assertIs(
-                    result.state,
-                    RelevanceQueryInvocationState.RESPONSE_ACCEPTED
-                    if accepted
-                    else RelevanceQueryInvocationState.UNAVAILABLE,
+        local = _local_execution_binding(
+            self.provider,
+            embed_calls=[],
+        )
+        for accepted in (True, False):
+            with (
+                self.subTest(accepted=accepted),
+                patch.object(
+                    invocations_module,
+                    "_operation_binding_context",
+                    side_effect=with_connection,
+                ),
+            ):
+                result = _invoke_ready(
+                    mounted=mounted,
+                    sealed=sealed,
+                    request=request,
+                    local_execution_binding=local,
+                    revalidate_response=lambda *_args, value=accepted: value,
                 )
+            self.assertIs(result.completion_proven, False)
+            self.assertIs(
+                result.state,
+                RelevanceQueryInvocationState.RESPONSE_ACCEPTED
+                if accepted
+                else RelevanceQueryInvocationState.UNAVAILABLE,
+            )
         self.assertEqual(calls, [request.operation_id, request.operation_id])
 
     def test_closed_response_diagnosis_preserves_completion_without_releasing_result(self) -> None:
         response_box: dict[str, object] = {}
-        mounted, sealed = _sealed_route(
+        mounted, sealed = self.sealed_route(
             handler=lambda _request, _context: response_box["response"],
             authority_kind="core_query",
         )
@@ -158,41 +165,36 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             ("current", "response_revalidation_unavailable"),
             (1, "response_revalidation_unavailable"),
         )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            binding = _local_execution_binding(
-                Path(tmpdir).resolve(),
-                provider_plugin_id=_SOURCE_PLUGIN_ID,
-                plugin_version="1.2.3",
-                manifest_digest=_SOURCE_MANIFEST_DIGEST,
-                runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
-                embed_calls=[],
-            )
-            for index, (validation, reason) in enumerate(validations):
-                with self.subTest(validation=validation):
-                    request = _request("core_query", nonce_suffix=1400 + index)
-                    response_box["response"] = _response_for(request)
-                    result = _invoke_ready(
-                        mounted=mounted,
-                        sealed=sealed,
-                        request=request,
-                        local_execution_binding=binding,
-                        revalidate_response=lambda *_args, value=validation: value,
-                    )
-                    self.assertEqual(result.reason.value, reason)
-                    self.assertTrue(result.completion_proven)
-                    if validation is RelevanceQueryResponseValidation.CURRENT:
-                        self.assertIsNotNone(result.response)
-                    else:
-                        self.assertIsNone(result.response)
-            response_box["response"] = {"invalid": True}
-            invalid = _invoke_ready(
-                mounted=mounted,
-                sealed=sealed,
-                request=request,
-                local_execution_binding=binding,
-            )
-            self.assertIs(invalid.state, RelevanceQueryInvocationState.RESPONSE_INVALID)
-            self.assertFalse(invalid.completion_proven)
+        binding = _local_execution_binding(
+            self.provider,
+            embed_calls=[],
+        )
+        for index, (validation, reason) in enumerate(validations):
+            with self.subTest(validation=validation):
+                request = self.make_request("core_query", nonce_suffix=1400 + index)
+                response_box["response"] = _response_for(request)
+                result = _invoke_ready(
+                    mounted=mounted,
+                    sealed=sealed,
+                    request=request,
+                    local_execution_binding=binding,
+                    revalidate_response=lambda *_args, value=validation: value,
+                )
+                self.assertEqual(result.reason.value, reason)
+                self.assertTrue(result.completion_proven)
+                if validation is RelevanceQueryResponseValidation.CURRENT:
+                    self.assertIsNotNone(result.response)
+                else:
+                    self.assertIsNone(result.response)
+        response_box["response"] = {"invalid": True}
+        invalid = _invoke_ready(
+            mounted=mounted,
+            sealed=sealed,
+            request=request,
+            local_execution_binding=binding,
+        )
+        self.assertIs(invalid.state, RelevanceQueryInvocationState.RESPONSE_INVALID)
+        self.assertFalse(invalid.completion_proven)
 
     def test_external_response_is_dispatched_once_and_revalidated_before_and_after(self) -> None:
         calls: list[str] = []
@@ -220,8 +222,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             calls.append("handler")
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external")
         response_box["response"] = _response_for(request)
 
         def currentness(*_args: object) -> bool:
@@ -294,8 +296,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             handler_calls += 1
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="core")
-        request = _request("core")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="core")
+        request = self.make_request("core")
         response_box["response"] = _response_for(request)
 
         result = _invoke_ready(mounted=mounted, sealed=sealed, request=request)
@@ -310,11 +312,11 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         embed_calls: list[tuple[str, ...]] = []
 
         def handler(_envelope: object, context: object) -> object:
-            database = context.provider_database
+            database = context.projection_storage
             _ = context.vector_space
             self.assertEqual(
-                database.with_transaction(lambda private: private.fetch_one("SELECT 1")),
-                (1,),
+                database.with_snapshot(lambda private: private.vector_count()),
+                2,
             )
             context.embed_query()
             return response_box["response"]
@@ -329,25 +331,20 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             grant_calls += 1
             return True
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="core_query")
-        request = _request("core_query")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="core_query")
+        request = self.make_request("core_query")
         response_box["response"] = _response_for(request)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            result = _invoke_ready(
-                mounted=mounted,
-                sealed=sealed,
-                request=request,
-                revalidate_currentness=currentness,
-                revalidate_grant=grant,
-                local_execution_binding=_local_execution_binding(
-                    Path(tmpdir).resolve(),
-                    provider_plugin_id=_SOURCE_PLUGIN_ID,
-                    plugin_version="1.2.3",
-                    manifest_digest=_SOURCE_MANIFEST_DIGEST,
-                    runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
-                    embed_calls=embed_calls,
-                ),
-            )
+        result = _invoke_ready(
+            mounted=mounted,
+            sealed=sealed,
+            request=request,
+            revalidate_currentness=currentness,
+            revalidate_grant=grant,
+            local_execution_binding=_local_execution_binding(
+                self.provider,
+                embed_calls=embed_calls,
+            ),
+        )
 
         self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
         self.assertEqual(currentness_calls, 2)
@@ -362,38 +359,33 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
 
         def handler(_envelope: object, context: object) -> object:
             nonlocal database_work_calls
-            database = context.provider_database
+            database = context.projection_storage
             grant_current[0] = False
 
             def database_work(private: object) -> object:
                 nonlocal database_work_calls
                 database_work_calls += 1
-                return private.fetch_one("SELECT 1")
+                return private.vector_count()
 
-            with self.assertRaises(RelevanceProviderDatabaseUnavailable):
-                database.with_transaction(database_work)
+            with self.assertRaises(ProjectionStorageUnavailable):
+                database.with_snapshot(database_work)
             with self.assertRaises(RuntimeConnectionResolutionError):
                 context.embed_query()
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="core_query")
-        request = _request("core_query")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="core_query")
+        request = self.make_request("core_query")
         response_box["response"] = _response_for(request)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            result = _invoke_ready(
-                mounted=mounted,
-                sealed=sealed,
-                request=request,
-                revalidate_grant=lambda *_args: grant_current[0],
-                local_execution_binding=_local_execution_binding(
-                    Path(tmpdir).resolve(),
-                    provider_plugin_id=_SOURCE_PLUGIN_ID,
-                    plugin_version="1.2.3",
-                    manifest_digest=_SOURCE_MANIFEST_DIGEST,
-                    runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
-                    embed_calls=embed_calls,
-                ),
-            )
+        result = _invoke_ready(
+            mounted=mounted,
+            sealed=sealed,
+            request=request,
+            revalidate_grant=lambda *_args: grant_current[0],
+            local_execution_binding=_local_execution_binding(
+                self.provider,
+                embed_calls=embed_calls,
+            ),
+        )
 
         self.assertIs(result.state, RelevanceQueryInvocationState.UNAVAILABLE)
         self.assertIs(result.reason, RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
@@ -408,8 +400,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             handler_calls += 1
             return {}
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external")
         callbacks = {
             "consume_operation_nonce": lambda _value: True,
             "revalidate_grant": lambda *_args: True,
@@ -452,14 +444,14 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             RelevanceQueryInvocationReason.INVOCATION_AUTHORITY_UNAVAILABLE,
         )
 
-        local_mounted, local_sealed = _sealed_route(
+        local_mounted, local_sealed = self.sealed_route(
             handler=handler,
             authority_kind="plugin_local",
         )
         local_result = _invoke_ready(
             mounted=local_mounted,
             sealed=local_sealed,
-            request=_request("plugin_local"),
+            request=self.make_request("plugin_local"),
         )
         self.assertIs(local_result.state, RelevanceQueryInvocationState.REQUEST_INVALID)
         self.assertEqual(handler_calls, 0)
@@ -476,15 +468,15 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         def unavailable(*_args: object) -> bool:
             raise RuntimeError("private callback detail")
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        response_box["response"] = _response_for(_request("external"))
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        response_box["response"] = _response_for(self.make_request("external"))
         for field_name, expected_reason in (
             ("revalidate_currentness", RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT),
             ("revalidate_grant", RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT),
             ("consume_operation_nonce", RelevanceQueryInvocationReason.OPERATION_NONCE_UNAVAILABLE),
         ):
             with self.subTest(field_name=field_name):
-                request = _request("external", nonce_suffix=1_100 + len(field_name))
+                request = self.make_request("external", nonce_suffix=1_100 + len(field_name))
                 response_box["response"] = _response_for(request)
                 result = _invoke_ready(
                     mounted=mounted,
@@ -497,7 +489,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
                 self.assertIsNone(result.response)
         self.assertEqual(handler_calls, 0)
 
-        request = _request("external", nonce_suffix=1_200)
+        request = self.make_request("external", nonce_suffix=1_200)
         response_box["response"] = _response_for(request)
         result = _invoke_ready(
             mounted=mounted,
@@ -522,8 +514,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             handler_calls += 1
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external")
         response_box["response"] = _response_for(request)
         consumed: set[str] = set()
 
@@ -562,7 +554,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
                 failed = _invoke_ready(
                     mounted=mounted,
                     sealed=sealed,
-                    request=_request("external", nonce_suffix=901 + len(field_name)),
+                    request=self.make_request("external", nonce_suffix=901 + len(field_name)),
                     **overrides,
                 )
                 self.assertIs(failed.state, RelevanceQueryInvocationState.UNAVAILABLE)
@@ -578,8 +570,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         def handler(_envelope: object, _context: object) -> object:
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external")
         response_box["response"] = _response_for(request)
         currentness_values = iter((True, False))
         revoked = _invoke_ready(
@@ -597,7 +589,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         invalid = _invoke_ready(
             mounted=mounted,
             sealed=sealed,
-            request=_request("external", nonce_suffix=903),
+            request=self.make_request("external", nonce_suffix=903),
         )
         self.assertIs(invalid.state, RelevanceQueryInvocationState.RESPONSE_INVALID)
         self.assertIsNone(invalid.response)
@@ -608,8 +600,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         def handler(_envelope: object, _context: object) -> object:
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external")
         response_box["response"] = _response_for(request)
         grant_current = [True]
 
@@ -628,7 +620,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         self.assertIs(revoked.reason, RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
         self.assertIsNone(revoked.response)
 
-        request = _request("external", nonce_suffix=904)
+        request = self.make_request("external", nonce_suffix=904)
         response_box["response"] = _response_for(request)
         route_current = [True]
         resolve_handler = invocations_module._relevance_provider_handler_for_invocation
@@ -663,8 +655,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         def handler(_envelope: object, _context: object) -> object:
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external")
         response_box["response"] = _response_for(request)
         for callback_result in (True, False):
             with self.subTest(callback_result=callback_result):
@@ -690,7 +682,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
                 self.assertIs(result.reason, RelevanceQueryInvocationReason.DEADLINE_EXCEEDED)
                 self.assertIsNone(result.response)
 
-        request = _request("external", nonce_suffix=905)
+        request = self.make_request("external", nonce_suffix=905)
         response_box["response"] = _response_for(request)
         now = [_NOW_UNIX_MS]
         grant_calls = 0
@@ -719,8 +711,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         def handler(_envelope: object, _context: object) -> object:
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external")
         response_box["response"] = _response_for(
             request,
             state="degraded",
@@ -749,8 +741,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             settled.set()
             return response_box["response"]
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external", deadline_delta_ms=30)
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external", deadline_delta_ms=30)
         response_box["response"] = _response_for(request)
         lane = RelevanceProviderInvocationLane()
         nonce_calls = 0
@@ -798,7 +790,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         failures: list[BaseException] = []
         current = [_NOW_UNIX_MS]
         reads: list[object] = []
-        request = _request("external", deadline_delta_ms=30)
+        request = self.make_request("external", deadline_delta_ms=30)
         response = _response_for(request)
 
         def handler(_envelope: object, context: object) -> object:
@@ -813,14 +805,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
                 settled.set()
             return response
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        connection = SimpleNamespace(
-            connection_id="conn_" + "1" * 32,
-            connection_type_id="example.database",
-            declaring_plugin_id=_SOURCE_PLUGIN_ID,
-            settings={},
-            secret_refs={"api_key": "test:key"},
-        )
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        connection = self.connection
         default = SimpleNamespace(
             available=True,
             connection=connection,
@@ -867,15 +853,15 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         failures: list[BaseException] = []
         embed_calls: list[tuple[str, ...]] = []
         current = [_NOW_UNIX_MS]
-        request = _request("core_query", deadline_delta_ms=30)
+        request = self.make_request("core_query", deadline_delta_ms=30)
         response = _response_for(request)
 
         def handler(_envelope: object, context: object) -> object:
-            database = context.provider_database
+            database = context.projection_storage
             context_ready.set()
             release.wait(1.0)
             for effect in (
-                lambda: database.with_transaction(lambda private: private.fetch_one("SELECT 1")),
+                lambda: database.with_snapshot(lambda private: private.vector_count()),
                 context.embed_query,
             ):
                 try:
@@ -885,27 +871,22 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             settled.set()
             return response
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="core_query")
-        with tempfile.TemporaryDirectory() as tmpdir:
-            local_execution = _local_execution_binding(
-                Path(tmpdir).resolve(),
-                provider_plugin_id=_SOURCE_PLUGIN_ID,
-                plugin_version="1.2.3",
-                manifest_digest=_SOURCE_MANIFEST_DIGEST,
-                runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
-                embed_calls=embed_calls,
-            )
-            result = _invoke_ready(
-                mounted=mounted,
-                sealed=sealed,
-                request=request,
-                local_execution_binding=local_execution,
-                now_unix_ms=lambda: current[0],
-            )
-            self.assertTrue(context_ready.is_set())
-            current[0] = request.payload["deadline_unix_ms"]
-            release.set()
-            self.assertTrue(settled.wait(1.0))
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="core_query")
+        local_execution = _local_execution_binding(
+            self.provider,
+            embed_calls=embed_calls,
+        )
+        result = _invoke_ready(
+            mounted=mounted,
+            sealed=sealed,
+            request=request,
+            local_execution_binding=local_execution,
+            now_unix_ms=lambda: current[0],
+        )
+        self.assertTrue(context_ready.is_set())
+        current[0] = request.payload["deadline_unix_ms"]
+        release.set()
+        self.assertTrue(settled.wait(1.0))
 
         self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
         self.assertEqual(embed_calls, [])
@@ -914,7 +895,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
 
     def test_revealed_connection_secret_in_an_otherwise_valid_response_is_rejected(self) -> None:
         context_box: dict[str, object] = {}
-        request = _request("external")
+        request = self.make_request("external")
         valid_response = _response_for(request)
         secret_value = valid_response["provider_trace"]["algorithm_id"]  # type: ignore[index]
 
@@ -924,14 +905,8 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             self.assertEqual(connection.require_secret("api_key").reveal(), secret_value)
             return valid_response
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        connection = SimpleNamespace(
-            connection_id="conn_" + "1" * 32,
-            connection_type_id="example.database",
-            declaring_plugin_id=_SOURCE_PLUGIN_ID,
-            settings={},
-            secret_refs={"api_key": "test:key"},
-        )
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        connection = self.connection
         default = SimpleNamespace(
             available=True,
             connection=connection,

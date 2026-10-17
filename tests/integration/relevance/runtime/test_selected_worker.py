@@ -18,9 +18,6 @@ from branespace.app.services.relevance.maintenance.service import (
     RelevanceHostProjectionMaintenanceService,
 )
 from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
-from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    SQLiteRelevanceProviderDatabaseController,
-)
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -99,14 +96,8 @@ class SelectedWorkerContract:
 
     def test_real_worker_embeds_private_message_and_promotes_durable_job(self):
         service, authorization = self.start()
-        with (
-            patch.object(
-                SQLiteRelevanceProviderDatabaseController,
-                "with_transaction",
-                side_effect=AssertionError("private database forbidden"),
-            ),
-        ):
-            self.finish(service, authorization)
+        self.finish(service, authorization)
+        self.assertEqual(tuple((self.home / "data" / "plugins").rglob("plugin.sqlite3")), ())
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             record = session.relevance_projections.get_promoted_for_route(
                 authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)

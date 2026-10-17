@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sqlite3
-import tempfile
 import threading
 import unittest
 from dataclasses import FrozenInstanceError, replace
@@ -17,6 +16,9 @@ from branespace.app.services.relevance.maintenance.contracts import (
 from branespace.app.services.relevance.maintenance.worker_protocol import (
     RelevanceHostProjectionWorkerRequest,
 )
+from branespace.app.services.relevance.persistence.provider_query import (
+    SelectedProjectionQueryController,
+)
 from branespace.app.services.relevance.query import diagnostics as query_diagnostics
 from branespace.app.services.relevance.query import invocations as query_invocations
 from branespace.app.services.relevance.query.invocations import RelevanceQueryInvocationState
@@ -28,9 +30,6 @@ from branespace.app.services.relevance.runtime.worker_context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
     RelevanceHostProjectionWorkerOperationBindingContext,
 )
-from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    SQLiteRelevanceProviderDatabaseController,
-)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )
@@ -38,19 +37,21 @@ from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
     MAX_RELEVANCE_QUERY_TEXT_ITEMS,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from tests.unit.app.services.relevance._invocation_execution_fixture import local_execution_binding
 from tests.unit.app.services.relevance.invocation_fixtures import (
-    _SOURCE_MANIFEST_DIGEST,
-    _SOURCE_PLUGIN_ID,
-    _SOURCE_RUNTIME_REVISION,
+    _NOW_UNIX_MS,
+    SelectedInvocationFixture,
     _invoke_ready,
-    _request,
     _response_for,
-    _sealed_route,
 )
 
 
-class RelevanceInvocationDiagnosticTests(unittest.TestCase):
+@patch(
+    "branespace.app.services.relevance.persistence.provider_query.time",
+    new=lambda: _NOW_UNIX_MS / 1000,
+)
+class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
     def test_timing_snapshot_includes_active_nested_work_without_content(self):
         now = [0.0]
         timings = query_diagnostics._RelevanceQueryTimings(clock=lambda: now[0])
@@ -96,50 +97,45 @@ class RelevanceInvocationDiagnosticTests(unittest.TestCase):
 
     def test_caller_deadline_reports_inflight_database_work_from_another_thread(self):
         entered, release, settled = threading.Event(), threading.Event(), threading.Event()
-        request = _request("core_query", deadline_delta_ms=30)
+        request = self.make_request("core_query", deadline_delta_ms=30)
         response = _response_for(request)
 
         def handler(_request, context):
             def work(database):
-                database.fetch_one("SELECT 1")
+                database.vector_count()
                 entered.set()
                 if not release.wait(1):
                     raise AssertionError("fixture did not release provider")
 
-            context.provider_database.with_transaction(work)
+            context.projection_storage.with_snapshot(work)
             settled.set()
             return response
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="core_query")
-        with tempfile.TemporaryDirectory() as directory:
-            binding = local_execution_binding(
-                Path(directory).resolve(),
-                provider_plugin_id=_SOURCE_PLUGIN_ID,
-                plugin_version="1.2.3",
-                manifest_digest=_SOURCE_MANIFEST_DIGEST,
-                runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
-                embed_calls=[],
-            )
-            try:
-                with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
-                    result = _invoke_ready(
-                        mounted=mounted,
-                        sealed=sealed,
-                        request=request,
-                        local_execution_binding=binding,
-                    )
-                self.assertTrue(entered.is_set())
-                self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
-                self.assertFalse(result.completion_proven)
-                message = captured.records[0].getMessage()
-                self.assertIn("active_phase=provider_database", message)
-                self.assertIn("provider_database_transactions=1", message)
-                self.assertRegex(message, r"query_authority_checks=[1-9][0-9]* ")
-                seconds = float(message.split("provider_database_inclusive_seconds=")[1])
-                self.assertGreater(seconds, 0)
-            finally:
-                release.set()
-                self.assertTrue(settled.wait(1))
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="core_query")
+        binding = local_execution_binding(
+            self.provider,
+            embed_calls=[],
+        )
+        try:
+            with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
+                result = _invoke_ready(
+                    mounted=mounted,
+                    sealed=sealed,
+                    request=request,
+                    local_execution_binding=binding,
+                )
+            self.assertTrue(entered.is_set())
+            self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
+            self.assertFalse(result.completion_proven)
+            message = captured.records[0].getMessage()
+            self.assertIn("active_phase=provider_database", message)
+            self.assertIn("provider_database_transactions=1", message)
+            self.assertRegex(message, r"query_authority_checks=[1-9][0-9]* ")
+            seconds = float(message.split("provider_database_inclusive_seconds=")[1])
+            self.assertGreater(seconds, 0)
+        finally:
+            release.set()
+            self.assertTrue(settled.wait(1))
 
     def test_forged_core_filenames_and_copied_host_namespaces_are_not_host_evidence(self):
         for filename, namespace in (
@@ -181,9 +177,7 @@ class RelevanceInvocationDiagnosticTests(unittest.TestCase):
         self.assertNotIn("private attribute", message)
 
     def test_provider_exception_keeps_only_exact_operation_and_closed_host_evidence(self):
-        cause = sqlite3.OperationalError("private database and credential")
-        cause.sqlite_errorcode = sqlite3.SQLITE_BUSY
-        cause.sqlite_errorname = "private forged backend name"
+        cause = TransactionAdmissionBusy("private database and credential")
         namespace = {
             "cause": cause,
             "private_error": type("private_account_type", (RuntimeError,), {}),
@@ -199,8 +193,8 @@ class RelevanceInvocationDiagnosticTests(unittest.TestCase):
             ),
             namespace,
         )
-        mounted, sealed = _sealed_route(handler=namespace["fail"], authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=namespace["fail"], authority_kind="external")
+        request = self.make_request("external")
         with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
             result = _invoke_ready(mounted=mounted, sealed=sealed, request=request)
         self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
@@ -210,9 +204,9 @@ class RelevanceInvocationDiagnosticTests(unittest.TestCase):
         record = captured.records[0]
         message = record.getMessage()
         self.assertIn(f"operation={request.operation_id} stage=provider_scope", message)
-        self.assertIn("exception_families=RuntimeError,Exception", message)
+        self.assertIn("exception_families=RuntimeError,RuntimeError", message)
         self.assertIn("app.services.relevance.runtime.query_invocation:", message)
-        self.assertIn("database_errors=SQLITE_BUSY:5", message)
+        self.assertIn("database_errors=storage_admission_busy", message)
         self.assertNotIn("private", message)
         self.assertNotIn(str(Path.cwd()), message)
         self.assertIsNone(record.exc_info)
@@ -228,8 +222,8 @@ class RelevanceInvocationDiagnosticTests(unittest.TestCase):
             calls.append(True)
             raise error
 
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="external")
-        request = _request("external")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
+        request = self.make_request("external")
         with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
             result = _invoke_ready(mounted=mounted, sealed=sealed, request=request)
         self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
@@ -356,24 +350,23 @@ class RelevanceProviderContextTests(unittest.TestCase):
                 self.assertFalse(_valid_query_inputs(value))
 
 
-class RelevanceQueryCompletionCustodyTests(unittest.TestCase):
+@patch(
+    "branespace.app.services.relevance.persistence.provider_query.time",
+    new=lambda: _NOW_UNIX_MS / 1000,
+)
+class RelevanceQueryCompletionCustodyTests(SelectedInvocationFixture):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
+        super().setUp()
         self.embed_calls: list[tuple[str, ...]] = []
         self.binding = local_execution_binding(
-            Path(temporary.name).resolve(),
-            provider_plugin_id=_SOURCE_PLUGIN_ID,
-            plugin_version="1.2.3",
-            manifest_digest=_SOURCE_MANIFEST_DIGEST,
-            runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
+            self.provider,
             embed_calls=self.embed_calls,
         )
-        self.request = _request("core_query")
+        self.request = self.make_request("core_query")
         self.response = _response_for(self.request)
 
     def invoke(self, handler, **kwargs):
-        mounted, sealed = _sealed_route(handler=handler, authority_kind="core_query")
+        mounted, sealed = self.sealed_route(handler=handler, authority_kind="core_query")
         return _invoke_ready(
             mounted=mounted,
             sealed=sealed,
@@ -494,10 +487,10 @@ class RelevanceQueryCompletionCustodyTests(unittest.TestCase):
         self.assertFalse(result.completion_proven)
 
     def test_external_response_deadline_cannot_gain_local_completion_proof(self):
-        request = _request("external")
+        request = self.make_request("external")
         response = _response_for(request)
         now = [request.payload["deadline_unix_ms"] - 1000]
-        mounted, sealed = _sealed_route(
+        mounted, sealed = self.sealed_route(
             handler=lambda _envelope, _context: response, authority_kind="external"
         )
 
@@ -569,17 +562,17 @@ class RelevanceQueryCompletionCustodyTests(unittest.TestCase):
         self.assertEqual(attempts, [True])
 
     def test_revocation_failure_cannot_create_completion_proof(self):
-        databases: list[SQLiteRelevanceProviderDatabaseController] = []
+        databases: list[SelectedProjectionQueryController] = []
 
         def handler(_envelope, context):
-            databases.append(context.provider_database)
+            databases.append(context.projection_storage)
             return self.response
 
         try:
             with (
                 patch.object(
-                    SQLiteRelevanceProviderDatabaseController,
-                    "interrupt_and_revoke",
+                    SelectedProjectionQueryController,
+                    "revoke",
                     side_effect=RuntimeError("deterministic revocation failure"),
                 ),
                 self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured,
@@ -591,7 +584,7 @@ class RelevanceQueryCompletionCustodyTests(unittest.TestCase):
             self.assertNotIn("deterministic revocation failure", captured.records[0].getMessage())
         finally:
             for database in databases:
-                database.interrupt_and_revoke()
+                database.revoke()
 
     def test_child_thread_cannot_dispatch_a_model_or_create_its_own_completion_proof(self):
         failures: list[BaseException] = []

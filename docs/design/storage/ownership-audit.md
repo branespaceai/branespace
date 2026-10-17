@@ -582,3 +582,98 @@ exclusive maintenance authority, with activation success after exact schema
 preparation, and proposes explicit historical references for saved reports.
 It requires ADR-150/175 amendments before implementation; this inventory and
 proposal perform no schema preparation, plugin activation or external operation.
+
+## Private relevance implementation retirement — 2026-10-17
+
+The unused application binding and private SQLite relevance controller have been
+removed. Production indexing and querying already use selected-storage interfaces;
+their real workflow tests now also assert that no `data/plugins/**/plugin.sqlite3`
+file is created. This is removal of the superseded implementation, not a new
+storage contract, schema change or runtime activation.
+
+The invocation fixture had still constructed the removed `open_provider_database`
+interface, and its synthetic mounted runtime had no selected-storage publication.
+It now publishes a real disposable generation and binds runtime, identity,
+connections and query snapshots to that same database. Connection tests retain
+canonical creation/default facts and exact binding digests. Diagnostic tests use
+the provider-independent storage error family. Permission, deadline, source
+currentness, immutable completion evidence and uncertain-effect expectations remain.
+
+The old raw-SQL and private-file custody tests were retired with their implementation.
+Their applicable scope/lifetime, rollback, revocation and uncertainty checks are
+covered by the selected provider-state and retrieval tests. Four focused replacement
+checks exercise promoted-vector reads alongside a selected Core writer, concurrent
+readers, mid-snapshot revocation and deadline expiry before result release. Private
+SQLite migration seals and private-file hot-journal behavior are no longer relevance
+runtime contracts.
+
+Focused results: 69 distinct passing checks, using the paired Python 3.14 executable
+with `PYTHONPATH=.` and `-B -m unittest -v` from this isolated checkout:
+
+- 43 tests across `tests.unit.app.services.relevance.test_invocations`,
+  `test_provider_context` and `test_authority_local_readiness`.
+- One subsequently added exact selector:
+  `tests.unit.app.services.relevance.test_invocations.RelevanceQueryInvocationTests.test_runtime_without_selected_storage_cannot_dispatch_or_consume_nonce`.
+- Four tests in `tests.integration.relevance.runtime.test_selected_query_concurrency`.
+- Eleven in `tests.integration.relevance.storage.test_provider_state.SQLiteProviderStateTests`.
+- With `BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017`,
+  three selectors on `tests.integration.relevance.runtime.test_selected_worker.SQLiteSelectedWorkerTests`:
+  `test_real_worker_embeds_private_message_and_promotes_durable_job`,
+  `test_failed_publication_rolls_back_vectors_receipt_and_progress_together`,
+  and `test_model_dispatch_does_not_hold_a_core_writer`.
+- Under the same explicit plugin root, four selectors on
+  `tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests`:
+  `test_real_query_returns_indexed_private_target`,
+  `test_selected_query_view_is_readonly_scoped_and_excludes_model_dispatch`,
+  `test_corpus_commit_after_provider_response_withholds_results_without_indexing`,
+  and `test_fresh_promotion_rejects_retained_generation_and_new_query_uses_replacement`.
+- Three selectors on
+  `tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests`:
+  `test_core_consumers_receive_ports_instead_of_native_storage`,
+  `test_data_layer_does_not_import_app_bootstrap_or_surfaces`, and
+  `test_kernel_does_not_import_concrete_layers`. The relevance-specific private
+  SQLite import exemption was removed.
+
+Logs are `/private/tmp/brane-retired-relevance-unit-corrected.log`,
+`brane-selected-query-concurrency-corrected.log`,
+`brane-selected-relevance-retirement-integration.log` and
+`brane-relevance-retirement-boundaries.log` in the same directory. Earlier failed
+runs are retained beside them. They showed stale fixture APIs and expectations,
+not a reason to relax production storage or permission admission.
+
+The explicit test-module map replaces the two retired modules with the selected
+concurrency module. Whole-inventory validation remains blocked by **61 missing and
+one stale pre-existing module assignments**, independently compared with `HEAD` in
+`/private/tmp/brane-relevance-retirement-inventory-drift.json`. This patch adds no
+inventory drift and does not regenerate the full inventory hashes. The six affected
+code scopes pass the default structural policy; `tools/repository` passes its
+existing owner-approved 1,700-line exception for the single test catalog (now 1,684
+lines). No limits or exclusions were added. Ruff lint/format, Python parsing and
+diff whitespace checks passed for the changed code.
+
+All checks above are disposable SQLite R&D evidence. Native server-engine tests,
+release qualification, live-home cutover and the remaining ownership/normalization
+work are separate; this cleanup does not establish whole-instance completion.
+
+
+The complete disposable relevance rehearsal then passed:
+`PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m tools.development.reliability_rehearsal --plugin-root /private/tmp/branespace-unified-plugin-storage-20261017`.
+It used real lifecycle/settings/HTTP/storage owners and a deterministic local
+embedding fixture. The selected-store hooks replace the deleted private-database
+hooks. The rehearsal now follows the existing recovery order: retire the exact
+uncertain index before reviewing changed-release permissions; fresh grants and
+Jobs may reuse a proved compatible base without rewriting the old uncertain record.
+No production recovery or permission semantics were changed.
+
+The run covered indexing and promotion, concurrent source changes, restart,
+revocation/regrant, interrupted-operation retirement, dimension changes, query
+admission, queued query completion after an indexing commit, plugin disable and
+recovery, and nonempty cross-conversation results. The focused concurrency tests
+separately prove promoted-vector reads while a selected Core writer remains open.
+Three warm HTTP queries took 0.9740, 1.0465 and 0.9813 seconds in this disposable
+SQLite fixture; these are diagnostic observations, not native-engine benchmarks.
+The successful log is
+`/private/tmp/brane-relevance-retirement-rehearsal-ordered.log` (exit 0).
+Earlier failures and the focused recovery-order probe are retained in temporary
+logs. Final review checked removed-module callers, selected-store custody,
+revocation/deadline withholding, uncertainty preservation and verification scope.

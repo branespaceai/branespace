@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
@@ -71,6 +72,7 @@ def rehearse(root: Path, plugin_root: Path) -> None:
     ):
         fixture = build_model_embedding_fixture(root)
     home, catalog = fixture.app_home, fixture.plugin_source_root
+    storage = select_core_storage(home).conversation_storage()
     for source in (ROOT / "plugins").iterdir():
         if source.is_dir() and not (catalog / source.name).exists():
             shutil.copytree(source, catalog / source.name)
@@ -96,6 +98,7 @@ def rehearse(root: Path, plugin_root: Path) -> None:
         (CRM, {"storage_mode": "local"}),
     ):
         snapshots[plugin_id] = replace_plugin_settings(
+            storage_provider=storage,
             home=home,
             plugin_source_roots=(catalog,),
             plugin_id=plugin_id,
@@ -265,7 +268,7 @@ def rehearse(root: Path, plugin_root: Path) -> None:
         history = sessions.read_bounded_conversation_history(
             claimed=claimed,
             generation_id=generation,
-            authority_revalidator=lambda _connection: None,
+            authority_revalidator=lambda _session, _scope: None,
         )
         result = finish_canonical_agent_run(run, outcome="completed")
         sessions.complete_turn(
@@ -460,6 +463,7 @@ def rehearse(root: Path, plugin_root: Path) -> None:
     before_review = fixture.provider_call_count
     saved = snapshots[VECTOR]
     reviewed = replace_plugin_settings(
+        storage_provider=storage,
         home=home,
         plugin_source_roots=(catalog,),
         plugin_id=VECTOR,
@@ -469,11 +473,12 @@ def rehearse(root: Path, plugin_root: Path) -> None:
     )
     assert reviewed.settings == saved.settings
     assert reviewed.plugin_version == manifest["version"]
-    # The unchanged model binding keeps its independent grant; the changed
-    # relevance release requires new exact source-maintenance authorization.
-    assert all(route["state"] == "permission_needed" for route in routes()), routes()
+    # Source-wide uncertainty blocks compatibility reuse and new authorization
+    # across releases until the operator retires the exact unfinished index.
+    reviewed_routes = {route["source_plugin_id"]: route for route in routes()}
+    assert reviewed_routes[MESSAGES]["reason_code"] == "relevance.maintenance.route_unavailable"
+    assert reviewed_routes[CRM]["state"] == "permission_needed"
     assert fixture.provider_call_count == before_review
-    authorize()
     failure = request("get", "/api/v1/operational-status")["failures"][0]
     assert any(
         action["id"] == "rebuild_index" and action["available"] for action in failure["actions"]
@@ -490,16 +495,17 @@ def rehearse(root: Path, plugin_root: Path) -> None:
     assert retired["resolved"], retired
     assert maintenance.service.read_recovery_record(failed.job_id) == frozen
     assert fixture.provider_call_count == before_fault
-    assert all(item["needs_reindex"] for item in indexes()), indexes()
+    assert all(route["state"] == "permission_needed" for route in routes()), routes()
+    authorize()
     maintenance.reconcile()
     assert fixture.provider_call_count == before_review
-    for item in indexes():
-        rebuild(item["source_plugin_id"])
-    drive()
+    # Unchanged source/vector semantics admit fresh Jobs with the retained base.
+    # Retirement is explicit; it neither grants nor dispatches that later work.
+    drive(healthy=True)
     assert all(item["state"] == "ready" for item in indexes()), indexes()
     assert request("get", "/api/v1/operational-status")["unresolved_count"] == 0
     print(
-        "PASS upgrade, settings review, exact grants and explicit retirement/rebuild retain old uncertainty",
+        "PASS explicit retirement unlocks upgrade review; fresh grants and Jobs preserve old uncertainty",
         flush=True,
     )
     previous = [maintenance.service.read_recovery_record(item["job_id"]) for item in indexes()]
@@ -519,6 +525,7 @@ def rehearse(root: Path, plugin_root: Path) -> None:
     )
     install_enable_activate_plugin(home, FIXTURE_PROVIDER_PLUGIN_ID, catalog)
     replace_plugin_settings(
+        storage_provider=storage,
         home=home,
         plugin_source_roots=(catalog,),
         plugin_id=VECTOR,
@@ -561,7 +568,10 @@ def rehearse(root: Path, plugin_root: Path) -> None:
     # Match the reported installation as well as the richer CRM fixture: a
     # conversation-only node still has relevance, but no record presentation.
     disable_plugin(
-        home=home, plugin_id=CRM, plugin_source_roots=(catalog,),
+        storage_provider=storage,
+        home=home,
+        plugin_id=CRM,
+        plugin_source_roots=(catalog,),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
     client.close()
@@ -580,7 +590,9 @@ def rehearse(root: Path, plugin_root: Path) -> None:
         assert response.headers["retry-after"] == "2"
     assert fixture.provider_call_count == before_pending_reads
     drive(healthy=True)
-    ready = request("post", API + "/query", json={"focus_session_id": session_id, "max_results": 24})
+    ready = request(
+        "post", API + "/query", json={"focus_session_id": session_id, "max_results": 24}
+    )
     assert ready["state"] == "complete" and ready["results"] == [], ready
     assert request("get", "/api/v1/operational-status")["unresolved_count"] == 0
     print(
@@ -594,7 +606,9 @@ def rehearse(root: Path, plugin_root: Path) -> None:
     complete()
     maintenance.reconcile()
     drive(healthy=True)
-    positive = request("post", API + "/query", json={"focus_session_id": session_id, "max_results": 24})
+    positive = request(
+        "post", API + "/query", json={"focus_session_id": session_id, "max_results": 24}
+    )
     assert positive["state"] == "complete" and positive["results"], positive
     print("PASS real cross-conversation relevance with validated nonempty claims", flush=True)
     client, maintenance = rehearse_query_availability(client, session_id, fixture, mount)
@@ -607,6 +621,9 @@ def rehearse(root: Path, plugin_root: Path) -> None:
 
 def rehearse_query_availability(client, session_id, fixture, mount):
     """Observe real failure boundaries, restart, then independent HTTP query recovery."""
+    from branespace.app.services.relevance.persistence.provider_query import (
+        SelectedProjectionQueryController,
+    )
     from branespace.app.services.relevance.query import local_execution
     from branespace.data_layer.sqlite.database.manager import (
         SQLiteDatabaseSessionFactory,
@@ -615,10 +632,6 @@ def rehearse_query_availability(client, session_id, fixture, mount):
     from branespace.data_layer.sqlite.operational_failures.store import (
         SQLiteOperationalFailureStore,
     )
-    from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-        RelevanceProviderDatabaseMode,
-        SQLiteRelevanceProviderDatabaseController,
-    )
     from branespace.data_layer.sqlite.relevance.queries.store import (
         SQLiteRelevanceQueryOperationStore,
     )
@@ -626,20 +639,20 @@ def rehearse_query_availability(client, session_id, fixture, mount):
     path = "/api/v1/spatial-semantic-neighborhoods/paged-query"
     body = {"focus_session_id": session_id, "page_size": 24}
     before = fixture.provider_call_count
-    with patch.object(local_execution, "open_relevance_provider_database_controller",
-                      side_effect=RuntimeError("disposable database setup failure")):
+    with patch.object(
+        local_execution,
+        "SelectedProjectionQueryController",
+        side_effect=RuntimeError("disposable database setup failure"),
+    ):
         failed = client.post(path, json=body)
     assert failed.status_code == 503, failed.text
     assert fixture.provider_call_count == before
     assert client.get("/api/v1/operational-status").json()["unresolved_count"] == 0
-    transaction = SQLiteRelevanceProviderDatabaseController.with_transaction
-
-    def fail_after_dispatch(controller, work):
-        if controller.mode is RelevanceProviderDatabaseMode.READ:
-            raise RuntimeError("disposable dispatched query failure")
-        return transaction(controller, work)
-
-    with patch.object(SQLiteRelevanceProviderDatabaseController, "with_transaction", fail_after_dispatch):
+    with patch.object(
+        SelectedProjectionQueryController,
+        "with_snapshot",
+        side_effect=RuntimeError("disposable dispatched query failure"),
+    ):
         failed = client.post(path, json=body)
     assert failed.status_code == 503, failed.text
     status = client.get("/api/v1/operational-status").json()
@@ -670,7 +683,12 @@ def rehearse_query_availability(client, session_id, fixture, mount):
         "new same-scope query restores availability",
         flush=True,
     )
-    print(json.dumps({"warm_query_seconds": timings, "model_provider": "deterministic local fixture"}), flush=True)
+    print(
+        json.dumps(
+            {"warm_query_seconds": timings, "model_provider": "deterministic local fixture"}
+        ),
+        flush=True,
+    )
     return client, maintenance
 
 
@@ -682,10 +700,15 @@ def rehearse_query_admission(client, session_id: str) -> None:
     for route in inspection.json()["routes"]:
         if route["state"] != "permission_needed":
             continue
-        grant = client.post(API + "/authorizations/grant", json={
-            "focus_session_id": session_id, "source_plugin_id": route["source_plugin_id"],
-            "authority_scope_digest": route["authority_scope_digest"], "authorize_exact_scope": True,
-        })
+        grant = client.post(
+            API + "/authorizations/grant",
+            json={
+                "focus_session_id": session_id,
+                "source_plugin_id": route["source_plugin_id"],
+                "authority_scope_digest": route["authority_scope_digest"],
+                "authorize_exact_scope": True,
+            },
+        )
         assert grant.status_code == 200, grant.text
     path = "/api/v1/spatial-semantic-neighborhoods/paged-query"
     body = {"focus_session_id": session_id, "page_size": 24}
@@ -703,7 +726,10 @@ def rehearse_query_admission(client, session_id: str) -> None:
             assert release.wait(10), "query admission fixture did not release"
         return accepted
 
-    with patch.object(query, "_consume_operation_nonce", hold_first_dispatch), ThreadPoolExecutor(2) as pool:
+    with (
+        patch.object(query, "_consume_operation_nonce", hold_first_dispatch),
+        ThreadPoolExecutor(2) as pool,
+    ):
         first = pool.submit(client.post, path, json=body)
         try:
             assert entered.wait(10), "query admission fixture did not enter"
@@ -719,63 +745,80 @@ def rehearse_query_admission(client, session_id: str) -> None:
     assert recovered.status_code == 200, recovered.text
     assert recovered.json()["state"] == "empty"
     assert client.get("/api/v1/operational-status").json()["unresolved_count"] == 0
-    print("PASS overlapping real queries refuse before dispatch and recover without reindexing", flush=True)
+    print(
+        "PASS overlapping real queries refuse before dispatch and recover without reindexing",
+        flush=True,
+    )
 
 
 def rehearse_query_during_maintenance(client, session_id: str, maintenance) -> None:
-    """Hold a real CRM indexing write while querying the unchanged message corpus."""
-    from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-        RelevanceProviderDatabaseMode,
-        SQLiteRelevanceProviderDatabaseController,
+    """Queue a query during a selected-store CRM write, then finish after commit."""
+    from branespace.app.services.relevance.persistence.provider_state import (
+        SelectedProjectionStateController,
     )
 
     catalog = client.get("/api/v1/domain-record-types")
     assert catalog.status_code == 200, catalog.text
-    account = next(item for item in catalog.json()["record_types"]
-                   if item["record_type_id"] == "crm.account.v1")
+    account = next(
+        item
+        for item in catalog.json()["record_types"]
+        if item["record_type_id"] == "crm.account.v1"
+    )
     action_id = str(uuid4())
-    created = client.post("/api/v1/domain-records/create", headers={"Idempotency-Key": action_id}, json={
-        "declaring_plugin_id": CRM,
-        "record_type_id": account["record_type_id"],
-        "declaration_digest": account["declaration_digest"],
-        "action_id": action_id,
-        "document": {"name": "Concurrent indexing account", "lifecycle_stage": "prospect"},
-    })
+    created = client.post(
+        "/api/v1/domain-records/create",
+        headers={"Idempotency-Key": action_id},
+        json={
+            "declaring_plugin_id": CRM,
+            "record_type_id": account["record_type_id"],
+            "declaration_digest": account["declaration_digest"],
+            "action_id": action_id,
+            "document": {"name": "Concurrent indexing account", "lifecycle_stage": "prospect"},
+        },
+    )
     assert created.status_code < 300, created.text
     maintenance.reconcile()
     entered, release = Event(), Event()
-    transaction = SQLiteRelevanceProviderDatabaseController.with_transaction
+    transaction = SelectedProjectionStateController.with_transaction
 
     def hold_write(controller, work):
         def held(database):
             result = work(database)
-            if controller._connection.total_changes > 0 and not entered.is_set():
+            if not entered.is_set():
                 entered.set()
                 assert release.wait(4), "concurrent query did not release indexing writer"
             return result
 
-        return transaction(controller, held if controller.mode is RelevanceProviderDatabaseMode.MAINTENANCE else work)
+        return transaction(controller, held)
 
     with (
-        patch.object(SQLiteRelevanceProviderDatabaseController, "with_transaction", hold_write),
-        ThreadPoolExecutor(1) as pool,
+        patch.object(SelectedProjectionStateController, "with_transaction", hold_write),
+        ThreadPoolExecutor(2) as pool,
     ):
         attempt = pool.submit(maintenance.run_once)
         try:
             assert entered.wait(10), "maintenance did not enter a provider write"
-            response = client.post("/api/v1/spatial-semantic-neighborhoods/paged-query", json={
-                "focus_session_id": session_id, "page_size": 24,
-            })
-            assert response.status_code == 200, response.text
-            assert response.json()["state"] == "empty", response.json()
+            query = pool.submit(
+                client.post,
+                "/api/v1/spatial-semantic-neighborhoods/paged-query",
+                json={
+                    "focus_session_id": session_id,
+                    "page_size": 24,
+                },
+            )
         finally:
+            # The query's durable admission uses this same database writer.
+            # Release maintenance before waiting for the full HTTP operation.
             release.set()
+        response = query.result(timeout=20)
+        assert response.status_code == 200, response.text
+        assert response.json()["state"] == "empty", response.json()
         result = attempt.result(timeout=10)
         assert str(result.state) not in ("retry", "outcome_unknown"), result.reason_code
     status = client.get("/api/v1/operational-status")
     assert status.status_code == 200 and status.json()["unresolved_count"] == 0, status.text
     print(
-        "PASS real message query during CRM indexing journal; committed read and zero operational failures",
+        "PASS selected-store indexing and queued query finish after commit without operational failure",
         flush=True,
     )
 
