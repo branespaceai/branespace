@@ -558,5 +558,119 @@ class PostgreSQLOrdinaryCommandRestoreTests(PostgreSQLRestoreFixture):
         self.assertFalse(database_path(home).exists())
 
 
+class PostgreSQLRouterProfileRestoreTests(PostgreSQLRestoreFixture):
+    def test_native_restore_retains_router_history_and_destination_constraints(self):
+        import psycopg
+
+        from branespace.bootstrap.home.paths import ensure_home
+        from branespace.data_layer.postgresql.database.native_tools import (
+            export_core,
+            prepare_replacement,
+        )
+        from branespace.kernel.domain.agents.presets.composition_presets import (
+            AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+        )
+        from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
+        from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+        )
+        from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
+        from tests.integration.substrate.restore.native.native_tools_fixture import (
+            DockerPostgreSQLTools,
+        )
+        from tests.support.substrate.structured_content import StructuredContentContract
+
+        home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())) / "home")
+        history = self.enroll()
+        original_provider = self.provider(history)
+        fixture = StructuredContentContract()
+        fixture.home, fixture.provider = home, original_provider
+        _, _, _, original = fixture.router_queue_fixture()
+        _, _, command, agent = fixture.contextual_queue_fixture()
+        basic = RoutingProfileCandidate(
+            "basic",
+            AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+            command["submission"]["preset_id"],
+            command["submission"]["preset_revision"],
+            "",
+        )
+        workspace = RoutingProfileCandidate(
+            "workspace",
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+            agent.preset_id,
+            agent.revision,
+            "Use the saved Agent 🌦️",
+        )
+        current = fixture.replace_router(
+            original,
+            replace(
+                original.document,
+                display_name="Restored router 🧠",
+                candidates=(basic, *original.document.candidates, workspace),
+                fallback_alias="workspace",
+            ),
+        )
+        namespace = self.bound_namespace(history)
+        departed = namespace.drain()
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "routers.dump"
+        tools = DockerPostgreSQLTools(self.operator)
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            self.assertEqual(capture_object_roster(snapshot), ())
+            artifact = export_core(snapshot, tools, self.operator, path)
+        transition = replace(
+            self.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+        )
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with prepare_replacement(
+                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
+            ) as prepared:
+                self.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_session, scope):
+                restored = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, restored)
+        with self.assertRaises(CoreStorageUnavailable), original_provider.session() as session:
+            session.routing_profiles.get(current.profile_id)
+
+        restored_provider = self.provider(restored)
+        with restored_provider.session(readonly=True) as session, session.read_snapshot():
+            store = session.routing_profiles
+            self.assertEqual(store.get(current.profile_id), current)
+            event_id, _ = store.event_for_revision(original.profile_id, original.revision)
+            self.assertEqual(store.record_at_event(event_id), original)
+            self.assertNotIn("record_json", store._fields._root(current.profile_id))
+        with (
+            restored_provider.session() as session,
+            self.assertRaises(psycopg.errors.ForeignKeyViolation),
+            session.transaction(),
+        ):
+            session._connection.execute(
+                "DELETE FROM captured_model_profile_revisions WHERE revision=%s",
+                (basic.preset_revision,),
+            )
+        with restored_provider.session() as session, session.transaction():
+            session._connection.execute(
+                "UPDATE routing_profile_candidates SET description='Corrupted after restore' "
+                "WHERE profile_id=%s AND alias='workspace'",
+                (current.profile_id,),
+            )
+        with (
+            restored_provider.session(readonly=True) as session,
+            session.read_snapshot(),
+            self.assertRaises(ObjectStoreIntegrityError),
+        ):
+            session.routing_profiles.get(current.profile_id)
+        with restored_provider.session() as session, session.transaction():
+            session.routing_profiles.save(current)
+        with restored_provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.routing_profiles.get(current.profile_id), current)
+        self.assertFalse(database_path(home).exists())
+        self.assertFalse(any(path.is_file() for path in (home / "objects").rglob("*")))
+
+
 if __name__ == "__main__":
     unittest.main()
