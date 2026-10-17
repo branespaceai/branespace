@@ -78,7 +78,6 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote,
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as model
-from tests.support.agents.sequential.runtime import _seed_memory_recall_items
 from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.memory.operations import operation_plan_dependencies as dependencies
 from tests.support.memory.operations import operation_plans as memory
@@ -106,14 +105,12 @@ def install_memory(harness, *, model_children=False):
     log = memory._write_provider(
         root,
         provider_number=1,
-        with_private_database=True,
         recall_items=("Synthetic remembered preference.",),
         synchronous_handlers=True,
         observe_commits=True,
     )
     dependencies._add_model_requirements_to_memory_provider(root, with_retention_settings=True)
-    if model_children:
-        _add_memory_model_children(root)
+    _configure_memory_corpus_runtime(root, model_children=model_children)
     dependencies._write_provider_plugin(
         root, provider_call_log_path=home / "embedding-calls", behavior="valid"
     )
@@ -138,7 +135,6 @@ def install_memory(harness, *, model_children=False):
         model.AGENT_PLUGIN,
     ):
         install_enable_activate_plugin(home, plugin_id, root)
-    _seed_memory_recall_items(home, ("Synthetic remembered preference.",))
     runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(root,))
     replace_plugin_settings(
         storage_provider=sqlite_storage_provider(home),
@@ -159,132 +155,126 @@ def install_memory(harness, *, model_children=False):
             },
         },
     )
-    if model_children:
-        _seed_memory_generation(harness, runtime)
+    _seed_memory_generation(harness, runtime)
     harness.mounted = mount_plugin_runtime(home=home, source_roots=(root,), loading_result=runtime)
     return log
 
 
-def _add_memory_model_children(root):
-    """Exercise the production pin/child callbacks with disposable synthetic providers."""
-    directory = root / "memory_plan_provider_1"
-    migration = directory / "migrations" / "001_memory.sql"
-    migration.write_text(
-        migration.read_text()
-        + """
-CREATE TABLE active_generations (
-    memory_scope_id TEXT PRIMARY KEY, generation_pin TEXT NOT NULL,
-    embedding_provider_id TEXT NOT NULL, embedding_model_id TEXT NOT NULL,
-    vector_space_schema_id TEXT NOT NULL, vector_space_digest TEXT NOT NULL
-);
-"""
-    )
-    runtime_path = directory / "runtime.py"
+def _configure_memory_corpus_runtime(root, *, model_children):
+    """Use real selected-corpus pins; model effects remain explicit test options."""
+    runtime_path = root / "memory_plan_provider_1" / "runtime.py"
     source = runtime_path.read_text()
+    read = "lambda database: database.read_page()"
+    decline = "    def decline(database):\n        database.reserve()"
+    assert source.count(read) == source.count(decline) == 1
+    source = source.replace(read, "lambda database: _recall_rows(context, database)")
     source = source.replace(
-        "lambda database: database.fetch_all(\n"
-        '            "SELECT item_key FROM memory_items ORDER BY item_key"\n        )',
-        "lambda database: _recall_rows(context, database)",
-    ).replace(
-        "lambda database: database.execute(\n"
-        '            "INSERT INTO memory_observations(observation_id) VALUES (?)",\n'
-        "            (context.observation_id,),\n        )",
-        "lambda database: _observe_commit(context, database)",
+        decline,
+        "    def decline(database):\n"
+        "        context.embedding_generation.confirm_current(**_pin(database))\n"
+        "        database.reserve()",
     )
     for role in ("recall", "observe"):
         marker = f"def handle_{role}(request, context):\n"
-        calls = (
-            "    _confirm_generation(context)\n    context.embed_query()\n"
-            if role == "recall"
-            else "    context.infer_retention(text_inputs=request.text_inputs)\n"
-            "    _confirm_generation(context)\n"
-            "    context.embed_documents(text_inputs=request.text_inputs)\n"
-        )
-        if source.count(marker) != 1:
-            raise AssertionError("Memory fixture handler changed")
-        source = source.replace(marker, marker + calls + "    _confirm_generation(context)\n", 1)
+        calls = "    _confirm_generation(context)\n"
+        if role == "recall":
+            # An active corpus requires one query embedding and confirmation
+            # before its rows may reach the Agent model.
+            calls += "    context.embed_query()\n"
+        elif model_children:
+            calls = (
+                "    context.infer_retention(text_inputs=request.text_inputs)\n"
+                "    _confirm_generation(context)\n"
+                "    context.embed_documents(text_inputs=request.text_inputs)\n"
+                "    _confirm_generation(context)\n"
+            )
+        assert source.count(marker) == 1
+        source = source.replace(marker, marker + calls, 1)
         source += (
-            "\n# Register the exact native-generation resolver for this role.\n"
-            if role == "recall"
-            else ""
-        )
-        source += (
-            "    context.declare_memory_active_generation_pin_resolver(\n"
+            "\n    context.declare_memory_active_generation_pin_resolver(\n"
             f"        provider_id={memory._provider_id(1, role)!r}, resolver=_resolve_pin)\n"
         )
     source += """
 
-def _pin(database, scope):
-    row = database.fetch_one(
-        "SELECT generation_pin, embedding_provider_id, embedding_model_id, "
-        "vector_space_schema_id, vector_space_digest FROM active_generations "
-        "WHERE memory_scope_id = ?", (scope,))
-    if row is None:
-        raise RuntimeError("Synthetic active Memory generation missing")
-    return dict(zip(("generation_pin", "embedding_provider_id", "embedding_model_id",
-                     "vector_space_schema_id", "vector_space_digest"), row, strict=True))
+def _pin(database):
+    generation = database.snapshot().generation
+    space = None if generation is None else generation.vector_space
+    return {
+        "generation_pin": None if generation is None else generation.generation_pin,
+        "embedding_provider_id": None if space is None else space.payload["provider_id"],
+        "embedding_model_id": None if space is None else space.model_id,
+        "vector_space_schema_id": None if space is None else space.payload["schema_id"],
+        "vector_space_digest": None if space is None else space.digest,
+    }
 
 
 def _resolve_pin(query, context):
-    return {"schema_id": "memory.active_generation_pin.v1", "state": "active",
-            **_pin(context.provider_database, query.memory_scope_id)}
+    pin = _pin(context.provider_database)
+    return {"schema_id": "memory.active_generation_pin.v1",
+            "state": "empty" if pin["generation_pin"] is None else "active", **pin}
 
 
 def _confirm_generation(context):
     context.provider_database.with_transaction(
-        lambda database: context.embedding_generation.confirm_current(
-            **_pin(database, context.memory_scope_id)))
+        lambda database: context.embedding_generation.confirm_current(**_pin(database)))
 
 
 def _recall_rows(context, database):
-    context.embedding_generation.confirm_current(**_pin(database, context.memory_scope_id))
-    return database.fetch_all("SELECT item_key FROM memory_items ORDER BY item_key")
-
-
-def _observe_commit(context, database):
-    context.embedding_generation.confirm_current(**_pin(database, context.memory_scope_id))
-    database.execute("INSERT INTO memory_observations(observation_id) VALUES (?)",
-                     (context.observation_id,))
+    context.embedding_generation.confirm_current(**_pin(database))
+    return database.read_page()
 """
     runtime_path.write_text(source)
 
 
 def _seed_memory_generation(harness, runtime, *, storage_provider=None):
+    """Seed synthetic facts through the selected adapter, with real model identity."""
+    import struct
+
+    from branespace.app.runtime.storage.selection import select_core_storage
     from branespace.app.services.models.embedding.bindings import (
         resolve_model_embedding_operation_binding,
     )
-    from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-        connect_plugin_database,
-        plugin_database_path,
+    from branespace.kernel.ports.memory.corpus import (
+        MemoryCorpusGeneration,
+        MemoryCorpusOwner,
+        MemoryObservationIdentity,
+        MemoryRetainedItem,
     )
-    from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID
 
+    provider = storage_provider or select_core_storage(harness.home).conversation_storage()
     binding = resolve_model_embedding_operation_binding(
         home=harness.home,
         plugin_source_roots=(harness.root,),
         runtime_snapshot=runtime,
-        storage_provider=storage_provider,
+        storage_provider=provider,
         caller_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
         provider_id=dependencies.MODEL_EMBED_PROVIDER_ID,
         model_id=dependencies.MODEL_ID,
     )
-    connection = connect_plugin_database(
-        plugin_database_path(harness.home, plugin_id=memory.PROVIDER_ONE_PLUGIN_ID)
-    )
-    try:
-        connection.execute(
-            "INSERT INTO active_generations VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                "fixture.memory.scope.v1",
-                "synthetic-generation-1",
-                binding.provider_id,
-                binding.model_id,
-                MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
-                binding.vector_space_digest,
-            ),
+    owner = MemoryCorpusOwner(memory.PROVIDER_ONE_PLUGIN_ID, "fixture.memory.scope.v1")
+    with provider.session() as session, session.transaction() as scope:
+        current = session.settings.get(plugin_id=memory.PROVIDER_ONE_PLUGIN_ID)
+        assert current is not None
+        store = session.memory_corpus
+        assert store.snapshot(owner=owner).generation is None
+        generation = MemoryCorpusGeneration(str(uuid4()), binding.vector_space, current.revision)
+        observation = MemoryObservationIdentity(str(uuid4()), "sha256:" + "a" * 64, str(uuid4()))
+        dimensions = binding.vector_space.dimensions
+        vector = struct.pack("<" + str(dimensions) + "f", 1.0, *([0.0] * (dimensions - 1)))
+        store.reserve(
+            owner=owner, observation=observation, expected_generation_pin=None, scope=scope
         )
-    finally:
-        connection.close()
+        store.retain(
+            owner=owner,
+            observation=observation,
+            expected_generation_pin=None,
+            generation=generation,
+            items=(
+                MemoryRetainedItem(str(uuid4()), 1, "Synthetic remembered preference.", vector),
+            ),
+            scope=scope,
+        )
+    assert not any((harness.home / "data" / "plugins").rglob("*.sqlite3"))
 
 
 class FunctionToolMemoryTests(unittest.TestCase):

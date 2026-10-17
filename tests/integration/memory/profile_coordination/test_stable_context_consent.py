@@ -52,7 +52,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 def _install_empty_memory(harness):
     """Use the existing real child-provider fixture with an initially empty native scope."""
-    configure = memory_fixture._add_memory_model_children
+    configure = memory_fixture._configure_memory_corpus_runtime
     write_embedding = memory_fixture.dependencies._write_provider_plugin
 
     def two_embedding_targets(root, **values):
@@ -71,31 +71,16 @@ def _install_empty_memory(harness):
         runtime.write_text(source)
         return result
 
-    def empty_resolver(root):
-        configure(root)
+    def empty_resolver(root, **values):
+        configure(root, **values)
         directory = root / "memory_plan_provider_1"
-        runtime = directory / "runtime.py"
-        source = runtime.read_text()
-        source = source.replace(
-            '        raise RuntimeError("Synthetic active Memory generation missing")',
-            '        return dict.fromkeys(("generation_pin", "embedding_provider_id", '
-            '"embedding_model_id", "vector_space_schema_id", "vector_space_digest"))',
-        )
-        source = source.replace(
-            '    return {"schema_id": "memory.active_generation_pin.v1", "state": "active",\n'
-            "            **_pin(context.provider_database, query.memory_scope_id)}",
-            "    pin = _pin(context.provider_database, query.memory_scope_id)\n"
-            '    return {"schema_id": "memory.active_generation_pin.v1",\n'
-            '            "state": "empty" if pin["generation_pin"] is None else "active", **pin}',
-        )
-        runtime.write_text(source)
         manifest_path = directory / "plugin.json"
         manifest = json.loads(manifest_path.read_text())
         manifest["settings_schema"]["properties"]["label"] = {"type": "string"}
         manifest_path.write_text(json.dumps(manifest))
 
     with (
-        patch.object(memory_fixture, "_add_memory_model_children", empty_resolver),
+        patch.object(memory_fixture, "_configure_memory_corpus_runtime", empty_resolver),
         patch.object(memory_fixture, "_seed_memory_generation"),
         patch.object(memory_fixture.dependencies, "_write_provider_plugin", two_embedding_targets),
     ):

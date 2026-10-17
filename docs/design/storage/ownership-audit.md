@@ -785,3 +785,86 @@ release qualification. Other legacy raw-SQL fixtures and the now-unused private
 Memory storage implementation remain to retire. The pending business-field and
 standalone-ledger decisions still limit the overall ownership correction. No live
 home, main checkout, plugin source, release pin or artifact was changed.
+
+
+## Agent Memory workflows use selected storage — 2026-10-17
+
+The operation-plan and function-tool Agent fixtures now use the selected adapter's
+Memory corpus interface. They no longer declare private migrations, seed private
+SQLite tables, or issue SQL from synthetic plugin handlers. Their active-generation
+resolvers read typed snapshots; Recall reads typed retained items, and Observe
+reserves and settles its receipt through the scoped interface. Activation and the
+completed workflow assert that no private plugin SQLite file exists.
+
+The real Agent worker now completes Recall, model invocation, Observe and
+conversation publication on both selected SQLite and selected PostgreSQL. The
+same reopened database supplies the retained Memory proposition and the completed
+Run/Move state. A second path exercises query embedding, retention inference and
+document embedding with exact active-generation confirmation. Models and Memory
+strategy are deterministic local fixtures; this is execution/storage coverage,
+not ANN ranking, external-model or release qualification.
+
+Initial failures are retained in the temporary logs. The old profile fixture was
+rejected during activation because it declared retired private migrations. The
+converted active-generation fixture then exposed two missing steps in its own
+callback sequence: Recall requires one query embedding, and retention inference
+invalidates the generation confirmation before document embedding. The fixture
+now follows both existing rules. No production permission, currentness or
+storage boundary was relaxed. The empty-generation consent fixture also uses the
+typed resolver directly instead of patching private SQL source text.
+
+Twenty-one distinct focused tests passed: 16 on SQLite and five on native
+PostgreSQL. SQLite commands used `PYTHONPATH=.` and
+`/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v`,
+with these exact module/class selectors and method suffixes, in bounded batches:
+
+```text
+tests.integration.memory.provider_database.test_selected_profile
+  (all three tests)
+
+tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests
+  test_memory_corpus_and_conversation_use_the_same_selected_database
+  test_child_models_and_generation_pin_use_selected_authority_and_corpus
+  test_revoked_recall_after_consent_starts_no_memory_or_model_effect
+  test_lost_observe_intent_acknowledgement_never_dispatches_observe
+  test_lost_observe_outcome_acknowledgement_preserves_uncertainty_without_retry
+  test_wrong_history_at_observe_intent_refuses_dispatch
+
+tests.integration.agents.function_tool_preparation.coordinators.test_memory.FunctionToolMemoryTests
+  test_real_worker_recalls_into_model_then_observes_one_completed_turn
+  test_native_generation_and_child_models_use_reviewed_context_consent
+
+tests.integration.memory.operations.planning.test_memory_operation_plans.MemoryOperationPlanTests
+  test_zero_one_two_plans_preserve_explicit_execution_order_and_lane_identity
+  test_participant_and_plan_rederive_and_revalidate
+
+tests.integration.memory.profile_coordination.test_stable_context_consent.StableMemoryContextConsentTests
+  test_empty_review_grant_survives_first_generation_for_fresh_preparation
+  test_first_generation_between_review_and_authorization_uses_fresh_exact_preparation
+  test_incompatible_embedding_upgrade_cannot_review_or_reuse_stored_generation
+```
+
+PostgreSQL used the same Python executable with
+`-B /private/tmp/brane-run-native-postgresql.py <fully-qualified-selectors>`.
+Its `PostgreSQLMemoryTests` class ran the six native-storage selectors above
+except `test_lost_observe_intent_acknowledgement_never_dispatches_observe`.
+The runner started a new loopback-only `pgvector/pgvector:0.8.7-pg17` container for
+each invocation and removed it in `finally`. The initial two-case run passed the
+single-database workflow and exposed the child-model fixture error. The corrected
+four-case run passed in 73.761 seconds, including revocation, lost outcome
+acknowledgement and changed-history refusal. Unknown outcomes remain unknown;
+none of these paths retries an effect automatically.
+
+Passing results and initial failures are retained in
+`/private/tmp/brane-selected-profile-*.log` and
+`/private/tmp/brane-agent-memory-*.log`. The corrected SQLite child/model/planning
+batch passed four tests in 16.889 seconds. Ruff lint/format, Python parsing, diff
+whitespace and unchanged structural policy passed for all five changed code
+scopes; the structural report is
+`/private/tmp/brane-agent-memory-selected-structure.json`. No exception was added.
+
+Other old raw-SQL Core fixtures and unused private Memory storage code remain to
+retire. The pending plugin business-field and standalone-ledger decisions, native
+SQL Server execution and release qualification remain outstanding. Jump Desktop
+again returned `cgWindowNotFound`; no remote command ran. The live dev home, main
+checkout, plugin source, release pins and artifacts were not changed.

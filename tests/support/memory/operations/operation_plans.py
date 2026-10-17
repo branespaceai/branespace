@@ -128,7 +128,6 @@ def _build_fixture(
         _write_provider(
             source_root,
             provider_number=1,
-            with_private_database=with_provider_databases,
             recall_items=recall_items,
             synchronous_handlers=synchronous_handlers,
             observe_commits=observe_commits,
@@ -136,7 +135,6 @@ def _build_fixture(
         _write_provider(
             source_root,
             provider_number=2,
-            with_private_database=with_provider_databases,
             synchronous_handlers=synchronous_handlers,
             observe_commits=observe_commits,
         ),
@@ -153,6 +151,11 @@ def _build_fixture(
         activation.plugin_id for activation in runtime.activated_manifest_digests
     }:
         raise AssertionError("source-only contract steward acquired lifecycle authority")
+    activated = {item.plugin_id for item in runtime.activated_manifest_digests}
+    if not {PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID} <= activated:
+        raise AssertionError("Memory operation fixture did not activate its exact providers")
+    if any((app_home / "data" / "plugins").rglob("*.sqlite3")):
+        raise AssertionError("Memory operation fixture created a private database")
     return _Fixture(app_home=app_home, source_root=source_root, runtime=runtime, call_logs=logs)
 
 
@@ -191,7 +194,6 @@ def _write_provider(
     source_root: Path,
     *,
     provider_number: int,
-    with_private_database: bool = False,
     recall_items: tuple[str, ...] = (),
     synchronous_handlers: bool = False,
     observe_commits: bool = False,
@@ -221,19 +223,6 @@ def _write_provider(
         },
         runtime_artifacts=["runtime.py"],
     )
-    if with_private_database:
-        migration_path = plugin_dir / "migrations" / "001_memory.sql"
-        migration_path.parent.mkdir()
-        migration_path.write_text(
-            "CREATE TABLE memory_items (item_key TEXT PRIMARY KEY NOT NULL);\n"
-            + (
-                "CREATE TABLE memory_observations (observation_id TEXT PRIMARY KEY NOT NULL);\n"
-                if observe_commits
-                else ""
-            ),
-            encoding="utf-8",
-        )
-        manifest["migrations"] = ["migrations/001_memory.sql"]
     _write_json(plugin_dir / "plugin.json", manifest)
     runtime_source = _runtime_source(
         provider_number=provider_number,
@@ -242,12 +231,10 @@ def _write_provider(
     )
     if observe_commits:
         observe_return = '    return {"schema_version": 1, "disposition": "declined"}'
-        observe_body = """    context.provider_database.with_transaction(
-        lambda database: database.execute(
-            "INSERT INTO memory_observations(observation_id) VALUES (?)",
-            (context.observation_id,),
-        )
-    )
+        observe_body = """    def decline(database):
+        database.reserve()
+        return database.decline()
+    context.provider_database.with_transaction(decline)
     return {"schema_version": 1, "disposition": "declined"}"""
         if runtime_source.count(observe_return) != 1:
             raise AssertionError("Memory Observe fixture body changed")
@@ -273,13 +260,11 @@ def _runtime_source(
     recall_body = f"    return {repr({'schema_version': 1, 'items': []})}"
     if recall_items:
         recall_body = """    rows = context.provider_database.with_transaction(
-        lambda database: database.fetch_all(
-            "SELECT item_key FROM memory_items ORDER BY item_key"
-        )
+        lambda database: database.read_page()
     )
     return {
         "schema_version": 1,
-        "items": [{"text": str(row[0])} for row in rows],
+        "items": [{"text": row.item.proposition} for row in rows],
     }"""
     return f"""from __future__ import annotations
 

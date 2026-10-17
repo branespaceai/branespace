@@ -1,4 +1,4 @@
-"""Memory's private store with selected Core consent, execution and publication."""
+"""Memory corpus and conversation execution share the selected instance database."""
 
 import asyncio
 import os
@@ -93,7 +93,6 @@ class SelectedMemoryContract(SelectedWorkerFixture):
         ):
             setup(self)
         asyncio.run(self.mounted.stop())
-        memory_fixture._seed_memory_recall_items(self.home, ("Synthetic remembered preference.",))
         replace_plugin_settings(
             home=self.home,
             plugin_source_roots=(self.root,),
@@ -114,10 +113,9 @@ class SelectedMemoryContract(SelectedWorkerFixture):
             },
         )
         self.mount()
-        if "child_models" in self._testMethodName:
-            memory_fixture._seed_memory_generation(
-                self, self.generation, storage_provider=self.provider
-            )
+        memory_fixture._seed_memory_generation(
+            self, self.generation, storage_provider=self.provider
+        )
 
     def authority(self):
         self.roles = self.enterContext(
@@ -178,6 +176,26 @@ class SelectedMemoryContract(SelectedWorkerFixture):
         self.assertTrue(view.output_text_blocks)
         self.assertEqual(len(self.observations), 1)
         self.assertEqual(self.observations[0].observation_lane_state, "succeeded")
+
+    def test_memory_corpus_and_conversation_use_the_same_selected_database(self):
+        from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
+
+        self.assert_published(self.execute())
+        owner = MemoryCorpusOwner(
+            memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID, "fixture.memory.scope.v1"
+        )
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            corpus = reader.memory_corpus.snapshot(owner=owner)
+            items = reader.memory_corpus.read_page(
+                owner=owner,
+                generation_pin=corpus.generation.generation_pin,
+                high_water_sequence=corpus.high_water_sequence,
+                exclude_causal_id="different",
+            )
+            self.assertEqual(
+                [row.item.proposition for row in items], ["Synthetic remembered preference."]
+            )
+        self.assertEqual(list((self.home / "data" / "plugins").rglob("*.sqlite3")), [])
 
     def test_recall_reaches_model_then_observe_and_private_conversation_publication(self):
         self.assert_published(self.execute())
@@ -343,7 +361,7 @@ class SelectedMemoryContract(SelectedWorkerFixture):
         )
         self.assertEqual(proof["classification"], "cancelled", proof)
 
-    def test_child_models_and_generation_pin_use_selected_authority_with_private_corpus(self):
+    def test_child_models_and_generation_pin_use_selected_authority_and_corpus(self):
         self.assert_published(self.execute())
         self.assertTrue((self.source.home / "embedding-calls").read_text())
         self.assertTrue((self.source.home / "retention-calls").read_text())
@@ -475,13 +493,3 @@ class PostgreSQLMemoryTests(SelectedMemoryContract, unittest.TestCase):
         self.setup_memory(test_profile.PostgreSQLProfileTests.setUp)
 
     reopen = test_profile.PostgreSQLProfileTests.reopen
-
-    def test_private_sqlite_corpus_coexists_with_selected_core(self):
-        from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
-
-        self.assert_published(self.execute())
-        self.assertTrue(
-            plugin_database_path(
-                self.home, plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID
-            ).is_file()
-        )

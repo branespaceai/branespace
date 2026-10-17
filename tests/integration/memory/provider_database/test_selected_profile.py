@@ -49,7 +49,7 @@ class SelectedMemoryProfileTests(unittest.TestCase):
         private = plugin_database_path(
             joined.fixture.memory.app_home, plugin_id=participant.provider.provider_plugin_id
         )
-        private.unlink()
+        self.assertFalse(private.exists())
         prepare = (
             _prepare_memory_observe_profile_database_facet
             if kind == "observe"
