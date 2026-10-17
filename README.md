@@ -58,8 +58,9 @@ qualification does not cover today's source. See the current
 Implemented adapters and managed access do not constitute release qualification.
 The unified-storage R&D branch now keeps canonical text-message relevance state
 and vectors in selected Core storage, including a bounded Oracle native-index
-workflow. The whole-instance correction is unfinished: Memory, other relevance
-sources and remaining structured-data ownership and normalization gaps still need
+workflow. Canonical record text facets now use the same selected database through
+indexing and retrieval. The whole-instance correction is unfinished: Memory,
+remaining relevance facets and structured-data ownership and normalization gaps still need
 work. The [storage ownership audit](docs/design/storage/ownership-audit.md) and
 [current text-vector checkpoint](docs/design/storage/message-vector-storage-rd.md)
 record the scope and remaining work. Physical artifact files intentionally remain

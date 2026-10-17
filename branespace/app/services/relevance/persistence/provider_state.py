@@ -22,6 +22,7 @@ from branespace.kernel.ports.relevance.projection_journal import (
     ProjectionOperationRecord,
     ProjectionOperationState,
 )
+from branespace.kernel.ports.relevance.record_vectors import RecordVector, RecordVectorReference
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -31,6 +32,8 @@ from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
     ProjectionStorageBinding,
     ProjectionStorageUnavailable,
 )
+
+from .vector_sources import projection_source_kind
 
 
 class SelectedProjectionStateController:
@@ -53,6 +56,7 @@ class SelectedProjectionStateController:
         require_current: Callable[[ConversationStorageSession], None],
         vector_space: ModelEmbeddingVectorSpace | None = None,
         allowed_vectors: tuple[MessageVectorCandidate, ...] = (),
+        allowed_records: tuple[RecordVectorReference, ...] = (),
     ):
         if (
             provider is None
@@ -73,15 +77,32 @@ class SelectedProjectionStateController:
             or len({item.message_id for item in allowed_vectors}) != len(allowed_vectors)
             or (allowed_vectors and (vector_space is None or phase != "execute"))
             or (phase == "recover_receipt" and vector_space is not None)
+            or type(allowed_records) is not tuple
+            or len(allowed_records) > 64
+            or any(type(item) is not RecordVectorReference for item in allowed_records)
+            or len({item.key for item in allowed_records}) != len(allowed_records)
+            or (allowed_records and (vector_space is None or phase != "execute"))
         ):
             raise ProjectionStorageUnavailable("Projection storage binding is invalid.")
+        self._source_kind = projection_source_kind(record.authorization.payload)
+        if (self._source_kind == "record" and allowed_vectors) or (
+            self._source_kind == "message" and allowed_records
+        ):
+            raise ProjectionStorageUnavailable("Projection source batch differs from its Job.")
         self._provider, self._history, self._record = provider, history, record
         self._request_digest, self._phase = request_digest, phase
         self._require_current = require_current
         self._vector_space = vector_space
         self._allowed = {item.message_id: item.content_object_id for item in allowed_vectors}
+        self._allowed_records = {item.key: item for item in allowed_records}
         self._binding = ProjectionStorageBinding(
-            record.job_id, record.inflight_operation, request_digest, phase, allowed_vectors
+            record.job_id,
+            record.inflight_operation,
+            request_digest,
+            phase,
+            allowed_vectors,
+            allowed_records,
+            self._source_kind,
         )
         self._thread = get_ident()
         self._lock = Lock()
@@ -233,11 +254,16 @@ class _ProjectionStateTransaction:
         def count(session, _):
             if self.__owner._phase != "execute":
                 raise ProjectionStorageUnavailable("Recovery has no vector access.")
-            return session.message_vectors.count(job_id=self.__owner._record.job_id)
+            store = (
+                session.record_vectors
+                if self.__owner._source_kind == "record"
+                else session.message_vectors
+            )
+            return store.count(job_id=self.__owner._record.job_id)
 
         return self.__invoke(count)
 
-    def seed_vectors(self, *, after_message_id=None):
+    def seed_vectors(self, *, after_message_id=None, after_record=None):
         def seed(session, scope):
             owner = self.__owner
             base = owner._record.base_generation
@@ -267,17 +293,34 @@ class _ProjectionStateTransaction:
                 or parent.ranking_descriptor.vector_space_digest != owner._vector_space.digest
             ):
                 raise ProjectionStorageUnavailable("Exact published seed base is unavailable.")
-            if after_message_id is None and session.message_vectors.count(job_id=base.job_id) == 0:
-                return ProjectionSeedPage(after_message_id, 0, True)
-            vectors = session.message_vectors.read_page(
-                job_id=base.job_id, after_message_id=after_message_id
+            record_source = owner._source_kind == "record"
+            if (record_source and after_message_id is not None) or (
+                not record_source and after_record is not None
+            ):
+                raise ProjectionStorageUnavailable(
+                    "Projection seed cursor belongs to another source."
+                )
+            store = session.record_vectors if record_source else session.message_vectors
+            cursor = after_record if record_source else after_message_id
+            if cursor is None and store.count(job_id=base.job_id) == 0:
+                return ProjectionSeedPage(None, 0, True)
+            page = (
+                {"after": after_record} if record_source else {"after_message_id": after_message_id}
             )
+            vectors = store.read_page(job_id=base.job_id, **page)
             if vectors:
-                session.message_vectors.publish(
+                store.publish(
                     job_id=owner._record.job_id,
                     vector_space=owner._vector_space,
                     vectors=vectors,
                     scope=scope,
+                )
+            if record_source:
+                return ProjectionSeedPage(
+                    None,
+                    len(vectors),
+                    len(vectors) < 32,
+                    vectors[-1].source.key if vectors else after_record,
                 )
             return ProjectionSeedPage(
                 vectors[-1].message_id if vectors else after_message_id,
@@ -332,10 +375,21 @@ class _ProjectionStateTransaction:
                 or owner._vector_space is None
                 or type(vectors) is not tuple
                 or not 1 <= len(vectors) <= 32
-                or any(type(item) is not MessageVector for item in vectors)
-                or any(
-                    owner._allowed.get(item.message_id) != item.content_object_id
-                    for item in vectors
+                or (
+                    owner._source_kind == "message"
+                    and any(
+                        type(item) is not MessageVector
+                        or owner._allowed.get(item.message_id) != item.content_object_id
+                        for item in vectors
+                    )
+                )
+                or (
+                    owner._source_kind == "record"
+                    and any(
+                        type(item) is not RecordVector
+                        or owner._allowed_records.get(item.source.key) != item.source
+                        for item in vectors
+                    )
                 )
             ):
                 raise ProjectionStorageUnavailable("Projection vector batch is outside its scope.")
@@ -345,7 +399,12 @@ class _ProjectionStateTransaction:
                 or journal.state is not ProjectionOperationState.EMBEDDING_DISPATCHED
             ):
                 raise ProjectionStorageUnavailable("Projection embedding dispatch is unavailable.")
-            session.message_vectors.publish(
+            store = (
+                session.record_vectors
+                if owner._source_kind == "record"
+                else session.message_vectors
+            )
+            store.publish(
                 job_id=owner._record.job_id,
                 vector_space=owner._vector_space,
                 vectors=vectors,

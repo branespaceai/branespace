@@ -957,9 +957,10 @@ connection, writer and coherent snapshot. Model execution, source authorization,
 ranking, checkpoint settlement and promotion retain their existing owners.
 Feature plugins receive no SQL, driver, connection or DDL authority.
 
-This is a storage foundation. The real record maintenance worker still rejects
-non-message sources before embedding; publication and query integration are
-unfinished. The initial reproduction was:
+At this foundation checkpoint, the real record maintenance worker still rejected
+non-message sources before embedding. Publication and query integration were
+unfinished; the later record-worker checkpoint below records their connection.
+The initial reproduction was:
 
 ```sh
 BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
@@ -1105,13 +1106,149 @@ checks passed for 28 changed/new Python files and 28 affected directory scopes
 activate a plugin, grant a permission, call a model, repin a release dependency
 or qualify a distribution.
 
+## Record worker and retrieval checkpoint — 2026-10-17
+
+The real Local Vector worker now consumes `RecordVectorStore` through the same
+operation-scoped publication interface as canonical messages. Core captures the
+exact current private record version, content object and declared facet before
+provider dispatch. The provider retains embedding, ranking and receipt behavior;
+the selected adapter retains SQL, source relationships and atomic publication.
+Vectors, hashed terms, operation receipt and generation progress commit together.
+Copying an eligible published base does not call the model again.
+
+The query controller now provides distinct message and record views. The record
+view exposes bounded read-only pages and checks ownership before giving values
+to the provider. Its exact facet declarations must match the promoted facet
+digests. The provider reconstructs target/version references and the declared
+presentable-source relationship, then performs the existing ranking. Separate
+facets retain separate vectors; ordinary ranking still returns one result per
+record. Filtering a facet does not truncate later pages.
+
+The initial real scenario failed at the host's message-only guard
+(`/private/tmp/brane-record-worker-before.log`). After worker publication was
+connected, the next attempt reached promotion and failed at the old message-only
+query controller (`/private/tmp/brane-record-worker-connected.log`). After query
+integration, the same create/index/promote/HTTP-retrieve scenario passed in
+**5.143 seconds** (`/private/tmp/brane-record-worker-query-connected.log`).
+
+### Focused verification
+
+From this Core worktree, with the real plugin R&D source selected:
+
+```sh
+export BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017
+export PYTHONPATH="$PWD"
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.SQLiteSelectedRecordRetrievalTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.PostgreSQLSelectedRecordRetrievalTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-record-vectors.py \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.OracleSelectedRecordRetrievalTests.test_real_record_index_and_query_use_selected_private_storage
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-mysql-record-2g.py \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.MySQLSelectedRecordRetrievalTests.test_real_record_index_and_query_use_selected_private_storage
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.storage.test_native_query_context.SQLiteRecordQueryContextTests \
+  tests.integration.relevance.storage.test_provider_state.SQLiteProviderStateTests \
+  tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests.test_real_query_returns_indexed_private_target \
+  tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests.test_selected_query_view_is_readonly_scoped_and_excludes_model_dispatch
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.storage.test_provider_state.SQLiteRecordProviderStateTests \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.SQLiteSelectedRecordRetrievalTests.test_multiple_record_facets_keep_distinct_vectors_and_a_valid_record_claim \
+  tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests.test_large_source_catalog_reuses_parsing_during_real_retrieval
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces
+```
+
+The first SQLite and PostgreSQL runs each executed the eight then-existing real
+workflow cases: create/retrieve, replacement/tombstone, foreign owner, forged
+ownership projection, wrong history, ownership loss before model dispatch and
+before result release, and receipt recovery without re-embedding. SQLite passed
+in **30.799 seconds**; PostgreSQL passed in **210.566 seconds**. Logs are
+`/private/tmp/brane-record-workflow-sqlite.log` and
+`/private/tmp/brane-record-workflow-postgresql.log`.
+
+Oracle's real record workflow passed in **36.930 seconds** using disposable
+owner/runtime users and the normal runtime reader
+(`/private/tmp/brane-record-workflow-oracle.log`). MySQL passed in
+**32.398 seconds** on the isolated TLS-only 8.4 fixture with 2 GiB
+(`/private/tmp/brane-record-workflow-mysql-2g.log`). The preceding 1-GiB attempts
+timed out during retrieval and lost listener/cleanup responsiveness. An observed
+run reached **1,016 MiB / 1 GiB**, with `Running=true` and `OOMKilled=false`.
+Giving the disposable server 2 GiB resolved this run without changing application
+timeouts or SQL. This supports fixture memory pressure, not a universal minimum
+memory requirement. Failure and resource evidence remain in
+`/private/tmp/brane-record-workflow-mysql-observed.log` and
+`/private/tmp/brane-record-mysql-resource-observation.txt`. Both runners removed
+their own disposable containers; no development database was used.
+
+The read-view, publication and existing message regressions passed **14 cases in
+25.818 seconds** (`/private/tmp/brane-record-query-boundaries.log`). Two additional
+record-publication cases passed: vectors/receipt/progress commit together, and a
+valid but unsealed facet poisons and rolls back the entire callback. Their first
+run accompanied an incorrect new multi-facet HTTP expectation, retained in
+`/private/tmp/brane-record-facet-publication.log`. After correcting that
+expectation to the existing one-result-per-record contract, the multi-facet
+workflow passed in **4.653 seconds**
+(`/private/tmp/brane-record-multifacet-retrieval.log`). The existing 65-extra-plugin
+catalog case passed in **5.348 seconds**, retaining zero manifest reparses on a
+warm query (`/private/tmp/brane-record-query-catalog-regression.log`). The two
+import-boundary checks passed in **1.147 seconds**
+(`/private/tmp/brane-record-workflow-import-boundaries.log`).
+
+From the plugin's `relevance.local_vector` directory:
+
+```sh
+PYTHONPATH="/Users/ivansivak/.codex/worktrees/unified-instance-storage/branespace:$PWD:$PWD/tests" \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.test_hybrid_relevance.RecordProjectionReadTests \
+  tests.test_hybrid_relevance.NativeLexicalCacheTests
+```
+
+These **six checks passed in 0.017 seconds**, covering filtered-facet pagination,
+distinct facet evidence, unknown facets, bounded reads and the existing lexical
+cache rules (`/private/tmp/brane-record-plugin-scoped.log`). A broader attempt at
+that module exposed its older private-SQLite fixture: `WorkerContext` has no
+`projection_storage`. The exact legacy case still fails and is not counted as
+passing (`/private/tmp/brane-record-plugin-legacy-harness.log`). Porting that
+fixture to selected storage remains part of integration work; no compatibility
+facade was added to production.
+
+SQL Server has a guarded real-workflow fixture but was not executed. Record ANN,
+image facets, full plugin lifecycle/retirement, Memory, fresh-instance integration
+and release qualification are not established by these checks. This checkpoint
+does not cut over or restart the development home.
+
+The affected-scope structure check found eight clean directory scopes and one
+existing violation in the plugin test directory: the unchanged
+`tests/test_projection_lifecycle.py` has 2,180 physical lines. That file still
+belongs to the old fixture migration work; no exception or relaxed policy was
+created. Changed files remain below 1,000 lines and affected directories at or
+below 15 entries. The report is
+`/private/tmp/brane-record-workflow-structure.json`; it is not a clean whole-plugin
+structure result. Final review covered captured source/facet membership, atomic
+publication, inherited generation copying, current ownership, result lineage,
+read-view poisoning/lifetime and source replacement. Ruff check/format, AST parsing
+and diff-whitespace checks passed for the 12 changed/new Core Python files and
+three changed plugin Python files. No source release version or dependency pin
+was changed.
+
 ## Outstanding before dev cutover
 
 The canonical text-message maintenance and query paths now use selected storage.
 Ordinary plugin activation still needs removal of its private schema records.
-Operator retirement and other facets must also move to selected storage. Record
-vector persistence is implemented as described above; the maintenance worker and
-retrieval path still need to consume it. The [native provisioning checkpoint](native-vector-space-provisioning.md)
+Operator retirement and other facets must also move to selected storage. Canonical
+record text facets now use selected storage through the real maintenance and
+retrieval path, with the evidence and limits above. The [native provisioning checkpoint](native-vector-space-provisioning.md)
 now connects Oracle's admitted operator port, inert capability discovery, the
 provider's distinct native-IVF recipe, the actual worker, and scoped nomination
 and exact hydration through HTTP retrieval. The regular Conversations source is

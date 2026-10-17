@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypeVar
 
+from branespace.kernel.domain.extensions.relevance_declarations import SemanticFacetDeclaration
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
     RelevanceHostProjectionFacetSet,
@@ -30,6 +31,7 @@ from branespace.kernel.ports.relevance.projection_journal import (
     ProjectionOperationRecord,
     ProjectionOperationState,
 )
+from branespace.kernel.ports.relevance.record_vectors import RecordVector, RecordVectorReference
 
 _Result = TypeVar("_Result")
 
@@ -47,6 +49,8 @@ class ProjectionStorageBinding:
     request_digest: str
     phase: Literal["execute", "recover_receipt"]
     message_sources: tuple[MessageVectorCandidate, ...]
+    record_sources: tuple[RecordVectorReference, ...] = ()
+    source_kind: Literal["message", "record"] = "message"
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +58,7 @@ class ProjectionSeedPage:
     after_message_id: str | None
     copied: int
     complete: bool
+    after_record: tuple[str, str] | None = None
 
 
 class ProjectionStateTransaction(Protocol):
@@ -69,7 +74,9 @@ class ProjectionStateTransaction(Protocol):
 
     def vector_count(self) -> int: ...
 
-    def seed_vectors(self, *, after_message_id: str | None = None) -> ProjectionSeedPage:
+    def seed_vectors(
+        self, *, after_message_id: str | None = None, after_record: tuple[str, str] | None = None
+    ) -> ProjectionSeedPage:
         """Copy at most 32 vectors from the host-captured exact published base."""
         ...
 
@@ -81,7 +88,9 @@ class ProjectionStateTransaction(Protocol):
         self, record: ProjectionGenerationRecord, *, previous: ProjectionGenerationRecord | None
     ) -> ProjectionGenerationRecord: ...
 
-    def publish_vectors(self, vectors: tuple[MessageVector, ...]) -> None:
+    def publish_vectors(
+        self, vectors: tuple[MessageVector, ...] | tuple[RecordVector, ...]
+    ) -> None:
         """Publish only vectors for exact sources in the host-captured batch."""
         ...
 
@@ -120,6 +129,7 @@ class ProjectionQueryGeneration:
     provider_runtime_artifact_digest: str
     privacy_scope_digest: str
     tenant_scope_digest: str
+    semantic_facets: tuple[SemanticFacetDeclaration, ...] = ()
 
 
 class MessageProjectionQuerySnapshot(Protocol):
@@ -185,6 +195,28 @@ class MessageProjectionQueryStorage(Protocol):
         ...
 
 
+class RecordProjectionQuerySnapshot(Protocol):
+    """Read-only callback view of one authorized canonical record generation."""
+
+    def generation(self) -> ProjectionQueryGeneration: ...
+
+    def vector_count(self) -> int: ...
+
+    def record_vectors(self, *, after: tuple[str, str] | None = None) -> tuple[RecordVector, ...]:
+        """At most 32 current, owned record/facet values, ordered by source key.
+
+        This exact-read profile is bounded to 4,096 entries. It grants no DDL,
+        source-body access or native ANN, and rejects an unsupported corpus.
+        """
+        ...
+
+
+class RecordProjectionQueryStorage(Protocol):
+    def with_snapshot(self, work: Callable[[RecordProjectionQuerySnapshot], _Result]) -> _Result:
+        """One coherent selected-store read; callbacks expose no SQL or writer."""
+        ...
+
+
 __all__ = (
     "NativeVectorIndexCapability",
     "MessageProjectionQuerySnapshot",
@@ -194,6 +226,10 @@ __all__ = (
     "MessageLexicalTerm",
     "MessageVector",
     "MessageVectorCandidate",
+    "RecordProjectionQuerySnapshot",
+    "RecordProjectionQueryStorage",
+    "RecordVector",
+    "RecordVectorReference",
     "ProjectionGenerationRecord",
     "ProjectionOperationRecord",
     "ProjectionOperationState",

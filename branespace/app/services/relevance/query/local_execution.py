@@ -45,7 +45,7 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
 )
 
 from ..persistence.projections import projection_storage_snapshot
-from ..persistence.provider_query import SelectedMessageQueryController
+from ..persistence.provider_query import SelectedProjectionQueryController
 from ..runtime.context import (
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
@@ -250,6 +250,7 @@ def prepare_relevance_host_local_query_execution_binding(
     selected_storage_snapshot,
     revalidate_selected_storage_authority,
     revalidate_release_currentness: Callable[[], None],
+    semantic_facets: tuple = (),
     revalidate_recovery_currentness: Callable[[], None] | None = None,
     invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext,
     vault: SecretVault | None = None,
@@ -292,10 +293,11 @@ def prepare_relevance_host_local_query_execution_binding(
             operation_authority_guard: Callable[[], bool],
         ):
             require_current(operation, operation_authority_guard)
-            return SelectedMessageQueryController(
+            return SelectedProjectionQueryController(
                 operation=operation,
                 record=promoted_projection,
                 vector_space=vector_space,
+                semantic_facets=semantic_facets,
                 history=selected_storage_history,
                 open_snapshot=selected_storage_snapshot,
                 require_authority=lambda: require_current(operation, operation_authority_guard),

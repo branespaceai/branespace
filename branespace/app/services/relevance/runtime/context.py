@@ -12,7 +12,7 @@ from branespace.app.services.governance.connection_context import (
     RuntimeConnectionResolutionError,
 )
 from branespace.app.services.relevance.persistence.provider_query import (
-    SelectedMessageQueryController,
+    SelectedProjectionQueryController,
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.models.model_embedding_multimodal import (
@@ -26,6 +26,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
 from branespace.kernel.ports.relevance.relevance_sources import RelevanceQuerySourceReader
 from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
     MessageProjectionQueryStorage,
+    RecordProjectionQueryStorage,
 )
 
 from ..query.diagnostics import _RelevanceQueryTimings
@@ -185,7 +186,7 @@ class _RelevanceProviderExecutionContext:
         self,
         *,
         operation_binding_context: object,
-        projection_storage: SelectedMessageQueryController,
+        projection_storage: SelectedProjectionQueryController,
         vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None,
         embed_documents: Callable[..., Any] | None,
         embed_query: Callable[[], Any] | None,
@@ -195,7 +196,7 @@ class _RelevanceProviderExecutionContext:
     ) -> None:
         if (
             _guard is not _PROVIDER_CONTEXT_GUARD
-            or type(projection_storage) is not SelectedMessageQueryController
+            or type(projection_storage) is not SelectedProjectionQueryController
             or (
                 vector_space is not None
                 and type(vector_space)
@@ -231,7 +232,7 @@ class _RelevanceProviderExecutionContext:
             return self.__operation_binding
 
     @property
-    def projection_storage(self) -> MessageProjectionQueryStorage:
+    def projection_storage(self) -> MessageProjectionQueryStorage | RecordProjectionQueryStorage:
         self.__require_authority()
         with self.__lock:
             self.__require_active()
@@ -346,7 +347,7 @@ class RelevanceQueryLocalExecutionBinding:
     vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace
     open_projection_storage: Callable[
         [RelevanceQueryOperationBindingContext, Callable[[], bool]],
-        SelectedMessageQueryController,
+        SelectedProjectionQueryController,
     ]
     embed_query: Callable[
         [RelevanceQueryOperationBindingContext, tuple[str, ...], Callable[[], bool]],
@@ -412,7 +413,7 @@ class RelevanceQueryLocalExecutionBinding:
             )
         except Exception:
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
-        if type(database) is not SelectedMessageQueryController or not database.matches(
+        if type(database) is not SelectedProjectionQueryController or not database.matches(
             operation_binding, self.vector_space
         ):
             database.revoke()
@@ -518,7 +519,7 @@ class RelevanceQueryProviderContext:
         return connection
 
     @property
-    def projection_storage(self) -> MessageProjectionQueryStorage:
+    def projection_storage(self) -> MessageProjectionQueryStorage | RecordProjectionQueryStorage:
         with self.__lock:
             self.__require_active()
             execution = self.__local_execution
@@ -609,7 +610,7 @@ def _seal_relevance_query_provider_context(
 def _seal_relevance_provider_execution_context(
     *,
     operation_binding_context: object,
-    projection_storage: SelectedMessageQueryController,
+    projection_storage: SelectedProjectionQueryController,
     vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None,
     embed_documents: Callable[..., Any] | None = None,
     embed_query: Callable[[], Any] | None = None,

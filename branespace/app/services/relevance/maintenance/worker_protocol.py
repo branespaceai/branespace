@@ -32,8 +32,6 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
     relevance_host_projection_maintenance_grant,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.ports.relevance.message_vectors import MessageVectorCandidate
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -41,6 +39,7 @@ from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..persistence.projections import projection_storage_snapshot
 from ..persistence.provider_state import SelectedProjectionStateController
+from ..persistence.vector_sources import capture_vector_sources
 from ..runtime.worker_context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
     RelevanceHostProjectionWorkerOperationBindingContext,
@@ -259,24 +258,15 @@ class RelevanceHostProjectionWorkerInvoker:
             if recovery
             else prepared.provider_plan.document_embedding_child.binding.vector_space
         )
-        allowed_vectors = []
         with projection_storage_snapshot(storage=self._storage) as storage:
             require_material_authority(storage)
-            for item in request.payload.get("items", ()):
-                if (
-                    not is_message_source(prepared.source)
-                    or item["facet"]["facet_id"] != "message.text"
-                    or "document_text" not in item
-                ):
-                    raise RelevanceHostProjectionMaintenanceUnavailable(
-                        "selected-storage vector facet is not available"
-                    )
-                message = storage.source.messages.get(item["target"]["brane_id"])
-                if message is None or message.reference != item["target"]:
-                    raise RelevanceHostProjectionMaintenanceUnavailable("message source changed")
-                allowed_vectors.append(
-                    MessageVectorCandidate(message.message_id, ObjectId(message.content_object_id))
-                )
+            allowed_vectors, allowed_records = capture_vector_sources(
+                source=prepared.source,
+                activated_records=() if recovery else prepared.activated_records,
+                target_authority_id=prepared.target_authority_id,
+                items=request.payload.get("items", ()),
+                storage=storage,
+            )
 
         def require_selected_current(session):
             selected = self._storage.bind_session(session)
@@ -291,7 +281,8 @@ class RelevanceHostProjectionWorkerInvoker:
             phase="recover_receipt" if recovery else "execute",
             require_current=require_selected_current,
             vector_space=vector_space,
-            allowed_vectors=tuple(allowed_vectors),
+            allowed_vectors=allowed_vectors,
+            allowed_records=allowed_records,
         )
         binding = RelevanceHostProjectionWorkerOperationBindingContext(
             schema_id=RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,

@@ -1,14 +1,14 @@
-"""Revocable read-only message projection view over the selected database."""
+"""Revocable read-only projection views over the selected database."""
 
 from contextlib import suppress
 from threading import Lock, get_ident
 from time import time
 
-from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
-from branespace.kernel.domain.relevance.message_source import (
-    MESSAGE_SOURCE_CORPUS_ID,
-    MESSAGE_SOURCE_PLUGIN_ID,
+from branespace.kernel.domain.extensions.relevance_declarations import (
+    SemanticFacetDeclaration,
+    semantic_facet_declaration_digest,
 )
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, storage_payload_digest
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageLexicalDocument,
@@ -17,6 +17,7 @@ from branespace.kernel.ports.relevance.message_vectors import (
     MessageVectorSearch,
 )
 from branespace.kernel.ports.relevance.projection_generations import ProjectionPublicationState
+from branespace.kernel.ports.relevance.record_vectors import RecordVector
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -25,8 +26,10 @@ from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
     ProjectionStorageUnavailable,
 )
 
+from .vector_sources import projection_source_kind
 
-class SelectedMessageQueryController:
+
+class SelectedProjectionQueryController:
     """Host composition supplies exact history, promotion and live authority.
 
     A worker-owned read scope reuses its connection, never an authorization
@@ -45,14 +48,13 @@ class SelectedMessageQueryController:
         open_snapshot,
         require_authority,
         require_selected_authority,
+        semantic_facets=(),
     ):
         if (
             type(record) is not RelevanceHostProjectionCoordinationRecord
             or type(history) is not CoreHistoryAdmission
             or type(vector_space) is not ModelEmbeddingVectorSpace
             or record.ranking_descriptor.vector_space_digest != vector_space.digest
-            or record.authorization.payload["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID
-            or record.authorization.payload["source_corpus_id"] != MESSAGE_SOURCE_CORPUS_ID
             or not all(
                 callable(value)
                 for value in (
@@ -62,7 +64,28 @@ class SelectedMessageQueryController:
                 )
             )
         ):
-            raise ProjectionStorageUnavailable("Message query storage binding is unavailable.")
+            raise ProjectionStorageUnavailable("Projection query storage binding is unavailable.")
+        self._source_kind = projection_source_kind(record.authorization.payload)
+        if type(semantic_facets) is not tuple or any(
+            type(facet) is not SemanticFacetDeclaration for facet in semantic_facets
+        ):
+            raise ProjectionStorageUnavailable("Projection facet declarations are unavailable.")
+        if self._source_kind == "record" and (
+            len(semantic_facets) != len(record.facet_set.declarations)
+            or {
+                (
+                    facet.facet_id,
+                    semantic_facet_declaration_digest(record.facet_set.source_plugin_id, facet),
+                )
+                for facet in semantic_facets
+            }
+            != {
+                (facet.facet_id, facet.facet_declaration_digest)
+                for facet in record.facet_set.declarations
+            }
+        ):
+            raise ProjectionStorageUnavailable("Exact record facet declarations differ.")
+        self._semantic_facets = semantic_facets
         self._promoted = record.as_promoted_base_generation()
         self._operation, self._record, self._space = operation, record, vector_space
         self._history, self._open_snapshot = history, open_snapshot
@@ -83,13 +106,13 @@ class SelectedMessageQueryController:
                 or self._thread != get_ident()
                 or time() * 1000 >= self._operation.deadline_unix_ms
             ):
-                raise ProjectionStorageUnavailable("Message query view is unavailable.")
+                raise ProjectionStorageUnavailable("Projection query view is unavailable.")
 
     def require_outside_transaction(self):
         self._require_live()
         with self._lock:
             if self._busy:
-                raise ProjectionStorageUnavailable("Message query snapshot is still open.")
+                raise ProjectionStorageUnavailable("Projection query snapshot is still open.")
 
     def revoke(self):
         with self._lock:
@@ -120,9 +143,9 @@ class SelectedMessageQueryController:
                 publication.base_job_id is not None and not publication.inherited_state_materialized
             )
         ):
-            raise ProjectionStorageUnavailable("Exact published message generation changed.")
+            raise ProjectionStorageUnavailable("Exact published projection generation changed.")
         if self._require_selected_authority(storage) is not None:
-            raise ProjectionStorageUnavailable("Message query authority is unavailable.")
+            raise ProjectionStorageUnavailable("Projection query authority is unavailable.")
         payload = current.authorization.payload
         return ProjectionQueryGeneration(
             self._promoted,
@@ -139,12 +162,13 @@ class SelectedMessageQueryController:
             payload["provider_runtime_artifact_digest"],
             payload["privacy_scope_digest"],
             payload["tenant_scope_digest"],
+            self._semantic_facets,
         )
 
     def with_snapshot(self, work):
         self.require_outside_transaction()
         if not callable(work):
-            raise ProjectionStorageUnavailable("Message query callback is unavailable.")
+            raise ProjectionStorageUnavailable("Projection query callback is unavailable.")
         self._require_authority()
         self._busy, self._used = True, True
         view, finish = None, None
@@ -154,19 +178,23 @@ class SelectedMessageQueryController:
                     finish = self._observer()
             with self._open_snapshot() as storage:
                 generation = self._current(storage)
-                view = _MessageQuerySnapshot(self, storage.source.session, generation)
+                view = (
+                    _RecordQuerySnapshot(self, storage.source, generation)
+                    if self._source_kind == "record"
+                    else _MessageQuerySnapshot(self, storage.source.session, generation)
+                )
                 try:
                     result = work(view)
                     view._require_clean()
                     if self._current(storage) != generation:
-                        raise ProjectionStorageUnavailable("Message publication changed.")
+                        raise ProjectionStorageUnavailable("Projection publication changed.")
                 finally:
                     view._revoke()
             self._require_authority()
             self._require_live()
             return result
         except Exception:
-            raise ProjectionStorageUnavailable("Message query read is unavailable.") from None
+            raise ProjectionStorageUnavailable("Projection query read is unavailable.") from None
         finally:
             self._busy = False
             with suppress(BaseException):
@@ -332,6 +360,85 @@ class _MessageQuerySnapshot:
                 job_id=self.__generation.promoted.job_id,
                 after_message_id=after_message_id,
             )
+            self.__rows += len(rows)
+            return rows
+
+        return self.__invoke(read)
+
+
+class _RecordQuerySnapshot:
+    __slots__ = ("__owner", "__source", "__generation", "__active", "__failed", "__rows", "__count")
+
+    def __init__(self, owner, source, generation):
+        self.__owner, self.__source, self.__generation = owner, source, generation
+        self.__active, self.__failed, self.__rows = True, False, 0
+        self.__count = None
+
+    def _require_clean(self):
+        self.__owner._require_live()
+        if not self.__active or self.__failed:
+            raise ProjectionStorageUnavailable("Record query snapshot is unavailable.")
+
+    def _revoke(self):
+        self.__active, self.__source = False, None
+
+    def __invoke(self, read):
+        try:
+            self._require_clean()
+            result = read()
+            self._require_clean()
+            return result
+        except BaseException:
+            self.__failed = True
+            raise
+
+    def generation(self):
+        return self.__invoke(lambda: self.__generation)
+
+    def vector_count(self):
+        def count():
+            if self.__count is None:
+                self.__count = self.__source.session.record_vectors.count(
+                    job_id=self.__generation.promoted.job_id,
+                )
+                if type(self.__count) is not int or not 0 <= self.__count < 2**63:
+                    raise ProjectionStorageUnavailable("Record vector count is invalid.")
+            return self.__count
+
+        return self.__invoke(count)
+
+    def record_vectors(self, *, after=None):
+        def read():
+            if self.vector_count() > 4096 or self.__rows >= 4096:
+                raise ProjectionStorageUnavailable("Record exact-read bound exceeded.")
+            rows = self.__source.session.record_vectors.read_page(
+                job_id=self.__generation.promoted.job_id,
+                after=after,
+            )
+            facets = {
+                (facet.facet_id, facet.facet_declaration_digest)
+                for facet in self.__generation.facets.declarations
+            }
+            if (
+                type(rows) is not tuple
+                or len(rows) > 32
+                or len(rows) > self.vector_count()
+                or self.__rows + len(rows) > 4096
+                or any(type(row) is not RecordVector for row in rows)
+                or any(
+                    (row.source.facet_id, row.source.facet_declaration_digest) not in facets
+                    or len(row.vector_f32le) != self.__owner._space.dimensions * 4
+                    for row in rows
+                )
+            ):
+                raise ProjectionStorageUnavailable("Record vector page is invalid.")
+            keys = tuple(row.source.key for row in rows)
+            if keys != tuple(sorted(set(keys))) or (
+                after is not None and any(key <= after for key in keys)
+            ):
+                raise ProjectionStorageUnavailable("Record vector page order is invalid.")
+            for record_id in {row.source.record_id for row in rows}:
+                self.__source.require_owned_record(record_id)
             self.__rows += len(rows)
             return rows
 

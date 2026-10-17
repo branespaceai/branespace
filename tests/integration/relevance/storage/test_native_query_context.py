@@ -1,4 +1,4 @@
-"""Real native ANN through the revocable, selected-generation plugin read view."""
+"""Real native ANN and record reads through revocable selected-generation views."""
 
 import time
 import unittest
@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.relevance.persistence.provider_query import (
-    SelectedMessageQueryController,
+    SelectedProjectionQueryController,
 )
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorCandidate
 from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
@@ -47,7 +47,7 @@ class OracleNativeQueryContextTests(NativeOracleVectorFixture, unittest.TestCase
             with self.provider.session(readonly=True) as session, session.read_snapshot():
                 yield SimpleNamespace(source=SimpleNamespace(session=session))
 
-        controller = SelectedMessageQueryController(
+        controller = SelectedProjectionQueryController(
             operation=SimpleNamespace(
                 deadline_unix_ms=int(time.time() * 1000) + 60_000,
                 authority_id=parent.authorization.payload["source_authority_id"],
@@ -274,3 +274,150 @@ class OracleNativeQueryContextTests(NativeOracleVectorFixture, unittest.TestCase
             controller.with_snapshot(
                 lambda view: view.native_candidates(query_f32le=query.query_f32le)
             )
+
+
+class SQLiteRecordQueryContextTests(unittest.TestCase):
+    def bind(self):
+        from branespace.app.services.relevance.sources.catalog import (
+            list_activated_relevance_sources,
+        )
+        from branespace.app.services.relevance.sources.storage import relevance_source_storage
+        from tests.integration.relevance.runtime.test_selected_record_retrieval import (
+            SQLiteSelectedRecordRetrievalTests,
+        )
+
+        fixture = SQLiteSelectedRecordRetrievalTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.prepare()
+        created, _ = fixture.create()
+        authorization = fixture.authorize()
+        service = fixture.composition.maintenance_runtime.service
+        self.assertEqual(service.reconcile().created, 1)
+        fixture.finish(service, authorization)
+        with fixture.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
+            parent = session.relevance_projections.get_promoted_for_route(
+                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+            )
+            source = next(
+                value
+                for value in list_activated_relevance_sources(
+                    app_home=fixture.home,
+                    plugin_source_roots=(fixture.catalog,),
+                    storage_session=session,
+                )
+                if value.source_plugin_id == parent.facet_set.source_plugin_id
+            )
+            self.store_type = type(session.record_vectors)
+        self.allowed = True
+
+        def require_authority():
+            if not self.allowed:
+                raise ProjectionStorageUnavailable("Synthetic revocation")
+
+        @contextmanager
+        def open_snapshot():
+            with (
+                relevance_source_storage(
+                    provider=fixture.storage, readonly=True, expected_history=history
+                ) as owner,
+                owner.snapshot(),
+            ):
+                yield SimpleNamespace(source=owner)
+
+        controller = SelectedProjectionQueryController(
+            operation=SimpleNamespace(
+                deadline_unix_ms=int(time.time() * 1000) + 60_000,
+                authority_id=source.source_plugin_id + "/local",
+                authority_binding_digest="sha256:" + "a" * 64,
+            ),
+            record=parent,
+            vector_space=authorization.embedding_preplan.document_embedding_child.binding.vector_space,
+            history=history,
+            open_snapshot=open_snapshot,
+            require_authority=require_authority,
+            require_selected_authority=lambda storage: require_authority(),
+            semantic_facets=source.semantic_facets,
+        )
+        self.addCleanup(controller.revoke)
+        return controller, fixture, created
+
+    def test_record_reads_are_scoped_readonly_and_expire_with_the_callback(self):
+        controller, _, created = self.bind()
+        retained = []
+
+        def read(view):
+            retained.append(view)
+            self.assertEqual(view.vector_count(), 1)
+            rows = view.record_vectors()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0].source.record_id, created["record_id"])
+            self.assertEqual(len(rows[0].vector_f32le), 16)
+            self.assertEqual(view.record_vectors(after=rows[-1].source.key), ())
+            for name in (
+                "execute",
+                "connection",
+                "transaction",
+                "publish_vectors",
+                "prepare",
+                "native_candidates",
+                "vectors",
+            ):
+                self.assertFalse(hasattr(view, name), name)
+            return rows
+
+        self.assertTrue(controller.with_snapshot(read))
+        for view in retained:
+            for method in (view.generation, view.vector_count, view.record_vectors):
+                with self.assertRaises(ProjectionStorageUnavailable):
+                    method()
+        self.allowed = False
+        with self.assertRaises(ProjectionStorageUnavailable):
+            controller.with_snapshot(lambda view: view.record_vectors())
+
+    def test_bad_record_pages_or_counts_cannot_be_swallowed(self):
+        controller, _, _ = self.bind()
+        rows = controller.with_snapshot(lambda view: view.record_vectors())
+        different = replace(
+            rows[0], source=replace(rows[0].source, facet_declaration_digest="sha256:" + "0" * 64)
+        )
+        invalid = (list(rows), rows * 2, (replace(rows[0], vector_f32le=b"x" * 8),), (different,))
+        for values in invalid:
+            with (
+                self.subTest(page=invalid.index(values)),
+                patch.object(self.store_type, "read_page", return_value=values),
+            ):
+
+                def read(view):
+                    with self.assertRaises(ProjectionStorageUnavailable):
+                        view.record_vectors()
+                    return "caught"
+
+                with self.assertRaises(ProjectionStorageUnavailable):
+                    controller.with_snapshot(read)
+        for value in (True, -1, "1", 4097):
+            with (
+                self.subTest(count=value),
+                patch.object(self.store_type, "count", return_value=value),
+                patch.object(
+                    self.store_type, "read_page", side_effect=AssertionError("unbounded read")
+                ),
+                self.assertRaises(ProjectionStorageUnavailable),
+            ):
+                controller.with_snapshot(lambda view: view.record_vectors())
+
+    def test_record_ownership_loss_blocks_vectors_before_provider_read(self):
+        controller, fixture, created = self.bind()
+        self.assertTrue(controller.with_snapshot(lambda view: view.record_vectors()))
+        fixture.edit_projection(
+            "DELETE FROM resource_ownerships WHERE resource_id=?", (created["record_id"],)
+        )
+        received = []
+
+        def read(view):
+            received.extend(view.record_vectors())
+
+        with self.assertRaises(ProjectionStorageUnavailable):
+            controller.with_snapshot(read)
+        self.assertEqual(received, [])

@@ -128,13 +128,13 @@ class SelectedRetrievalContract:
 
     def test_maintenance_revocation_between_transactions_blocks_further_reads(self):
         from branespace.app.services.relevance.persistence.provider_query import (
-            SelectedMessageQueryController,
+            SelectedProjectionQueryController,
         )
 
         self.prepare_index()
         self.authorize_query()
         completed = []
-        original = SelectedMessageQueryController.with_snapshot
+        original = SelectedProjectionQueryController.with_snapshot
 
         def read(controller, work):
             result = original(controller, work)
@@ -143,7 +143,7 @@ class SelectedRetrievalContract:
                 self.revoke(self.maintenance_authorization)
             return result
 
-        with patch.object(SelectedMessageQueryController, "with_snapshot", read):
+        with patch.object(SelectedProjectionQueryController, "with_snapshot", read):
             response = self.query()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(len(completed), 1)
@@ -324,7 +324,7 @@ class SelectedRetrievalContract:
             RuntimeConnectionResolutionError,
         )
         from branespace.app.services.relevance.persistence.provider_query import (
-            SelectedMessageQueryController,
+            SelectedProjectionQueryController,
         )
         from branespace.app.services.relevance.runtime.context import (
             _seal_relevance_provider_execution_context,
@@ -336,7 +336,7 @@ class SelectedRetrievalContract:
         self.prepare_index()
         self.authorize_query()
         observed, model_calls, contexts = [], [], []
-        original = SelectedMessageQueryController.with_snapshot
+        original = SelectedProjectionQueryController.with_snapshot
 
         def inspect(controller, work):
             if observed:
@@ -376,7 +376,7 @@ class SelectedRetrievalContract:
                 observed[0].generation()
             return result
 
-        with patch.object(SelectedMessageQueryController, "with_snapshot", inspect):
+        with patch.object(SelectedProjectionQueryController, "with_snapshot", inspect):
             response = self.query()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn(self.target, response.text)
@@ -387,7 +387,7 @@ class SelectedRetrievalContract:
 
     def test_native_query_of_exact_generation_cannot_fall_back_or_release_partial_results(self):
         from branespace.app.services.relevance.persistence.provider_query import (
-            SelectedMessageQueryController,
+            SelectedProjectionQueryController,
         )
         from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
             ProjectionStorageUnavailable,
@@ -395,7 +395,7 @@ class SelectedRetrievalContract:
 
         self.prepare_index()
         self.authorize_query()
-        original = SelectedMessageQueryController.with_snapshot
+        original = SelectedProjectionQueryController.with_snapshot
         attempts = []
 
         def invalid(controller, work):
@@ -412,7 +412,7 @@ class SelectedRetrievalContract:
 
             return original(controller, read)
 
-        with patch.object(SelectedMessageQueryController, "with_snapshot", invalid):
+        with patch.object(SelectedProjectionQueryController, "with_snapshot", invalid):
             response = self.query()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(attempts, [True])
@@ -421,12 +421,12 @@ class SelectedRetrievalContract:
 
     def test_caught_invalid_vector_read_cannot_release_a_query_snapshot(self):
         from branespace.app.services.relevance.persistence.provider_query import (
-            SelectedMessageQueryController,
+            SelectedProjectionQueryController,
         )
 
         self.prepare_index()
         self.authorize_query()
-        original = SelectedMessageQueryController.with_snapshot
+        original = SelectedProjectionQueryController.with_snapshot
         attempts = []
 
         def invalid(controller, work):
@@ -438,7 +438,7 @@ class SelectedRetrievalContract:
 
             return original(controller, read)
 
-        with patch.object(SelectedMessageQueryController, "with_snapshot", invalid):
+        with patch.object(SelectedProjectionQueryController, "with_snapshot", invalid):
             response = self.query()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(attempts, [True])
@@ -668,14 +668,14 @@ class OracleNativeSelectedRetrievalTests(unittest.TestCase):
 
     def test_revocation_after_warm_lexical_cache_hit_withholds_results(self):
         from branespace.app.services.relevance.persistence.provider_query import (
-            SelectedMessageQueryController,
+            SelectedProjectionQueryController,
         )
 
         self.prepare_index()
         self.authorize_query()
         initial = self.query()
         self.assertEqual(initial.status_code, 200, initial.text)
-        original = SelectedMessageQueryController.with_snapshot
+        original = SelectedProjectionQueryController.with_snapshot
         hits = []
 
         def read(controller, work):
@@ -688,7 +688,7 @@ class OracleNativeSelectedRetrievalTests(unittest.TestCase):
                 SelectedRetrievalContract.revoke(self, self.maintenance_authorization)
             return result
 
-        with patch.object(SelectedMessageQueryController, "with_snapshot", read):
+        with patch.object(SelectedProjectionQueryController, "with_snapshot", read):
             response = self.query()
         self.assertEqual(hits, [True], "query did not reach a warm lexical cache")
         self.assertEqual(response.status_code, 503, response.text)

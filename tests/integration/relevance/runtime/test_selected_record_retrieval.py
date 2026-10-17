@@ -97,7 +97,7 @@ class SelectedRecordRetrievalContract:
             json=self.record_identity | values,
         )
 
-    def prepare(self):
+    def prepare(self, *, extra_facets=()):
         plugin_root = os.environ.get("BRANESPACE_RELEVANCE_PLUGIN_ROOT")
         if not plugin_root:
             self.skipTest("requires explicit real relevance.local_vector source")
@@ -119,6 +119,7 @@ class SelectedRecordRetrievalContract:
                     "material_kind": "text",
                 }
             ]
+            manifest["semantic_facets"].extend(extra_facets)
             manifest["relevance_routes"] = [
                 {"authority_mode_id": "local", "kind": "host_local_projection"}
             ]
@@ -248,6 +249,47 @@ class SelectedRecordRetrievalContract:
         self.assertTrue(result.json()["results"], result.text)
         self.assertIn(created["record_id"], result.text)
         self.assertEqual(self.query_facts()[-1].payload["record"]["state"], "succeeded")
+
+    def test_multiple_record_facets_keep_distinct_vectors_and_a_valid_record_claim(self):
+        self.prepare(
+            extra_facets=(
+                {
+                    "facet_id": "example.catalog_item.note",
+                    "stable_brane_type": "example.catalog_item",
+                    "version_brane_type": "example.catalog_item.version",
+                    "has_version_relation_type": "example.catalog_item.has_version",
+                    "presentable_source_relation_type": "example.catalog_item.has_version",
+                    "material_selector": "/note",
+                    "representation_recipe_id": "semantic.text.field_utf8_nfkc.v1",
+                    "material_kind": "text",
+                },
+            )
+        )
+        created, _ = self.create()
+        authorization = self.authorize()
+        service = self.composition.maintenance_runtime.service
+        self.assertEqual(service.reconcile().created, 1)
+        self.finish(service, authorization)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            parent = session.relevance_projections.get_promoted_for_route(
+                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+            )
+            vectors = session.record_vectors.read_page(job_id=parent.job_id)
+            self.assertEqual(len(vectors), 2)
+            self.assertEqual({row.source.record_id for row in vectors}, {created["record_id"]})
+            self.assertEqual(
+                {row.source.facet_id for row in vectors},
+                {"example.catalog_item.title", "example.catalog_item.note"},
+            )
+        self.authorize_query()
+        response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(created["record_id"], response.text)
+        (result,) = response.json()["results"]
+        self.assertIn(result["facet"]["facet_id"], {row.source.facet_id for row in vectors})
+        self.assertEqual(
+            result["source_lineage"][0]["relation_type_id"], "example.catalog_item.has_version"
+        )
 
     def test_replacement_then_tombstone_update_the_real_index(self):
         self.prepare()
@@ -445,6 +487,21 @@ class PostgreSQLSelectedRecordRetrievalTests(
             self.history = session.history.current()
         self.storage = self.provider(self.history)
         self.addCleanup(lambda: self.assertFalse(database_path(self.home).exists()))
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, unittest.TestCase):
+    setUp = worker.OracleSelectedWorkerTests.setUp
+
+
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
+class MySQLSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, unittest.TestCase):
+    setUp = worker.MySQLSelectedWorkerTests.setUp
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
+class SQLServerSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, unittest.TestCase):
+    setUp = worker.SQLServerSelectedWorkerTests.setUp
 
 
 class RecordVectorContract:

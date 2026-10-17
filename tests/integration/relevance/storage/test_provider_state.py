@@ -557,3 +557,108 @@ class OracleNativeProviderPublicationTests(NativeOracleVectorFixture, unittest.T
         self.assertEqual(hydrated, tuple(expected[item.message_id] for item in nominated))
         self.assertIn(vectors[0], hydrated)
         self.assertFalse((self.home / "data" / "plugins").exists())
+
+
+class SQLiteRecordProviderStateTests(SQLiteVectorFixture, unittest.TestCase):
+    reserve = ProviderStateContract.reserve
+    dispatch = ProviderStateContract.dispatch
+    finish = ProviderStateContract.finish
+    retire_fixture_job = ProjectionJournalContract.retire_fixture_job
+    open_operation = ProjectionJournalContract.open_operation
+
+    def arrange(self):
+        from tests.integration.relevance.runtime.test_selected_record_retrieval import (
+            RecordVectorContract,
+        )
+
+        job_id, self.space, self.vectors, _ = RecordVectorContract.vectors_fixture(self)
+        with self.provider.session() as session, session.transaction():
+            store = session.relevance_projections
+            parent = store.get(job_id)
+            parent = store.acquire(
+                job_id=job_id,
+                authorization_digest=parent.authorization_digest,
+                expected_lifecycle_state=parent.lifecycle_state,
+                expected_acquisition_generation=parent.acquisition_generation,
+                now=NOW,
+            )
+            self.parent = self.open_operation(store, parent, Kind.APPLY)
+            self.history = session.history.require_current(None)
+        operation = self.parent.inflight_operation
+        self.reserved = ProjectionOperationRecord(
+            job_id, operation, EXECUTE_DIGEST, None, Operation.RESERVED, False, 0, None
+        )
+        self.building = ProjectionGenerationRecord(
+            job_id,
+            None,
+            operation.operation_id,
+            operation.operation_id,
+            Generation.BUILDING,
+            0,
+            False,
+            0,
+        )
+        self.controller = self.bind()
+        self.addCleanup(self.controller.revoke)
+
+    def bind(self, *, allowed=None):
+        return SelectedProjectionStateController(
+            provider=self.provider,
+            history=self.history,
+            record=self.parent,
+            request_digest=EXECUTE_DIGEST,
+            phase="execute",
+            vector_space=self.space,
+            allowed_records=tuple(row.source for row in self.vectors)
+            if allowed is None
+            else allowed,
+            require_current=lambda session: None,
+        )
+
+    def test_record_vectors_receipt_and_progress_commit_together(self):
+        self.arrange()
+        self.reserve()
+        self.dispatch()
+        completed, progressed = self.controller.with_transaction(self.finish)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.record_vectors.read_page(job_id=self.parent.job_id), self.vectors
+            )
+            self.assertEqual(
+                session.relevance_generations.get(job_id=self.parent.job_id), progressed
+            )
+            self.assertEqual(
+                session.relevance_journal.get(
+                    job_id=self.parent.job_id,
+                    operation_id=self.reserved.operation.operation_id,
+                ),
+                completed,
+            )
+
+    def test_unsealed_record_facet_poison_rolls_back_the_whole_publication(self):
+        self.arrange()
+        self.reserve()
+        self.dispatch()
+        narrow = self.bind(allowed=(self.vectors[0].source,))
+        self.addCleanup(narrow.revoke)
+
+        def publish(state):
+            state.publish_vectors((self.vectors[0],))
+            with self.assertRaises(ProjectionStorageUnavailable):
+                state.publish_vectors((self.vectors[1],))
+            return "caught"
+
+        with self.assertRaises(ProjectionStorageUnavailable):
+            narrow.with_transaction(publish)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.record_vectors.count(job_id=self.parent.job_id), 0)
+            self.assertEqual(
+                session.relevance_generations.get(job_id=self.parent.job_id), self.building
+            )
+            self.assertEqual(
+                session.relevance_journal.get(
+                    job_id=self.parent.job_id,
+                    operation_id=self.reserved.operation.operation_id,
+                ),
+                self.dispatched,
+            )

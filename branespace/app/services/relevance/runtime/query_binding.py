@@ -18,6 +18,7 @@ from ..query.local_execution import (
     RelevanceHostLocalExecutionUnavailable,
     prepare_relevance_host_local_query_execution_binding,
 )
+from ..sources.catalog import resolve_current_activated_relevance_source
 from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import SealedRelevanceRoute
 from .context import RelevanceQueryLocalExecutionBinding
@@ -74,6 +75,16 @@ def resolve_query_binding(
                 revalidate_selected_storage_authority(storage)
 
         revalidate_operation_authority()
+        with reads.snapshot() as storage:
+            source = resolve_current_activated_relevance_source(
+                app_home=resolver._app_home,
+                plugin_source_roots=resolver._plugin_source_roots,
+                source_plugin_id=sealed_route.dataset.source_plugin_id,
+                source_plugin_version=sealed_route.source_plugin_version,
+                source_manifest_digest=sealed_route.source_manifest_digest,
+                source_runtime_artifact_revision=sealed_route.source_runtime_artifact_revision,
+                storage_session=storage.source.session,
+            )
         query_child = _PresealedModelEmbeddingChild(
             binding=selected.binding,
             authority_scope=selected.authority_scope,
@@ -121,6 +132,7 @@ def resolve_query_binding(
             promoted_projection=promoted_record,
             embedding_child=query_child,
             revalidate_operation_authority=revalidate_operation_authority,
+            semantic_facets=source.semantic_facets,
             selected_storage_history=resolver._storage.history,
             selected_storage_snapshot=reads.snapshot,
             revalidate_selected_storage_authority=revalidate_selected_storage_authority,
