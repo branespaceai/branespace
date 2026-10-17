@@ -263,15 +263,89 @@ class SelectedRecordContract:
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(page.json()["records"], [])
 
+    def forbid_content_read(self, version_id):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            content_type = type(session.structured_content)
+        original, attempted = content_type.read, []
+
+        def guarded(store, **kwargs):
+            if kwargs.get("brane_id") == version_id:
+                attempted.append(version_id)
+                raise AssertionError("A private read reached another owner's document.")
+            return original(store, **kwargs)
+
+        self.enterContext(patch.object(content_type, "read", guarded))
+        self.addCleanup(self.assertEqual, attempted, [])
+
+    def assert_native_constraint_error(self, error):
+        families, seen = set(), set()
+        while error is not None and id(error) not in seen:
+            seen.add(id(error))
+            families.add(type(error).__name__)
+            error = error.__cause__ or error.__context__
+        self.assertTrue(families & {"IntegrityError", "ForeignKeyViolation"}, families)
+
+    def test_current_record_requires_its_exact_retained_content_reference(self):
+        self.prepare()
+        first, _ = self.create("First private record")
+        second, _ = self.create("Second private record")
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            options = {
+                "declaring_plugin_id": self.record_identity["declaring_plugin_id"],
+                "record_type_id": self.record_identity["record_type_id"],
+            }
+            current = session.domain_records.get(**options, record_id=first["record_id"])
+            other = session.domain_records.get(**options, record_id=second["record_id"])
+        revised = self.send(
+            "replace",
+            action_id=str(uuid4()),
+            record_id=second["record_id"],
+            expected_revision=1,
+            document={"title": "Revised second record", "note": "Synthetic"},
+        )
+        self.assertEqual(revised.status_code, 200, revised.text)
+        # The other retained version is no longer a current row, so its unique
+        # current-version index cannot mask the content-pair foreign key check.
+        for column, value in (
+            ("content_object_id", "f" * 64),
+            ("content_object_id", other.content_object_id),
+            ("current_version_brane_id", other.current_version_brane_id),
+        ):
+            with self.subTest(column=column, value=value):
+                with self.assertRaises(Exception) as caught:
+                    self.edit_projection(
+                        f"UPDATE plugin_domain_record_current SET {column}=? WHERE record_id=?",
+                        (value, current.record_id),
+                    )
+                self.assert_native_constraint_error(caught.exception)
+        with (
+            self.storage.session() as session,
+            self.assertRaises(Exception) as caught,
+            session.transaction() as scope,
+        ):
+            session.structured_content.remove_references(
+                brane_id=current.current_version_brane_id, scope=scope
+            )
+        self.assert_native_constraint_error(caught.exception)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.domain_records.get(**options, record_id=current.record_id), current
+            )
+            self.assertIsNotNone(
+                session.structured_content.read(
+                    brane_id=current.current_version_brane_id,
+                    schema_id=self.declaration.declaration.record_schema_id,
+                    object_id=ObjectId(current.content_object_id),
+                    max_bytes=65_536,
+                )
+            )
+
     def test_foreign_records_are_excluded_before_paging_counts_and_object_access(self):
         self.prepare()
         created, _ = self.create()
         foreign = self.foreign_record(created["record_id"])
-        # Foreign content is deliberately absent: a private read must never touch it.
-        with self.storage.session() as session, session.transaction() as scope:
-            session.structured_content.remove_references(
-                brane_id=foreign.current_version_brane_id, scope=scope
-            )
+        # Native references retain the document; private reads must still exclude it.
+        self.forbid_content_read(foreign.current_version_brane_id)
         response = self.send("read", record_id=foreign.record_id)
         self.assertEqual(response.status_code, 404, response.text)
         for operation, values in (
@@ -395,10 +469,7 @@ class SelectedRecordContract:
             "UPDATE resource_ownerships SET principal_id=?,private_space_id=? WHERE resource_id=?",
             (self.principal.principal_id, self.principal.private_space_id, foreign.record_id),
         )
-        with self.storage.session() as session, session.transaction() as scope:
-            session.structured_content.remove_references(
-                brane_id=foreign.current_version_brane_id, scope=scope
-            )
+        self.forbid_content_read(foreign.current_version_brane_id)
         for operation, values in (
             ("read", {"record_id": foreign.record_id}),
             ("query", {"limit": 1}),

@@ -69,6 +69,8 @@ CREATE TABLE plugin_domain_record_current (
     PRIMARY KEY (declaring_plugin_id, record_type_id, record_id),
     FOREIGN KEY (record_id) REFERENCES branes(id),
     FOREIGN KEY (current_version_brane_id) REFERENCES branes(id),
+    FOREIGN KEY (current_version_brane_id, content_object_id)
+        REFERENCES structured_content_references(brane_id, object_id),
     FOREIGN KEY (created_event_id) REFERENCES events(id),
     FOREIGN KEY (changed_event_id) REFERENCES events(id),
     CHECK (changed_event_sequence >= created_event_sequence)

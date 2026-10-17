@@ -481,3 +481,86 @@ capabilities and closed same-owner storage facets with per-contract normalized
 models. It is proposed architecture, not implemented storage or permission to
 execute any external request. The earlier one-database correction does not make
 these standalone scripts compliant merely because Core's own storage is unified.
+
+
+## Current business-record document references — 2026-10-17
+
+The current Core-local business-record projection now has a composite native
+foreign key from `(current_version_brane_id, content_object_id)` to its exact
+`structured_content_references(brane_id, object_id)` pair in all five fresh
+schemas. The existing writer already publishes that document before the current
+projection in the same selected transaction. No port or permission changes are
+needed. Tombstones retain their documents and historical versions as before.
+
+The closest-interface SQLite probe first demonstrated that a current row accepted
+a nonexistent document hash. The corrected shared case rejects that hash, another
+retained version's document, a mismatched version/document pair, and deletion of
+a current version's reference. The transaction rolls back without changing the
+current record or its document. Its second record is replaced first, so an
+unrelated current-version uniqueness constraint cannot mask the composite FK.
+
+The existing private-read tests now use a read spy instead of deliberately deleting
+a still-referenced document. The spy also asserts after the request that no foreign
+read was attempted, so a mapped service error cannot conceal such an attempt.
+
+Focused final results: SQLite 5, PostgreSQL 4, Oracle 3, MySQL 3, and PostgreSQL
+recovery 2 distinct passing tests. The shared selectors, in
+`tests.integration.domain_records.test_selected_records`, are:
+
+```text
+test_current_record_requires_its_exact_retained_content_reference
+test_foreign_records_are_excluded_before_paging_counts_and_object_access
+test_http_replace_tombstone_replay_and_new_endpoint_recover_durable_state
+```
+
+They ran for `SQLiteSelectedRecordTests` and `PostgreSQLSelectedRecordTests`, and
+for the respective `OracleDomainRecordContractTests` and
+`MySQLDomainRecordContractTests` classes in
+`tests.integration.substrate.restore.<engine>.test_application_contracts`.
+SQLite and PostgreSQL also passed
+`test_forged_owner_projection_is_not_canonical_authority`; SQLite additionally
+passed `test_projection_failure_rolls_back_graph_receipt_and_revision`.
+
+Commands ran from this checkout with `PYTHONPATH=.` and the paired Python 3.14
+executable, using `-B -m unittest -v <fully-qualified-selectors>` for SQLite and
+these bounded temporary runners for the exact native selectors above:
+
+```text
+/private/tmp/brane-run-native-postgresql.py
+/private/tmp/brane-run-schedule-oracle.py
+/private/tmp/brane-run-mysql-retirement-observed.py
+```
+
+Database-only recovery ran with:
+
+```bash
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-schedule-postgresql-restore.py \
+  /private/tmp/brane-domain-content-restore-rehearsal.py
+```
+
+That wrapper selects exactly
+`PostgreSQLRecordObjectBackupTests.test_projection_cannot_authorize_an_unattested_object`
+and `test_native_restore_preserves_private_records_and_rejects_the_old_history_reader`
+in `tests.integration.substrate.restore.native.test_record_objects`. Both passed
+in 7.872 seconds. A valid retained document pair still cannot authorize a stale
+current projection during backup. Native restore recovers current and historical
+documents without physical content files and rejects the departed-history reader.
+The initial recovery run correctly rejected a fixture's outdated pre-enrollment
+provider; the fixture now uses its admitted operator when damaging disposable
+pre-restore data. Recovery expectations were derived from an independent fresh
+schema, without regenerating canonical release profiles.
+
+Evidence is `/private/tmp/brane-domain-content-fk-*.log` (including the initial
+failure and corrective reruns), `brane-domain-content-fk-structure.json`, and
+`brane-domain-content-fk-oracle-cleanup.txt` in the same directory. Ruff check and
+format, diff whitespace, and unchanged structural policy passed for the changed
+scopes. All disposable PostgreSQL/MySQL containers were removed, and a separate
+read-only Oracle query confirmed all seven exact fixture principals were absent.
+
+SQL Server DDL is implemented but native execution remains unverified; its local
+fixture startup limitation is recorded in [the router checkpoint](saved-router-storage-rd.md#sql-server-fixture-attempt--2026-10-17).
+Plugin-declared business-field normalization and standalone operation-ledger
+conversion remain unfinished. This constraint is not a claim that their complete
+relational models are implemented. No live home reset, migration, restart,
+activation, release repin, artifact rebuild or qualification occurred.

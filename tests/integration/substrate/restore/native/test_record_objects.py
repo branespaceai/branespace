@@ -119,10 +119,13 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
             capture_object_roster(snapshot)
 
     def test_projection_cannot_authorize_an_unattested_object(self):
-        _, current = self.record_versions()
+        first, current = self.record_versions()
+        # This retained pair satisfies the native content FK but contradicts
+        # the current canonical revision. Backup must also reject stale facts.
         self.edit_projection(
-            "UPDATE plugin_domain_record_current SET content_object_id=? WHERE record_id=?",
-            ("f" * 64, current.record_id),
+            "UPDATE plugin_domain_record_current SET current_version_brane_id=?,content_object_id=? "
+            "WHERE record_id=?",
+            (first.current_version_brane_id, first.content_object_id, current.record_id),
         )
         with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
             capture_object_roster(snapshot)
@@ -215,7 +218,15 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
                 actor_id=None,
                 payload={"synthetic": True},
             )
-        with self.storage.session() as session, session.transaction() as scope:
+        with (
+            self.provider(history, operator=True).session() as session,
+            session.transaction() as scope,
+        ):
+            # Deliberately damage only this disposable pre-restore projection
+            # before removing its retained documents; the native FK is enforced.
+            session._connection.execute(
+                "DELETE FROM plugin_domain_record_current WHERE record_id=%s", (current.record_id,)
+            )
             for row in (first, current):
                 session.structured_content.remove_references(
                     brane_id=row.current_version_brane_id, scope=scope

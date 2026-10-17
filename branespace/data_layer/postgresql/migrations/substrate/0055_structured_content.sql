@@ -15,6 +15,11 @@ CREATE TABLE structured_content_references (
 
 CREATE INDEX structured_content_reference_object ON structured_content_references(object_id);
 
+-- A Core-local current version retains its exact database-owned document.
+ALTER TABLE plugin_domain_record_current ADD CONSTRAINT domain_record_content_fk
+    FOREIGN KEY (current_version_brane_id,content_object_id)
+    REFERENCES structured_content_references(brane_id,object_id);
+
 CREATE FUNCTION structured_content_no_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'Structured content and its references are immutable';
