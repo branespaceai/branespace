@@ -219,13 +219,15 @@ class SQLServerManagedInputContentStore:
             (identity,),
         )
 
-    def _profile_event(self, preset_id, revision):
+    def _profile_event(
+        self, preset_id, revision, *, source=AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
+    ):
         found = self._rows(
             "SELECT TOP (2) id FROM events WHERE source=%(1)s AND CONVERT(varbinary(max),"
             "JSON_VALUE(payload_json,'$.preset_id'))=CONVERT(varbinary(max),%(2)s) AND "
             "CONVERT(varbinary(max),JSON_VALUE(payload_json,"
             "'$.revision'))=CONVERT(varbinary(max),%(3)s) ORDER BY sequence",
-            (AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, preset_id, revision),
+            (source, preset_id, revision),
         )
         if len(found) != 1:
             raise ObjectStoreIntegrityError("Exact historical profile revision is unavailable.")

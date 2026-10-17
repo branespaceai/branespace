@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -442,6 +443,60 @@ class SelectedSequentialIntakeContract:
             )
             self.assertEqual(queue.snapshot(self.session_id), snapshot)
             self.assertEqual(self.events(), after)
+
+    def test_queued_contextual_intent_reopens_relationally_before_http_acceptance(self):
+        self.arrange()
+        self.set_policy(4, 900)
+        imported = self.client.post(
+            "/api/v1/artifact-imports",
+            content=_envelope("queued.txt", "text/plain", b"queued Agent input"),
+            headers={
+                **AUTHORIZATION,
+                "Idempotency-Key": "queue-import",
+                "Content-Type": ARTIFACT_IMPORT_CONTENT_TYPE,
+            },
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        artifact = imported.json()["artifact"]
+        attachment = dict(
+            position=1,
+            artifact_id=artifact["artifact_id"],
+            artifact_version_id=artifact["version_id"],
+            content_object_id=artifact["content_object_id"],
+            display_name=artifact["display_name"],
+            media_type=artifact["media_type"],
+            size_bytes=artifact["content_size_bytes"],
+        )
+        command = dict(
+            family="ordinary",
+            submission=self.body
+            | dict(
+                run_defaults=DEFAULTS, attachments=[attachment], attachment_egress_confirmed=True
+            ),
+        )
+        queue = PendingInputs(self.home, execution=self.service._execution)
+        item = queue.enqueue(
+            session_id=self.session_id, input_id=str(uuid4()), mode="queue", command=command
+        )
+        self.bind(self.reopen())
+        reopened = PendingInputs(self.home, execution=self.service._execution)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            content_type = type(session.structured_content)
+        with patch.object(content_type, "read", side_effect=AssertionError("command JSON read")):
+            recovered = reopened.command(item)
+        self.assertEqual(recovered, command)
+        accepted = self.client.post(self.url, headers=self.headers, json=recovered["submission"])
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        self.assertEqual(
+            accepted.json()["turn"]["attachments"][0]["artifact_version_id"],
+            attachment["artifact_version_id"],
+        )
+        claimed = self.service.claim_next_turn(generation_id="00000000-0000-4000-8000-000000000151")
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            event = session.events.get_event(claimed.accepted_event_id)
+        self.assertEqual(
+            run_limits_from_accepted_event(event, claimed=claimed).request_defaults(), DEFAULTS
+        )
 
     def test_unowned_conversation_is_not_an_admission_target(self):
         self.arrange()

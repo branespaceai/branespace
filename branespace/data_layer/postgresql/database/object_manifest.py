@@ -18,7 +18,7 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLRelationStore,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryTextCommand
+from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, selected_text_command
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
     input_relation_id,
@@ -377,8 +377,10 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
                 )
                 if raw is None:
                     raise ValueError
-                if schema == PERSONAL_INPUT_CONTENT_SCHEMA_ID:
-                    OrdinaryTextCommand.from_bytes(raw)
+                if schema == PERSONAL_INPUT_CONTENT_SCHEMA_ID and not selected_text_command(
+                    OrdinaryCommand.from_bytes(raw).payload()
+                ):
+                    raise ValueError
             except OSError, ValueError:
                 raise CoreStorageUnavailable(
                     "Backup input database content is unavailable."

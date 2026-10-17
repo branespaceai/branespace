@@ -3,14 +3,14 @@
 import unittest
 from dataclasses import replace
 
-from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryTextCommand, command_kind
+from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 
 class OrdinaryContentTests(unittest.TestCase):
     def command(self):
-        return OrdinaryTextCommand("preset_" + "a" * 32, "rev_" + "b" * 32, ("  hello\n🧠",))
+        return OrdinaryCommand("preset_" + "a" * 32, "rev_" + "b" * 32, ("  hello\n🧠",))
 
     def test_exact_optional_presence_and_unicode_roundtrip(self):
         for command in (
@@ -29,9 +29,9 @@ class OrdinaryContentTests(unittest.TestCase):
                 authority_scope="test:scope",
             ),
         ):
-            self.assertEqual(OrdinaryTextCommand.from_payload(command.payload()), command)
+            self.assertEqual(OrdinaryCommand.from_payload(command.payload()), command)
             self.assertEqual(
-                OrdinaryTextCommand.from_bytes(canonical_json_bytes(command.payload())), command
+                OrdinaryCommand.from_bytes(canonical_json_bytes(command.payload())), command
             )
         self.assertNotEqual(
             self.command().payload(), replace(self.command(), model_id_present=True).payload()
@@ -49,7 +49,7 @@ class OrdinaryContentTests(unittest.TestCase):
             b"x" * 131073,
         ):
             with self.subTest(size=len(invalid)), self.assertRaises(PendingInputConflict):
-                OrdinaryTextCommand.from_bytes(invalid)
+                OrdinaryCommand.from_bytes(invalid)
         body = self.command().payload()
         for extra in (
             {"extra": 1},
@@ -65,7 +65,7 @@ class OrdinaryContentTests(unittest.TestCase):
             },
         ):
             with self.subTest(keys=tuple(extra)), self.assertRaises(PendingInputConflict):
-                OrdinaryTextCommand.from_bytes(canonical_json_bytes(body | extra))
+                OrdinaryCommand.from_bytes(canonical_json_bytes(body | extra))
 
     def test_text_and_presence_bounds_are_closed(self):
         for fields in (
@@ -93,8 +93,38 @@ class OrdinaryContentTests(unittest.TestCase):
             value = base | {"family": family}
             self.assertEqual(command_kind(value), family)
             with self.assertRaises(PendingInputConflict):
-                OrdinaryTextCommand.from_payload(value)
+                OrdinaryCommand.from_payload(value)
         value = base | {"submission": base["submission"] | {"run_defaults": {"max_steps": 5}}}
         self.assertEqual(command_kind(value), "ordinary")
+        with self.assertRaises(ValueError):
+            OrdinaryCommand.from_payload(value)
+
+    def test_contextual_fields_require_exact_presence_and_complete_selection(self):
+        base = self.command().payload()
+        selected = base["submission"] | dict(
+            sequential_preset_id="preset_" + "c" * 32,
+            sequential_preset_revision="rev_" + "d" * 32,
+            run_defaults=dict(
+                computer_allowance=3, delegation_lifetime_seconds=600, response_operators=[]
+            ),
+        )
+        raw = canonical_json_bytes(base | {"submission": selected})
+        parsed = OrdinaryCommand.from_bytes(raw)
+        self.assertEqual(parsed.payload()["submission"], selected)
+        for changed in (
+            {"sequential_preset_id": None},
+            {"sequential_preset_revision": None},
+            {"run_defaults": selected["run_defaults"] | {"computer_allowance": True}},
+            {"run_defaults": selected["run_defaults"] | {"computer_allowance": 9007199254740992}},
+            {
+                "run_defaults": selected["run_defaults"]
+                | {"response_operators": ["test.response"] * 33}
+            },
+            {"attachment_egress_confirmed": True},
+        ):
+            with self.subTest(fields=tuple(changed)), self.assertRaises(PendingInputConflict):
+                OrdinaryCommand.from_bytes(
+                    canonical_json_bytes(base | {"submission": selected | changed})
+                )
         with self.assertRaises(PendingInputConflict):
-            OrdinaryTextCommand.from_payload(value)
+            replace(parsed, run_defaults_present=False)

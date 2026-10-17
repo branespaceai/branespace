@@ -190,14 +190,23 @@ ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_metad
     FOREIGN KEY(content_object_id) REFERENCES scheduled_definition_metadata(object_id)
 /
 
--- Personal execution-command kinds and normalized ordinary text intent.
+CREATE TABLE captured_sequential_profile_revisions (
+    revision VARCHAR2(36 BYTE) PRIMARY KEY NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')),
+    preset_id VARCHAR2(39 BYTE) NOT NULL,
+    source_event_id VARCHAR2(512 BYTE) NOT NULL UNIQUE,
+    FOREIGN KEY (preset_id) REFERENCES agent_run_sequential_composition_presets(preset_id),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+)
+/
+
+-- Personal execution-command kinds and normalized ordinary conversation intent.
 CREATE TABLE personal_command_kinds (
     object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,
     command_kind VARCHAR2(16 BYTE) NOT NULL CHECK (command_kind IN ('ordinary_text','ordinary','function_tools','routing')),
     FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE
 )
 /
-CREATE TABLE personal_text_commands (
+CREATE TABLE personal_ordinary_commands (
     object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,
     profile_revision VARCHAR2(36 BYTE) NOT NULL,
     model_id VARCHAR2(1020 BYTE) CHECK (LENGTHB(model_id) BETWEEN 1 AND 1020 AND LENGTH(model_id) BETWEEN 1 AND 255),
@@ -211,8 +220,13 @@ CREATE TABLE personal_text_commands (
     authority_scope VARCHAR2(512 BYTE) CHECK (LENGTHB(authority_scope) BETWEEN 1 AND 512),
     shell_origin VARCHAR2(2048 BYTE) CHECK (LENGTHB(shell_origin) BETWEEN 1 AND 2048),
     presenter_session_id VARCHAR2(36 BYTE) CHECK (LENGTHB(presenter_session_id)=36),
+    sequential_revision VARCHAR2(36 BYTE),
+    attachment_egress_confirmed NUMBER(10) NOT NULL CHECK (attachment_egress_confirmed IN (0,1)),
     FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
     FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision),
+    FOREIGN KEY (sequential_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK (sequential_revision IS NULL OR (sequential_preset_id_present=1 AND sequential_preset_revision_present=1)),
+    CHECK (attachment_egress_confirmed=0 OR (attachments_present=1 AND attachment_egress_confirmed_present=1)),
     CHECK (model_id IS NULL OR model_id_present=1),
     CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
 )
@@ -222,10 +236,10 @@ CREATE TABLE personal_command_text_blocks (
     position NUMBER(10) NOT NULL CHECK (position BETWEEN 1 AND 32),
     block_text CLOB NOT NULL,
     PRIMARY KEY (object_id,position),
-    FOREIGN KEY (object_id) REFERENCES personal_text_commands(object_id) ON DELETE CASCADE
+    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE
 )
 /
-CREATE INDEX personal_text_commands_profile_idx ON personal_text_commands(profile_revision)
+CREATE INDEX personal_ordinary_commands_profile_idx ON personal_ordinary_commands(profile_revision)
 /
 CREATE TRIGGER personal_command_text_bound BEFORE INSERT OR UPDATE ON personal_command_text_blocks
 FOR EACH ROW
@@ -244,4 +258,42 @@ BEGIN
         RAISE_APPLICATION_ERROR(-20025,'Ordinary command text exceeds its byte bound');
     END IF;
 END;
+/
+
+-- Typed Agent/contextual command controls and ordered child selections.
+CREATE TABLE personal_command_run_defaults (
+    object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,
+    computer_allowance NUMBER NOT NULL CHECK (computer_allowance BETWEEN 1 AND 9007199254740991 AND computer_allowance=TRUNC(computer_allowance)),
+    delegation_lifetime_seconds NUMBER NOT NULL CHECK (delegation_lifetime_seconds BETWEEN 1 AND 9007199254740991 AND delegation_lifetime_seconds=TRUNC(delegation_lifetime_seconds)),
+    response_operators_present NUMBER(10) NOT NULL CHECK (response_operators_present IN (0,1)),
+    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE
+)
+/
+
+CREATE TABLE personal_command_response_operators (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    position NUMBER(10) NOT NULL CHECK (position BETWEEN 1 AND 32),
+    provider_id VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(provider_id) BETWEEN 1 AND 255),
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_command_run_defaults(object_id) ON DELETE CASCADE
+)
+/
+
+CREATE TABLE personal_command_attachments (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    position NUMBER(2) NOT NULL CHECK (position BETWEEN 1 AND 8),
+    artifact_version_id VARCHAR2(512 BYTE) NOT NULL,
+    display_name VARCHAR2(255 BYTE) NOT NULL CHECK (LENGTHB(display_name) BETWEEN 1 AND 255),
+    media_type VARCHAR2(127 BYTE) NOT NULL CHECK (LENGTHB(media_type) BETWEEN 1 AND 127),
+    PRIMARY KEY (object_id,position),
+    UNIQUE (object_id,artifact_version_id),
+    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (artifact_version_id) REFERENCES captured_artifact_versions(artifact_version_id)
+)
+/
+CREATE INDEX captured_sequential_profile_preset_idx ON captured_sequential_profile_revisions(preset_id)
+/
+CREATE INDEX personal_command_sequential_idx ON personal_ordinary_commands(sequential_revision)
+/
+CREATE INDEX personal_command_artifact_idx ON personal_command_attachments(artifact_version_id)
 /

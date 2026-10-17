@@ -10,6 +10,7 @@ from branespace.kernel.domain.substrate.objects import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.agents.inputs.contextual import ContextualCommandContract
 from tests.support.agents.inputs.ordinary import OrdinaryCommandContract
 from tests.support.agents.scheduling.definitions import ScheduleDefinitionContract
 
@@ -58,7 +59,9 @@ def create_managed_command(session, scope, *, text="Synthetic queued command"):
     return ManagedInputCommand(profile.preset_id, profile.revision, (text,))
 
 
-class StructuredContentContract(ScheduleDefinitionContract, OrdinaryCommandContract):
+class StructuredContentContract(
+    ScheduleDefinitionContract, OrdinaryCommandContract, ContextualCommandContract
+):
     def publish_steering(self, command, *, parent=None):
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 

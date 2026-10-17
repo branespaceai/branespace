@@ -219,13 +219,15 @@ class MySQLManagedInputContentStore:
             (identity,),
         )
 
-    def _profile_event(self, preset_id, revision):
+    def _profile_event(
+        self, preset_id, revision, *, source=AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
+    ):
         found = self._rows(
             "SELECT id FROM events WHERE source=%(1)s AND "
             "JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.preset_id')) COLLATE "
             "utf8mb4_0900_bin=%(2)s AND JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.revision')) "
             "COLLATE utf8mb4_0900_bin=%(3)s ORDER BY sequence LIMIT 2",
-            (AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, preset_id, revision),
+            (source, preset_id, revision),
         )
         if len(found) != 1:
             raise ObjectStoreIntegrityError("Exact historical profile revision is unavailable.")

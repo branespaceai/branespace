@@ -223,12 +223,14 @@ class OracleManagedInputContentStore:
             )
             return tuple({"position": p, "block_text": text.read(1, 16384)} for p, text in cursor)
 
-    def _profile_event(self, preset_id, revision):
+    def _profile_event(
+        self, preset_id, revision, *, source=AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
+    ):
         found = self._rows(
             "SELECT id FROM events WHERE source=:1 AND JSON_VALUE(payload_json,'$.preset_id' "
             "RETURNING VARCHAR2(64))=:2 AND JSON_VALUE(payload_json,'$.revision' RETURNING "
             "VARCHAR2(64))=:3 ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
-            (AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, preset_id, revision),
+            (source, preset_id, revision),
         )
         if len(found) != 1:
             raise ObjectStoreIntegrityError("Exact historical profile revision is unavailable.")

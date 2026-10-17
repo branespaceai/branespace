@@ -219,12 +219,14 @@ class PostgreSQLManagedInputContentStore:
             (identity,),
         )
 
-    def _profile_event(self, preset_id, revision):
+    def _profile_event(
+        self, preset_id, revision, *, source=AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
+    ):
         found = self._rows(
             "SELECT id FROM events WHERE source=%s AND (payload_json::jsonb->>'preset_id') "
             'COLLATE "C"=%s AND (payload_json::jsonb->>\'revision\') COLLATE "C"=%s ORDER BY '
             "sequence LIMIT 2",
-            (AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, preset_id, revision),
+            (source, preset_id, revision),
         )
         if len(found) != 1:
             raise ObjectStoreIntegrityError("Exact historical profile revision is unavailable.")

@@ -219,12 +219,14 @@ class SQLiteManagedInputContentStore:
             (identity,),
         )
 
-    def _profile_event(self, preset_id, revision):
+    def _profile_event(
+        self, preset_id, revision, *, source=AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
+    ):
         found = self._rows(
             "SELECT id FROM events WHERE source=? AND json_extract(payload_json,"
             "'$.preset_id')=? AND json_extract(payload_json,'$.revision')=? ORDER BY sequence "
             "LIMIT 2",
-            (AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, preset_id, revision),
+            (source, preset_id, revision),
         )
         if len(found) != 1:
             raise ObjectStoreIntegrityError("Exact historical profile revision is unavailable.")

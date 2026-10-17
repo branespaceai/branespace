@@ -1,11 +1,23 @@
-"""Exact ordinary text intent, including omitted fields and presenter context."""
+"""Exact ordinary conversation intent, including omitted fields and presenter context."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from uuid import UUID
 
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    validate_preset_id,
+    validate_preset_revision,
+)
 from branespace.kernel.domain.agents.sessions.managed_input_content import ManagedInputCommand
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    SequentialConversationRunLimits,
+    captured_run_limits,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionTurnAttachment,
+    validate_agent_session_turn_attachments,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 _OPTIONAL = (
@@ -46,10 +58,15 @@ def command_kind(command):
 
 
 @dataclass(frozen=True, slots=True)
-class OrdinaryTextCommand:
+class OrdinaryCommand:
     preset_id: str
     preset_revision: str
     text_blocks: tuple[str, ...]
+    attachments: tuple[AgentSessionTurnAttachment, ...] = ()
+    attachment_egress_confirmed: bool = False
+    sequential_preset_id: str | None = None
+    sequential_preset_revision: str | None = None
+    run_defaults: SequentialConversationRunLimits | None = None
     model_id: str | None = None
     model_id_present: bool = False
     attachments_present: bool = False
@@ -75,6 +92,27 @@ class OrdinaryTextCommand:
                 type(value) is not str or not value or "\0" in value or len(value.encode()) > limit
             ):
                 raise PendingInputConflict("Invalid captured " + name + ".")
+        for name in _OPTIONAL:
+            value = getattr(self, name)
+            if value not in (None, (), False) and not getattr(self, name + "_present"):
+                raise PendingInputConflict("Captured optional value is absent.")
+        if type(self.attachments) is not tuple:
+            raise PendingInputConflict("Captured attachments are invalid.")
+        validate_agent_session_turn_attachments(
+            self.attachments, attachment_egress_confirmed=self.attachment_egress_confirmed
+        )
+        if len({item.artifact_version_id for item in self.attachments}) != len(self.attachments):
+            raise PendingInputConflict("Captured attachment version is repeated.")
+        if (self.sequential_preset_id is None) != (self.sequential_preset_revision is None):
+            raise PendingInputConflict("Captured Agent selection is incomplete.")
+        if self.sequential_preset_id is not None:
+            validate_preset_id(self.sequential_preset_id)
+            validate_preset_revision(self.sequential_preset_revision)
+        if self.run_defaults is not None and (
+            type(self.run_defaults) is not SequentialConversationRunLimits
+            or self.sequential_preset_id is None
+        ):
+            raise PendingInputConflict("Captured Run limits require an Agent selection.")
         if self.model_id is not None and (not self.model_id_present or len(self.model_id) > 255):
             raise PendingInputConflict("Captured model selection is invalid.")
         if not self.surface_present and any(
@@ -91,8 +129,8 @@ class OrdinaryTextCommand:
 
     @classmethod
     def from_payload(cls, value):
-        if command_kind(value) != "ordinary_text":
-            raise PendingInputConflict("An ordinary text command is required.")
+        if command_kind(value) not in {"ordinary_text", "ordinary"}:
+            raise PendingInputConflict("An ordinary command is required.")
         submission = value["submission"]
         if (
             not {"preset_id", "preset_revision", "goal"}
@@ -106,11 +144,10 @@ class OrdinaryTextCommand:
             for block in submission["goal"]
         ):
             raise PendingInputConflict("Ordinary text blocks are invalid.")
-        for name, empty in (("attachments", []), ("attachment_egress_confirmed", False)):
-            if name in submission and (
-                type(submission[name]) is not type(empty) or submission[name] != empty
-            ):
-                raise PendingInputConflict("Ordinary command has non-text input.")
+        attachments = submission.get("attachments", [])
+        if type(attachments) is not list:
+            raise PendingInputConflict("Captured attachments are invalid.")
+        defaults = submission.get("run_defaults")
         surface = value.get("surface", {})
         if set(surface) - {"authority_scope", "shell_origin", "presenter_session_id"} or any(
             item is None for item in surface.values()
@@ -121,6 +158,11 @@ class OrdinaryTextCommand:
             submission["preset_revision"],
             tuple(block["text"] for block in submission["goal"]),
             model_id=submission.get("model_id"),
+            attachments=tuple(AgentSessionTurnAttachment(**item) for item in attachments),
+            attachment_egress_confirmed=submission.get("attachment_egress_confirmed", False),
+            sequential_preset_id=submission.get("sequential_preset_id"),
+            sequential_preset_revision=submission.get("sequential_preset_revision"),
+            run_defaults=None if defaults is None else captured_run_limits(defaults),
             **{name + "_present": name in submission for name in _OPTIONAL},
             surface_present="surface" in value,
             **surface,
@@ -147,13 +189,11 @@ class OrdinaryTextCommand:
         for name in _OPTIONAL:
             if getattr(self, name + "_present"):
                 submission[name] = (
-                    self.model_id
-                    if name == "model_id"
-                    else []
+                    [asdict(item) for item in self.attachments]
                     if name == "attachments"
-                    else False
-                    if name == "attachment_egress_confirmed"
-                    else None
+                    else self.run_defaults.request_defaults()
+                    if name == "run_defaults" and self.run_defaults is not None
+                    else getattr(self, name)
                 )
         result = dict(family="ordinary", submission=submission)
         if self.surface_present:

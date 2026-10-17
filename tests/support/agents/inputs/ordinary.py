@@ -92,7 +92,7 @@ class OrdinaryCommandContract:
             )
         with self.provider.session() as session, session.transaction():
             self.native_delete(
-                session, "personal_text_commands", "object_id", edited.command_object_id
+                session, "personal_ordinary_commands", "object_id", edited.command_object_id
             )
         with self.assertRaises(ObjectStoreIntegrityError):
             self.read_ordinary(queue, edited)
@@ -107,8 +107,8 @@ class OrdinaryCommandContract:
         queue, conversation, command = self.personal_queue_fixture()
         saved = self.enqueue_command(queue, conversation, command)
         for table, column, value in (
-            ("personal_text_commands", "model_id_present", 2),
-            ("personal_text_commands", "model_id", "unrecorded-override"),
+            ("personal_ordinary_commands", "model_id_present", 2),
+            ("personal_ordinary_commands", "model_id", "unrecorded-override"),
             ("personal_command_text_blocks", "position", 0),
             ("personal_command_text_blocks", "block_text", "x" * 16385),
         ):
@@ -128,7 +128,7 @@ class OrdinaryCommandContract:
         ):
             self.native_update(
                 session,
-                "personal_text_commands",
+                "personal_ordinary_commands",
                 "profile_revision",
                 "rev_" + "f" * 32,
                 "object_id",
@@ -191,7 +191,7 @@ class OrdinaryCommandContract:
         with self.provider.session() as session, session.transaction():
             for record in (first, edited):
                 self.native_delete(
-                    session, "personal_text_commands", "object_id", record.command_object_id
+                    session, "personal_ordinary_commands", "object_id", record.command_object_id
                 )
         with queue.transaction() as store:
             rebuild = store._commands

@@ -41,7 +41,7 @@ def require_sequential_preset_record(record, events):
                 updated_at=snapshot.payload["updated_at"],
                 deleted_at=None,
             )
-            _require_snapshot(active, snapshot)
+            require_sequential_preset_snapshot(active, snapshot)
             if record.status is not AgentRunCompositionPresetStatus.DELETED:
                 raise ValueError
             expected = sequential_preset_deleted_payload(
@@ -70,7 +70,7 @@ def require_sequential_preset_record(record, events):
                 or events[1].payload["updated_at"] > record.updated_at
             ):
                 raise ValueError
-            _require_snapshot(record, latest)
+            require_sequential_preset_snapshot(record, latest)
         return record
     except KeyError, TypeError, ValueError:
         raise SequentialAgentRunCompositionPresetValidationError(
@@ -78,7 +78,7 @@ def require_sequential_preset_record(record, events):
         ) from None
 
 
-def _require_snapshot(record, event):
+def require_sequential_preset_snapshot(record, event):
     if (
         event.source != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
         or event.event_type

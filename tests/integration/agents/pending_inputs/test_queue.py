@@ -34,7 +34,11 @@ from branespace.kernel.domain.substrate.objects import ObjectId, ObjectNotFoundE
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.persistence import test_personal_turn_storage as turn_fixture
 from tests.integration.substrate.restore.native import fixture as restore_fixture
-from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
+from tests.support.agents.runs.session_service import (
+    AUTHORITY_SCOPE,
+    _create_qwen_sequential_preset,
+    configured_service,
+)
 
 
 class PendingInputTests(unittest.TestCase):
@@ -136,6 +140,7 @@ class PendingInputTests(unittest.TestCase):
         self.assertIsNone(self.inputs.claim(self.session_id))
 
     def test_restart_requires_review_and_resume_only_refreshes_presenter_liveness(self):
+        profile = _create_qwen_sequential_preset(self.sessions)
         command = dict(
             family="ordinary",
             surface=dict(
@@ -148,7 +153,11 @@ class PendingInputTests(unittest.TestCase):
                 preset_revision=self.revision,
                 model_id=None,
                 goal=[dict(type="text", text="Keep my exact selection")],
-                run_defaults=dict(response_operators=None),
+                sequential_preset_id=profile.preset_id,
+                sequential_preset_revision=profile.revision,
+                run_defaults=dict(
+                    computer_allowance=3, delegation_lifetime_seconds=600, response_operators=None
+                ),
             ),
         )
         key = str(uuid4())
@@ -424,7 +433,8 @@ class PendingInputTests(unittest.TestCase):
         # Intact JSON and a legacy file cannot conceal missing normalized fields.
         with self.inputs.content_transaction() as (context, _store):
             context.session._connection.execute(
-                "DELETE FROM personal_text_commands WHERE object_id=?", (item.command_object_id,)
+                "DELETE FROM personal_ordinary_commands WHERE object_id=?",
+                (item.command_object_id,),
             )
         from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
 

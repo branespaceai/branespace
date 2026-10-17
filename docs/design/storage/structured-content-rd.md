@@ -756,6 +756,91 @@ standalone skill ledgers still require work. This checkpoint completes only the
 ordinary text queue slice and does not claim the whole structured-data correction
 or desktop recovery is ready for cutover.
 
+## Normalized queued Agent/contextual commands checkpoint — 2026-10-17
+
+R&D extends the ordinary queue contract to saved Agent selections, attachments,
+attachment consent and captured Run limits. `OrdinaryCommand` retains explicit
+presence, null/empty response selections, ordered operators and text, and both
+exact profile revisions. `personal_text_commands` is now named
+`personal_ordinary_commands` in the fresh schemas. Its model/Agent revision keys,
+`personal_command_attachments`, `personal_command_run_defaults`, and
+`personal_command_response_operators` hold those host-owned fields relationally.
+Attachment versions/file identities are shared captured references, not copied
+file bodies. `captured_sequential_profile_revisions` connects each revision to its
+profile identity and exact canonical snapshot event. Historical selection proof
+is separate from current permission and execution admission.
+
+All five adapters read these fields through the existing bound personal-input
+port. Missing or altered rows fail; no ordinary command can fall back to JSON.
+The exact encoding remains in the selected database for digest validation and
+rebuild. Rebuild repairs every retained command revision in the existing writer;
+new-child failure rolls back the command, graph, profile capture and exact body,
+even when the caller catches the failure. SQL and driver details remain in the
+native adapters. Function-tool/routing bodies still take their explicitly
+unfinished path. The selected-runtime intake gate has not been widened.
+
+The initial native port reproduction failed with `AssertionError: JSON read`.
+The corrected scenario and focused native checks use the main checkout's Python
+3.14, `PYTHONPATH=.` and `-B -m unittest -v`. These exact cases on
+`tests.integration.substrate.objects.test_object_store.<Engine>StructuredContentTests`
+passed on SQLite, PostgreSQL, Oracle and MySQL:
+
+- `test_contextual_command_reads_native_limits_attachments_and_selections`
+- `test_contextual_command_preserves_historical_agent_revision`
+- `test_contextual_command_constraints_and_canonical_agent_reference`
+- `test_contextual_command_missing_or_changed_children_fail_until_rebuilt`
+- `test_contextual_command_caught_insert_failure_rolls_back_capture`
+
+The native runs also passed
+`test_ordinary_command_preserves_presence_and_unicode_without_json_reads`.
+Their bounded disposable runners are `/private/tmp/brane-run-native-postgresql.py`,
+`/private/tmp/brane-run-schedule-oracle.py` and
+`/private/tmp/brane-run-mysql-retirement-observed.py`, with the six fully qualified
+selectors. Logs are `/private/tmp/brane-contextual-{postgresql,oracle,mysql}.log`.
+SQLite logs are `/private/tmp/brane-contextual-after.log` and
+`/private/tmp/brane-contextual-boundaries.log`; the five
+`tests.unit.agents.sessions.test_ordinary_content.OrdinaryContentTests` cases pass.
+Oracle cleanup was independently checked: zero retained fixture users.
+
+The 14 `tests.integration.agents.pending_inputs.test_queue.PendingInputTests`
+scenarios passed, along with the three import/storage architecture checks named
+in the previous checkpoint. The restart fixture now supplies a real saved Agent
+and complete captured limits; its former placeholder could never pass the HTTP
+request contract. Initial log: `/private/tmp/brane-contextual-queue.log`; the
+corrected restart check is `/private/tmp/brane-contextual-intake-sqlite.log`.
+
+A disposable integrated scenario uploads a physical file through HTTP, captures
+a queued Agent command, reopens it with JSON command reads disabled, and submits
+the recovered fields through the real HTTP turn endpoint. The accepted turn
+retains its exact artifact version and Run limits. This is
+`tests.integration.agents.session_workers.test_selected_sequential_intake.<Engine>SelectedSequentialIntakeTests.test_queued_contextual_intent_reopens_relationally_before_http_acceptance`,
+which passed on SQLite and PostgreSQL. Logs are
+`/private/tmp/brane-contextual-intake-{sqlite,postgresql}.log`. The existing fixture
+uses synthetic presenter readiness and explicitly admitted test execution profiles;
+this verifies persistence and acceptance, not a model/tool run or production
+admission.
+
+`PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py
+/private/tmp/brane-ordinary-restore-profile-rehearsal.py` passed the three ordinary
+backup/restore cases again against independent disposable schema profiles. Log:
+`/private/tmp/brane-contextual-restore-postgresql.log`. The backup scope remains
+ordinary text: contextual commands need their file-reference closure implemented
+before that scope can widen. Restored personal execution remains fenced as noted
+above. No checked-in release profile changed.
+
+The challenge pass inspected exact optional values, canonical revision proofs,
+rollback after a caught failure, native keys/constraints, JSON fallback, schema
+custody/grants, and backup eligibility. Ruff, changed-file AST parsing, whitespace
+checks and the default structure checker pass without exceptions; the latter
+report is `/private/tmp/brane-contextual-structure.json`. SQL Server has equivalent
+source/schema changes but no native execution evidence. No live-home reset,
+restart, migration, activation, release build or qualification occurred.
+
+Remaining work includes function-tool/routing commands, captured schedule
+submissions, the other owner-normalization work, backup closure for the newly
+normalized command families, and the full fresh-instance rehearsal. This is one
+completed persistence slice, not completion of the single-database correction.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas

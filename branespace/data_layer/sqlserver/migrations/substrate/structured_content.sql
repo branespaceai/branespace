@@ -158,14 +158,23 @@ ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_metad
     FOREIGN KEY(content_object_id) REFERENCES scheduled_definition_metadata(object_id)
 /
 
--- Personal execution-command kinds and normalized ordinary text intent.
+CREATE TABLE captured_sequential_profile_revisions (
+    revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')=1),
+    preset_id NVARCHAR(39) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    source_event_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL UNIQUE,
+    FOREIGN KEY (preset_id) REFERENCES agent_run_sequential_composition_presets(preset_id),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+)
+/
+
+-- Personal execution-command kinds and normalized ordinary conversation intent.
 CREATE TABLE personal_command_kinds (
     object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL,
     command_kind NVARCHAR(16) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (command_kind IN ('ordinary_text','ordinary','function_tools','routing')),
     FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE
 )
 /
-CREATE TABLE personal_text_commands (
+CREATE TABLE personal_ordinary_commands (
     object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL,
     profile_revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     model_id NVARCHAR(1020) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),model_id COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 1020 AND (LEN((model_id+N'#') COLLATE Latin1_General_100_CI_AS_SC)-1) BETWEEN 1 AND 255),
@@ -179,8 +188,13 @@ CREATE TABLE personal_text_commands (
     authority_scope NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),authority_scope COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 512),
     shell_origin NVARCHAR(2048) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),shell_origin COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 2048),
     presenter_session_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),presenter_session_id COLLATE Latin1_General_100_BIN2_UTF8))=36),
+    sequential_revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8,
+    attachment_egress_confirmed INTEGER NOT NULL CHECK (attachment_egress_confirmed IN (0,1)),
     FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
     FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision),
+    FOREIGN KEY (sequential_revision) REFERENCES captured_sequential_profile_revisions(revision),
+    CHECK (sequential_revision IS NULL OR (sequential_preset_id_present=1 AND sequential_preset_revision_present=1)),
+    CHECK (attachment_egress_confirmed=0 OR (attachments_present=1 AND attachment_egress_confirmed_present=1)),
     CHECK (model_id IS NULL OR model_id_present=1),
     CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
 )
@@ -190,9 +204,47 @@ CREATE TABLE personal_command_text_blocks (
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
     block_text NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     PRIMARY KEY (object_id,position),
-    FOREIGN KEY (object_id) REFERENCES personal_text_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE,
     CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),block_text COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 16384)
 )
 /
-CREATE INDEX personal_text_commands_profile_idx ON personal_text_commands(profile_revision)
+CREATE INDEX personal_ordinary_commands_profile_idx ON personal_ordinary_commands(profile_revision)
+/
+
+-- Typed Agent/contextual command controls and ordered child selections.
+CREATE TABLE personal_command_run_defaults (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL,
+    computer_allowance BIGINT NOT NULL CHECK (computer_allowance BETWEEN 1 AND 9007199254740991),
+    delegation_lifetime_seconds BIGINT NOT NULL CHECK (delegation_lifetime_seconds BETWEEN 1 AND 9007199254740991),
+    response_operators_present INTEGER NOT NULL CHECK (response_operators_present IN (0,1)),
+    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE
+)
+/
+
+CREATE TABLE personal_command_response_operators (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    provider_id NVARCHAR(255) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),provider_id COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 255),
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_command_run_defaults(object_id) ON DELETE CASCADE
+)
+/
+
+CREATE TABLE personal_command_attachments (
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 8),
+    artifact_version_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    display_name NVARCHAR(255) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),display_name COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 255),
+    media_type NVARCHAR(127) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),media_type COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 127),
+    PRIMARY KEY NONCLUSTERED (object_id,position),
+    UNIQUE (object_id,artifact_version_id),
+    FOREIGN KEY (object_id) REFERENCES personal_ordinary_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (artifact_version_id) REFERENCES captured_artifact_versions(artifact_version_id)
+)
+/
+CREATE INDEX captured_sequential_profile_preset_idx ON captured_sequential_profile_revisions(preset_id)
+/
+CREATE INDEX personal_command_sequential_idx ON personal_ordinary_commands(sequential_revision)
+/
+CREATE INDEX personal_command_artifact_idx ON personal_command_attachments(artifact_version_id)
 /
