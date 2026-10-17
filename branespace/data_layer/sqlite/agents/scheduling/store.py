@@ -1,9 +1,10 @@
 """SQLite schedule projections validated against canonical occurrence facts."""
 
 import hashlib
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from uuid import UUID, uuid5
 
+from branespace.data_layer.sqlite.agents.pending_inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -36,16 +37,41 @@ from .references import ScheduledReferences
 
 
 class SQLiteScheduleStore:
-    def __init__(self, connection, transactions=None, *, content=None):
+    def __init__(
+        self, connection, transactions=None, *, content=None, models=None, require_readable=None
+    ):
         self._connection = self.db = connection
         self._transactions = transactions
         self._content = content
-        self._definitions = ScheduleDefinitions(connection, content)
+        commands = (
+            None
+            if models is None
+            else PersonalCommandContentStore(
+                connection,
+                transactions,
+                content=content,
+                models=models,
+                require_readable=require_readable,
+            )
+        )
+        self._definitions = ScheduleDefinitions(connection, content, commands)
         self.events = SQLiteEventStore(connection)
         self._references = ScheduledReferences(connection, self.events)
         self._branes = SQLiteBraneStore(connection)
         self._relations = SQLiteRelationStore(connection)
         self._routing = SQLiteRoutingAttemptStore(connection, transactions)
+
+    @contextmanager
+    def _atomic(self):
+        self._connection.execute("SAVEPOINT scheduled_definition")
+        try:
+            yield
+        except BaseException:
+            self._connection.execute("ROLLBACK TO scheduled_definition")
+            self._connection.execute("RELEASE scheduled_definition")
+            raise
+        else:
+            self._connection.execute("RELEASE scheduled_definition")
 
     def _snapshot(self):
         return nullcontext() if self.db.in_transaction else sqlite_read_snapshot(self.db)
@@ -88,6 +114,13 @@ class SQLiteScheduleStore:
             return self._definitions.read(self.definition(definition_id))
 
     def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
+        self._writer(scope)
+        with self._atomic():
+            return self._save(
+                schedule_id, content, state=state, next_at=next_at, previous=previous, scope=scope
+            )
+
+    def _save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
         """Create the parent, retained body, definition and current state in one writer."""
         self._writer(scope)
         identity(schedule_id)
@@ -104,7 +137,7 @@ class SQLiteScheduleStore:
         structured_content_identity(content)
         if len(content) > 65_536:
             raise ScheduleConflict("Scheduled instructions are too large.")
-        metadata = self._definitions.parse(content)
+        metadata, command = self._definitions.parse(content)
         if previous is None:
             self._create_brane(schedule_id, "schedule")
         stored = self._content.publish(
@@ -113,7 +146,7 @@ class SQLiteScheduleStore:
             content=content,
             scope=scope,
         )
-        self._definitions.capture(stored.object_id.value, metadata)
+        self._definitions.capture(stored.object_id.value, metadata, command, scope=scope)
         definition_id = self._define(schedule_id, stored.object_id.value, scope=scope)
         value = Schedule(
             schedule_id,
@@ -455,6 +488,11 @@ class SQLiteScheduleStore:
 
     def rebuild(self, *, scope=None):
         self._writer(scope)
+        with self._atomic():
+            self._rebuild(scope=scope)
+
+    def _rebuild(self, *, scope=None):
+        self._writer(scope)
         for table in (
             "scheduled_occurrences",
             "scheduled_tasks",
@@ -474,7 +512,7 @@ class SQLiteScheduleStore:
             if kind == "definition":
                 identity(value["schedule_id"])
                 ObjectId(value["content_object_id"])
-                self._definitions.rebuild(value)
+                self._definitions.rebuild(value, scope=scope)
                 self.db.execute(
                     "INSERT INTO scheduled_task_definitions VALUES (?, ?, ?)",
                     (row["id"], value["schedule_id"], value["content_object_id"]),

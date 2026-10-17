@@ -44,6 +44,19 @@ class PersonalCommandContentStore:
 
     def publish(self, *, brane_id, raw, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        stored = self._content.publish(
+            brane_id=brane_id,
+            schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+            content=raw,
+            scope=scope,
+        )
+        self.capture_fields(stored.object_id.value, raw, scope=scope)
+        return stored
+
+    def capture_fields(self, identity, raw, *, scope):
+        """Project the command inside its owning immutable content envelope."""
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        ObjectId(identity)
         value = json.loads(raw)
         kind = command_kind(value)
         command = OrdinaryCommand.from_bytes(raw) if kind in {"ordinary_text", "ordinary"} else None
@@ -63,17 +76,10 @@ class PersonalCommandContentStore:
         if command is not None:
             self._capture_context(command)
         choices = None if controlled is None else self._execution.capture(kind, controlled)
-        stored = self._content.publish(
-            brane_id=brane_id,
-            schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-            content=raw,
-            scope=scope,
-        )
-        identity = stored.object_id.value
         if self._kind(identity) is not None:
-            if self.read(brane_id=brane_id, object_id=stored.object_id) != value:
+            if self.read_fields(identity) != value:
                 raise ObjectStoreIntegrityError("Captured command identity conflicts.")
-            return stored
+            return
         self._insert_kind(identity, kind)
         if controlled is not None:
             self._execution.insert(identity, kind, controlled, choices)
@@ -94,7 +100,6 @@ class PersonalCommandContentStore:
             self._insert_context(identity, command)
             for position, text in enumerate(command.text_blocks, 1):
                 self._insert_text(identity, position, text)
-        return stored
 
     def read(self, *, brane_id, object_id):
         self._require_readable()
@@ -103,23 +108,29 @@ class PersonalCommandContentStore:
             schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
             object_id=object_id,
         )
-        kind = self._kind(object_id.value)
+        bound = (
+            131_072 if self._kind(object_id.value) in {"ordinary", "ordinary_text"} else 2_000_000
+        )
+        if stored.size_bytes > bound:
+            raise ObjectStoreIntegrityError("Captured command exceeds its read bound.")
+        value = self.read_fields(object_id.value)
+        raw = canonical_json_bytes(value)
+        if len(raw) != stored.size_bytes or ObjectId.from_bytes(raw) != object_id:
+            raise ObjectStoreIntegrityError("Execution fields differ from captured intent.")
+        return value
+
+    def read_fields(self, identity):
+        """Reconstruct native fields; the owner verifies its complete envelope."""
+        self._require_readable()
+        ObjectId(identity)
+        kind = self._kind(identity)
         if kind is None:
             raise ObjectStoreIntegrityError("Captured command kind is unavailable.")
         if kind in {"function_tools", "routing"}:
-            if stored.size_bytes > 2_000_000:
-                raise ObjectStoreIntegrityError("Captured execution command exceeds its bound.")
-            command = self._execution.read(object_id.value, kind)
-            value = command.payload()
-            raw = canonical_json_bytes(value)
-            if len(raw) != stored.size_bytes or ObjectId.from_bytes(raw) != object_id:
-                raise ObjectStoreIntegrityError("Execution fields differ from captured intent.")
-            return value
+            return self._execution.read(identity, kind).payload()
         if kind not in {"ordinary", "ordinary_text"}:
             raise ObjectStoreIntegrityError("Captured command kind is invalid.")
-        if stored.size_bytes > 131_072:
-            raise ObjectStoreIntegrityError("Ordinary command exceeds its read bound.")
-        fields = self._fields(object_id.value)
+        fields = self._fields(identity)
         if fields is None or any(fields[name] not in (0, 1) for name in _FLAGS):
             raise ObjectStoreIntegrityError("Ordinary command fields are unavailable.")
         for name in _FLAGS:
@@ -127,18 +138,21 @@ class PersonalCommandContentStore:
         fields["preset_revision"] = fields.pop("profile_revision")
         if self._models.profile_reference(fields["preset_id"], fields["preset_revision"]) is None:
             raise ObjectStoreIntegrityError("Captured profile reference is unavailable.")
-        texts = self._texts(object_id.value)
+        texts = self._texts(identity)
         if tuple(item["position"] for item in texts) != tuple(range(1, len(texts) + 1)):
             raise ObjectStoreIntegrityError("Captured text order is invalid.")
-        self._read_context(object_id.value, fields)
+        self._read_context(identity, fields)
         command = OrdinaryCommand(text_blocks=tuple(item["block_text"] for item in texts), **fields)
         value = command.payload()
         if command_kind(value) != kind:
             raise ObjectStoreIntegrityError("Captured command kind differs from its fields.")
-        raw = canonical_json_bytes(value)
-        if len(raw) != stored.size_bytes or ObjectId.from_bytes(raw) != object_id:
-            raise ObjectStoreIntegrityError("Ordinary fields differ from captured intent.")
         return value
+
+    def discard_fields(self, identity, *, scope):
+        """Remove a projection only inside its owner's explicit rebuild writer."""
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        ObjectId(identity)
+        self._execute("DELETE FROM personal_command_kinds WHERE object_id=:1", (identity,))
 
     def _kind(self, identity):
         found = self._row(

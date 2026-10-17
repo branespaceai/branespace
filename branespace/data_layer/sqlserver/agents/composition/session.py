@@ -402,7 +402,11 @@ class SQLServerConversationSession:
         self.routing_profiles = SQLServerRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = SQLServerRoutingAttemptStore(connection, self.transactions)
         self.schedules = SQLServerScheduleStore(
-            connection, self.transactions, content=self.structured_content
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            models=self.managed_input_content,
+            require_readable=self.require_coherent_read,
         )
         self.channel_records = SQLServerRemoteChannelRecords(connection, self.transactions)
         self.lifecycle = SQLServerPluginLifecycleStore(connection, self.transactions)

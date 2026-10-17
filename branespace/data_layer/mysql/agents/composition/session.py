@@ -352,7 +352,11 @@ class MySQLConversationSession:
         self.routing_profiles = MySQLRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = MySQLRoutingAttemptStore(connection, self.transactions)
         self.schedules = MySQLScheduleStore(
-            connection, self.transactions, content=self.structured_content
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            models=self.managed_input_content,
+            require_readable=self.require_coherent_read,
         )
         self.channel_records = MySQLRemoteChannelRecords(connection, self.transactions)
         self.lifecycle = MySQLPluginLifecycleStore(connection, self.transactions)

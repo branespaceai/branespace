@@ -79,6 +79,9 @@ class ScheduledApprovalTests(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         if routed:
+            from tests.support.agents.inputs.routing import persist_synthetic_router
+
+            persist_synthetic_router(f.f.f.sessions, profile)
             stack.enter_context(
                 patch.object(AppRoutingSessionEndpoint, "_profile", return_value=profile)
             )

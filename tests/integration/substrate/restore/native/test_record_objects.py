@@ -378,11 +378,27 @@ class PostgreSQLScheduledHistoryRestoreTests(PostgreSQLRestoreFixture):
         reopened = ScheduledTasks(
             self.home, Calendar(), execution=sessions._execution, clock=lambda: self.now
         )
-        self.assertEqual(reopened.snapshot(), before)
+        from unittest.mock import patch
+
+        from branespace.data_layer.postgresql.substrate.content import (
+            PostgreSQLStructuredContentStore,
+        )
+
+        with patch.object(
+            PostgreSQLStructuredContentStore,
+            "read",
+            side_effect=AssertionError("Serialized restored schedule read"),
+        ):
+            self.assertEqual(reopened.snapshot(), before)
         with reopened.transaction() as store:
             store.rebuild()
-        self.assertEqual(reopened.snapshot(), before)
-        self.assertEqual(reopened.claim_due(), [])
+        with patch.object(
+            PostgreSQLStructuredContentStore,
+            "read",
+            side_effect=AssertionError("Serialized rebuilt schedule read"),
+        ):
+            self.assertEqual(reopened.snapshot(), before)
+            self.assertEqual(reopened.claim_due(), [])
 
 
 class PostgreSQLOrdinaryCommandRestoreTests(PostgreSQLRestoreFixture):

@@ -1,9 +1,10 @@
 """SQLServer schedule projections validated against canonical occurrence facts."""
 
 import hashlib
-from contextlib import closing
+from contextlib import closing, contextmanager
 from uuid import UUID, uuid5
 
+from branespace.data_layer.sqlserver.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.sqlserver.agents.routing.attempts import SQLServerRoutingAttemptStore
 from branespace.data_layer.sqlserver.database.event_queries import identity_key, identity_match
 from branespace.data_layer.sqlserver.database.records import insert, project
@@ -50,16 +51,34 @@ from .references import ScheduledReferences
 
 
 class SQLServerScheduleStore:
-    def __init__(self, connection, transactions, *, content=None):
+    def __init__(
+        self, connection, transactions, *, content=None, models=None, require_readable=None
+    ):
         self._connection = self.db = connection
         self._transactions = transactions
         self._content = content
-        self._definitions = ScheduleDefinitions(connection, content)
+        commands = (
+            None
+            if models is None
+            else PersonalCommandContentStore(
+                connection,
+                transactions,
+                content=content,
+                models=models,
+                require_readable=require_readable,
+            )
+        )
+        self._definitions = ScheduleDefinitions(connection, content, commands)
         self.events = SQLServerEventStore(connection, transactions)
         self._references = ScheduledReferences(connection, self.events)
         self._branes = SQLServerBraneStore(connection, transactions)
         self._relations = SQLServerRelationStore(connection, transactions)
         self._routing = SQLServerRoutingAttemptStore(connection, transactions)
+
+    @contextmanager
+    def _atomic(self):
+        with self._transactions.savepoint():
+            yield
 
     def _snapshot(self):
         return authority_snapshot(self.db, self._transactions)
@@ -101,6 +120,13 @@ class SQLServerScheduleStore:
             return self._definitions.read(self.definition(definition_id))
 
     def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
+        self._writer(scope)
+        with self._atomic():
+            return self._save(
+                schedule_id, content, state=state, next_at=next_at, previous=previous, scope=scope
+            )
+
+    def _save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
         """Create the parent, retained body, definition and current state in one writer."""
         self._writer(scope)
         identity(schedule_id)
@@ -117,7 +143,7 @@ class SQLServerScheduleStore:
         structured_content_identity(content)
         if len(content) > 65_536:
             raise ScheduleConflict("Scheduled instructions are too large.")
-        metadata = self._definitions.parse(content)
+        metadata, command = self._definitions.parse(content)
         if previous is None:
             self._create_brane(schedule_id, "schedule")
         stored = self._content.publish(
@@ -126,7 +152,7 @@ class SQLServerScheduleStore:
             content=content,
             scope=scope,
         )
-        self._definitions.capture(stored.object_id.value, metadata)
+        self._definitions.capture(stored.object_id.value, metadata, command, scope=scope)
         definition_id = self._define(schedule_id, stored.object_id.value, scope=scope)
         value = Schedule(
             schedule_id,
@@ -537,7 +563,7 @@ class SQLServerScheduleStore:
                     if kind == "definition":
                         identity(value["schedule_id"])
                         ObjectId(value["content_object_id"])
-                        self._definitions.rebuild(value)
+                        self._definitions.rebuild(value, scope=scope)
                         insert(
                             self._connection,
                             "scheduled_task_definitions",

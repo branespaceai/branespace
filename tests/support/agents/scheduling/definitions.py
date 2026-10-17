@@ -8,8 +8,13 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 
 
 class ScheduleDefinitionContract:
-    @staticmethod
-    def schedule_definition(*, title="Relational scheduled task", once=False):
+    def schedule_definition(self, *, title="Relational scheduled task", once=False):
+        from tests.support.substrate.structured_content import create_managed_command
+
+        if not hasattr(self, "_schedule_model"):
+            with self.provider.session() as session, session.transaction() as scope:
+                self._schedule_model = create_managed_command(session, scope)
+
         return dict(
             title=title,
             provider_id="test.calendar",
@@ -25,8 +30,8 @@ class ScheduleDefinitionContract:
                 once_at="2030-01-01T00:00:00Z" if once else "",
             ),
             submission=dict(
-                preset_id="preset_" + "a" * 32,
-                preset_revision="rev_" + "b" * 32,
+                preset_id=self._schedule_model.preset_id,
+                preset_revision=self._schedule_model.preset_revision,
                 goal=[dict(type="text", text="Synthetic scheduled command")],
             ),
         )
@@ -62,7 +67,7 @@ class ScheduleDefinitionContract:
         first = self.capture_schedule(first_body)
         same = self.capture_schedule(first_body, previous=first)
         changed_body = self.schedule_definition(title="Once in Ostrava 🌦️", once=True)
-        changed_body.update(family="routing", conversation_mode="reuse")
+        changed_body.update(conversation_mode="reuse")
         latest = self.capture_schedule(changed_body, previous=same)
         for value, expected in ((first, first_body), (same, first_body), (latest, changed_body)):
             self.assertEqual(self.read_schedule(value), expected)
@@ -93,7 +98,6 @@ class ScheduleDefinitionContract:
             ("monthday", 0),
             ("frequency", "never"),
             ("conversation_mode", "other"),
-            ("family", "unknown"),
             ("title", ""),
             ("provider_id", ""),
             ("timezone", ""),
@@ -209,6 +213,7 @@ class ScheduleDefinitionContract:
                 "goal": [{"type": "text", "text": "Scheduled native command"}],
             },
         }
+        definition["submission"] = self.schedule_definition()["submission"]
         with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
             first = tasks.save(
                 schedule_id=str(uuid4()), expected_revision=0, definition=definition, active=True
@@ -219,17 +224,19 @@ class ScheduleDefinitionContract:
     def test_database_enforces_schedule_parent_content_and_current_definition(self):
         from branespace.kernel.domain.agents.scheduling.records import Occurrence
 
+        first_definition = self.schedule_definition(title="First")
+        other_definition = self.schedule_definition(title="Other")
         with self.provider.session() as session, session.transaction() as scope:
             first = session.schedules.save(
                 str(uuid4()),
-                canonical_json_bytes(self.schedule_definition(title="First")),
+                canonical_json_bytes(first_definition),
                 state="paused",
                 next_at=None,
                 scope=scope,
             )
             other = session.schedules.save(
                 str(uuid4()),
-                canonical_json_bytes(self.schedule_definition(title="Other")),
+                canonical_json_bytes(other_definition),
                 state="paused",
                 next_at=None,
                 scope=scope,

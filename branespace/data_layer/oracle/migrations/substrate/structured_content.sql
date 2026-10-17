@@ -167,29 +167,6 @@ BEGIN
 END;
 /
 
--- Schedule-owned metadata is a relational projection of retained definitions.
-CREATE TABLE scheduled_definition_metadata (
-    object_id VARCHAR2(64 CHAR) PRIMARY KEY NOT NULL,
-    title VARCHAR2(160 CHAR) NOT NULL CHECK (LENGTH(title) BETWEEN 1 AND 160 AND TRIM(title) IS NOT NULL),
-    provider_id VARCHAR2(255 CHAR) NOT NULL CHECK (LENGTH(provider_id) BETWEEN 1 AND 255 AND TRIM(provider_id) IS NOT NULL),
-    conversation_mode VARCHAR2(5 CHAR) NOT NULL CHECK (conversation_mode IN ('new','reuse')),
-    family VARCHAR2(14 CHAR) NOT NULL CHECK (family IN ('ordinary','function_tools','routing')),
-    frequency VARCHAR2(7 CHAR) NOT NULL CHECK (frequency IN ('once','hourly','daily','weekly','monthly')),
-    timezone VARCHAR2(100 CHAR) NOT NULL CHECK (LENGTH(timezone) BETWEEN 1 AND 100 AND TRIM(timezone) IS NOT NULL),
-    hour NUMBER NOT NULL CHECK (hour BETWEEN 0 AND 23 AND hour=TRUNC(hour)),
-    minute NUMBER NOT NULL CHECK (minute BETWEEN 0 AND 59 AND minute=TRUNC(minute)),
-    weekday NUMBER NOT NULL CHECK (weekday BETWEEN 0 AND 6 AND weekday=TRUNC(weekday)),
-    monthday NUMBER NOT NULL CHECK (monthday BETWEEN 1 AND 31 AND monthday=TRUNC(monthday)),
-    once_at VARCHAR2(20 CHAR),
-    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
-    CHECK ((frequency='once' AND once_at IS NOT NULL AND LENGTH(once_at)=20 AND REGEXP_LIKE(once_at,'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$','c'))
-        OR (frequency<>'once' AND once_at IS NULL))
-)
-/
-ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_metadata_fk
-    FOREIGN KEY(content_object_id) REFERENCES scheduled_definition_metadata(object_id)
-/
-
 CREATE TABLE captured_sequential_profile_revisions (
     revision VARCHAR2(36 BYTE) PRIMARY KEY NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')),
     preset_id VARCHAR2(39 BYTE) NOT NULL,
@@ -206,6 +183,28 @@ CREATE TABLE personal_command_kinds (
     FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE
 )
 /
+-- Schedule-owned metadata is a relational projection of retained definitions.
+CREATE TABLE scheduled_definition_metadata (
+    object_id VARCHAR2(64 CHAR) PRIMARY KEY NOT NULL,
+    title VARCHAR2(160 CHAR) NOT NULL CHECK (LENGTH(title) BETWEEN 1 AND 160 AND TRIM(title) IS NOT NULL),
+    provider_id VARCHAR2(255 CHAR) NOT NULL CHECK (LENGTH(provider_id) BETWEEN 1 AND 255 AND TRIM(provider_id) IS NOT NULL),
+    conversation_mode VARCHAR2(5 CHAR) NOT NULL CHECK (conversation_mode IN ('new','reuse')),
+    frequency VARCHAR2(7 CHAR) NOT NULL CHECK (frequency IN ('once','hourly','daily','weekly','monthly')),
+    timezone VARCHAR2(100 CHAR) NOT NULL CHECK (LENGTH(timezone) BETWEEN 1 AND 100 AND TRIM(timezone) IS NOT NULL),
+    hour NUMBER NOT NULL CHECK (hour BETWEEN 0 AND 23 AND hour=TRUNC(hour)),
+    minute NUMBER NOT NULL CHECK (minute BETWEEN 0 AND 59 AND minute=TRUNC(minute)),
+    weekday NUMBER NOT NULL CHECK (weekday BETWEEN 0 AND 6 AND weekday=TRUNC(weekday)),
+    monthday NUMBER NOT NULL CHECK (monthday BETWEEN 1 AND 31 AND monthday=TRUNC(monthday)),
+    once_at VARCHAR2(20 CHAR),
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
+    CHECK ((frequency='once' AND once_at IS NOT NULL AND LENGTH(once_at)=20 AND REGEXP_LIKE(once_at,'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$','c'))
+        OR (frequency<>'once' AND once_at IS NULL))
+)
+/
+ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_metadata_fk
+    FOREIGN KEY(content_object_id) REFERENCES scheduled_definition_metadata(object_id)
+/
+
 CREATE TABLE personal_ordinary_commands (
     object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,
     profile_revision VARCHAR2(36 BYTE) NOT NULL,

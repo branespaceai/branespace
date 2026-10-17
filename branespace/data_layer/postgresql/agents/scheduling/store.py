@@ -1,8 +1,10 @@
 """PostgreSQL schedule projections validated against canonical occurrence facts."""
 
 import hashlib
+from contextlib import contextmanager
 from uuid import UUID, uuid5
 
+from branespace.data_layer.postgresql.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
@@ -37,16 +39,41 @@ from .references import ScheduledReferences
 
 
 class PostgreSQLScheduleStore:
-    def __init__(self, connection, transactions, *, content=None):
+    def __init__(
+        self, connection, transactions, *, content=None, models=None, require_readable=None
+    ):
         self._connection = self.db = connection
         self._transactions = transactions
         self._content = content
-        self._definitions = ScheduleDefinitions(connection, content)
+        commands = (
+            None
+            if models is None
+            else PersonalCommandContentStore(
+                connection,
+                transactions,
+                content=content,
+                models=models,
+                require_readable=require_readable,
+            )
+        )
+        self._definitions = ScheduleDefinitions(connection, content, commands)
         self.events = PostgreSQLEventStore(connection, transactions)
         self._references = ScheduledReferences(connection, self.events)
         self._branes = PostgreSQLBraneStore(connection, transactions)
         self._relations = PostgreSQLRelationStore(connection, transactions)
         self._routing = PostgreSQLRoutingAttemptStore(connection, transactions)
+
+    @contextmanager
+    def _atomic(self):
+        self._connection.execute("SAVEPOINT scheduled_definition")
+        try:
+            yield
+        except BaseException:
+            self._connection.execute("ROLLBACK TO scheduled_definition")
+            self._connection.execute("RELEASE scheduled_definition")
+            raise
+        else:
+            self._connection.execute("RELEASE scheduled_definition")
 
     def _snapshot(self):
         return authority_snapshot(self.db, self._transactions)
@@ -87,6 +114,13 @@ class PostgreSQLScheduleStore:
             return self._definitions.read(self.definition(definition_id))
 
     def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
+        self._writer(scope)
+        with self._atomic():
+            return self._save(
+                schedule_id, content, state=state, next_at=next_at, previous=previous, scope=scope
+            )
+
+    def _save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
         """Create the parent, retained body, definition and current state in one writer."""
         self._writer(scope)
         identity(schedule_id)
@@ -103,7 +137,7 @@ class PostgreSQLScheduleStore:
         structured_content_identity(content)
         if len(content) > 65_536:
             raise ScheduleConflict("Scheduled instructions are too large.")
-        metadata = self._definitions.parse(content)
+        metadata, command = self._definitions.parse(content)
         if previous is None:
             self._create_brane(schedule_id, "schedule")
         stored = self._content.publish(
@@ -112,7 +146,7 @@ class PostgreSQLScheduleStore:
             content=content,
             scope=scope,
         )
-        self._definitions.capture(stored.object_id.value, metadata)
+        self._definitions.capture(stored.object_id.value, metadata, command, scope=scope)
         definition_id = self._define(schedule_id, stored.object_id.value, scope=scope)
         value = Schedule(
             schedule_id,
@@ -454,6 +488,11 @@ class PostgreSQLScheduleStore:
 
     def rebuild(self, *, scope=None):
         self._writer(scope)
+        with self._atomic():
+            self._rebuild(scope=scope)
+
+    def _rebuild(self, *, scope=None):
+        self._writer(scope)
         for table in (
             "scheduled_occurrences",
             "scheduled_tasks",
@@ -473,7 +512,7 @@ class PostgreSQLScheduleStore:
             if kind == "definition":
                 identity(value["schedule_id"])
                 ObjectId(value["content_object_id"])
-                self._definitions.rebuild(value)
+                self._definitions.rebuild(value, scope=scope)
                 self.db.execute(
                     "INSERT INTO scheduled_task_definitions VALUES (%s, %s, %s)",
                     (row["id"], value["schedule_id"], value["content_object_id"]),

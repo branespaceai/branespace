@@ -361,7 +361,11 @@ class OracleConversationSession:
         self.routing_profiles = OracleRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = OracleRoutingAttemptStore(connection, self.transactions)
         self.schedules = OracleScheduleStore(
-            connection, self.transactions, content=self.structured_content
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            models=self.managed_input_content,
+            require_readable=self.require_coherent_read,
         )
         self.channel_records = OracleRemoteChannelRecords(connection, self.transactions)
         self.lifecycle = OraclePluginLifecycleStore(connection, self.transactions)

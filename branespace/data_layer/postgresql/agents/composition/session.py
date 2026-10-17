@@ -417,7 +417,11 @@ class PostgreSQLConversationSession:
         self.routing_profiles = PostgreSQLRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = PostgreSQLRoutingAttemptStore(connection, self.transactions)
         self.schedules = PostgreSQLScheduleStore(
-            connection, self.transactions, content=self.structured_content
+            connection,
+            self.transactions,
+            content=self.structured_content,
+            models=self.managed_input_content,
+            require_readable=self.require_coherent_read,
         )
         self.channel_records = PostgreSQLRemoteChannelRecords(connection, self.transactions)
         self.lifecycle = PostgreSQLPluginLifecycleStore(connection, self.transactions)

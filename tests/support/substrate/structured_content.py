@@ -14,6 +14,7 @@ from tests.support.agents.inputs.contextual import ContextualCommandContract
 from tests.support.agents.inputs.ordinary import OrdinaryCommandContract
 from tests.support.agents.inputs.routing import RoutingCommandContract
 from tests.support.agents.inputs.tools import ToolCommandContract
+from tests.support.agents.scheduling.commands import ScheduledCommandContract
 from tests.support.agents.scheduling.definitions import ScheduleDefinitionContract
 
 
@@ -63,6 +64,7 @@ def create_managed_command(session, scope, *, text="Synthetic queued command"):
 
 class StructuredContentContract(
     ScheduleDefinitionContract,
+    ScheduledCommandContract,
     OrdinaryCommandContract,
     ContextualCommandContract,
     ToolCommandContract,

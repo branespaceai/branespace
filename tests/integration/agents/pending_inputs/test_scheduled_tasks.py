@@ -89,8 +89,17 @@ class ScheduledTaskTests(unittest.TestCase):
             execution=self.service.execution,
             clock=lambda: self.now,
         )
-        self.assertEqual(reopened.definition(first["definition_id"]), first["definition"])
-        self.assertEqual(reopened.definition(latest["definition_id"]), changed)
+        from branespace.data_layer.sqlite.substrate.content.store import (
+            SQLiteStructuredContentStore,
+        )
+
+        with patch.object(
+            SQLiteStructuredContentStore,
+            "read",
+            side_effect=AssertionError("Serialized schedule read"),
+        ):
+            self.assertEqual(reopened.definition(first["definition_id"]), first["definition"])
+            self.assertEqual(reopened.definition(latest["definition_id"]), changed)
 
     def test_definition_failure_rolls_back_schedule_and_event(self):
         from branespace.app.services.agents.scheduling.storage import PrivateSchedules
@@ -301,7 +310,11 @@ class SelectedSchedulingContract:
             initialize_local_identity_in_session(session, scope=scope)
         self.now = datetime(2026, 10, 4, 9, tzinfo=UTC)
         (self.home / "objects").mkdir(exist_ok=True)
-        self.profile, self.revision = "preset_" + "a" * 32, "rev_" + "b" * 32
+        from tests.support.substrate.structured_content import create_managed_command
+
+        with self.provider.session() as session, session.transaction() as scope:
+            command = create_managed_command(session, scope)
+        self.profile, self.revision = command.preset_id, command.preset_revision
         self.schedule = str(uuid4())
         self.service = ScheduledTasks(
             self.home,
