@@ -66,6 +66,27 @@ class OracleVectorFixture(OracleFixture):
         self.addCleanup(self.provider.close)
 
 
+class IsolatedOracleVectorFixture(OracleVectorFixture):
+    @classmethod
+    def setUpClass(cls):
+        # Frozen source-wide quarantine belongs to the preserved test history.
+        # Each case therefore gets a schema; cleanup never falsifies that history.
+        pass
+
+    def setUp(self):
+        test_case = self
+
+        class Database(OracleVectorFixture):
+            @classmethod
+            def addClassCleanup(cls, function, *args, **kwargs):
+                test_case.addCleanup(function, *args, **kwargs)
+
+        Database.setUpClass()
+        self.runtime = Database.runtime
+        self.initialization_identity = Database.initialization_identity
+        super().setUp()
+
+
 class MySQLVectorFixture:
     def setUp(self):
         import pymysql

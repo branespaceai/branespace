@@ -1,5 +1,7 @@
 """Finite publication-record checks and encoding, without native SQL or effects."""
 
+from dataclasses import replace
+
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
 )
@@ -9,6 +11,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionGenerationError,
     ProjectionGenerationRecord,
+    ProjectionRetirementRecord,
 )
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionPublicationState as State,
@@ -103,6 +106,30 @@ def require_change(record, previous, *, parent, journal, base, base_parent):
         )
     ):
         raise ProjectionGenerationError("Generation progress differs from its exact operation.")
+
+
+def require_retirement(record, *, parent, generation):
+    """Retire only an unfinished, frozen target; never rewrite effect evidence."""
+    if (
+        type(record) is not ProjectionRetirementRecord
+        or parent is None
+        or parent.job_id != record.job_id
+        or parent.lifecycle_state is not Lifecycle.OUTCOME_UNKNOWN
+        or parent.inflight_operation is None
+        or (
+            generation is not None
+            and (
+                generation.job_id != record.job_id
+                or generation.state not in {State.BUILDING, State.READY, State.ABANDONED}
+            )
+        )
+    ):
+        raise ProjectionGenerationError("Exact frozen generation is unavailable.")
+    return (
+        None
+        if generation is None or generation.state is State.ABANDONED
+        else replace(generation, state=State.ABANDONED, revision=generation.revision + 1)
+    )
 
 
 def record_values(record):

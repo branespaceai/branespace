@@ -119,6 +119,19 @@ CREATE TRIGGER relevance_journal_update_guard ON relevance_projection_operation_
 CREATE TRIGGER relevance_journal_delete_guard ON relevance_projection_operation_journal AFTER DELETE AS BEGIN SET XACT_ABORT OFF; THROW 50025,'Projection journal history is retained',1; END
 /
 
+-- Explicit retirement is distinct from the retained uncertain operation.
+CREATE TABLE relevance_projection_retirements (
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL PRIMARY KEY NONCLUSTERED,
+    request_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    FOREIGN KEY(job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    CHECK(DATALENGTH(request_digest)=142 AND LEFT(request_digest,7)='sha256:' AND SUBSTRING(request_digest,8,64) NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2_UTF8)
+)
+/
+
+CREATE TRIGGER relevance_retirement_guard ON relevance_projection_retirements AFTER UPDATE, DELETE AS
+BEGIN SET XACT_ABORT OFF; THROW 50026,'Projection retirement history is immutable',1; END
+/
+
 -- Publication progress is separate from Core checkpoint settlement and query promotion.
 CREATE TABLE relevance_projection_generations (
     job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL PRIMARY KEY NONCLUSTERED,
@@ -149,7 +162,8 @@ BEGIN
         WHERE n.job_id IS NULL OR o.job_id IS NULL OR (o.job_id<>n.job_id
     OR COALESCE(o.base_job_id,'-')<>COALESCE(n.base_job_id,'-')
     OR o.created_operation_id<>n.created_operation_id
-    OR o.state<>'building'
+    OR (o.state<>'building' AND NOT (o.state='ready' AND n.state='abandoned'
+        AND EXISTS (SELECT 1 FROM relevance_projection_retirements r WHERE r.job_id=o.job_id)))
     OR n.revision<>o.revision+1
     OR n.indexed_through_revision<o.indexed_through_revision
     OR n.inherited_state_materialized<o.inherited_state_materialized))

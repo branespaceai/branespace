@@ -5,6 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.relevance.persistence.provider_state import (
@@ -39,13 +40,16 @@ from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
 )
 from tests.integration.relevance.maintenance._fixtures import NOW
 from tests.integration.relevance.storage.fixture import (
+    IsolatedOracleVectorFixture,
     MySQLVectorFixture,
-    OracleVectorFixture,
     PostgreSQLVectorFixture,
     SQLiteVectorFixture,
     SQLServerVectorFixture,
 )
 from tests.integration.relevance.storage.native_oracle_fixture import NativeOracleVectorFixture
+from tests.integration.relevance.storage.test_projection_generations import (
+    ProjectionGenerationContract,
+)
 from tests.integration.relevance.storage.test_projection_journal import (
     EXECUTE_DIGEST,
     RECOVERY_DIGEST,
@@ -145,6 +149,70 @@ class ProviderStateContract:
             )
             with self.assertRaises(MessageVectorStorageError):
                 session.message_vectors.read_page(job_id=self.reserved.job_id)
+
+    def bind_retirement(self, *, lookup=False):
+        return SelectedProjectionStateController(
+            provider=self.provider,
+            history=self.history,
+            record=self.parent,
+            request_digest=RECOVERY_DIGEST,
+            phase="abandon_generation",
+            retirement_lookup=lookup,
+            require_current=lambda session: None,
+        )
+
+    def test_retirement_cannot_write_journal_or_acquire_vector_authority(self):
+        self.arrange()
+        self.reserve()
+        self.dispatch()
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_transaction(lambda state: state.retire_generation())
+        self.parent = ProjectionGenerationContract.freeze(self, self.reserved.job_id)
+        retirement = self.bind_retirement()
+        denied = (
+            lambda state: state.save_operation(self.dispatched, previous=self.reserved),
+            lambda state: state.save_generation(self.building, previous=None),
+            lambda state: state.publish_vectors(self.vectors),
+            lambda state: state.seed_vectors(),
+            lambda state: state.vector_count(),
+        )
+        for work in denied:
+            with self.assertRaises(ProjectionStorageUnavailable):
+                retirement.with_transaction(work)
+        with self.assertRaises(ProjectionStorageUnavailable):
+            retirement.with_snapshot(lambda state: state.retire_generation())
+        self.assertIsNone(retirement.with_snapshot(lambda state: state.retirement()))
+        receipt = retirement.with_transaction(lambda state: state.retire_generation())
+        self.assertEqual(receipt.request_digest, RECOVERY_DIGEST)
+        self.assertEqual(retirement.with_snapshot(lambda state: state.operation()), self.dispatched)
+        self.assertEqual(retirement.with_snapshot(lambda state: state.retirement()), receipt)
+
+    def test_retirement_lookup_opens_no_writer_and_cannot_fabricate_missing_receipt(self):
+        self.arrange()
+        self.parent = ProjectionGenerationContract.freeze(self, self.reserved.job_id)
+        lookup = self.bind_retirement(lookup=True)
+        self.assertIsNone(lookup.with_snapshot(lambda state: state.retirement()))
+        with (
+            patch.object(
+                type(self.provider), "session", side_effect=AssertionError("writer opened")
+            ),
+            self.assertRaises(ProjectionStorageUnavailable),
+        ):
+            lookup.with_transaction(lambda state: state.retire_generation())
+        writer = self.bind_retirement()
+        receipt = writer.with_transaction(lambda state: state.retire_generation())
+        self.assertEqual(lookup.with_snapshot(lambda state: state.retirement()), receipt)
+        self.assertIsNone(lookup.with_snapshot(lambda state: state.generation()))
+        with self.assertRaises(ProjectionStorageUnavailable):
+            SelectedProjectionStateController(
+                provider=self.provider,
+                history=self.history,
+                record=self.parent,
+                request_digest=RECOVERY_DIGEST,
+                phase="abandon_generation",
+                require_current=lambda session: None,
+                vector_space=self.space,
+            )
 
     def test_vector_receipt_and_generation_publication_share_one_commit(self):
         self.arrange()
@@ -360,25 +428,10 @@ class PostgreSQLProviderStateTests(ProviderStateContract, PostgreSQLVectorFixtur
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
-class OracleProviderStateTests(ProviderStateContract, OracleVectorFixture, unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        # Each case intentionally retains an in-flight operation. Isolate the
-        # canonical message source by schema, rather than erasing its evidence.
-        pass
-
-    def setUp(self):
-        test_case = self
-
-        class Database(OracleVectorFixture):
-            @classmethod
-            def addClassCleanup(cls, function, *args, **kwargs):
-                test_case.addCleanup(function, *args, **kwargs)
-
-        Database.setUpClass()
-        self.runtime = Database.runtime
-        self.initialization_identity = Database.initialization_identity
-        super().setUp()
+class OracleProviderStateTests(
+    ProviderStateContract, IsolatedOracleVectorFixture, unittest.TestCase
+):
+    pass
 
 
 @unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
@@ -634,6 +687,29 @@ class SQLiteRecordProviderStateTests(SQLiteVectorFixture, unittest.TestCase):
                 ),
                 completed,
             )
+
+    def test_explicit_retirement_removes_record_vectors_and_preserves_content(self):
+        self.arrange()
+        self.reserve()
+        self.dispatch()
+        completed, _ = self.controller.with_transaction(self.finish)
+        self.parent = ProjectionGenerationContract.freeze(self, self.parent.job_id)
+        retirement = ProviderStateContract.bind_retirement(self)
+        receipt = retirement.with_transaction(lambda state: state.retire_generation())
+        self.assertEqual(receipt.job_id, self.parent.job_id)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.record_vectors.count(job_id=self.parent.job_id), 0)
+            self.assertEqual(session.relevance_projections.get(self.parent.job_id), self.parent)
+            self.assertEqual(
+                session.relevance_journal.get(
+                    job_id=self.parent.job_id, operation_id=self.reserved.operation.operation_id
+                ),
+                completed,
+            )
+            for vector in self.vectors:
+                source = vector.source
+                self.assertIsNotNone(session.branes.get_brane(source.record_id))
+                self.assertIsNotNone(session.branes.get_brane(source.version_id))
 
     def test_unsealed_record_facet_poison_rolls_back_the_whole_publication(self):
         self.arrange()

@@ -26,6 +26,7 @@ from branespace.kernel.ports.relevance.native_vector_layouts import NativeVector
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionGenerationRecord,
     ProjectionPublicationState,
+    ProjectionRetirementRecord,
 )
 from branespace.kernel.ports.relevance.projection_journal import (
     ProjectionOperationRecord,
@@ -47,7 +48,7 @@ class ProjectionStorageBinding:
     job_id: str
     operation: RelevanceHostProjectionOperation
     request_digest: str
-    phase: Literal["execute", "recover_receipt"]
+    phase: Literal["execute", "recover_receipt", "abandon_generation"]
     message_sources: tuple[MessageVectorCandidate, ...]
     record_sources: tuple[RecordVectorReference, ...] = ()
     source_kind: Literal["message", "record"] = "message"
@@ -71,6 +72,18 @@ class ProjectionStateTransaction(Protocol):
     ) -> tuple[ProjectionOperationRecord, ...]: ...
 
     def generation(self) -> ProjectionGenerationRecord | None: ...
+
+    def retirement(self) -> ProjectionRetirementRecord | None:
+        """Read the captured Job's content-free retirement receipt custody."""
+        ...
+
+    def retire_generation(self) -> ProjectionRetirementRecord:
+        """Retire only the host-captured frozen Job and exact recovery request.
+
+        Available only under explicit retirement authority; lookup-only contexts
+        cannot write. Preserves uncertain operation history and promoted bases.
+        """
+        ...
 
     def vector_count(self) -> int: ...
 
@@ -234,6 +247,7 @@ __all__ = (
     "ProjectionOperationRecord",
     "ProjectionOperationState",
     "ProjectionPublicationState",
+    "ProjectionRetirementRecord",
     "ProjectionStateStorage",
     "ProjectionSeedPage",
     "ProjectionStateTransaction",

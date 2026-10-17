@@ -932,3 +932,11 @@ The [Oracle recovery R&D record](oracle-native-vector-recovery-rd.md) covers
 current-schema archives and closed replacement of native message, initial Memory
 and rebuilt Memory generations, including uncertain provisioning. It extends the
 earlier static vector-value archive support; release qualification remains separate.
+
+
+## Explicit selected-database retirement checkpoint
+
+The [retirement R&D record](selected-projection-retirement-rd.md) describes the
+restored operator recovery path for frozen indexing generations, immutable
+selected-store receipt custody, and tested PostgreSQL HNSW/Oracle IVF row cleanup.
+Physical native DDL cleanup and release qualification remain separate.

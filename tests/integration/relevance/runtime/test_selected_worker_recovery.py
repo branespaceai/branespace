@@ -1,4 +1,4 @@
-"""Explicit HTTP recovery of actual private-index work on the selected store."""
+"""Explicit HTTP recovery of actual indexing work on the selected store."""
 
 import tempfile
 import unittest
@@ -11,10 +11,8 @@ from uuid import uuid4
 from branespace.app.server.features.operational_status.composition import AppOperationalEndpoint
 from branespace.app.services.operational_failures import commands
 from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
-from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    RelevanceProviderDatabaseMode,
-)
 from branespace.kernel.domain.extensions.runtime import JobState
+from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.runtime import test_selected_worker as worker
@@ -179,7 +177,7 @@ class SelectedWorkerRecoveryContract:
         client = self.recovery_client(service)
         command = self.command(failure)
         invoke = service._worker_invoker.invoke
-        binding = worker.worker_protocol.prepare_relevance_provider_database_binding
+        binding = worker.worker_protocol.SelectedProjectionStateController
         modes = []
 
         def lose_response(**values):
@@ -187,11 +185,14 @@ class SelectedWorkerRecoveryContract:
             raise ConnectionError("Synthetic lost retirement response")
 
         def observe_mode(**values):
-            modes.append(values["mode"])
+            modes.append(values["retirement_lookup"])
+            self.assertEqual(values["phase"], "abandon_generation")
+            self.assertIsNone(values["vector_space"])
+            self.assertEqual((values["allowed_vectors"], values["allowed_records"]), ((), ()))
             return binding(**values)
 
         with patch.object(
-            worker.worker_protocol, "prepare_relevance_provider_database_binding", observe_mode
+            worker.worker_protocol, "SelectedProjectionStateController", observe_mode
         ):
             with patch.object(service._worker_invoker, "invoke", lose_response):
                 result = self.post(client, failure, command)
@@ -204,10 +205,85 @@ class SelectedWorkerRecoveryContract:
             result = self.post(self.recovery_client(restarted), failure, command)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertTrue(result.json()["resolved"], result.text)
-        self.assertEqual(
-            modes, [RelevanceProviderDatabaseMode.MAINTENANCE, RelevanceProviderDatabaseMode.READ]
-        )
+        self.assertEqual(modes, [False, True])
         self.assert_retired(restarted, record, failure)
+
+    def test_lost_request_lookup_cannot_retire_without_existing_receipt(self):
+        service, _authorization, record, failure = self.frozen()
+        client = self.recovery_client(service)
+        command = self.command(failure)
+        with patch.object(
+            service._worker_invoker, "invoke", side_effect=ConnectionError("Synthetic lost request")
+        ):
+            result = self.post(client, failure, command)
+        self.assertFalse(result.json()["resolved"], result.text)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            original = session.relevance_generations.get(job_id=record.job_id)
+            journal = session.relevance_journal.get(
+                job_id=record.job_id, operation_id=record.inflight_operation.operation_id
+            )
+        result = self.post(self.recovery_client(self.restart(service)), failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["resolved"], result.text)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.relevance_generations.get_retirement(job_id=record.job_id))
+            self.assertIsNone(session.relevance_projections.read_abandonment(record))
+            self.assertEqual(session.relevance_generations.get(job_id=record.job_id), original)
+            self.assertEqual(
+                session.relevance_journal.get(
+                    job_id=record.job_id, operation_id=record.inflight_operation.operation_id
+                ),
+                journal,
+            )
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_retirement_receipt_requires_committed_selected_store_record(self):
+        service, _authorization, record, failure = self.frozen()
+        controller = worker.worker_protocol.SelectedProjectionStateController
+        transact = controller.with_transaction
+
+        def omit_commit(storage, work):
+            if storage.binding.phase == "abandon_generation":
+                return ProjectionRetirementRecord(record.job_id, storage.binding.request_digest)
+            return transact(storage, work)
+
+        with patch.object(controller, "with_transaction", omit_commit):
+            result = self.post(self.recovery_client(service), failure, self.command(failure))
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["resolved"], result.text)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.relevance_generations.get_retirement(job_id=record.job_id))
+            self.assertIsNone(session.relevance_projections.read_abandonment(record))
+            self.assertEqual(session.relevance_projections.get(record.job_id), record)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_unknown_retirement_commit_recovers_receipt_without_second_write(self):
+        service, _authorization, record, failure = self.frozen()
+        client = self.recovery_client(service)
+        command = self.command(failure)
+        controller = worker.worker_protocol.SelectedProjectionStateController
+        transact = controller.with_transaction
+        writes = []
+
+        def lose_acknowledgement(storage, work):
+            result = transact(storage, work)
+            if storage.binding.phase == "abandon_generation":
+                writes.append(True)
+                raise TransactionOutcomeUnknownError("Synthetic lost selected retirement commit")
+            return result
+
+        with patch.object(controller, "with_transaction", lose_acknowledgement):
+            result = self.post(client, failure, command)
+            self.assertFalse(result.json()["resolved"], result.text)
+            with self.storage.session(readonly=True) as session, session.read_snapshot():
+                self.assertIsNotNone(
+                    session.relevance_generations.get_retirement(job_id=record.job_id)
+                )
+                self.assertIsNone(session.relevance_projections.read_abandonment(record))
+            result = self.post(self.recovery_client(self.restart(service)), failure, command)
+        self.assertEqual(writes, [True])
+        self.assertTrue(result.json()["resolved"], result.text)
+        self.assert_retired(service, record, failure)
 
     def test_lost_core_commit_acknowledgement_reuses_canonical_retirement_proof(self):
         service, _authorization, record, failure = self.frozen()

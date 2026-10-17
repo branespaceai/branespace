@@ -28,6 +28,14 @@ class PostgreSQLRelevanceProjectionJournalStore:
         if type(record) is not ProjectionOperationRecord:
             raise ProjectionJournalError("Projection journal record is invalid.")
         with self._atomic():
+            if (
+                self._row(
+                    "SELECT job_id FROM relevance_projection_retirements WHERE job_id=%s",
+                    (record.job_id,),
+                )
+                is not None
+            ):
+                raise ProjectionJournalError("Retired generation journal is immutable.")
             parent = self._coordination.get(record.job_id)
             existing = self._get(parent, record.job_id, record.operation.operation_id)
             if (

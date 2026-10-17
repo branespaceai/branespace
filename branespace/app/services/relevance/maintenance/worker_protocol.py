@@ -188,10 +188,6 @@ class RelevanceHostProjectionWorkerInvoker:
         )
         if request.payload.get("base_generation_handoff") != handoff:
             raise RelevanceHostProjectionMaintenanceUnavailable("base-generation handoff changed")
-        if retirement:
-            raise RelevanceHostProjectionMaintenanceUnavailable(
-                "selected-storage generation retirement is not available"
-            )
 
         def require_current() -> None:
             self._require_operation_current(
@@ -278,7 +274,8 @@ class RelevanceHostProjectionWorkerInvoker:
             history=self._storage.history,
             record=record,
             request_digest=request.digest,
-            phase="recover_receipt" if recovery else "execute",
+            phase=request.payload["phase"],
+            retirement_lookup=retirement_lookup,
             require_current=require_selected_current,
             vector_space=vector_space,
             allowed_vectors=allowed_vectors,
@@ -396,6 +393,11 @@ class RelevanceHostProjectionWorkerInvoker:
             database.require_outside_transaction()  # A caught uncertain outcome cannot release a receipt.
             if retirement:
                 result = validate_retirement_receipt(raw, request=request, record=record)
+                retained = database.with_snapshot(lambda state: state.retirement())
+                if retained is None or retained.request_digest != request.digest:
+                    raise RelevanceHostProjectionMaintenanceUnavailable(
+                        "exact selected-storage retirement receipt is unavailable"
+                    )
                 require_current()
                 return result
             result = (

@@ -28,9 +28,9 @@ def prepare_retirement(owner, record):
 
 
 def abandon_frozen_index(owner, record, *, failure, lookup_only=False):
-    """Confirm private retirement before releasing the source for a fresh Job.
+    """Confirm selected-database retirement before releasing the source for a fresh Job.
 
-    Lost responses use the identical request with a read-only provider database.
+    Lost responses use the identical request with a read-only selected-store view.
     Without an existing receipt, that lookup cannot retire anything or call a model.
     """
     previous = retirement_proof(owner, record)

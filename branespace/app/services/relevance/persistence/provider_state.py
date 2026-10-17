@@ -17,6 +17,7 @@ from branespace.kernel.ports.relevance.message_vectors import MessageVector, Mes
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionGenerationRecord,
     ProjectionPublicationState,
+    ProjectionRetirementRecord,
 )
 from branespace.kernel.ports.relevance.projection_journal import (
     ProjectionOperationRecord,
@@ -52,8 +53,9 @@ class SelectedProjectionStateController:
         history: CoreHistoryAdmission,
         record: RelevanceHostProjectionCoordinationRecord,
         request_digest: str,
-        phase: Literal["execute", "recover_receipt"],
+        phase: Literal["execute", "recover_receipt", "abandon_generation"],
         require_current: Callable[[ConversationStorageSession], None],
+        retirement_lookup: bool = False,
         vector_space: ModelEmbeddingVectorSpace | None = None,
         allowed_vectors: tuple[MessageVectorCandidate, ...] = (),
         allowed_records: tuple[RecordVectorReference, ...] = (),
@@ -64,7 +66,9 @@ class SelectedProjectionStateController:
             or type(record) is not RelevanceHostProjectionCoordinationRecord
             or record.inflight_operation is None
             or type(phase) is not str
-            or phase not in {"execute", "recover_receipt"}
+            or phase not in {"execute", "recover_receipt", "abandon_generation"}
+            or type(retirement_lookup) is not bool
+            or (retirement_lookup and phase != "abandon_generation")
             or not callable(require_current)
             or type(request_digest) is not str
             or len(request_digest) != 71
@@ -76,7 +80,7 @@ class SelectedProjectionStateController:
             or any(type(item) is not MessageVectorCandidate for item in allowed_vectors)
             or len({item.message_id for item in allowed_vectors}) != len(allowed_vectors)
             or (allowed_vectors and (vector_space is None or phase != "execute"))
-            or (phase == "recover_receipt" and vector_space is not None)
+            or (phase != "execute" and vector_space is not None)
             or type(allowed_records) is not tuple
             or len(allowed_records) > 64
             or any(type(item) is not RecordVectorReference for item in allowed_records)
@@ -92,6 +96,7 @@ class SelectedProjectionStateController:
         self._provider, self._history, self._record = provider, history, record
         self._request_digest, self._phase = request_digest, phase
         self._require_current = require_current
+        self._retirement_lookup = retirement_lookup
         self._vector_space = vector_space
         self._allowed = {item.message_id: item.content_object_id for item in allowed_vectors}
         self._allowed_records = {item.key: item for item in allowed_records}
@@ -157,6 +162,8 @@ class SelectedProjectionStateController:
 
     def _run(self, work, *, writing):
         self._require_live()
+        if writing and self._retirement_lookup:
+            raise ProjectionStorageUnavailable("Retirement receipt lookup is read-only.")
         with self._lock:
             if self._busy or not callable(work):
                 raise ProjectionStorageUnavailable("Projection callback is unavailable.")
@@ -250,6 +257,26 @@ class _ProjectionStateTransaction:
             lambda session, _: session.relevance_generations.get(job_id=self.__owner._record.job_id)
         )
 
+    def retirement(self):
+        def read(session, _):
+            if self.__owner._phase != "abandon_generation":
+                raise ProjectionStorageUnavailable("Retirement authority is unavailable.")
+            return session.relevance_generations.get_retirement(job_id=self.__owner._record.job_id)
+
+        return self.__invoke(read)
+
+    def retire_generation(self):
+        def retire(session, scope):
+            owner = self.__owner
+            if owner._phase != "abandon_generation":
+                raise ProjectionStorageUnavailable("Retirement authority is unavailable.")
+            return session.relevance_generations.retire(
+                record=ProjectionRetirementRecord(owner._record.job_id, owner._request_digest),
+                scope=scope,
+            )
+
+        return self.__invoke(retire, writing=True)
+
     def vector_count(self):
         def count(session, _):
             if self.__owner._phase != "execute":
@@ -335,7 +362,8 @@ class _ProjectionStateTransaction:
             owner = self.__owner
             recovery = owner._phase == "recover_receipt"
             if (
-                type(record) is not ProjectionOperationRecord
+                owner._phase == "abandon_generation"
+                or type(record) is not ProjectionOperationRecord
                 or record.job_id != owner._record.job_id
                 or record.operation != owner._record.inflight_operation
                 or (record.recovery_request_digest if recovery else record.execute_request_digest)
@@ -358,7 +386,8 @@ class _ProjectionStateTransaction:
         def save(session, scope):
             owner = self.__owner
             if (
-                type(record) is not ProjectionGenerationRecord
+                owner._phase == "abandon_generation"
+                or type(record) is not ProjectionGenerationRecord
                 or record.job_id != owner._record.job_id
                 or record.last_operation_id != owner._record.inflight_operation.operation_id
             ):

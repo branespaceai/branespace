@@ -133,6 +133,19 @@ CREATE FUNCTION relevance_journal_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 
 CREATE TRIGGER relevance_journal_guard BEFORE UPDATE OR DELETE ON relevance_projection_operation_journal FOR EACH ROW EXECUTE FUNCTION relevance_journal_guard();
 
+-- Explicit retirement is distinct from the retained uncertain operation.
+CREATE TABLE relevance_projection_retirements (
+    job_id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
+    request_digest TEXT COLLATE "C" NOT NULL,
+    FOREIGN KEY(job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    CHECK(request_digest ~ '^sha256:[0-9a-f]{64}$')
+);
+
+CREATE FUNCTION relevance_retirement_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'Projection retirement history is immutable'; END; $$;
+CREATE TRIGGER relevance_retirement_guard BEFORE UPDATE OR DELETE ON relevance_projection_retirements
+FOR EACH ROW EXECUTE FUNCTION relevance_retirement_guard();
+
 -- Publication progress is separate from Core checkpoint settlement and query promotion.
 CREATE TABLE relevance_projection_generations (
     job_id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
@@ -161,7 +174,8 @@ BEGIN
     IF (OLD.job_id<>NEW.job_id
     OR COALESCE(OLD.base_job_id,'-')<>COALESCE(NEW.base_job_id,'-')
     OR OLD.created_operation_id<>NEW.created_operation_id
-    OR OLD.state<>'building'
+    OR (OLD.state<>'building' AND NOT (OLD.state='ready' AND NEW.state='abandoned'
+        AND EXISTS (SELECT 1 FROM relevance_projection_retirements r WHERE r.job_id=OLD.job_id)))
     OR NEW.revision<>OLD.revision+1
     OR NEW.indexed_through_revision<OLD.indexed_through_revision
     OR NEW.inherited_state_materialized<OLD.inherited_state_materialized) THEN RAISE EXCEPTION 'Projection generation transition conflicts'; END IF;

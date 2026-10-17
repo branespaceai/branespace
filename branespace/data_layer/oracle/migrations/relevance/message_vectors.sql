@@ -148,6 +148,19 @@ CREATE TABLE relevance_projection_operation_journal (
 CREATE TRIGGER relevance_journal_guard BEFORE UPDATE OR DELETE ON relevance_projection_operation_journal FOR EACH ROW BEGIN IF DELETING THEN RAISE_APPLICATION_ERROR(-20025,'Projection journal history is retained'); END IF; IF (:OLD.operation_id<>:NEW.operation_id OR :OLD.job_id<>:NEW.job_id OR :OLD.operation_digest<>:NEW.operation_digest OR :OLD.operation_kind<>:NEW.operation_kind OR :OLD.opening_acquisition_generation<>:NEW.opening_acquisition_generation OR :OLD.opening_checkpoint_revision<>:NEW.opening_checkpoint_revision OR :OLD.opening_target_revision<>:NEW.opening_target_revision OR :OLD.target_corpus_revision<>:NEW.target_corpus_revision OR :OLD.from_revision<>:NEW.from_revision OR :OLD.through_revision<>:NEW.through_revision OR COALESCE(:OLD.batch_digest,'-')<>COALESCE(:NEW.batch_digest,'-') OR :OLD.opened_at<>:NEW.opened_at OR COALESCE(:OLD.execute_request_digest,'-')<>COALESCE(:NEW.execute_request_digest,'-') OR :NEW.revision<>:OLD.revision+1 OR NOT ((:OLD.state='reserved' AND :NEW.state IN ('embedding_dispatched','completed','aborted','effect_unresolved')) OR (:OLD.state='embedding_dispatched' AND :NEW.state IN ('completed','effect_unresolved'))) OR (:NEW.state<>'embedding_dispatched' AND :NEW.embedding_was_dispatched<>:OLD.embedding_was_dispatched)) THEN RAISE_APPLICATION_ERROR(-20025,'Projection journal transition conflicts'); END IF; END;
 /
 
+-- Explicit retirement is distinct from the retained uncertain operation.
+CREATE TABLE relevance_projection_retirements (
+    job_id VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+    request_digest VARCHAR2(71 CHAR) NOT NULL,
+    FOREIGN KEY(job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    CHECK(REGEXP_LIKE(request_digest,'^sha256:[0-9a-f]{64}$','c'))
+)
+/
+
+CREATE TRIGGER relevance_retirement_guard BEFORE UPDATE OR DELETE ON relevance_projection_retirements
+FOR EACH ROW BEGIN RAISE_APPLICATION_ERROR(-20026,'Projection retirement history is immutable'); END;
+/
+
 -- Publication progress is separate from Core checkpoint settlement and query promotion.
 CREATE TABLE relevance_projection_generations (
     job_id VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
@@ -172,12 +185,13 @@ CREATE TABLE relevance_projection_generations (
 /
 
 CREATE TRIGGER relevance_generation_guard BEFORE UPDATE OR DELETE ON relevance_projection_generations
-FOR EACH ROW BEGIN
+FOR EACH ROW DECLARE retirement_count NUMBER; BEGIN
+    SELECT COUNT(*) INTO retirement_count FROM relevance_projection_retirements WHERE job_id=:OLD.job_id;
     IF DELETING THEN RAISE_APPLICATION_ERROR(-20026,'Projection generation history is retained'); END IF;
     IF (:OLD.job_id<>:NEW.job_id
     OR COALESCE(:OLD.base_job_id,'-')<>COALESCE(:NEW.base_job_id,'-')
     OR :OLD.created_operation_id<>:NEW.created_operation_id
-    OR :OLD.state<>'building'
+    OR (:OLD.state<>'building' AND NOT (:OLD.state='ready' AND :NEW.state='abandoned' AND retirement_count=1))
     OR :NEW.revision<>:OLD.revision+1
     OR :NEW.indexed_through_revision<:OLD.indexed_through_revision
     OR :NEW.inherited_state_materialized<:OLD.inherited_state_materialized) THEN RAISE_APPLICATION_ERROR(-20026,'Projection generation transition conflicts'); END IF;

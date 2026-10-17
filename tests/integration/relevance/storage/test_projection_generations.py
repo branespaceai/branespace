@@ -15,20 +15,23 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind as Kind,
 )
+from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionGenerationError,
     ProjectionGenerationRecord,
+    ProjectionRetirementRecord,
 )
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionPublicationState as State,
 )
+from branespace.kernel.ports.relevance.projection_journal import ProjectionJournalError
 from branespace.kernel.ports.relevance.projection_journal import ProjectionOperationState as Journal
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.relevance.maintenance._fixtures import NOW, metadata
 from tests.integration.relevance.storage.fixture import (
+    IsolatedOracleVectorFixture,
     MySQLVectorFixture,
-    OracleVectorFixture,
     PostgreSQLVectorFixture,
     SQLiteVectorFixture,
     SQLServerVectorFixture,
@@ -145,6 +148,154 @@ class ProjectionGenerationContract:
             }[self.engine]
 
         return session.relevance_generations._execute(re.sub(r"\?", marker, statement), values)
+
+    def freeze(self, job_id):
+        with self.provider.session() as session, session.transaction():
+            store = session.relevance_projections
+            parent = store.get(job_id)
+            return store.freeze_after_unknown_provider_effect(
+                job_id=job_id,
+                authorization_digest=parent.authorization_digest,
+                expected_lifecycle_state=parent.lifecycle_state,
+                expected_acquisition_generation=parent.acquisition_generation,
+                expected_checkpoint_revision=parent.checkpoint.revision,
+                expected_target_revision=parent.checkpoint.target_revision,
+                expected_inflight_operation=parent.inflight_operation,
+                terminal_provider_outcome_digest=RECOVERY_DIGEST,
+                now=NOW,
+            )
+
+    def retire(self, job_id, *, digest=RECOVERY_DIGEST):
+        record = ProjectionRetirementRecord(job_id, digest)
+        with self.provider.session() as session, session.transaction() as scope:
+            return session.relevance_generations.retire(record=record, scope=scope)
+
+    def test_retirement_removes_derived_vectors_and_preserves_uncertain_history(self):
+        reserved, building, space, vectors = self.initial(with_vectors=True)
+        dispatched = self.dispatch(reserved)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.message_vectors.publish(
+                job_id=reserved.job_id, vector_space=space, vectors=vectors, scope=scope
+            )
+        frozen = self.freeze(reserved.job_id)
+        receipt = self.retire(reserved.job_id)
+        self.assertEqual(self.retire(reserved.job_id), receipt)
+        self.assertEqual(self.read(dispatched), dispatched)
+        self.assertEqual(
+            self.read_generation(reserved.job_id),
+            replace(building, state=State.ABANDONED, revision=1),
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_projections.get(reserved.job_id), frozen)
+            self.assertEqual(session.message_vectors.count(job_id=reserved.job_id), 0)
+            self.assertEqual(
+                session.relevance_generations.get_retirement(job_id=reserved.job_id), receipt
+            )
+            for vector in vectors:
+                self.assertIsNotNone(
+                    session.structured_content.read(
+                        brane_id=vector.message_id,
+                        schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                        object_id=vector.content_object_id,
+                        max_bytes=4096,
+                    )
+                )
+        with self.assertRaises(ProjectionJournalError):
+            self.save(self.complete(dispatched), dispatched)
+        with self.assertRaises(ProjectionGenerationError):
+            self.save_generation(building)
+        with (
+            self.provider.session() as session,
+            session.transaction() as scope,
+            self.assertRaises(MessageVectorStorageError),
+        ):
+            session.message_vectors.publish(
+                job_id=reserved.job_id, vector_space=space, vectors=vectors, scope=scope
+            )
+
+    def test_retirement_preserves_existing_abort_when_core_never_received_it(self):
+        reserved, building, _, _ = self.initial()
+        aborted = replace(
+            reserved,
+            state=Journal.ABORTED,
+            revision=1,
+            recovery_request_digest=RECOVERY_DIGEST,
+            response_utf8=RESPONSE,
+        )
+        self.save(aborted, reserved)
+        abandoned = replace(building, state=State.ABANDONED, revision=1)
+        self.save_generation(abandoned, building)
+        self.freeze(reserved.job_id)
+        self.retire(reserved.job_id)
+        self.assertEqual(self.read(aborted), aborted)
+        self.assertEqual(self.read_generation(reserved.job_id), abandoned)
+
+    def test_retirement_never_invents_missing_generation_or_replaces_receipt(self):
+        reserved, _, _ = self.fixture()
+        with self.assertRaises(ProjectionGenerationError):
+            self.retire(reserved.job_id)
+        frozen = self.freeze(reserved.job_id)
+        receipt = self.retire(reserved.job_id)
+        self.assertIsNone(self.read_generation(reserved.job_id))
+        self.assertIsNone(self.read(reserved))
+        with self.assertRaises(ProjectionJournalError):
+            self.save(reserved)
+        with self.assertRaises(ProjectionGenerationError):
+            self.retire(reserved.job_id, digest="sha256:" + "0" * 64)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_projections.get(reserved.job_id), frozen)
+            self.assertEqual(
+                session.relevance_generations.get_retirement(job_id=reserved.job_id), receipt
+            )
+
+    def test_retirement_accepts_unsettled_ready_but_never_promoted_generation(self):
+        reserved, building, _, _ = self.initial()
+        completed, ready = self.finalize(*self.advance(reserved, building))
+        self.freeze(reserved.job_id)
+        self.retire(reserved.job_id)
+        self.assertEqual(self.read(completed), completed)
+        self.assertEqual(
+            self.read_generation(reserved.job_id),
+            replace(ready, state=State.ABANDONED, revision=ready.revision + 1),
+        )
+        other, other_building, _, _ = self.initial()
+        promoted, published = self.finalize(*self.advance(other, other_building))
+        self.promote(promoted)
+        with self.assertRaises(ProjectionGenerationError):
+            self.retire(other.job_id)
+        self.assertEqual(self.read_generation(other.job_id), published)
+
+    def test_retirement_and_vector_removal_roll_back_and_receipt_is_immutable(self):
+        reserved, building, space, vectors = self.initial(with_vectors=True)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.message_vectors.publish(
+                job_id=reserved.job_id, vector_space=space, vectors=vectors, scope=scope
+            )
+        self.freeze(reserved.job_id)
+        receipt = ProjectionRetirementRecord(reserved.job_id, RECOVERY_DIGEST)
+        with (
+            self.assertRaisesRegex(RuntimeError, "Synthetic rollback"),
+            self.provider.session() as session,
+            session.transaction() as scope,
+        ):
+            session.relevance_generations.retire(record=receipt, scope=scope)
+            raise RuntimeError("Synthetic rollback")
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.relevance_generations.get_retirement(job_id=reserved.job_id))
+            self.assertEqual(session.message_vectors.read_page(job_id=reserved.job_id), vectors)
+            self.assertEqual(session.relevance_generations.get(job_id=reserved.job_id), building)
+        self.retire(reserved.job_id)
+        for statement in (
+            "UPDATE relevance_projection_retirements SET request_digest=request_digest WHERE job_id=?",
+            "DELETE FROM relevance_projection_retirements WHERE job_id=?",
+        ):
+            with (
+                self.provider.session() as session,
+                session.transaction(),
+                self.assertRaises(self.native_error),
+                session.relevance_generations._atomic(),
+            ):
+                self._native(session, statement, (reserved.job_id,))
 
     def test_publication_reopens_and_does_not_promote_core(self):
         reserved, building, _, _ = self.initial()
@@ -345,6 +496,12 @@ class ProjectionGenerationContract:
                 replace(materialized, revision=2, inherited_state_materialized=False), materialized
             )
 
+        self.freeze(seed.job_id)
+        self.retire(seed.job_id)
+        self.assertEqual(self.read_generation(base.job_id), ready)
+        self.assertEqual(self.read(finalized), finalized)
+        self.assertEqual(self.read(completed), completed)
+
     def test_native_relationships_and_immutable_history(self):
         reserved, building, _, _ = self.initial()
         other, _, _ = self.fixture()
@@ -417,7 +574,7 @@ class PostgreSQLProjectionGenerationTests(ProjectionGenerationContract, PostgreS
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleProjectionGenerationTests(
-    ProjectionGenerationContract, OracleVectorFixture, unittest.TestCase
+    ProjectionGenerationContract, IsolatedOracleVectorFixture, unittest.TestCase
 ):
     engine = "oracle"
 

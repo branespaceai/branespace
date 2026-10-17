@@ -142,6 +142,7 @@ _MESSAGE_VECTOR_TABLES = frozenset(
         "relevance_message_lexical_terms",
         "relevance_projection_operation_journal",
         "relevance_projection_generations",
+        "relevance_projection_retirements",
     )
 )
 _MEMORY_CORPUS_TABLES = frozenset(

@@ -5,11 +5,13 @@ from branespace.data_layer.relevance_vectors.generation_records import (
     record_from_row,
     record_values,
     require_change,
+    require_retirement,
 )
 from branespace.data_layer.sqlserver.database.statements import execute, row
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionGenerationError,
     ProjectionGenerationRecord,
+    ProjectionRetirementRecord,
 )
 from branespace.kernel.ports.relevance.projection_journal import require_journal_identity
 
@@ -25,6 +27,8 @@ class SQLServerRelevanceProjectionGenerationStore:
         if type(record) is not ProjectionGenerationRecord:
             raise ProjectionGenerationError("Projection generation record is invalid.")
         with self._atomic():
+            if self.get_retirement(job_id=record.job_id) is not None:
+                raise ProjectionGenerationError("Retired generation cannot be changed.")
             existing = self._get(record.job_id)
             if existing == record:
                 return existing
@@ -56,6 +60,52 @@ class SQLServerRelevanceProjectionGenerationStore:
                 )
             if changed != 1:
                 raise ProjectionGenerationError("Projection generation compare-and-set failed.")
+        return record
+
+    def get_retirement(self, *, job_id):
+        self._require_readable()
+        require_journal_identity(job_id)
+        value = self._row(
+            "SELECT job_id,request_digest FROM relevance_projection_retirements WHERE job_id=%(1)s",
+            (job_id,),
+        )
+        return None if value is None else ProjectionRetirementRecord(**value)
+
+    def retire(self, *, record, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        if type(record) is not ProjectionRetirementRecord:
+            raise ProjectionGenerationError("Projection retirement record is invalid.")
+        with self._atomic():
+            existing = self.get_retirement(job_id=record.job_id)
+            if existing is not None:
+                if existing != record:
+                    raise ProjectionGenerationError("Projection retirement request conflicts.")
+                return existing
+            previous = self._get(record.job_id)
+            retired = require_retirement(
+                record, parent=self._coordination.get(record.job_id), generation=previous
+            )
+            self._execute(
+                "INSERT INTO relevance_projection_retirements (job_id,request_digest) "
+                "VALUES (%(1)s,%(2)s)",
+                (record.job_id, record.request_digest),
+            )
+            if retired is not None:
+                changed = self._execute(
+                    "UPDATE relevance_projection_generations SET state='abandoned',revision=%(1)s "
+                    "WHERE job_id=%(2)s AND revision=%(3)s AND state=%(4)s",
+                    (retired.revision, record.job_id, previous.revision, previous.state.value),
+                )
+                if changed != 1:
+                    raise ProjectionGenerationError("Projection retirement compare-and-set failed.")
+            # Native child vectors and lexical rows follow their canonical FKs.
+            # Source objects, journal, base generation and DDL custody remain.
+            self._execute(
+                "DELETE FROM relevance_message_vectors WHERE job_id=%(1)s", (record.job_id,)
+            )
+            self._execute(
+                "DELETE FROM relevance_record_vectors WHERE job_id=%(1)s", (record.job_id,)
+            )
         return record
 
     def _get(self, job_id):

@@ -120,6 +120,23 @@ CREATE TRIGGER relevance_journal_update_guard BEFORE UPDATE ON relevance_project
 CREATE TRIGGER relevance_journal_delete_guard BEFORE DELETE ON relevance_projection_operation_journal FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20025,MESSAGE_TEXT='Projection journal history is retained'; END
 /
 
+-- Explicit retirement is distinct from the retained uncertain operation.
+CREATE TABLE relevance_projection_retirements (
+    job_id VARCHAR(36) NOT NULL PRIMARY KEY,
+    request_digest VARCHAR(71) NOT NULL,
+    FOREIGN KEY(job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    CHECK(CHAR_LENGTH(request_digest)=71 AND REGEXP_LIKE(request_digest,'^sha256:[0-9a-f]{64}$','c'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+
+CREATE TRIGGER relevance_retirement_update_guard BEFORE UPDATE ON relevance_projection_retirements
+FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20026,MESSAGE_TEXT='Projection retirement history is immutable'; END
+/
+
+CREATE TRIGGER relevance_retirement_delete_guard BEFORE DELETE ON relevance_projection_retirements
+FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20026,MESSAGE_TEXT='Projection retirement history is immutable'; END
+/
+
 -- Publication progress is separate from Core checkpoint settlement and query promotion.
 CREATE TABLE relevance_projection_generations (
     job_id VARCHAR(36) NOT NULL PRIMARY KEY,
@@ -148,7 +165,8 @@ FOR EACH ROW BEGIN
     IF (OLD.job_id<>NEW.job_id
     OR COALESCE(OLD.base_job_id,'-')<>COALESCE(NEW.base_job_id,'-')
     OR OLD.created_operation_id<>NEW.created_operation_id
-    OR OLD.state<>'building'
+    OR (OLD.state<>'building' AND NOT (OLD.state='ready' AND NEW.state='abandoned'
+        AND EXISTS (SELECT 1 FROM relevance_projection_retirements r WHERE r.job_id=OLD.job_id)))
     OR NEW.revision<>OLD.revision+1
     OR NEW.indexed_through_revision<OLD.indexed_through_revision
     OR NEW.inherited_state_materialized<OLD.inherited_state_materialized) THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20026,MESSAGE_TEXT='Projection generation transition conflicts'; END IF;
