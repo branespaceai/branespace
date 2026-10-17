@@ -15,7 +15,6 @@ from branespace.app.services.backups.dtos import (
 )
 from branespace.data_layer.sqlite.database.snapshot_inspection import (
     CORE_DATABASE_RELATIVE_PATH,
-    PLUGIN_DATABASE_RELATIVE_PATH_PATTERN,
 )
 
 SNAPSHOT_FORMAT = "branespace.offline_node_snapshot.v1"
@@ -59,18 +58,6 @@ _DIRECTORY_FIELDS = frozenset({"mode", "path"})
 _FILE_FIELDS = frozenset({"mode", "path", "sha256", "size_bytes"})
 _DATABASE_FIELDS = frozenset({"kind", "migration_ledger", "path", "plugin_id"})
 _CORE_MIGRATION_FIELDS = frozenset({"applied_at", "checksum", "name", "version"})
-_PLUGIN_MIGRATION_FIELDS = frozenset(
-    {
-        "applied_at",
-        "checksum",
-        "manifest_digest",
-        "migration_path",
-        "name",
-        "plugin_id",
-        "plugin_version",
-        "sequence",
-    }
-)
 
 
 def build_manifest_bytes(
@@ -214,71 +201,44 @@ def _parse_file_entries(value: Any) -> tuple[SnapshotFileEntry, ...]:
 
 
 def _parse_database_entries(value: Any) -> tuple[SnapshotDatabaseEntry, ...]:
-    if type(value) is not list or len(value) > MAX_INVENTORY_ENTRIES:
-        raise NodeSnapshotError("snapshot database inventory is invalid.")
-    entries = []
-    for item in value:
-        if type(item) is not dict:
-            raise NodeSnapshotError("snapshot database entry is invalid.")
-        _require_exact_fields(item, _DATABASE_FIELDS, "snapshot database entry")
-        path = _validate_manifest_path(item["path"])
-        kind = item["kind"]
-        plugin_id = item["plugin_id"]
-        if kind == "core":
-            if path != CORE_DATABASE_RELATIVE_PATH or plugin_id is not None:
-                raise NodeSnapshotError("Core database manifest identity is invalid.")
-            ledger = _parse_migration_ledger(item["migration_ledger"], kind="core")
-        elif kind == "plugin":
-            match = PLUGIN_DATABASE_RELATIVE_PATH_PATTERN.fullmatch(path)
-            if match is None or plugin_id != match.group(1):
-                raise NodeSnapshotError("plugin database manifest identity is invalid.")
-            ledger = _parse_migration_ledger(item["migration_ledger"], kind="plugin")
-            if any(row["plugin_id"] != plugin_id for row in ledger):
-                raise NodeSnapshotError("plugin migration manifest ownership is invalid.")
-        else:
-            raise NodeSnapshotError("snapshot database kind is invalid.")
-        entries.append(
-            SnapshotDatabaseEntry(
-                path=path,
-                kind=kind,
-                plugin_id=plugin_id,
-                migration_ledger=ledger,
-            )
-        )
-    result = tuple(entries)
-    if result != tuple(sorted(result, key=lambda entry: entry.path)):
-        raise NodeSnapshotError("snapshot databases are not canonically ordered.")
-    if not result or result[0].path != CORE_DATABASE_RELATIVE_PATH:
-        raise NodeSnapshotError("snapshot Core database entry is missing.")
-    if len({entry.path for entry in result}) != len(result):
-        raise NodeSnapshotError("snapshot database inventory contains duplicates.")
-    return result
+    if type(value) is not list or len(value) != 1:
+        raise NodeSnapshotError("snapshot requires the single selected Core database.")
+    item = value[0]
+    if type(item) is not dict:
+        raise NodeSnapshotError("snapshot database entry is invalid.")
+    _require_exact_fields(item, _DATABASE_FIELDS, "snapshot database entry")
+    path = _validate_manifest_path(item["path"])
+    if (
+        item["kind"] != "core"
+        or path != CORE_DATABASE_RELATIVE_PATH
+        or item["plugin_id"] is not None
+    ):
+        raise NodeSnapshotError("Core database manifest identity is invalid.")
+    return (
+        SnapshotDatabaseEntry(
+            path=path,
+            kind="core",
+            plugin_id=None,
+            migration_ledger=_parse_migration_ledger(item["migration_ledger"]),
+        ),
+    )
 
 
-def _parse_migration_ledger(value: Any, *, kind: str) -> tuple[dict[str, object], ...]:
+def _parse_migration_ledger(value: Any) -> tuple[dict[str, object], ...]:
     if type(value) is not list or not value or len(value) > MAX_INVENTORY_ENTRIES:
         raise NodeSnapshotError("snapshot migration ledger is invalid.")
-    expected_fields = _CORE_MIGRATION_FIELDS if kind == "core" else _PLUGIN_MIGRATION_FIELDS
     ledger: list[dict[str, object]] = []
     for row in value:
         if type(row) is not dict:
             raise NodeSnapshotError("snapshot migration row is invalid.")
-        _require_exact_fields(row, expected_fields, "snapshot migration row")
-        parsed = {name: row[name] for name in sorted(expected_fields)}
-        for name, field_value in parsed.items():
-            if name == "sequence":
-                _required_positive_integer(field_value)
-            else:
-                _required_nonempty_string(field_value)
+        _require_exact_fields(row, _CORE_MIGRATION_FIELDS, "snapshot migration row")
+        parsed = {name: row[name] for name in sorted(_CORE_MIGRATION_FIELDS)}
+        for field_value in parsed.values():
+            _required_nonempty_string(field_value)
         ledger.append(parsed)
-    if kind == "core":
-        versions = tuple(str(row["version"]) for row in ledger)
-        if versions != tuple(sorted(versions)) or len(set(versions)) != len(versions):
-            raise NodeSnapshotError("Core migration ledger order is invalid.")
-    else:
-        sequences = tuple(int(row["sequence"]) for row in ledger)
-        if sequences != tuple(range(1, len(sequences) + 1)):
-            raise NodeSnapshotError("plugin migration ledger sequence is invalid.")
+    versions = tuple(str(row["version"]) for row in ledger)
+    if versions != tuple(sorted(versions)) or len(set(versions)) != len(versions):
+        raise NodeSnapshotError("Core migration ledger order is invalid.")
     return tuple(ledger)
 
 
@@ -394,12 +354,6 @@ def _required_nonempty_string(value: Any) -> str:
         value.encode("utf-8", errors="strict")
     except UnicodeError as exc:
         raise NodeSnapshotError("snapshot metadata string is not valid UTF-8.") from exc
-    return value
-
-
-def _required_positive_integer(value: Any) -> int:
-    if type(value) is not int or value < 1:
-        raise NodeSnapshotError("snapshot metadata integer is invalid.")
     return value
 
 

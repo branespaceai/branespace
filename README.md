@@ -441,9 +441,12 @@ branespace backup create \
 branespace backup verify --snapshot /tmp/branespace-demo-snapshot
 ```
 
-This local-file format checks the selected store's canonical identity and excludes
-supported Core runtimes throughout capture. It cannot back up a remote database
-by copying the home. Managed deployments use the separate
+This local-file format requires exactly one selected instance database, checks
+its canonical identity and excludes supported Core runtimes throughout capture.
+Legacy plugin-private databases and split-store snapshots are rejected; this is
+not an import path for the old layout. Physical artifact files remain included.
+It cannot back up a remote database by copying the home. Managed deployments use
+the separate
 [captain backup and restore workflow](docs/design/platforms/managed-core-restore-rd.md);
 Branespace-coordinated backup/restore for personal remote Core is deferred from
 the current delivery. The local-file command rejects that unsupported configuration.

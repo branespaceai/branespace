@@ -32,25 +32,13 @@ from branespace.data_layer.sqlite.database.manager import (
     inspect_database,
     load_migrations,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    PluginMigration,
-    connect_plugin_database,
-    plugin_database_path,
-    run_plugin_migrations,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.support.substrate.cli import LocalCliTestCase
 from tests.support.substrate.snapshots import (
     canonical_json_bytes,
     minimal_compatibility_lock_bytes,
 )
 
-_PLUGIN_ID = "ai.branespace.fixture.snapshot_memory"
-_PLUGIN_MANIFEST_DIGEST = "sha256:" + "a" * 64
-_UPGRADED_PLUGIN_MANIFEST_DIGEST = "sha256:" + "b" * 64
-_PLUGIN_V1_MIGRATION = PluginMigration(
-    migration_path="migrations/0001_snapshot.sql",
-    sql="""
+_SNAPSHOT_SCHEMA = """
     CREATE TABLE snapshot_parents (
         id INTEGER PRIMARY KEY,
         value TEXT NOT NULL
@@ -62,19 +50,15 @@ _PLUGIN_V1_MIGRATION = PluginMigration(
     );
     INSERT INTO snapshot_parents VALUES (1, 'retained fact');
     INSERT INTO snapshot_children VALUES (1, 1, 'valid');
-    """,
-)
-_PLUGIN_V2_MIGRATION = PluginMigration(
-    migration_path="migrations/0002_forward_only.sql",
-    sql="""
+"""
+_SNAPSHOT_UPGRADE = """
     CREATE TABLE snapshot_upgrade_marker (
         id INTEGER PRIMARY KEY,
         note TEXT NOT NULL
     );
     UPDATE snapshot_parents SET value = 'post-upgrade' WHERE id = 1;
     INSERT INTO snapshot_upgrade_marker VALUES (1, 'forward-only');
-    """,
-)
+"""
 
 
 class OfflineNodeSnapshotTests(LocalCliTestCase):
@@ -176,9 +160,11 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
                 inspected.compatibility_lock_sha256,
                 hashlib.sha256(compatibility_lock.read_bytes()).hexdigest(),
             )
-            core_database = next(
-                database for database in inspected.databases if database.kind == "core"
+            self.assertEqual(
+                [entry.path for entry in inspected.databases], ["data/branespace.sqlite3"]
             )
+            self.assertFalse((restored / "data" / "plugins").exists())
+            core_database = inspected.databases[0]
             self.assertEqual(
                 tuple(
                     (entry["version"], entry["name"], entry["checksum"])
@@ -196,7 +182,7 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
             for excluded_root in ("logs", "runs", "secrets"):
                 self.assertTrue((restored / excluded_root).is_dir())
                 self.assertEqual(tuple((restored / excluded_root).iterdir()), ())
-            self.assertEqual(self._plugin_rows(restored), ((1, "retained fact"),))
+            self.assertEqual(self._snapshot_rows(restored), ((1, "retained fact"),))
             for path in (restored, *restored.rglob("*")):
                 self.assertEqual(path.lstat().st_mode & 0o077, 0, path)
 
@@ -253,16 +239,8 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
             )
             pre_upgrade = verify_node_snapshot(snapshot)
 
-            plugin_path = plugin_database_path(home, plugin_id=_PLUGIN_ID)
-            with closing(connect_plugin_database(plugin_path)) as connection:
-                applied_count = run_plugin_migrations(
-                    connection,
-                    plugin_id=_PLUGIN_ID,
-                    plugin_version="2.0.0",
-                    manifest_digest=_UPGRADED_PLUGIN_MANIFEST_DIGEST,
-                    migrations=(_PLUGIN_V1_MIGRATION, _PLUGIN_V2_MIGRATION),
-                )
-            self.assertEqual(applied_count, 1)
+            with closing(connect_database(database_path(home))) as connection:
+                connection.executescript(_SNAPSHOT_UPGRADE)
             post_upgrade_object = LocalObjectStore(root=home / "objects").put(
                 b"post-upgrade object"
             )
@@ -274,9 +252,8 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
             runtime_file.chmod(0o400)
             runtime_stage.chmod(0o500)
 
-            self.assertEqual(self._plugin_migration_count(home), 2)
-            self.assertEqual(self._plugin_rows(home), ((1, "post-upgrade"),))
-            self.assertTrue(self._plugin_table_exists(home, "snapshot_upgrade_marker"))
+            self.assertEqual(self._snapshot_rows(home), ((1, "post-upgrade"),))
+            self.assertTrue(self._snapshot_table_exists(home, "snapshot_upgrade_marker"))
             self.assertTrue(
                 (
                     home
@@ -291,9 +268,8 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
             restore_node_snapshot(snapshot_path=snapshot, app_home=rollback_home)
 
             self.assertEqual(pre_upgrade.core_version, __version__)
-            self.assertEqual(self._plugin_migration_count(rollback_home), 1)
-            self.assertEqual(self._plugin_rows(rollback_home), ((1, "retained fact"),))
-            self.assertFalse(self._plugin_table_exists(rollback_home, "snapshot_upgrade_marker"))
+            self.assertEqual(self._snapshot_rows(rollback_home), ((1, "retained fact"),))
+            self.assertFalse(self._snapshot_table_exists(rollback_home, "snapshot_upgrade_marker"))
             rollback_objects = tuple((rollback_home / "objects" / "sha256").glob("*/*"))
             self.assertEqual(len(rollback_objects), 1)
             self.assertEqual(rollback_objects[0].read_bytes(), b"durable object")
@@ -315,23 +291,8 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
                 initialize_database_with_result(rollback_home).applied_count,
                 0,
             )
-            with closing(
-                connect_plugin_database(plugin_database_path(rollback_home, plugin_id=_PLUGIN_ID))
-            ) as connection:
-                self.assertEqual(
-                    run_plugin_migrations(
-                        connection,
-                        plugin_id=_PLUGIN_ID,
-                        plugin_version="1.0.0",
-                        manifest_digest=_PLUGIN_MANIFEST_DIGEST,
-                        migrations=(_PLUGIN_V1_MIGRATION,),
-                    ),
-                    0,
-                )
-
             # Rollback is isolated restoration; the forward-migrated source remains intact.
-            self.assertEqual(self._plugin_migration_count(home), 2)
-            self.assertEqual(self._plugin_rows(home), ((1, "post-upgrade"),))
+            self.assertEqual(self._snapshot_rows(home), ((1, "post-upgrade"),))
             self.assertEqual(runtime_file.read_text(encoding="utf-8"), "x = 2\n")
 
     def test_create_requires_explicit_stopped_node_confirmation(self) -> None:
@@ -529,27 +490,13 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
                     node_is_stopped=True,
                 )
 
-    def test_create_refuses_a_plugin_database_foreign_key_failure(self) -> None:
+    def test_create_refuses_a_selected_database_foreign_key_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             home = self._seed_full_home(root)
-            plugin_path = plugin_database_path(home, plugin_id=_PLUGIN_ID)
-            with closing(sqlite3.connect(plugin_path, isolation_level=None)) as connection:
+            with closing(sqlite3.connect(database_path(home), isolation_level=None)) as connection:
                 connection.execute("PRAGMA foreign_keys = OFF")
                 connection.execute("INSERT INTO snapshot_children VALUES (2, 999, 'broken')")
-
-            with self.assertRaisesRegex(NodeSnapshotError, "every process is stopped"):
-                create_node_snapshot(
-                    app_home=home,
-                    destination=root / "snapshot",
-                    node_is_stopped=True,
-                )
-
-    def test_create_refuses_a_missing_previously_migrated_plugin_database(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            home = self._seed_full_home(root)
-            plugin_database_path(home, plugin_id=_PLUGIN_ID).unlink()
 
             with self.assertRaisesRegex(NodeSnapshotError, "every process is stopped"):
                 create_node_snapshot(
@@ -892,46 +839,16 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
             path.write_text(content, encoding="utf-8")
             path.chmod(0o600)
 
-        plugin_path = plugin_database_path(home, plugin_id=_PLUGIN_ID)
-        with closing(connect_plugin_database(plugin_path)) as connection:
-            run_plugin_migrations(
-                connection,
-                plugin_id=_PLUGIN_ID,
-                plugin_version="1.0.0",
-                manifest_digest=_PLUGIN_MANIFEST_DIGEST,
-                migrations=(_PLUGIN_V1_MIGRATION,),
-            )
         with closing(connect_database(database_path(home))) as connection:
-            SQLiteEventStore(connection).append(
-                event_type="kernel.plugin.migration.succeeded",
-                actor_id=None,
-                source="kernel.plugins",
-                payload={
-                    "plugin_id": _PLUGIN_ID,
-                    "name": "Snapshot Memory",
-                    "version": "1.0.0",
-                    "manifest_path": "/external/plugin.json",
-                    "manifest_digest": _PLUGIN_MANIFEST_DIGEST,
-                    "applied_count": 1,
-                },
-            )
+            connection.executescript(_SNAPSHOT_SCHEMA)
         return home
 
-    def _plugin_rows(self, home: Path) -> tuple[tuple[int, str], ...]:
-        path = plugin_database_path(home, plugin_id=_PLUGIN_ID)
-        with closing(sqlite3.connect(path)) as connection:
+    def _snapshot_rows(self, home: Path) -> tuple[tuple[int, str], ...]:
+        with closing(sqlite3.connect(database_path(home))) as connection:
             return tuple(connection.execute("SELECT id, value FROM snapshot_parents ORDER BY id"))
 
-    def _plugin_migration_count(self, home: Path) -> int:
-        path = plugin_database_path(home, plugin_id=_PLUGIN_ID)
-        with closing(sqlite3.connect(path)) as connection:
-            row = connection.execute("SELECT COUNT(*) FROM branespace_plugin_migrations").fetchone()
-        assert row is not None
-        return int(row[0])
-
-    def _plugin_table_exists(self, home: Path, table_name: str) -> bool:
-        path = plugin_database_path(home, plugin_id=_PLUGIN_ID)
-        with closing(sqlite3.connect(path)) as connection:
+    def _snapshot_table_exists(self, home: Path, table_name: str) -> bool:
+        with closing(sqlite3.connect(database_path(home))) as connection:
             row = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
                 (table_name,),

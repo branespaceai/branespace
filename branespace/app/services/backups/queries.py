@@ -34,17 +34,14 @@ from branespace.app.services.backups.results import (
 )
 from branespace.data_layer.sqlite.database.snapshot_inspection import (
     CORE_DATABASE_RELATIVE_PATH,
-    PLUGIN_DATABASE_RELATIVE_PATH_PATTERN,
     CoreMigrationSnapshotEvidence,
     DatabaseSnapshotEvidence,
     NodeSnapshotDatabaseError,
-    PluginMigrationSnapshotEvidence,
     hold_stopped_node_databases,
     inspect_snapshot_databases,
 )
 
 _CORE_DATABASE_PATH = CORE_DATABASE_RELATIVE_PATH
-_PLUGIN_DATABASE_PATTERN = PLUGIN_DATABASE_RELATIVE_PATH_PATTERN
 _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 _SQLITE_SIDECAR_SUFFIXES = ("-journal", "-shm", "-wal")
 _READ_CHUNK_BYTES = 1_048_576
@@ -382,25 +379,17 @@ def _validate_source_database_paths(files: Sequence[_ScannedFile]) -> None:
     if _CORE_DATABASE_PATH not in paths:
         raise NodeSnapshotError("Branespace home has no Core database.")
     for path in paths:
+        if path.startswith("data/plugins/"):
+            raise NodeSnapshotError("legacy plugin-private data cannot be snapshotted.")
         if path.startswith("data/") and path.endswith(_SQLITE_SIDECAR_SUFFIXES):
             raise NodeSnapshotError("an active SQLite sidecar prevents a stopped-node snapshot.")
-        if (
-            path.startswith("data/")
-            and path.endswith(".sqlite3")
-            and path != _CORE_DATABASE_PATH
-            and _PLUGIN_DATABASE_PATTERN.fullmatch(path) is None
-        ):
-            raise NodeSnapshotError("data contains an unclassified SQLite database.")
+        if path.startswith("data/") and path.endswith(".sqlite3") and path != _CORE_DATABASE_PATH:
+            raise NodeSnapshotError("data contains an additional SQLite database.")
 
 
 def _durable_database_paths(scan: _TreeScan) -> tuple[str, ...]:
     return tuple(
-        sorted(
-            item.entry.path
-            for item in scan.files
-            if item.entry.path == _CORE_DATABASE_PATH
-            or _PLUGIN_DATABASE_PATTERN.fullmatch(item.entry.path) is not None
-        )
+        sorted(item.entry.path for item in scan.files if item.entry.path == _CORE_DATABASE_PATH)
     )
 
 
@@ -450,22 +439,13 @@ def _verify_database_inventory(
 ) -> None:
     file_paths = frozenset(entry.path for entry in files)
     for path in file_paths:
+        if path.startswith("data/plugins/"):
+            raise NodeSnapshotError("snapshot contains legacy plugin-private data.")
         if path.startswith("data/") and path.endswith(_SQLITE_SIDECAR_SUFFIXES):
             raise NodeSnapshotError("snapshot contains a SQLite sidecar file.")
-        if (
-            path.startswith("data/")
-            and path.endswith(".sqlite3")
-            and path != _CORE_DATABASE_PATH
-            and _PLUGIN_DATABASE_PATTERN.fullmatch(path) is None
-        ):
-            raise NodeSnapshotError("snapshot contains an unclassified SQLite database.")
-    discovered = tuple(
-        sorted(
-            path
-            for path in file_paths
-            if path == _CORE_DATABASE_PATH or _PLUGIN_DATABASE_PATTERN.fullmatch(path) is not None
-        )
-    )
+        if path.startswith("data/") and path.endswith(".sqlite3") and path != _CORE_DATABASE_PATH:
+            raise NodeSnapshotError("snapshot contains an additional SQLite database.")
+    discovered = tuple(sorted(path for path in file_paths if path == _CORE_DATABASE_PATH))
     if discovered != tuple(entry.path for entry in expected_databases):
         raise NodeSnapshotError("snapshot database inventory is incomplete or unexpected.")
     try:
@@ -495,19 +475,6 @@ def _database_entry_from_evidence(
                     "checksum": row.checksum,
                     "name": row.name,
                     "version": row.version,
-                }
-            )
-        elif isinstance(row, PluginMigrationSnapshotEvidence):
-            ledger.append(
-                {
-                    "applied_at": row.applied_at,
-                    "checksum": row.checksum,
-                    "manifest_digest": row.manifest_digest,
-                    "migration_path": row.migration_path,
-                    "name": row.name,
-                    "plugin_id": row.plugin_id,
-                    "plugin_version": row.plugin_version,
-                    "sequence": row.sequence,
                 }
             )
         else:

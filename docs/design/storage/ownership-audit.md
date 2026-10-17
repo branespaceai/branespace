@@ -950,3 +950,82 @@ public deployment or release artifacts. Plugin business-field and standalone
 operation-ledger corrections remain outstanding, as do the remaining legacy test
 fixtures. The live home, main checkout, paired plugin repository and release pins
 remain untouched.
+
+
+## Personal snapshot single-database boundary — 2026-10-17
+
+A disposable reproduction found that local-file snapshot creation, verification
+and restoration still accepted a second database at
+`data/plugins/ai.branespace.fixture.snapshot_memory/plugin.sqlite3`. The saved
+pre-fix observation is
+`/private/tmp/brane-single-database-snapshot-before.log`. This path contradicted
+ADR-175's accepted single-database correction even though current Memory runtime
+operations already use selected storage.
+
+The manifest parser and SQLite snapshot adapter now require exactly the selected
+Core database. Creation and verification reject additional `.sqlite3` files under
+`data` and every file in the retired `data/plugins/` layout, including renamed
+payloads. Native inspection independently refuses missing, duplicate and extra
+database inventory before opening any database. Old successful private-migration
+history also rejects the snapshot: deleting an old private database must not make
+an incomplete home eligible. No old-layout importer, migration or compatibility
+shim was added. The retired plugin migration-ledger reader is removed from this
+recovery path.
+
+The original whole-home tests now keep their relational fixture in the selected
+database. They retain exact row/file rollback, foreign-key integrity, private
+custody, no-overwrite publication, tamper detection and source-change checks.
+Focused adversarial tests additionally cover explicit and unlisted split-store
+archives, renamed private payloads, duplicate/missing inventory and wrong
+ownership. Actual SQLite bytes uploaded as an inert physical object still survive
+the round trip; file bytes are not mistaken for a second instance store.
+
+The following **36 tests passed** in 21.030 seconds:
+
+```bash
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.system.substrate.persistence.test_offline_node_snapshots \
+  tests.integration.substrate.restore.custody.test_personal_snapshot_inventory \
+  tests.integration.memory.revectorization_storage.test_selected_snapshot \
+  tests.architecture.application.test_backup_storage_boundary \
+  tests.integration.substrate.restore.native.test_history.SQLiteStorageHistoryTests.test_personal_profile_and_local_snapshot_do_not_adopt_operator_enrollment
+```
+
+The actual selected Memory test preserves exact corpus/vector facts, tombstones
+and an unfinished rebuild, then resumes that rebuild through its normal owner.
+The native-history check continues to reject operator-enrolled history under the
+initial personal snapshot profile. SQL and SQLite driver calls remain in the data
+layer, not the application or CLI.
+
+The public CLI admission class passed **nine more tests** in 76.112 seconds,
+including creation/verification/restoration, original local identity, live-runtime
+exclusion, settled selection, inert archive handling and unchanged archive bytes:
+
+```bash
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.substrate.restore.custody.test_application.PersonalSnapshotAdmissionTests
+```
+
+That is **45 distinct passing checks**, with logs at
+`/private/tmp/brane-single-database-snapshot-checks.log` and
+`/private/tmp/brane-single-database-snapshot-cli.log`. The initial five-case focused
+run also passed before the new inventory checks moved into their own integration
+module; those cases are not additional distinct evidence. Python parsing, Ruff
+lint/format and diff whitespace pass. Ruff's first read-only lint attempt could
+not write its worktree cache; rerunning with `--no-cache` passed.
+
+The four affected Python directories and both documentation directories pass the
+unchanged structure checker. The new integration module is assigned to its tier.
+Existing global inventory debt remains 60 missing and one stale assignment;
+full test-count/digest reconciliation was not run. The pre-existing
+`tools/repository/test-tiers.toml` line-limit violation remains (1,679 to 1,680
+lines for the new assignment); no exception or limit change was introduced.
+Reports are `/private/tmp/brane-single-database-snapshot-structure.json` and
+`/private/tmp/brane-single-database-snapshot-inventory.json`.
+
+This is R&D evidence for the existing bundled personal SQLite snapshot format.
+It does not add personal remote-database backup support or qualify native managed
+restore, other database engines, packages or releases. Remaining legacy Core
+facets/fixtures, standalone plugin ledgers and plugin business-field ownership
+still need completion. The live dev home was not reset, restarted or migrated;
+main and paired plugin checkouts, release pins and artifacts were unchanged.

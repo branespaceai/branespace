@@ -1195,6 +1195,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.substrate.restore.custody.test_backup_objects" = "integration"
 "tests.integration.substrate.restore.custody.test_history_admission" = "integration"
 "tests.integration.substrate.restore.custody.test_history_anchor" = "integration"
+"tests.integration.substrate.restore.custody.test_personal_snapshot_inventory" = "integration"
 "tests.integration.substrate.restore.custody.test_restore_intent" = "integration"
 "tests.integration.substrate.restore.mysql.test_application_contracts" = "integration"
 "tests.integration.substrate.restore.mysql.test_authorization_contracts" = "integration"

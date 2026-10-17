@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import os
-import re
 import sqlite3
 import stat
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
 
 CORE_DATABASE_RELATIVE_PATH = "data/branespace.sqlite3"
-PLUGIN_DATABASE_RELATIVE_PATH_PATTERN = re.compile(
-    r"data/plugins/([A-Za-z0-9][A-Za-z0-9._-]{0,254})/plugin\.sqlite3"
-)
 _SQLITE_BUSY_TIMEOUT_MS = 0
 
 
@@ -34,26 +30,11 @@ class CoreMigrationSnapshotEvidence:
 
 
 @dataclass(frozen=True, slots=True)
-class PluginMigrationSnapshotEvidence:
-    sequence: int
-    migration_path: str
-    name: str
-    checksum: str
-    plugin_id: str
-    plugin_version: str
-    manifest_digest: str
-    applied_at: str
-
-
-@dataclass(frozen=True, slots=True)
 class DatabaseSnapshotEvidence:
     relative_path: str
     kind: str
     plugin_id: str | None
-    migration_ledger: tuple[
-        CoreMigrationSnapshotEvidence | PluginMigrationSnapshotEvidence,
-        ...,
-    ]
+    migration_ledger: tuple[CoreMigrationSnapshotEvidence, ...]
 
 
 @dataclass(slots=True)
@@ -72,13 +53,7 @@ def hold_stopped_node_databases(
     """Hold exclusive DELETE-journal locks until the caller finishes copying."""
 
     home = _require_canonical_directory(app_home, "Branespace home is not canonical.")
-    normalized_durable_paths = tuple(sorted(durable_relative_paths))
-    if len(set(normalized_durable_paths)) != len(normalized_durable_paths):
-        raise NodeSnapshotDatabaseError("durable database inventory contains duplicates.")
-    durable = tuple(
-        (relative_path, _durable_database_path(home, relative_path))
-        for relative_path in normalized_durable_paths
-    )
+    core_path = _selected_database_path(home, durable_relative_paths)
     coordination = tuple(
         sorted(
             (
@@ -93,30 +68,19 @@ def hold_stopped_node_databases(
         )
     )
     connections: list[sqlite3.Connection] = []
-    evidence: list[DatabaseSnapshotEvidence] = []
-    expected_plugin_paths: tuple[str, ...] | None = None
     try:
-        for relative_path, path in durable:
-            connection = _acquire_exclusive_lock(path)
-            connections.append(connection)
-            _require_integrity(connection)
-            evidence.append(_database_evidence(connection, relative_path))
-            if relative_path == CORE_DATABASE_RELATIVE_PATH:
-                require_selected_revision(connection, core_revision)
-                expected_plugin_paths = _expected_plugin_database_paths(connection)
-                missing = frozenset(expected_plugin_paths) - frozenset(normalized_durable_paths)
-                if missing:
-                    raise NodeSnapshotDatabaseError(
-                        "an expected plugin-private database is missing."
-                    )
-        if expected_plugin_paths is None:
-            raise NodeSnapshotDatabaseError("Core database snapshot evidence is missing.")
+        connection = _acquire_exclusive_lock(core_path)
+        connections.append(connection)
+        _require_integrity(connection)
+        require_selected_revision(connection, core_revision)
+        _require_single_store_history(connection)
+        evidence = _database_evidence(connection)
         for path in coordination:
             connection = _acquire_exclusive_lock(path)
             connections.append(connection)
             _require_integrity(connection)
         yield HeldNodeSnapshotDatabases(
-            evidence=tuple(sorted(evidence, key=lambda item: item.relative_path)),
+            evidence=(evidence,),
         )
     except NodeSnapshotDatabaseError:
         raise
@@ -142,46 +106,33 @@ def inspect_snapshot_databases(
     """Read integrity and migration evidence from inert snapshot database copies."""
 
     root = _require_canonical_directory(payload_root, "snapshot payload is not canonical.")
-    normalized_durable_paths = tuple(sorted(durable_relative_paths))
-    if len(set(normalized_durable_paths)) != len(normalized_durable_paths):
-        raise NodeSnapshotDatabaseError("durable database inventory contains duplicates.")
-    evidence: list[DatabaseSnapshotEvidence] = []
-    expected_plugin_paths: tuple[str, ...] | None = None
-    for relative_path in normalized_durable_paths:
-        path = _durable_database_path(root, relative_path)
-        connection: sqlite3.Connection | None = None
-        try:
-            connection = sqlite3.connect(
-                f"{path.as_uri()}?mode=ro",
-                uri=True,
-                isolation_level=None,
-                timeout=_SQLITE_BUSY_TIMEOUT_MS,
-            )
-            connection.row_factory = sqlite3.Row
-            _require_delete_journal_mode(connection)
-            connection.execute("PRAGMA query_only = ON")
-            connection.execute("BEGIN")
-            _require_integrity(connection)
-            evidence.append(_database_evidence(connection, relative_path))
-            if relative_path == CORE_DATABASE_RELATIVE_PATH:
-                require_selected_revision(connection, core_revision)
-                expected_plugin_paths = _expected_plugin_database_paths(connection)
-        except NodeSnapshotDatabaseError:
-            raise
-        except (OSError, sqlite3.Error, CoreStorageUnavailable, ValueError) as exc:
-            raise NodeSnapshotDatabaseError("snapshot SQLite database is invalid.") from exc
-        finally:
-            if connection is not None:
-                with suppress(sqlite3.Error):
-                    if connection.in_transaction:
-                        connection.execute("ROLLBACK")
-                connection.close()
-    if expected_plugin_paths is None:
-        raise NodeSnapshotDatabaseError("Core database snapshot evidence is missing.")
-    missing = frozenset(expected_plugin_paths) - frozenset(normalized_durable_paths)
-    if missing:
-        raise NodeSnapshotDatabaseError("an expected plugin-private database is missing.")
-    return tuple(sorted(evidence, key=lambda item: item.relative_path))
+    path = _selected_database_path(root, durable_relative_paths)
+    connection: sqlite3.Connection | None = None
+    try:
+        connection = sqlite3.connect(
+            f"{path.as_uri()}?mode=ro",
+            uri=True,
+            isolation_level=None,
+            timeout=_SQLITE_BUSY_TIMEOUT_MS,
+        )
+        connection.row_factory = sqlite3.Row
+        _require_delete_journal_mode(connection)
+        connection.execute("PRAGMA query_only = ON")
+        connection.execute("BEGIN")
+        _require_integrity(connection)
+        require_selected_revision(connection, core_revision)
+        _require_single_store_history(connection)
+        return (_database_evidence(connection),)
+    except NodeSnapshotDatabaseError:
+        raise
+    except (OSError, sqlite3.Error, CoreStorageUnavailable, ValueError) as exc:
+        raise NodeSnapshotDatabaseError("snapshot SQLite database is invalid.") from exc
+    finally:
+        if connection is not None:
+            with suppress(sqlite3.Error):
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+            connection.close()
 
 
 def _acquire_exclusive_lock(path: Path) -> sqlite3.Connection:
@@ -210,60 +161,25 @@ def _acquire_exclusive_lock(path: Path) -> sqlite3.Connection:
         raise
 
 
-def _database_evidence(
-    connection: sqlite3.Connection,
-    relative_path: str,
-) -> DatabaseSnapshotEvidence:
-    if relative_path == CORE_DATABASE_RELATIVE_PATH:
-        rows = connection.execute(
-            "SELECT version, name, checksum, applied_at FROM kernel_migrations ORDER BY version"
-        ).fetchall()
-        ledger = tuple(
-            CoreMigrationSnapshotEvidence(
-                version=_required_string(row["version"]),
-                name=_required_string(row["name"]),
-                checksum=_required_string(row["checksum"]),
-                applied_at=_required_string(row["applied_at"]),
-            )
-            for row in rows
-        )
-        if not ledger:
-            raise NodeSnapshotDatabaseError("Core database has no migration ledger.")
-        return DatabaseSnapshotEvidence(
-            relative_path=relative_path,
-            kind="core",
-            plugin_id=None,
-            migration_ledger=ledger,
-        )
-
-    match = PLUGIN_DATABASE_RELATIVE_PATH_PATTERN.fullmatch(relative_path)
-    if match is None:
-        raise NodeSnapshotDatabaseError("snapshot database path is unclassified.")
-    plugin_id = match.group(1)
+def _database_evidence(connection: sqlite3.Connection) -> DatabaseSnapshotEvidence:
     rows = connection.execute(
-        """SELECT sequence, migration_path, name, checksum, plugin_id,
-        plugin_version, manifest_digest, applied_at
-        FROM branespace_plugin_migrations ORDER BY sequence"""
+        "SELECT version, name, checksum, applied_at FROM kernel_migrations ORDER BY version"
     ).fetchall()
     ledger = tuple(
-        PluginMigrationSnapshotEvidence(
-            sequence=_required_positive_integer(row["sequence"]),
-            migration_path=_required_string(row["migration_path"]),
+        CoreMigrationSnapshotEvidence(
+            version=_required_string(row["version"]),
             name=_required_string(row["name"]),
             checksum=_required_string(row["checksum"]),
-            plugin_id=_required_string(row["plugin_id"]),
-            plugin_version=_required_string(row["plugin_version"]),
-            manifest_digest=_required_string(row["manifest_digest"]),
             applied_at=_required_string(row["applied_at"]),
         )
         for row in rows
     )
-    if not ledger or any(row.plugin_id != plugin_id for row in ledger):
-        raise NodeSnapshotDatabaseError("plugin migration ownership is invalid.")
+    if not ledger:
+        raise NodeSnapshotDatabaseError("Core database has no migration ledger.")
     return DatabaseSnapshotEvidence(
-        relative_path=relative_path,
-        kind="plugin",
-        plugin_id=plugin_id,
+        relative_path=CORE_DATABASE_RELATIVE_PATH,
+        kind="core",
+        plugin_id=None,
         migration_ledger=ledger,
     )
 
@@ -282,32 +198,21 @@ def _require_delete_journal_mode(connection: sqlite3.Connection) -> None:
         raise NodeSnapshotDatabaseError("snapshot requires SQLite DELETE journal mode.")
 
 
-def _expected_plugin_database_paths(connection: sqlite3.Connection) -> tuple[str, ...]:
-    rows = connection.execute(
-        """SELECT DISTINCT json_extract(payload_json, '$.plugin_id') AS plugin_id
-        FROM events
+def _require_single_store_history(connection: sqlite3.Connection) -> None:
+    # An absent old plugin DB is data loss, not proof that this is a single-store home.
+    row = connection.execute(
+        """SELECT 1 FROM events
         WHERE event_type = 'kernel.plugin.migration.succeeded'
-          AND source = 'kernel.plugins'
-        ORDER BY plugin_id"""
-    ).fetchall()
-    paths = []
-    for row in rows:
-        plugin_id = _required_string(row["plugin_id"])
-        candidate = f"data/plugins/{plugin_id}/plugin.sqlite3"
-        match = PLUGIN_DATABASE_RELATIVE_PATH_PATTERN.fullmatch(candidate)
-        if match is None or match.group(1) != plugin_id:
-            raise NodeSnapshotDatabaseError("expected plugin database identity is invalid.")
-        paths.append(candidate)
-    return tuple(paths)
+          AND source = 'kernel.plugins' LIMIT 1"""
+    ).fetchone()
+    if row is not None:
+        raise NodeSnapshotDatabaseError("legacy split-store history cannot be snapshotted.")
 
 
-def _durable_database_path(root: Path, relative_path: str) -> Path:
-    if relative_path != CORE_DATABASE_RELATIVE_PATH:
-        match = PLUGIN_DATABASE_RELATIVE_PATH_PATTERN.fullmatch(relative_path)
-        if match is None:
-            raise NodeSnapshotDatabaseError("durable database path is unclassified.")
-    pure = PurePosixPath(relative_path)
-    path = root.joinpath(*pure.parts)
+def _selected_database_path(root: Path, relative_paths: Sequence[str]) -> Path:
+    if tuple(relative_paths) != (CORE_DATABASE_RELATIVE_PATH,):
+        raise NodeSnapshotDatabaseError("snapshot requires the single selected Core database.")
+    path = root / CORE_DATABASE_RELATIVE_PATH
     return _require_descendant_file(root, path, message="durable database path is unsafe.")
 
 
@@ -359,10 +264,4 @@ def _file_identity(status: os.stat_result) -> tuple[int, int]:
 def _required_string(value: object) -> str:
     if type(value) is not str or not value or value != value.strip() or "\x00" in value:
         raise NodeSnapshotDatabaseError("database migration metadata is invalid.")
-    return value
-
-
-def _required_positive_integer(value: object) -> int:
-    if type(value) is not int or value < 1:
-        raise NodeSnapshotDatabaseError("database migration sequence is invalid.")
     return value
