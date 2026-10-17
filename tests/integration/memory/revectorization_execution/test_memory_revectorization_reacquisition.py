@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import struct
 import tempfile
 import unittest
 from contextlib import ExitStack, closing, contextmanager
@@ -22,6 +24,9 @@ from branespace.app.services.memory.provider_databases.commands import (
 )
 from branespace.app.services.memory.provider_databases.queries import (
     _resolve_current_memory_provider_database_evidence,
+)
+from branespace.app.services.memory.provider_databases.rebuild_binding import (
+    MemoryRebuildOperationBinding,
 )
 from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _acquire_memory_revectorization_job,
@@ -45,10 +50,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
-)
 from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
@@ -61,6 +62,9 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
+from tests.integration.memory.provider_database.test_selected_corpus import MemoryCorpusContract
+from tests.support.memory.revectorization import start as fixture_source
 from tests.support.memory.revectorization.start import (
     GENERATION_PIN,
     MEMORY_PLUGIN_ID,
@@ -68,10 +72,8 @@ from tests.support.memory.revectorization.start import (
     MEMORY_SCOPE_ID,
     SOURCE_MODEL_ID,
     SOURCE_PROVIDER_ID,
-    SOURCE_VECTOR_DIGEST,
     _build_fixture,
     _cli_start,
-    _insert_active_generation,
     _patched_target,
     _pin_read_count,
     _revoke_target_grant,
@@ -89,9 +91,58 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
-        self.fixture = _build_fixture(Path(temporary_directory.name))
+        original_source = fixture_source._memory_runtime_source
+        original_write = fixture_source._write_memory_provider
+
+        def selected_source(**kwargs):
+            text = original_source(**kwargs)
+            start = text.index("    row = context.provider_database.fetch_one(")
+            end = text.index("    if row is None:", start)
+            return (
+                text[:start]
+                + (
+                    "    generation = context.provider_database.snapshot().generation\n"
+                    "    row = None if generation is None else (\n"
+                    "        generation.generation_pin, generation.vector_space.payload['provider_id'],\n"
+                    "        generation.vector_space.model_id, generation.vector_space.payload['schema_id'],\n"
+                    "        generation.vector_space.digest,\n"
+                    "    )\n"
+                )
+                + text[end:]
+            )
+
+        def selected_provider(source_root, **kwargs):
+            original_write(source_root, **kwargs)
+            # Locate the declared fixture before removing its obsolete migration.
+            paths = [
+                path
+                for path in source_root.glob("*/plugin.json")
+                if json.loads(path.read_text())["id"] == MEMORY_PLUGIN_ID
+            ]
+            self.assertEqual(len(paths), 1)
+            path = paths[0]
+            manifest = json.loads(path.read_text())
+            manifest["migrations"] = []
+            path.write_text(json.dumps(manifest))
+
+        with (
+            patch.object(fixture_source, "_memory_runtime_source", side_effect=selected_source),
+            patch.object(fixture_source, "_write_memory_provider", side_effect=selected_provider),
+        ):
+            self.fixture = _build_fixture(Path(temporary_directory.name))
         self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
-        _insert_active_generation(self.fixture)
+        self.provider = self.fixture.storage_provider
+        self.owner = MemoryCorpusOwner(MEMORY_PLUGIN_ID, MEMORY_SCOPE_ID)
+        facts = MemoryCorpusContract.facts(self, owner=self.owner, count=1)
+        space = ModelEmbeddingVectorSpace.from_payload(
+            {
+                **facts[2].vector_space.payload,
+                "provider_id": SOURCE_PROVIDER_ID,
+                "model_id": SOURCE_MODEL_ID,
+            }
+        )
+        self.generation = replace(facts[2], generation_pin=GENERATION_PIN, vector_space=space)
+        MemoryCorpusContract.publish(self, (facts[0], facts[1], self.generation, facts[3]))
         with _patched_target(self.fixture):
             started = _cli_start(self.fixture)
         self.assertEqual(started.result_state, "queued")
@@ -455,7 +506,9 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
         acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
         with self._patched_current_target():
             attempt = self._reacquire(acquisition)
-        operation = _open_memory_provider_database(attempt.prepared_database)
+        operation = _open_memory_provider_database(
+            attempt.prepared_database, corpus_binding=MemoryRebuildOperationBinding(attempt)
+        )
         invocation_exits: list[str] = []
 
         with (
@@ -483,7 +536,9 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
         second_acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
         with self._patched_current_target():
             second = self._reacquire(second_acquisition)
-        operation = _open_memory_provider_database(first.prepared_database)
+        operation = _open_memory_provider_database(
+            first.prepared_database, corpus_binding=MemoryRebuildOperationBinding(first)
+        )
 
         with (
             operation,
@@ -507,7 +562,9 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
         acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
         with self._patched_current_target():
             attempt = self._reacquire(acquisition)
-        operation = _open_memory_provider_database(attempt.prepared_database)
+        operation = _open_memory_provider_database(
+            attempt.prepared_database, corpus_binding=MemoryRebuildOperationBinding(attempt)
+        )
 
         with operation:
             provider_context = operation.provider_context
@@ -532,7 +589,9 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
         acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
         with self._patched_current_target():
             attempt = self._reacquire(acquisition)
-        operation = _open_memory_provider_database(attempt.prepared_database)
+        operation = _open_memory_provider_database(
+            attempt.prepared_database, corpus_binding=MemoryRebuildOperationBinding(attempt)
+        )
         recertified = Barrier(2)
         release_recertification = Barrier(2)
         stop_reached_scope = Barrier(2)
@@ -633,7 +692,9 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
             provider_handlers=drifted_handlers,
         )
 
-        operation = _open_memory_provider_database(attempt.prepared_database)
+        operation = _open_memory_provider_database(
+            attempt.prepared_database, corpus_binding=MemoryRebuildOperationBinding(attempt)
+        )
         with (
             operation,
             self.assertRaisesRegex(
@@ -747,54 +808,55 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
             )
             yield
 
-    def _set_active_generation(
-        self,
-        *,
-        target: bool = False,
-        foreign: bool = False,
-    ) -> None:
-        if target and foreign:
-            raise AssertionError("one active-generation role must be selected")
-        if target:
-            provider_id = self.fixture.target_binding.provider_id
-            model_id = self.fixture.target_binding.model_id
-            vector_digest = self.fixture.target_binding.vector_space_digest
-        elif foreign:
-            provider_id = _FOREIGN_PROVIDER_ID
-            model_id = _FOREIGN_MODEL_ID
-            vector_digest = _FOREIGN_VECTOR_DIGEST
-        else:
-            provider_id = SOURCE_PROVIDER_ID
-            model_id = SOURCE_MODEL_ID
-            vector_digest = SOURCE_VECTOR_DIGEST
-        connection = connect_plugin_database(
-            plugin_database_path(self.fixture.app_home, plugin_id=MEMORY_PLUGIN_ID)
-        )
-        try:
-            connection.execute(
-                """
-                UPDATE active_generations
-                SET embedding_provider_id = ?,
-                    embedding_model_id = ?,
-                    vector_space_digest = ?
-                WHERE memory_scope_id = ?
-                """,
-                (provider_id, model_id, vector_digest, MEMORY_SCOPE_ID),
+    def _set_active_generation(self, *, target=False, foreign=False):
+        if target == foreign:
+            raise AssertionError("one replacement role must be selected")
+        space = (
+            self.fixture.target_binding.vector_space
+            if target
+            else ModelEmbeddingVectorSpace.from_payload(
+                {
+                    **self.generation.vector_space.payload,
+                    "provider_id": _FOREIGN_PROVIDER_ID,
+                    "model_id": _FOREIGN_MODEL_ID,
+                }
             )
-        finally:
-            connection.close()
+        )
+        generation = replace(
+            self.generation, generation_pin="replacement-generation", vector_space=space
+        )
+        # Arrange a different promoted generation through the selected store's
+        # atomic lifecycle, then exercise the host's acquisition classification.
+        with self.provider.session() as session, session.transaction() as scope:
+            store = session.memory_corpus
+            state = store.begin_rebuild(
+                owner=self.owner,
+                job_id=self.job_id,
+                source_generation_pin=self.generation.generation_pin,
+                target=generation,
+                scope=scope,
+            )
+            page = store.read_rebuild_page(owner=self.owner, expected=state, scope=scope)
+            vector = struct.pack(f"<{space.dimensions}f", 1.0, *([0.0] * (space.dimensions - 1)))
+            state = store.commit_rebuild_page(
+                owner=self.owner,
+                expected=state,
+                page=page,
+                vectors=tuple(vector for _ in page),
+                scope=scope,
+            )
+            store.ready_rebuild(owner=self.owner, expected=state, scope=scope)
+            store.promote_rebuild(owner=self.owner, job_id=self.job_id, scope=scope)
 
-    def _delete_active_generation(self) -> None:
-        connection = connect_plugin_database(
-            plugin_database_path(self.fixture.app_home, plugin_id=MEMORY_PLUGIN_ID)
-        )
-        try:
+    def _delete_active_generation(self):
+        # Deliberate fixture corruption: the selected pointer is absent even
+        # though the old generation/receipt still exists. No private DB is used.
+        with closing(connect_existing_database(database_path(self.fixture.app_home))) as connection:
             connection.execute(
-                "DELETE FROM active_generations WHERE memory_scope_id = ?",
-                (MEMORY_SCOPE_ID,),
+                "DELETE FROM memory_corpus_active WHERE scope_key IN "
+                "(SELECT scope_key FROM memory_corpus_scopes WHERE plugin_id=? AND memory_scope_id=?)",
+                (MEMORY_PLUGIN_ID, MEMORY_SCOPE_ID),
             )
-        finally:
-            connection.close()
 
 
 if __name__ == "__main__":

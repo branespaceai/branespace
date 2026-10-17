@@ -361,3 +361,30 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
         json.dumps(payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+
+
+def selected_corpus_binding(
+    prepared, *, scope_id="synthetic-scope", observation_id="synthetic-observation"
+):
+    """Capture typed coordinates for the synthetic host preparation, never SQL."""
+    from branespace.app.services.memory.provider_databases.corpus_binding import (
+        MemoryCorpusOperationBinding,
+    )
+    from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner, MemoryObservationIdentity
+
+    binding = prepared.binding
+    purpose = binding.capability_name.removeprefix("memory.")
+    causal = "synthetic-causal"
+    observation = (
+        MemoryObservationIdentity(observation_id, binding.operation_binding_digest, causal)
+        if purpose == "observe"
+        else None
+    )
+    return MemoryCorpusOperationBinding(
+        MemoryCorpusOwner(binding.provider_plugin_id, scope_id),
+        purpose,
+        binding.operation_binding_digest,
+        None,
+        causal,
+        observation,
+    )

@@ -9,30 +9,12 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeUnavailable,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
-    MemoryProviderDatabaseUnavailable,
-    SQLiteMemoryProviderDatabaseController,
-    seal_existing_memory_provider_database,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseControllerSnapshot as SQLiteMemoryProviderDatabaseControllerSnapshot,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseSessionOutcome as SQLiteMemoryProviderDatabaseSessionOutcome,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseSessionSnapshot as SQLiteMemoryProviderDatabaseSessionSnapshot,
-)
-from branespace.kernel.domain.memory.memory_operations import MemoryProviderDatabaseMode
 
 from .corpus_binding import MemoryCorpusOperationBinding
 from .corpus_controller import _SelectedMemoryTransactionController
+from .corpus_view import unavailable
 from .dtos import (
     MemoryProviderDatabaseOperationSnapshot,
-    MemoryProviderDatabaseSessionMode,
-    MemoryProviderDatabaseSessionOutcome,
-    MemoryProviderDatabaseSessionSnapshot,
 )
 from .manager_binding import MemoryManagerOperationBinding
 from .queries import (
@@ -79,9 +61,9 @@ class MemoryProviderDatabaseOperation:
         "_snapshot",
     )
 
-    def __init__(self, prepared: _PreparedMemoryProviderDatabase, *, corpus_binding=None) -> None:
+    def __init__(self, prepared: _PreparedMemoryProviderDatabase, *, corpus_binding) -> None:
         self._closed = False
-        if corpus_binding is not None and type(corpus_binding) not in {
+        if type(corpus_binding) not in {
             MemoryCorpusOperationBinding,
             MemoryManagerOperationBinding,
             MemoryRebuildOperationBinding,
@@ -90,9 +72,7 @@ class MemoryProviderDatabaseOperation:
                 MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
             )
         self._corpus_binding = corpus_binding
-        self._controller: (
-            SQLiteMemoryProviderDatabaseController | _SelectedMemoryTransactionController | None
-        ) = None
+        self._controller: _SelectedMemoryTransactionController | None = None
         self._entered = False
         self._lock = RLock()
         self._prepared = prepared
@@ -166,9 +146,7 @@ class MemoryProviderDatabaseOperation:
                 ) from None
             self._entered = True
         scope: PluginRuntimeOperationScope | None = None
-        controller: (
-            SQLiteMemoryProviderDatabaseController | _SelectedMemoryTransactionController | None
-        ) = None
+        controller: _SelectedMemoryTransactionController | None = None
         context: MemoryProviderDatabaseContext | None = None
         try:
             if type(self._prepared) is not _PreparedMemoryProviderDatabase:
@@ -181,13 +159,11 @@ class MemoryProviderDatabaseOperation:
                 scope.ensure_active()
                 _revalidate_prepared_memory_provider_database(self._prepared)
 
-            controller = self._open_controller(revalidate=revalidate, scope=scope)
+            controller = self._open_controller(revalidate=revalidate)
 
             def invoke(work: Callable[[Any], Any]) -> Any:
                 if context is None:
-                    raise MemoryProviderDatabaseUnavailable(
-                        MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON
-                    ) from None
+                    raise unavailable() from None
                 return _invoke_provider_transaction(
                     controller=controller,
                     context=context,
@@ -223,17 +199,10 @@ class MemoryProviderDatabaseOperation:
             ) from None
         return self
 
-    def _open_controller(self, *, revalidate, scope):
-        if self._corpus_binding is not None:
-            return self._corpus_binding.open(self._prepared, require_authority=revalidate)
-        # Revectorization still uses its old facet until its typed lifecycle
-        # operations are complete. Selected-corpus failure never falls back.
-        sqlite_binding = seal_existing_memory_provider_database(
-            app_home=self._prepared._app_home, binding=self._prepared.binding
-        )
-        return SQLiteMemoryProviderDatabaseController(
-            binding=sqlite_binding, cancelled=lambda: not scope.active, revalidate=revalidate
-        )
+    def _open_controller(self, *, revalidate):
+        # Every Memory operation binds a typed selected-store view. Missing
+        # coordinates cannot open a private database or invent a new corpus.
+        return self._corpus_binding.open(self._prepared, require_authority=revalidate)
 
     def freeze_and_revoke(self) -> MemoryProviderDatabaseOperationSnapshot | None:
         return self._close(interrupt=False)
@@ -341,9 +310,7 @@ class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
                 ) from None
             self._entered = True
         scope: PluginRuntimeOperationScope | None = None
-        controller: (
-            SQLiteMemoryProviderDatabaseController | _SelectedMemoryTransactionController | None
-        ) = None
+        controller: _SelectedMemoryTransactionController | None = None
         context: MemoryProviderDatabaseContext | None = None
         try:
             if type(self._prepared) is not _PreparedMemoryProfileProviderDatabase:
@@ -356,13 +323,11 @@ class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
                 scope.ensure_active()
                 _revalidate_prepared_memory_profile_provider_database(self._prepared)
 
-            controller = self._open_controller(revalidate=revalidate, scope=scope)
+            controller = self._open_controller(revalidate=revalidate)
 
             def invoke(work: Callable[[Any], Any]) -> Any:
                 if context is None:
-                    raise MemoryProviderDatabaseUnavailable(
-                        MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON
-                    ) from None
+                    raise unavailable() from None
                 return _invoke_provider_transaction(
                     controller=controller,
                     context=context,
@@ -405,7 +370,7 @@ class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
 def _open_memory_provider_database(
     prepared: _PreparedMemoryProviderDatabase,
     *,
-    corpus_binding=None,
+    corpus_binding,
 ) -> MemoryProviderDatabaseOperation:
     """Create an unentered host operation around one sealed preparation."""
 
@@ -415,7 +380,7 @@ def _open_memory_provider_database(
 def _open_memory_profile_provider_database(
     prepared: _PreparedMemoryProfileProviderDatabase,
     *,
-    corpus_binding=None,
+    corpus_binding,
 ) -> _MemoryProfileProviderDatabaseOperation:
     """Create an unentered Task-7 operation for one exact profile preparation."""
 
@@ -424,7 +389,7 @@ def _open_memory_profile_provider_database(
 
 def _invoke_provider_transaction(
     *,
-    controller: SQLiteMemoryProviderDatabaseController | _SelectedMemoryTransactionController,
+    controller: _SelectedMemoryTransactionController,
     context: MemoryProviderDatabaseContext,
     work: Callable[[Any], Any],
 ) -> Any:
@@ -439,9 +404,7 @@ def _invoke_provider_transaction(
                 close = getattr(callback_result, "close", None)
                 if callable(close):
                     close()
-                raise MemoryProviderDatabaseUnavailable(
-                    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON
-                ) from None
+                raise unavailable() from None
             return callback_result
 
         try:
@@ -458,81 +421,26 @@ def _invoke_provider_transaction(
     if failed:
         _revoke_context_no_raise(context)
         _interrupt_controller_no_raise(controller)
-        raise MemoryProviderDatabaseUnavailable(
-            MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON
-        ) from None
+        raise unavailable() from None
     return result
 
 
 def _operation_snapshot_from_controller(
-    snapshot: SQLiteMemoryProviderDatabaseControllerSnapshot
-    | MemoryProviderDatabaseOperationSnapshot,
+    snapshot: MemoryProviderDatabaseOperationSnapshot,
 ) -> MemoryProviderDatabaseOperationSnapshot:
-    if type(snapshot) is MemoryProviderDatabaseOperationSnapshot:
-        snapshot.__post_init__()
-        return snapshot
-    operation_snapshot: MemoryProviderDatabaseOperationSnapshot | None = None
     try:
-        if (
-            type(snapshot) is not SQLiteMemoryProviderDatabaseControllerSnapshot
-            or type(snapshot.sessions) is not tuple
-            or type(snapshot.revoked) is not bool
-            or not snapshot.revoked
-        ):
+        if type(snapshot) is not MemoryProviderDatabaseOperationSnapshot:
             raise ValueError
-        sessions = tuple(
-            _session_snapshot_from_controller(session) for session in snapshot.sessions
-        )
-        candidate = MemoryProviderDatabaseOperationSnapshot(
-            sessions=sessions,
-            revoked=snapshot.revoked,
-            outcome_unknown=any(
-                session.outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN
-                for session in sessions
-            ),
-        )
-        if snapshot.outcome_unknown is not candidate.outcome_unknown:
-            raise ValueError
-        operation_snapshot = candidate
+        snapshot.__post_init__()
     except Exception:
-        pass
-    if operation_snapshot is None:
+        valid = False
+    else:
+        valid = True
+    if not valid:
         raise MemoryProviderDatabaseFacetUnavailable(
             MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
         ) from None
-    return operation_snapshot
-
-
-def _session_snapshot_from_controller(
-    snapshot: SQLiteMemoryProviderDatabaseSessionSnapshot,
-) -> MemoryProviderDatabaseSessionSnapshot:
-    if type(snapshot) is not SQLiteMemoryProviderDatabaseSessionSnapshot:
-        raise ValueError
-    mode = snapshot.mode
-    if mode is MemoryProviderDatabaseMode.READ:
-        application_mode = MemoryProviderDatabaseSessionMode.READ
-    elif mode is MemoryProviderDatabaseMode.WRITE:
-        application_mode = MemoryProviderDatabaseSessionMode.WRITE
-    elif mode is MemoryProviderDatabaseMode.MAINTENANCE:
-        application_mode = MemoryProviderDatabaseSessionMode.MAINTENANCE
-    else:
-        raise ValueError
-    outcome = snapshot.outcome
-    if outcome is SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_READ:
-        application_outcome = MemoryProviderDatabaseSessionOutcome.KNOWN_READ
-    elif outcome is SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED:
-        application_outcome = MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED
-    elif outcome is SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK:
-        application_outcome = MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK
-    elif outcome is SQLiteMemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN:
-        application_outcome = MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN
-    else:
-        raise ValueError
-    return MemoryProviderDatabaseSessionSnapshot(
-        ordinal=snapshot.ordinal,
-        mode=application_mode,
-        outcome=application_outcome,
-    )
+    return snapshot
 
 
 def _is_async_callable(value: Any) -> bool:
@@ -542,13 +450,11 @@ def _is_async_callable(value: Any) -> bool:
 
 
 def _revoked_database_work(_work: Callable[[Any], Any]) -> Any:
-    raise MemoryProviderDatabaseUnavailable(MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON) from None
+    raise unavailable() from None
 
 
 def _interrupt_controller_no_raise(
-    controller: SQLiteMemoryProviderDatabaseController
-    | _SelectedMemoryTransactionController
-    | None,
+    controller: _SelectedMemoryTransactionController | None,
 ) -> None:
     if controller is None:
         return

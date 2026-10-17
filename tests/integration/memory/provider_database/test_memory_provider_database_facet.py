@@ -7,7 +7,7 @@ import unittest
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
-from unittest.mock import PropertyMock, patch
+from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
@@ -37,19 +37,6 @@ from branespace.app.services.memory.provider_databases.queries import (
     _revalidate_prepared_memory_provider_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
-    MemoryProviderDatabaseUnavailable,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseControllerSnapshot as SQLiteMemoryProviderDatabaseControllerSnapshot,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseSessionOutcome as SQLiteMemoryProviderDatabaseSessionOutcome,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseSessionSnapshot as SQLiteMemoryProviderDatabaseSessionSnapshot,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -60,17 +47,17 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.providers.provider_database import (
     OPERATION_BINDING_DIGEST,
     MemoryDatabaseFacetFixture,
     _drift_memory_contract_package,
+    selected_corpus_binding,
 )
 
 
 class MemoryProviderDatabaseFacetTests(unittest.TestCase):
-    def test_source_only_contract_steward_admits_exact_private_database_facet(
-        self,
-    ) -> None:
+    def test_source_only_contract_steward_admits_selected_corpus(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
             provider = fixture.add_provider("source_only_steward")
@@ -83,16 +70,16 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                 },
             )
             prepared = fixture.prepare(mounted, provider)
-
-            with _open_memory_provider_database(prepared) as operation:
+            private = plugin_database_path(fixture.app_home, plugin_id=provider.plugin_id)
+            private.unlink()
+            with _open_memory_provider_database(
+                prepared, corpus_binding=selected_corpus_binding(prepared)
+            ) as operation:
                 result = operation.provider_context.with_transaction(
-                    lambda database: database.execute(
-                        "INSERT INTO memory_items(item_key, item_value) VALUES (?, ?)",
-                        ("source-only", "accepted"),
-                    )
+                    lambda database: database.reserve()
                 )
-
-            self.assertEqual(result, 1)
+            self.assertEqual(result.disposition, "reserved")
+            self.assertFalse(private.exists())
 
     def test_mount_home_and_source_roots_cannot_be_substituted(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -170,7 +157,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self.assertEqual(prepared.binding.operation_binding_digest, OPERATION_BINDING_DIGEST)
             self.assertNotIn(tmpdir, repr(prepared))
 
-            with _open_memory_provider_database(prepared) as operation:
+            with _open_memory_provider_database(
+                prepared, corpus_binding=selected_corpus_binding(prepared)
+            ) as operation:
                 context = operation.provider_context
                 retained = context
                 self.assertEqual(
@@ -183,22 +172,12 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                 self.assertFalse(hasattr(context, "database_path"))
                 self.assertNotIn(tmpdir, repr(context))
                 self.assertEqual(
-                    context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO memory_items(item_key, item_value) VALUES (?, ?)",
-                            ("shared", "first"),
-                        )
-                    ),
-                    1,
+                    context.with_transaction(lambda database: database.reserve().disposition),
+                    "reserved",
                 )
                 self.assertEqual(
-                    context.with_transaction(
-                        lambda database: database.fetch_one(
-                            "SELECT item_value FROM memory_items WHERE item_key = ?",
-                            ("shared",),
-                        )
-                    ),
-                    ("first",),
+                    context.with_transaction(lambda database: database.observation().disposition),
+                    "reserved",
                 )
 
             snapshot = operation.snapshot
@@ -296,119 +275,63 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             with self.subTest(operation=arguments), self.assertRaises(ValueError):
                 MemoryProviderDatabaseOperationSnapshot(**arguments)  # type: ignore[arg-type]
 
-    def test_controller_snapshot_mapping_closes_every_outcome(self) -> None:
-        cases = (
+    def test_selected_controller_snapshot_validates_every_outcome(self):
+        for mode, outcome in (
             (
-                MemoryProviderDatabaseMode.READ,
                 MemoryProviderDatabaseSessionMode.READ,
-                SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_READ,
                 MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
-                False,
             ),
             (
-                MemoryProviderDatabaseMode.WRITE,
                 MemoryProviderDatabaseSessionMode.WRITE,
-                SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
                 MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                False,
             ),
             (
-                MemoryProviderDatabaseMode.MAINTENANCE,
                 MemoryProviderDatabaseSessionMode.MAINTENANCE,
-                SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
                 MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                False,
             ),
             (
-                MemoryProviderDatabaseMode.WRITE,
                 MemoryProviderDatabaseSessionMode.WRITE,
-                SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
                 MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-                False,
             ),
             (
-                MemoryProviderDatabaseMode.WRITE,
                 MemoryProviderDatabaseSessionMode.WRITE,
-                SQLiteMemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
                 MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
-                True,
             ),
-        )
-        for (
-            controller_mode,
-            application_mode,
-            controller_outcome,
-            application_outcome,
-            outcome_unknown,
-        ) in cases:
-            with self.subTest(outcome=controller_outcome):
-                mapped = database_commands._operation_snapshot_from_controller(
-                    SQLiteMemoryProviderDatabaseControllerSnapshot(
-                        sessions=(
-                            SQLiteMemoryProviderDatabaseSessionSnapshot(
-                                ordinal=1,
-                                mode=controller_mode,
-                                outcome=controller_outcome,
-                            ),
-                        ),
-                        revoked=True,
-                    )
-                )
-                self.assertIs(type(mapped), MemoryProviderDatabaseOperationSnapshot)
-                self.assertIs(
-                    mapped.sessions[0].mode,
-                    application_mode,
-                )
-                self.assertIs(
-                    mapped.sessions[0].outcome,
-                    application_outcome,
-                )
-                self.assertIs(mapped.outcome_unknown, outcome_unknown)
-                self.assertNotEqual(
-                    type(mapped.sessions[0].outcome),
-                    type(controller_outcome),
-                )
-
-        malformed = SQLiteMemoryProviderDatabaseControllerSnapshot(
-            sessions=(
-                SQLiteMemoryProviderDatabaseSessionSnapshot(
-                    ordinal=2,
-                    mode=MemoryProviderDatabaseMode.WRITE,
-                    outcome=SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                ),
-            ),
-            revoked=True,
-        )
-        self._assert_facet_unavailable(
-            lambda: database_commands._operation_snapshot_from_controller(malformed)
-        )
-        valid_controller_snapshot = SQLiteMemoryProviderDatabaseControllerSnapshot(
-            sessions=(
-                SQLiteMemoryProviderDatabaseSessionSnapshot(
-                    ordinal=1,
-                    mode=MemoryProviderDatabaseMode.WRITE,
-                    outcome=SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                ),
-            ),
-            revoked=True,
-        )
-        with patch.object(
-            SQLiteMemoryProviderDatabaseControllerSnapshot,
-            "outcome_unknown",
-            new_callable=PropertyMock,
-            return_value=True,
         ):
-            self._assert_facet_unavailable(
-                lambda: database_commands._operation_snapshot_from_controller(
-                    valid_controller_snapshot
-                )
+            unknown = outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN
+            snapshot = MemoryProviderDatabaseOperationSnapshot(
+                (MemoryProviderDatabaseSessionSnapshot(1, mode, outcome),),
+                True,
+                unknown,
             )
+            with self.subTest(mode=mode, outcome=outcome):
+                self.assertIs(
+                    database_commands._operation_snapshot_from_controller(snapshot), snapshot
+                )
+                for field, bad in (
+                    ("revoked", False),
+                    ("outcome_unknown", not unknown),
+                    ("sessions", (object(),)),
+                ):
+                    malformed = replace(snapshot)
+                    object.__setattr__(malformed, field, bad)
+                    self._assert_facet_unavailable(
+                        lambda value=malformed: (
+                            database_commands._operation_snapshot_from_controller(value)
+                        )
+                    )
+        self._assert_facet_unavailable(
+            lambda: database_commands._operation_snapshot_from_controller(object())
+        )
 
     def test_snapshot_mapping_failure_is_sanitized_and_revokes_every_lifetime(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
             provider = fixture.add_provider("snapshot_mapping_failure")
-            operation = _open_memory_provider_database(fixture.prepare(fixture.mount(), provider))
+            operation = _open_memory_provider_database(
+                fixture.prepare(fixture.mount(), provider),
+                corpus_binding=selected_corpus_binding(fixture.prepare(fixture.mount(), provider)),
+            )
             operation.__enter__()
             context = operation.provider_context
             controller = operation._controller
@@ -438,43 +361,34 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                 lambda: controller.with_transaction(lambda _database: None)
             )
 
-    def test_two_plugins_are_resolved_to_distinct_own_databases(self) -> None:
+    def test_two_plugins_have_isolated_receipts_in_one_selected_database(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
-            first = fixture.add_provider("one")
-            second = fixture.add_provider("two")
+            providers = (fixture.add_provider("one"), fixture.add_provider("two"))
             mounted = fixture.mount()
-            first_prepared = fixture.prepare(mounted, first)
-            second_prepared = fixture.prepare(mounted, second)
-
-            for prepared, value in (
-                (first_prepared, "one"),
-                (second_prepared, "two"),
-            ):
-                with _open_memory_provider_database(prepared) as operation:
-                    context = operation.provider_context
-                    context.with_transaction(
-                        lambda database, selected=value: database.execute(
-                            "INSERT INTO memory_items(item_key, item_value) VALUES (?, ?)",
-                            ("same-key", selected),
+            prepared = tuple(fixture.prepare(mounted, provider) for provider in providers)
+            for index, selected in enumerate(prepared):
+                with _open_memory_provider_database(
+                    selected, corpus_binding=selected_corpus_binding(selected)
+                ) as operation:
+                    operation.provider_context.with_transaction(lambda database: database.reserve())
+                    if index == 0:
+                        operation.provider_context.with_transaction(
+                            lambda database: database.decline()
                         )
-                    )
-
             observed = []
-            for prepared in (first_prepared, second_prepared):
-                with _open_memory_provider_database(prepared) as operation:
+            for selected in prepared:
+                with _open_memory_provider_database(
+                    selected, corpus_binding=selected_corpus_binding(selected)
+                ) as operation:
                     observed.append(
                         operation.provider_context.with_transaction(
-                            lambda database: database.fetch_one(
-                                "SELECT item_value FROM memory_items WHERE item_key = ?",
-                                ("same-key",),
-                            )
+                            lambda database: database.observation().disposition
                         )
                     )
-            self.assertEqual(observed, [("one",), ("two",)])
+            self.assertEqual(observed, ["declined", "reserved"])
             self.assertNotEqual(
-                first_prepared.binding.provider_plugin_id,
-                second_prepared.binding.provider_plugin_id,
+                prepared[0].binding.provider_plugin_id, prepared[1].binding.provider_plugin_id
             )
 
     def test_disable_and_artifact_drift_fail_closed_without_deleting_database(self) -> None:
@@ -496,7 +410,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
             self._assert_facet_unavailable(
-                lambda: _open_memory_provider_database(prepared).__enter__()
+                lambda: _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ).__enter__()
             )
             self.assertTrue(database_file.is_file())
 
@@ -516,7 +432,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             staged_runtime.write_text("DRIFTED = True\n", encoding="utf-8")
 
             self._assert_facet_unavailable(
-                lambda: _open_memory_provider_database(prepared).__enter__()
+                lambda: _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ).__enter__()
             )
 
     def test_exact_sidecar_and_current_runtime_scope_are_revalidated(self) -> None:
@@ -537,14 +455,18 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self._assert_facet_unavailable(lambda: fixture.prepare(forged_mount, provider))
 
             prepared = fixture.prepare(mounted, provider)
-            with _open_memory_provider_database(prepared) as operation:
+            with _open_memory_provider_database(
+                prepared, corpus_binding=selected_corpus_binding(prepared)
+            ) as operation:
                 retained = operation.provider_context
                 asyncio.run(mounted.stop())
                 self._assert_provider_unavailable(
                     lambda: retained.with_transaction(lambda _database: None)
                 )
             self._assert_facet_unavailable(
-                lambda: _open_memory_provider_database(prepared).__enter__()
+                lambda: _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ).__enter__()
             )
 
     def test_registry_and_selected_loaded_result_must_be_exact(self) -> None:
@@ -637,7 +559,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             _drift_memory_contract_package(fixture)
 
             self._assert_facet_unavailable(
-                lambda: _open_memory_provider_database(prepared).__enter__()
+                lambda: _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ).__enter__()
             )
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -647,7 +571,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             prepared = fixture.prepare(mounted, provider)
             callback_called = False
 
-            with _open_memory_provider_database(prepared) as operation:
+            with _open_memory_provider_database(
+                prepared, corpus_binding=selected_corpus_binding(prepared)
+            ) as operation:
                 context = operation.provider_context
                 _drift_memory_contract_package(fixture)
 
@@ -668,7 +594,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             (fixture.plugin_root / "core-memory" / "plugin.json").unlink()
 
             self._assert_facet_unavailable(
-                lambda: _open_memory_provider_database(prepared).__enter__()
+                lambda: _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ).__enter__()
             )
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -682,7 +610,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             (conflicting_dir / "plugin.json").write_bytes(steward_manifest.read_bytes())
 
             self._assert_facet_unavailable(
-                lambda: _open_memory_provider_database(prepared).__enter__()
+                lambda: _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ).__enter__()
             )
 
     def test_failure_async_and_control_flow_revoke_provider_context(self) -> None:
@@ -692,7 +622,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
 
-            with _open_memory_provider_database(prepared) as operation:
+            with _open_memory_provider_database(
+                prepared, corpus_binding=selected_corpus_binding(prepared)
+            ) as operation:
                 failed_context = operation.provider_context
 
                 def fail(_database: Any) -> None:
@@ -703,7 +635,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                     lambda: failed_context.with_transaction(lambda _database: None)
                 )
 
-            with _open_memory_provider_database(prepared) as operation:
+            with _open_memory_provider_database(
+                prepared, corpus_binding=selected_corpus_binding(prepared)
+            ) as operation:
                 async_context = operation.provider_context
 
                 async def async_work(_database: Any) -> None:
@@ -715,7 +649,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
             with (
                 self.assertRaises(SystemExit),
-                _open_memory_provider_database(prepared) as operation,
+                _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ) as operation,
             ):
                 control_flow_context = operation.provider_context
 
@@ -739,7 +675,9 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             shared: dict[str, Any] = {}
 
             def run_provider() -> None:
-                operation = _open_memory_provider_database(prepared)
+                operation = _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                )
                 shared["operation"] = operation
                 try:
                     with operation:
@@ -750,10 +688,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                         def blocked(database: Any) -> None:
                             callback_started.set()
                             callback_release.wait(5)
-                            database.execute(
-                                "INSERT INTO memory_items(item_key, item_value) VALUES (?, ?)",
-                                ("interrupted", "must-not-commit"),
-                            )
+                            database.reserve()
 
                         context.with_transaction(blocked)
                 except BaseException as exc:
@@ -776,17 +711,17 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             assert snapshot is not None
             self.assertTrue(snapshot.revoked)
             self.assertTrue(snapshot.outcome_unknown)
-            self.assertIsInstance(shared.get("error"), MemoryProviderDatabaseUnavailable)
+            self.assertIsInstance(shared.get("error"), MemoryCorpusUnavailable)
             self._assert_provider_unavailable(
                 lambda: context.with_transaction(lambda _database: None)
             )
 
     def _assert_provider_unavailable(self, work: Any) -> None:
-        with self.assertRaises(MemoryProviderDatabaseUnavailable) as raised:
+        with self.assertRaises(MemoryCorpusUnavailable) as raised:
             work()
         self.assertEqual(
             str(raised.exception),
-            MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
+            "Memory corpus operation is unavailable.",
         )
         self.assertIsNone(raised.exception.__cause__)
         self.assertIsNone(raised.exception.__context__)

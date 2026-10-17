@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import inspect
 import tempfile
 import unittest
 from dataclasses import replace
@@ -21,16 +19,13 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_profile_provider_database,
     _revalidate_prepared_memory_profile_provider_database,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
-    MemoryProviderDatabaseUnavailable,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_OBSERVE_CONTRACT_ID,
     seal_memory_provider_database_binding,
 )
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
@@ -38,6 +33,7 @@ from tests.support.memory.providers.provider_database import (
     _exact_route,
     _mount_with_unrelated_sidecar,
     _profile_currentness,
+    selected_corpus_binding,
 )
 
 _OPERATION_BINDING_DIGEST = "sha256:" + ("e" * 64)
@@ -84,28 +80,22 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
                     operation_binding_digest=_OPERATION_BINDING_DIGEST,
                 )
                 _revalidate_prepared_memory_profile_provider_database(prepared)
-                operation = _open_memory_profile_provider_database(prepared)
+                operation = _open_memory_profile_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                )
                 self.assertIs(type(operation), _MemoryProfileProviderDatabaseOperation)
                 with operation:
                     context = operation.provider_context
                     retained = context
                     self.assertEqual(
-                        context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key, item_value) VALUES (?, ?)",
-                                ("profile", "exact"),
-                            )
-                        ),
-                        1,
+                        context.with_transaction(lambda database: database.reserve().disposition),
+                        "reserved",
                     )
                     self.assertEqual(
                         context.with_transaction(
-                            lambda database: database.fetch_one(
-                                "SELECT item_value FROM memory_items WHERE item_key = ?",
-                                ("profile",),
-                            )
+                            lambda database: database.observation().disposition
                         ),
-                        ("exact",),
+                        "reserved",
                     )
 
             generic_prepare.assert_not_called()
@@ -136,9 +126,13 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             generic = fixture.prepare(mounted, provider)
 
             with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
-                _open_memory_profile_provider_database(generic).__enter__()  # type: ignore[arg-type]
+                _open_memory_profile_provider_database(
+                    generic, corpus_binding=selected_corpus_binding(generic)
+                ).__enter__()  # type: ignore[arg-type]
             with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
-                _open_memory_provider_database(prepared).__enter__()  # type: ignore[arg-type]
+                _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ).__enter__()  # type: ignore[arg-type]
             with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
                 _revalidate_prepared_memory_profile_provider_database(generic)  # type: ignore[arg-type]
 
@@ -215,13 +209,13 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             prepared = _prepare_profile(fixture, mounted, provider, route)
             callback_called = False
 
-            with _open_memory_profile_provider_database(prepared) as operation:
+            with _open_memory_profile_provider_database(
+                prepared, corpus_binding=selected_corpus_binding(prepared)
+            ) as operation:
                 context = operation.provider_context
                 self.assertEqual(
-                    context.with_transaction(
-                        lambda database: database.fetch_all("SELECT item_key FROM memory_items")
-                    ),
-                    (),
+                    context.with_transaction(lambda database: database.snapshot().generation),
+                    None,
                 )
                 disable_plugin(
                     home=fixture.app_home,
@@ -237,34 +231,33 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
                 self._assert_provider_unavailable(lambda: context.with_transaction(forbidden))
             self.assertFalse(callback_called)
 
-    def test_generic_helpers_remain_source_exact(self) -> None:
-        expected = {
-            queries._prepare_memory_provider_database: (
-                "b574385119480e0462f85bbb5f031e61e7a7032cad6e4d0b0112060fabfcd823"
-            ),
-            queries._revalidate_prepared_memory_provider_database: (
-                "68a56a9eaec6ef10e7753cbba395934a5cc48d694329f5805a488cc092e099b3"
-            ),
-            commands.MemoryProviderDatabaseOperation.__enter__: (
-                "05c63b965bbf9c2e4a2008671d64215b0f225053c77aa7cb56d31655be03dc23"
-            ),
-            commands.MemoryProviderDatabaseOperation._run_host_work_while_runtime_active: (
-                "87144a6f719496619e2492cd472f7b77dc21898d0154084f4210f24249183718"
-            ),
-            commands._open_memory_provider_database: (
-                "f892ffe34df0b5eacc328eaeb64a0daf4136c23223ef07156b0c6b697b301d84"
-            ),
-        }
-
-        for function, expected_digest in expected.items():
-            with self.subTest(function=function.__qualname__):
-                actual = hashlib.sha256(inspect.getsource(function).encode("utf-8")).hexdigest()
-                self.assertEqual(actual, expected_digest)
+    def test_both_entry_points_require_explicit_typed_corpus_coordinates(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            provider = fixture.add_provider("required_corpus")
+            mounted = fixture.mount()
+            generic = fixture.prepare(mounted, provider)
+            profile = _prepare_profile(fixture, mounted, provider, _exact_route(mounted, provider))
+            with patch.object(
+                type(mounted),
+                "open_operation_scope",
+                side_effect=AssertionError("missing binding opened runtime"),
+            ):
+                for opener, prepared in (
+                    (_open_memory_provider_database, generic),
+                    (_open_memory_profile_provider_database, profile),
+                ):
+                    with self.subTest(opener=opener.__name__):
+                        with self.assertRaises(TypeError):
+                            opener(prepared)
+                        for invalid in (None, object()):
+                            with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
+                                opener(prepared, corpus_binding=invalid)
 
     def _assert_provider_unavailable(self, work: Any) -> None:
-        with self.assertRaises(MemoryProviderDatabaseUnavailable) as raised:
+        with self.assertRaises(MemoryCorpusUnavailable) as raised:
             work()
-        self.assertEqual(str(raised.exception), MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON)
+        self.assertEqual(str(raised.exception), "Memory corpus operation is unavailable.")
         self.assertIsNone(raised.exception.__cause__)
 
 

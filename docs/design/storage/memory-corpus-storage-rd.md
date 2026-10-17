@@ -788,11 +788,96 @@ DDL ownership, ready/promotion checks, retirement and complete installed recover
 still require implementation and testing. No first-generation observation,
 read-only query or ordinary plugin activation is authorized to perform DDL.
 
+## Selected-store operation entry only — 2026-10-17
+
+Both generic and profile Memory operation openers now require an explicit typed
+corpus, manager or rebuild binding. Missing, `None` and foreign binding values are
+rejected before a runtime scope opens. The former no-binding branch that sealed
+and opened a private SQLite database is removed, along with its SQLite snapshot
+translation. The operation boundary now uses the existing provider-independent
+corpus error and validates only its application-owned outcome snapshot.
+
+Observe/recall, profile lanes, management and revectorization already supplied
+these exact host bindings. Their authority checks, worker-thread session custody,
+short transactions, revocation and unknown-outcome handling are preserved. A
+selected-store failure cannot choose the legacy database. This removes an old
+entry path; it does not add a compatibility adapter or retarget plugin SQL at Core.
+
+The directly affected synthetic entry tests now use typed reserve/receipt/snapshot
+operations. They prove that removing an old private file does not recreate it,
+replacing or modifying that obsolete file does not control selected-corpus access,
+and identical observation IDs remain isolated by plugin/scope in one database.
+Source release/currentness, revoked authority, asynchronous callbacks, in-flight
+interruption and all transaction outcomes remain covered. Source-hash snapshots
+of superseded implementation functions were replaced with behavioral checks for
+required typed entry, rather than repinned to new implementation bytes.
+
+The reacquisition fixture now publishes a real source generation through
+`MemoryCorpusStore`, reads it through the typed pin view, and arranges replacement
+state through selected-store rebuild/promotion operations. Its deliberate
+missing-pointer corruption affects only the disposable selected database. The
+synthetic plugin declares no private migrations. The tests still verify exact
+Job acquisition, settings/artifact/model drift, source/target classification,
+child-grant revocation and runtime-stop exclusion before handler invocation.
+
+### Focused verification
+
+From the isolated Core checkout, using Python 3.14:
+
+```sh
+python -B -m unittest \
+  tests.integration.memory.provider_database.test_memory_provider_database_facet \
+  tests.integration.memory.profile_data.provider_runtime.test_memory_profile_provider_database_seam \
+  tests.integration.memory.provider_database.test_memory_source_discovery_reuse \
+  tests.integration.memory.provider_database.test_corpus_controller \
+  tests.integration.memory.provider_database.test_selected_profile \
+  tests.integration.memory.provider_database.test_selected_runtime -v
+python -B -m unittest tests.integration.memory.revectorization_execution.test_memory_revectorization_reacquisition -v
+```
+
+The first group passed **48 cases in 59.412 seconds** in
+`/private/tmp/brane-memory-selected-entry-first.log`; the reacquisition module
+passed **23 cases in 21.149 seconds** in
+`/private/tmp/brane-memory-reacquisition-selected-final.log`.
+The two `SelectedActualPluginTests` and six `SelectedActualRebuildTests` also
+passed with `BRANESPACE_MEMORY_PLUGIN_SOURCE` pointing to paired plugin commit
+`5c95ff4`. Their log, `/private/tmp/brane-memory-selected-entry-integration.log`,
+is an initially failing combined run: its 23 legacy reacquisition setups failed
+before conversion. Those failures are resolved by the separate final run above;
+the eight actual-plugin successes are not presented as a green 31-case run.
+Full-manifest installation covers observe/recall/forget and denial; rebuild uses
+the actual plugin handler with synthetic contract/model fixtures. It does not
+claim full installed-artifact recovery qualification.
+
+The same two actual-plugin cases passed on Oracle Free 23.26.3 in **24.613 seconds**:
+
+```sh
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+  PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-record-vectors.py \
+  tests.integration.memory.provider_database.test_selected_actual_plugin.OracleInstalledMemoryTests
+```
+
+Evidence: `/private/tmp/brane-memory-selected-entry-oracle.log`. All three exact
+temporary Oracle principals were removed. No real model or network egress is
+used by these Memory fixtures. The three focused kernel/data-layer/consumer import
+boundary checks passed in **3.196 seconds**, recorded in
+`/private/tmp/brane-memory-selected-entry-boundaries.log`. Ruff, formatting,
+Python parsing and strict structural checks passed for all five affected directory
+scopes, without exceptions. Initial stale source-API/hash test failures remain in
+`/private/tmp/brane-memory-legacy-entry-baseline.log`.
+
+This is focused R&D evidence. PostgreSQL/MySQL and SQL Server were not rerun for
+this entry-path change. Unused private-SQL adapter implementations and older
+unconverted fixtures still require retirement; no claim is made that the entire
+historical Memory suite passes. Native Memory index provisioning and the full
+installed backup/restore workflow remain separate outstanding work.
+
 ## Remaining before dev activation
 
 The converted runtime, actual activation and plugin SQL retirement now have
-focused evidence. Legacy private-SQL Core facets and their synthetic fixtures
-still require review/removal; this cleanup covered the Memory plugin. The
+focused evidence. The ordinary operation entry is selected-store-only. Unused private-SQL adapter
+implementations and remaining historical fixtures still require retirement. The
 current-version adapter archive/snapshot checks above
 do not replace the full installed-plugin backup/restore rehearsal.
 Server-database Job recovery/cancellation workflows beyond the tested promotion

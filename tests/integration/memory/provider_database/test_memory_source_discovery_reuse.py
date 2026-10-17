@@ -33,14 +33,12 @@ from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
     plugin_database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseUnavailable,
-)
 from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import seal_memory_provider_database_binding
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
     _dependent_selections,
@@ -58,6 +56,7 @@ from tests.support.memory.providers.provider_database import (
     _drift_memory_contract_package,
     _exact_route,
     _profile_currentness,
+    selected_corpus_binding,
 )
 
 
@@ -191,8 +190,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         fixture, provider, _, prepared = self._database_preparation()
         with ExitStack() as stack:
             for name in (
-                "lifecycle_records_for_home",
-                "activation_statuses_for_home",
+                "configuration_facts_for_home",
                 "discover_activation_manifest_candidates",
                 "verify_plugin_runtime_artifact_stage",
                 "_require_current_memory_contract_package_and_reference",
@@ -218,15 +216,15 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
             self.assertEqual(migrations.call_count, 5)
             _drift_memory_contract_package(fixture)
             (provider.plugin_dir / "runtime.py").write_text("unloaded source edit")
-            with _open_memory_profile_provider_database(prepared) as operation:
+            with _open_memory_profile_provider_database(
+                prepared, corpus_binding=selected_corpus_binding(prepared)
+            ) as operation:
                 retained = operation.provider_context
                 self.assertEqual(
-                    retained.with_transaction(
-                        lambda database: database.fetch_all("SELECT item_key FROM memory_items")
-                    ),
-                    (),
+                    retained.with_transaction(lambda database: database.snapshot().generation),
+                    None,
                 )
-        with self.assertRaises(MemoryProviderDatabaseUnavailable):
+        with self.assertRaises(MemoryCorpusUnavailable):
             retained.with_transaction(lambda _database: None)
         self.assertFalse(provider.marker_path.exists())
 
@@ -268,12 +266,14 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
     def test_prepared_database_migration_source_drift_blocks_next_callback(self):
         _, provider, _, prepared = self._database_preparation("release_migration")
         calls = []
-        with _open_memory_profile_provider_database(prepared) as operation:
+        with _open_memory_profile_provider_database(
+            prepared, corpus_binding=selected_corpus_binding(prepared)
+        ) as operation:
             context = operation.provider_context
             context.with_transaction(lambda _database: None)
             migration = provider.plugin_dir / "migrations" / "001_memory.sql"
             migration.write_text(migration.read_text() + "\n-- changed migration bytes\n")
-            with self.assertRaises(MemoryProviderDatabaseUnavailable):
+            with self.assertRaises(MemoryCorpusUnavailable):
                 context.with_transaction(lambda _database: calls.append("forbidden"))
         self.assertEqual(calls, [])
         self.assertTrue(operation.snapshot.revoked)
@@ -339,13 +339,15 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         self.assertEqual(release.evidence.activation_event_id, prepared.binding.activation_event_id)
         queries._revalidate_prepared_memory_profile_provider_database(prepared)
 
-    def test_prepared_database_keeps_live_ledger_and_file_custody(self):
+    def test_legacy_private_file_does_not_control_selected_corpus_custody(self):
         for mutation in ("ledger", "replacement"):
             fixture, provider, _, prepared = self._database_preparation("release_" + mutation)
             path = plugin_database_path(fixture.app_home, plugin_id=provider.plugin_id)
             calls = []
             with self.subTest(mutation=mutation):
-                with _open_memory_profile_provider_database(prepared) as operation:
+                with _open_memory_profile_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ) as operation:
                     context = operation.provider_context
                     context.with_transaction(lambda _database: None)
                     if mutation == "ledger":
@@ -358,28 +360,24 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                         replacement = path.with_name("replacement.sqlite3")
                         shutil.copyfile(path, replacement)
                         replacement.replace(path)
-                    with self.assertRaises(MemoryProviderDatabaseUnavailable):
-                        context.with_transaction(
-                            lambda _database, calls=calls: calls.append("forbidden")
-                        )
-                self.assertEqual(calls, [])
+                    self.assertIsNone(
+                        context.with_transaction(lambda database: database.snapshot().generation)
+                    )
+                    context.with_transaction(
+                        lambda _database, calls=calls: calls.append("selected")
+                    )
+                self.assertEqual(calls, ["selected"])
                 self.assertTrue(operation.snapshot.revoked)
 
-    def test_legacy_database_preparation_never_acquires_release_reuse(self):
+    def test_unpublished_database_preparation_never_acquires_release_reuse(self):
         _, _, _, prepared = self._database_preparation("release_legacy", published=False)
         self.assertIsNone(prepared._release_evidence)
-        with (
-            patch.object(
-                queries, "lifecycle_records_for_home", wraps=queries.lifecycle_records_for_home
-            ) as lifecycle,
-            patch.object(
-                queries, "activation_statuses_for_home", wraps=queries.activation_statuses_for_home
-            ) as activation,
-        ):
+        with patch.object(
+            queries, "configuration_facts_for_home", wraps=queries.configuration_facts_for_home
+        ) as facts:
             for _ in range(3):
                 queries._revalidate_prepared_memory_profile_provider_database(prepared)
-        self.assertEqual(lifecycle.call_count, 3)
-        self.assertEqual(activation.call_count, 3)
+        self.assertEqual(facts.call_count, 3)
 
     def test_unreadable_publication_evidence_never_retains_positive_currentness(self):
         with tempfile.TemporaryDirectory() as tmpdir:
