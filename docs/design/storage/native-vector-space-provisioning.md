@@ -940,3 +940,8 @@ The [retirement R&D record](selected-projection-retirement-rd.md) describes the
 restored operator recovery path for frozen indexing generations, immutable
 selected-store receipt custody, and tested PostgreSQL HNSW/Oracle IVF row cleanup.
 Physical native DDL cleanup and release qualification remain separate.
+
+The [native retirement R&D checkpoint](native-vector-retirement-rd.md) records
+operator-only physical cleanup and actual backup/replacement of completed and
+unsettled cleanup. Its remaining scope is explicit; Shell integration and
+release qualification are not established by those adapter checks.

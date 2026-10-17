@@ -127,6 +127,9 @@ def _read_one(connection, transactions, family, identity, journal_type):
     indexed = present and inspect_native_index(
         connection, table, vector_column=3 if family == "message" else 5
     )
+    retirement = journal.read("retire") if family == "message" else None
+    if retirement is not None:
+        _require(retirement["completion_event_id"] is None or not present)
     native = dict(table=present, grant=granted, index=indexed)
     previous = None
     for step in ("table", "grant", "index"):
@@ -141,7 +144,11 @@ def _read_one(connection, transactions, family, identity, journal_type):
                     and steps[previous]["completion_event_id"] is not None
                 )
             )
-            _require(record["completion_event_id"] is None or native[step])
+            _require(
+                record["completion_event_id"] is None
+                or native[step]
+                or (retirement is not None and not present)
+            )
         previous = step
     return dict(
         family=family,

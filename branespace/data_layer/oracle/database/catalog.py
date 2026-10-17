@@ -548,6 +548,9 @@ def _native_one(connection, transactions, family, identity, journal_type):
     )
     obj["granted"] = obj["present"] and inspect_table_grants(connection, table, obj["runtime_user"])
     obj["indexed"] = obj["present"] and inspect_index()
+    retirement = journal.read("retire") if family == "message" else None
+    if retirement is not None:
+        _require_native(retirement["completion_event_id"] is None or not obj["present"])
     native = dict(table=obj["present"], grant=obj["granted"], index=obj["indexed"])
     previous = None
     for step in ("table", "grant", "index"):
@@ -562,7 +565,11 @@ def _native_one(connection, transactions, family, identity, journal_type):
                     and steps[previous]["completion_event_id"] is not None
                 )
             )
-            _require_native(record["completion_event_id"] is None or native[step])
+            _require_native(
+                record["completion_event_id"] is None
+                or native[step]
+                or (retirement is not None and not obj["present"])
+            )
         previous = step
     return obj
 

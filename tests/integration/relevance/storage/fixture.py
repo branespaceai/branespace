@@ -82,6 +82,7 @@ class IsolatedOracleVectorFixture(OracleVectorFixture):
                 test_case.addCleanup(function, *args, **kwargs)
 
         Database.setUpClass()
+        self.owner = Database.owner
         self.runtime = Database.runtime
         self.initialization_identity = Database.initialization_identity
         super().setUp()

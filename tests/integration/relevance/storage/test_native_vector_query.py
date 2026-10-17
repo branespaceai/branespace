@@ -325,9 +325,9 @@ class OracleVectorMetadataCatalogTests(OracleVectorFixture, unittest.TestCase):
     def test_only_exact_static_metadata_view_is_admitted_to_recovery(self):
         with open_connection(self.owner) as connection:
             original = read_catalog(connection)
-            self.assertEqual(
+            self.assertCountEqual(
                 [item["view_name"] for item in original["views"]],
-                ["RELEVANCE_VECTOR_INDEX_METADATA"],
+                ["RELEVANCE_VECTOR_INDEX_METADATA", "MEMORY_VECTOR_INDEX_METADATA"],
             )
             definition = row(
                 connection,

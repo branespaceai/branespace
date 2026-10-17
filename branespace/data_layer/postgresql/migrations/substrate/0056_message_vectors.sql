@@ -7,7 +7,7 @@ CREATE TABLE relevance_native_vector_layouts (
 );
 CREATE TABLE relevance_native_vector_steps (
     job_id TEXT COLLATE "C" NOT NULL REFERENCES relevance_native_vector_layouts(job_id),
-    step TEXT COLLATE "C" NOT NULL CHECK(step IN ('table','grant','index')),
+    step TEXT COLLATE "C" NOT NULL CHECK(step IN ('table','grant','index','retire')),
     intent_event_id TEXT COLLATE "C" NOT NULL UNIQUE REFERENCES events(id),
     completion_event_id TEXT COLLATE "C" UNIQUE REFERENCES events(id),
     PRIMARY KEY(job_id,step),

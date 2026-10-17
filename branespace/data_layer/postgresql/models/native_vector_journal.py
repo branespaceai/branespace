@@ -2,10 +2,17 @@
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.postgresql.relevance.projections import (
+    PostgreSQLRelevanceHostProjectionCoordinationStore,
+)
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionLifecycleState,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import storage_payload_digest
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
+from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
 
 EVENT_SOURCE = "kernel.storage.native_vector_layout"
 
@@ -23,7 +30,50 @@ class LayoutJournal:
         self.events = PostgreSQLEventStore(connection, transactions)
 
     def _payload(self, step):
-        return {"request_digest": self.digest, "step": step, **self.facts}
+        payload = {"request_digest": self.digest, "step": step, **self.facts}
+        if step == "retire":
+            payload.update(self.retirement_facts())
+        return payload
+
+    def retirement_facts(self):
+        """Closed message cleanup authority, reconstructed from canonical retirement."""
+        if self.layouts_table != "relevance_native_vector_layouts":
+            raise NativeVectorLayoutUnavailable("This native family cannot be retired here.")
+        retained = self.connection.execute(
+            "SELECT r.job_id,r.request_digest,j.state AS job_state,g.state AS generation_state,"
+            "EXISTS(SELECT 1 FROM relevance_message_vectors v WHERE v.job_id=r.job_id) AS has_vectors "
+            "FROM relevance_projection_retirements r JOIN jobs j ON j.id=r.job_id "
+            "LEFT JOIN relevance_projection_generations g ON g.job_id=r.job_id WHERE r.job_id=%s",
+            (self.identity,),
+        ).fetchone()
+        if (
+            retained is None
+            or retained["job_state"] != "failed"
+            or retained["has_vectors"]
+            or (retained["generation_state"] not in (None, "abandoned"))
+        ):
+            raise NativeVectorLayoutUnavailable(
+                "Native cleanup requires completed logical retirement."
+            )
+        retirement = ProjectionRetirementRecord(retained["job_id"], retained["request_digest"])
+        coordination = PostgreSQLRelevanceHostProjectionCoordinationStore(
+            self.connection, transactions=self.transactions
+        )
+        record = coordination.get(self.identity)
+        if (
+            record is None
+            or record.lifecycle_state is not RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+        ):
+            raise NativeVectorLayoutUnavailable(
+                "Native cleanup requires a frozen unpublished generation."
+            )
+        event = coordination.read_abandonment(record)
+        if event is None or event.payload["request_digest"] != retirement.request_digest:
+            raise NativeVectorLayoutUnavailable("Native cleanup lacks its canonical abandonment.")
+        return {
+            "retirement_request_digest": retirement.request_digest,
+            "abandonment_event_id": event.id,
+        }
 
     def _append(self, step, phase):
         return self.events.append(

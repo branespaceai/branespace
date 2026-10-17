@@ -17,6 +17,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 )
 from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
 
 
 class NativeVectorLayoutUnavailable(CoreStorageUnavailable):
@@ -136,6 +137,15 @@ class NativeVectorIndexReceipt:
     completion_event_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class NativeVectorRetirementReceipt:
+    """Physical cleanup after canonical retirement; original effect stays uncertain."""
+
+    job_id: str
+    request_digest: str
+    completion_event_id: str
+
+
 class NativeVectorLayoutProvisioner(Protocol):
     """Captured selected adapter/operator, invoked by the host's maintenance owner.
 
@@ -153,5 +163,15 @@ class NativeVectorLayoutProvisioner(Protocol):
         The host owns the maintenance Job and its generation. This method calls
         no embedding provider and does not publish a generation or mark it ready.
         Lost DDL acknowledgement retains intent for exact native reconciliation.
+        """
+        ...
+
+    def retire_message_layout(
+        self, request: ProjectionRetirementRecord
+    ) -> NativeVectorRetirementReceipt | None:
+        """Remove only an exact, canonically abandoned unpublished generation.
+
+        None means the adapter never retained native preparation intent. A lost
+        response reconciles existing retirement intent; it never repeats DDL.
         """
         ...

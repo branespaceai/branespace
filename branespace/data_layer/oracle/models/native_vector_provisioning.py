@@ -1,6 +1,7 @@
 """Bounded online Oracle DDL under separate operator and exact-object custody."""
 
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 from branespace.data_layer.oracle.database.connection import OracleDestination, open_connection
 from branespace.data_layer.oracle.database.locks import session_lock
@@ -25,13 +26,16 @@ from branespace.data_layer.oracle.runtime.personal import _require_personal_name
 from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
 from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.relevance.native_vector_layouts import (
     NativeVectorIndexReceipt,
     NativeVectorLayoutReceipt,
     NativeVectorLayoutRequest,
     NativeVectorLayoutUnavailable,
+    NativeVectorRetirementReceipt,
 )
+from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
 
 
 def require_separate_targets(operator, runtime, revision):
@@ -130,6 +134,174 @@ class OracleNativeVectorLayoutProvisioner:
                 create_index_sql(request),
             )
             return NativeVectorIndexReceipt(request.job_id, journal.digest, completion)
+
+    def retire_message_layout(self, request):
+        """Explicit cleanup of an empty, canonically retired unpublished generation."""
+        with self._retirement_custody(request) as custody:
+            if custody is None:
+                return None
+            connection, transactions, journal, layout, require_current = custody
+            with transactions.transaction():
+                require_current()
+                retained = journal.read("retire")
+                present = inspect_layout(
+                    connection, layout, allow_index=journal.read("index") is not None
+                )
+                if retained is not None:
+                    if present:
+                        raise NativeVectorLayoutUnavailable(
+                            "Native retirement outcome is unresolved; DDL is not replayed."
+                        )
+                    completion = journal.settle("retire")
+                    return NativeVectorRetirementReceipt(
+                        request.job_id, request.request_digest, completion
+                    )
+                if not present:
+                    raise NativeVectorLayoutUnavailable(
+                        "Native object disappeared without retirement intent."
+                    )
+                granted = inspect_grants(connection, layout, self._runtime.user)
+                indexed = inspect_index(connection, layout)
+                if granted != (journal.read("grant") is not None) or indexed != (
+                    journal.read("index") is not None
+                ):
+                    raise NativeVectorLayoutUnavailable(
+                        "Native retirement catalog differs from its intent."
+                    )
+                if (
+                    row(
+                        connection,
+                        "SELECT 1 FROM user_dependencies WHERE referenced_owner=USER "
+                        "AND referenced_name=:name AND referenced_type='TABLE' FETCH FIRST 1 ROW ONLY",
+                        {"name": layout_name(layout.job_id)},
+                    )
+                    is not None
+                ):
+                    raise NativeVectorLayoutUnavailable(
+                        "Native retirement has external dependents."
+                    )
+                journal.enter("retire")
+            # Exact-object custody excludes native readers; logical retirement
+            # fences writes. No CASCADE removes an unrelated relation.
+            if connection.transaction_in_progress:
+                raise NativeVectorLayoutUnavailable(
+                    "Native vector DDL cannot commit a content writer."
+                )
+            connection.call_timeout = 30_000
+            execute(connection, f'DROP TABLE "{layout_name(layout.job_id)}" PURGE')
+            with transactions.transaction():
+                require_current()
+                if inspect_layout(connection, layout, allow_index=True):
+                    raise NativeVectorLayoutUnavailable("Native retirement has not been confirmed.")
+                completion = journal.settle("retire")
+            return NativeVectorRetirementReceipt(request.job_id, request.request_digest, completion)
+
+    @contextmanager
+    def _retirement_custody(self, request):
+        if type(request) is not ProjectionRetirementRecord:
+            raise NativeVectorLayoutUnavailable("Native retirement request is invalid.")
+        with (
+            open_connection(self._runtime) as runtime,
+            OracleUnitOfWork(runtime, readonly=True).read_snapshot(),
+        ):
+            require_runtime_privileges(runtime, self._runtime)
+        with (
+            open_connection(self._operator) as connection,
+            session_lock(
+                connection, self._operator.namespace, "initialization", shared=True
+            ) as maintenance,
+            session_lock(connection, self._operator.namespace, "vector:" + request.job_id) as owner,
+        ):
+            if not admitted_index_version(connection.version):
+                raise NativeVectorLayoutUnavailable(
+                    "Native vector retirement requires its admitted Oracle profile."
+                )
+            transactions = OracleUnitOfWork(connection)
+            coordination = OracleRelevanceHostProjectionCoordinationStore(
+                connection, transactions=transactions
+            )
+            journal = LayoutJournal(
+                connection, transactions, SimpleNamespace(job_id=request.job_id), {}
+            )
+
+            def require_current():
+                maintenance.require_held()
+                owner.require_held()
+                _require_personal_namespace(connection)
+                history = require_session_admission(
+                    connection,
+                    expected_store_id=self._revision.identity.store_id,
+                    expected_revision=self._revision,
+                    transactions=transactions,
+                )
+                if (
+                    journal.retirement_facts()["retirement_request_digest"]
+                    != request.request_digest
+                ):
+                    raise NativeVectorLayoutUnavailable(
+                        "Native retirement request differs from canonical abandonment."
+                    )
+                return history
+
+            with transactions.transaction():
+                history = require_current()
+                retained = row(
+                    connection,
+                    "SELECT intent_event_id FROM relevance_native_vector_steps WHERE job_id=:id AND step='table'",
+                    {"id": request.job_id},
+                )
+                if retained is None:
+                    if (
+                        row(
+                            connection,
+                            "SELECT 1 FROM user_objects WHERE object_name=:name",
+                            {"name": layout_name(request.job_id)},
+                        )
+                        is not None
+                        or row(
+                            connection,
+                            "SELECT 1 FROM relevance_native_vector_layouts WHERE job_id=:id",
+                            {"id": request.job_id},
+                        )
+                        is not None
+                    ):
+                        raise NativeVectorLayoutUnavailable(
+                            "Native object has no retained preparation intent."
+                        )
+                    yield None
+                    return
+                event = journal.events.get_event(retained["intent_event_id"])
+                if event is None:
+                    raise NativeVectorLayoutUnavailable("Native preparation event is missing.")
+                record = coordination.get(request.job_id)
+                layout = NativeVectorLayoutRequest(
+                    request.job_id,
+                    record.authorization_digest,
+                    record.acquisition_generation,
+                    ModelEmbeddingVectorSpace.from_payload(event.payload["vector_space"]),
+                )
+                if layout.vector_space.digest != record.ranking_descriptor.vector_space_digest:
+                    raise NativeVectorLayoutUnavailable(
+                        "Native retirement space differs from its Job."
+                    )
+                facts = request_facts(layout, self._revision, history, self._runtime.user)
+
+                journal = LayoutJournal(connection, transactions, layout, facts)
+                previous = None
+                for step in ("table", "grant", "index"):
+                    retained = journal.read(step)
+                    if (step == "table" and retained is None) or (
+                        retained is not None
+                        and (
+                            retained["completion_event_id"] is None
+                            or (step != "table" and previous is None)
+                        )
+                    ):
+                        raise NativeVectorLayoutUnavailable(
+                            "Uncertain native preparation cannot be retired automatically."
+                        )
+                    previous = retained
+            yield connection, transactions, journal, layout, require_current
 
     @contextmanager
     def _custody(self, request, *, building_index=False):

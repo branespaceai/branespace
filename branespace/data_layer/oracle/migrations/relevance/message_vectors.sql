@@ -18,7 +18,7 @@ CREATE TABLE relevance_native_vector_steps (
     FOREIGN KEY(job_id) REFERENCES relevance_native_vector_layouts(job_id),
     FOREIGN KEY(intent_event_id) REFERENCES events(id),
     FOREIGN KEY(completion_event_id) REFERENCES events(id),
-    CHECK(step IN ('table','grant','index')),
+    CHECK(step IN ('table','grant','index','retire')),
     CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
 )
 /
@@ -28,8 +28,9 @@ CREATE VIEW relevance_vector_index_metadata BEQUEATH DEFINER AS
 SELECT job_id,
     DBMS_METADATA.GET_DDL('VECTOR_INDEX',
         'BNV_' || SUBSTR(RAWTOHEX(STANDARD_HASH(job_id,'SHA256')),1,24) || '_A') AS definition
-FROM relevance_native_vector_steps
+FROM relevance_native_vector_steps s
 WHERE step='index' AND completion_event_id IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM relevance_native_vector_steps r WHERE r.job_id=s.job_id AND r.step='retire')
 WITH READ ONLY
 /
 CREATE TABLE relevance_vector_spaces (

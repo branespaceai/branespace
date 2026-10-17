@@ -155,14 +155,18 @@ test_seed_references_exact_published_base_without_copying_its_identity
 The two `test_retirement_*` methods on
 `tests.integration.relevance.storage.test_provider_state.MySQLProviderStateTests`
 completed its scoped-facade checks. All eight scenarios passed in bounded runs.
-The larger MySQL batches remain an unresolved environment/reliability observation:
-one hit 240 seconds, and the observed retry passed four cases before losing the
-server connection during ordinary identity admission in the fifth case, which
-also disrupted later setup/cleanup. That fifth case passed alone in 6.861 seconds;
-the two remaining facade cases passed in 12.144 seconds in another fresh
-container. Passing container health reported running, no OOM and exit code zero;
-that does not explain the preceding failed container. No production timeout was
-raised and no claim of MySQL stress qualification is made.
+A diagnostic rerun confirmed the larger batch's server failure: Docker reported
+`OOMKilled=true` and exit 137 at the fixture's 1 GiB memory limit. The same eight
+checks then passed together in 49.342 seconds with a 2 GiB disposable-container
+limit. Peak sampled cgroup usage was 1,319,428,096 bytes; the server remained
+running with no OOM and exit code zero before cleanup. A delayed 45-second stack
+dump caught normal final-test schema setup; the test subsequently completed.
+This establishes adequate resources for this fixture, not a universal product
+memory minimum or MySQL stress qualification. Application timeouts are unchanged.
+The diagnostic logs are `/private/tmp/brane-mysql-batch-memory-observation.log`
+and `/private/tmp/brane-mysql-retirement-2gb.log`. The eight checks are the same
+checks counted above, not eight additional checks. All owned containers were
+removed and the live development home remained untouched.
 
 Preserved MySQL logs use the same prefix with `mysql.log`, `mysql-observed.log`,
 `mysql-diagnostic.log`, `mysql-seed.log` and `mysql-facade.log`. The original runner's
@@ -179,8 +183,9 @@ covered the lost-abort case; no independent architecture choice was introduced.
 
 ## Remaining scope
 
-Physical removal of obsolete native tables/indexes remains separate. Retirement
-does not replay, settle or erase uncertain native DDL and does not grant a feature
-plugin DDL access. SQL Server execution has not been run for this change. Native
+Physical removal is now exercised through a separate, closed adapter operation;
+see [the native cleanup checkpoint](native-vector-retirement-rd.md) for its bounded
+scope and outstanding Shell integration. Logical retirement does not replay,
+settle or erase uncertain native DDL and grants no feature-plugin DDL access. SQL Server execution has not been run for this change. Native
 engine admission, managed online provisioning, exhaustive qualification, shipping
 artifacts and public release are not established by these focused checks.
