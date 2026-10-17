@@ -21,24 +21,15 @@ from branespace.app.services.relevance.query import diagnostics as query_diagnos
 from branespace.app.services.relevance.query import invocations as query_invocations
 from branespace.app.services.relevance.query.invocations import RelevanceQueryInvocationState
 from branespace.app.services.relevance.runtime.context import (
-    RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
-    RelevanceHostProjectionWorkerOperationBindingContext,
     RelevanceQueryProviderContext,
-    _seal_relevance_host_projection_worker_context,
     _valid_query_inputs,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    PluginMigration,
-    connect_plugin_database,
-    plugin_database_path,
-    run_plugin_migrations,
+from branespace.app.services.relevance.runtime.worker_context import (
+    RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
+    RelevanceHostProjectionWorkerOperationBindingContext,
 )
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    RelevanceProviderDatabaseMigration,
-    RelevanceProviderDatabaseMode,
-    RelevanceProviderDatabaseOperationBinding,
     SQLiteRelevanceProviderDatabaseController,
-    seal_existing_relevance_provider_database,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
@@ -363,85 +354,6 @@ class RelevanceProviderContextTests(unittest.TestCase):
         for value in rejected:
             with self.subTest(value_type=type(value[0]).__name__ if value else "empty"):
                 self.assertFalse(_valid_query_inputs(value))
-
-    def test_recovery_worker_context_exposes_no_embedding_authority(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        home = Path(temporary.name).resolve()
-        migration = PluginMigration(
-            migration_path="migrations/001_relevance.sql",
-            sql="CREATE TABLE recovery_proofs (digest TEXT PRIMARY KEY);",
-        )
-        connection = connect_plugin_database(
-            plugin_database_path(home, plugin_id="ai.branespace.relevance.fixture")
-        )
-        try:
-            run_plugin_migrations(
-                connection,
-                plugin_id="ai.branespace.relevance.fixture",
-                plugin_version="1.0.0",
-                manifest_digest=_digest("1"),
-                migrations=(migration,),
-            )
-        finally:
-            connection.close()
-        database = SQLiteRelevanceProviderDatabaseController(
-            binding=seal_existing_relevance_provider_database(
-                app_home=home,
-                binding=RelevanceProviderDatabaseOperationBinding(
-                    provider_id="ai.branespace.relevance.fixture.query",
-                    provider_plugin_id="ai.branespace.relevance.fixture",
-                    plugin_version="1.0.0",
-                    activated_manifest_digest=_digest("1"),
-                    runtime_artifact_revision=_digest("2"),
-                    provider_runtime_artifact_digest=_digest("3"),
-                    operation_binding_digest=_digest("4"),
-                    mode=RelevanceProviderDatabaseMode.MAINTENANCE,
-                    migrations=(
-                        RelevanceProviderDatabaseMigration(
-                            migration_path=migration.migration_path,
-                            checksum=migration.checksum,
-                        ),
-                    ),
-                ),
-            )
-        )
-        base = _base_generation()
-        binding = replace(
-            _worker_binding(),
-            operation_kind="seed",
-            base_generation=base,
-            base_generation_digest=base.digest,
-            from_revision=0,
-            through_revision=1,
-            base_generation_handoff=_base_handoff(base),
-        )
-        context = _seal_relevance_host_projection_worker_context(
-            operation_binding_context=binding,
-            provider_database=database,
-            vector_space=None,
-            embed_documents=None,
-        )
-        try:
-            self.assertEqual(context.base_generation_handoff, _base_handoff(base))
-            self.assertEqual(
-                context.operation_binding_context.base_generation_handoff,
-                context.base_generation_handoff,
-            )
-            with self.assertRaises(RuntimeConnectionResolutionError):
-                context.embed_documents(text_inputs=("must not reach a model",))
-            with self.assertRaises(RuntimeConnectionResolutionError):
-                _ = context.vector_space
-            context.provider_database.with_transaction(
-                lambda private: private.execute(
-                    "INSERT INTO recovery_proofs (digest) VALUES (?)",
-                    (_digest("5"),),
-                )
-            )
-        finally:
-            context._revoke()
-        with self.assertRaises(RuntimeConnectionResolutionError):
-            _ = context.base_generation_handoff
 
 
 class RelevanceQueryCompletionCustodyTests(unittest.TestCase):

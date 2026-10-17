@@ -18,6 +18,9 @@ from branespace.app.services.relevance.maintenance.service import (
     RelevanceHostProjectionMaintenanceService,
 )
 from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
+from branespace.data_layer.sqlite.relevance.projections.provider_database import (
+    SQLiteRelevanceProviderDatabaseController,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -25,6 +28,11 @@ from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnk
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.relevance.custody.test_selected_sources import SelectedSourcesContract, clock
 from tests.integration.relevance.runtime.test_selected_planner import SelectedPlannerContract
+from tests.integration.relevance.storage.fixture import (
+    MySQLVectorFixture,
+    OracleVectorFixture,
+    SQLServerVectorFixture,
+)
 from tests.integration.substrate.persistence.test_conversation_storage import (
     ConversationStorageContract,
 )
@@ -33,6 +41,9 @@ from tests.integration.substrate.persistence.test_direct_turn_storage import (
     DirectTurnContract,
 )
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED
 
 
 class SelectedWorkerContract:
@@ -88,7 +99,61 @@ class SelectedWorkerContract:
 
     def test_real_worker_embeds_private_message_and_promotes_durable_job(self):
         service, authorization = self.start()
-        self.finish(service, authorization)
+        with (
+            patch.object(
+                SQLiteRelevanceProviderDatabaseController,
+                "with_transaction",
+                side_effect=AssertionError("private database forbidden"),
+            ),
+        ):
+            self.finish(service, authorization)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            record = session.relevance_projections.get_promoted_for_route(
+                authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+            )
+            vectors = session.message_vectors.read_page(job_id=record.job_id)
+            self.assertEqual(len(vectors), 1)
+            self.assertEqual(session.message_vectors.count(job_id=record.job_id), 1)
+            source = session.relevance_messages.get(vectors[0].message_id)
+            self.assertEqual(vectors[0].content_object_id.value, source.content_object_id)
+            self.assertEqual(source.conversation_id, self.focus)
+            self.assertEqual(
+                str(session.relevance_generations.get(job_id=record.job_id).state), "ready"
+            )
+            journal = session.relevance_journal.list_page(job_id=record.job_id)
+            self.assertEqual(len(journal), 2)
+            self.assertTrue(all(str(item.state) == "completed" for item in journal))
+
+    def test_failed_publication_rolls_back_vectors_receipt_and_progress_together(self):
+        service, _authorization = self.start()
+        with self.storage.session(readonly=True) as session:
+            store_type = type(session.relevance_generations)
+        save = store_type.save
+
+        def fail_after_progress(store, *, record, previous, scope):
+            result = save(store, record=record, previous=previous, scope=scope)
+            if (
+                previous is not None
+                and record.indexed_through_revision > previous.indexed_through_revision
+            ):
+                raise RuntimeError("Synthetic failure after provider progress write")
+            return result
+
+        with patch.object(store_type, "save", fail_after_progress):
+            attempt = service.run_once()
+        self.assertEqual(attempt.reason_code, "relevance.maintenance.provider_outcome_unresolved")
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            record = session.relevance_projections.get(attempt.job_id)
+            journal = session.relevance_journal.get(
+                job_id=record.job_id, operation_id=record.inflight_operation.operation_id
+            )
+            self.assertEqual(str(journal.state), "embedding_dispatched")
+            self.assertIsNone(journal.response_utf8)
+            self.assertEqual(session.message_vectors.count(job_id=record.job_id), 0)
+            self.assertEqual(
+                session.relevance_generations.get(job_id=record.job_id).indexed_through_revision, 0
+            )
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
     def test_contended_acquisition_waits_without_dispatch_then_promotes(self):
         service, authorization = self.start()
@@ -340,3 +405,36 @@ class PostgreSQLSelectedWorkerTests(SelectedWorkerContract, PostgreSQLRestoreFix
         with self.provider().session(readonly=True) as session, session.read_snapshot():
             self.history = session.history.current()
         self.storage = self.provider(self.history)
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleSelectedWorkerTests(SelectedWorkerContract, unittest.TestCase):
+    def setUp(self):
+        test_case = self
+
+        class Database(OracleVectorFixture):
+            @classmethod
+            def addClassCleanup(cls, function, *args, **kwargs):
+                test_case.addCleanup(function, *args, **kwargs)
+
+        Database.setUpClass()
+        self.runtime = Database.runtime
+        self.initialization_identity = Database.initialization_identity
+        OracleVectorFixture.setUp(self)
+        self.storage = self.provider
+
+
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
+class MySQLSelectedWorkerTests(SelectedWorkerContract, MySQLVectorFixture, unittest.TestCase):
+    def setUp(self):
+        MySQLVectorFixture.setUp(self)
+        self.storage = self.provider
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
+class SQLServerSelectedWorkerTests(
+    SelectedWorkerContract, SQLServerVectorFixture, unittest.TestCase
+):
+    def setUp(self):
+        SQLServerVectorFixture.setUp(self)
+        self.storage = self.provider

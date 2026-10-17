@@ -7,6 +7,7 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from ..sources.storage import (
+    RelevanceSourceStorage,
     relevance_source_storage,
     require_relevance_storage_provider,
     runtime_relevance_storage_binding,
@@ -92,6 +93,15 @@ class RelevanceProjectionStorage:
     @property
     def history(self):
         return self._history
+
+    def bind_session(self, session):
+        """Compose owner checks within an already-open selected transaction."""
+        source = RelevanceSourceStorage(
+            session=session, expected_history=self._history, existing_snapshot=True
+        )
+        if self._principal is not None and source.principal != self._principal:
+            raise CoreStorageUnavailable("Index Job owner private scope changed.")
+        return ProjectionStorageSession(source)
 
     @contextmanager
     def open(self, *, readonly=False):

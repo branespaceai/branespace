@@ -58,8 +58,7 @@ def require_native_search(request, record, publication):
         facts["source_authority_id"] != MESSAGE_SOURCE_AUTHORITY_ID
         or facts["source_corpus_id"] != MESSAGE_SOURCE_CORPUS_ID
         or facts["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID
-        or len(record.facet_set.declarations) != 1
-        or record.facet_set.declarations[0].facet_id != "message.text"
+        or not any(item.facet_id == "message.text" for item in record.facet_set.declarations)
         or descriptor.vector_space_digest != space.digest
         or descriptor.dimensions != space.dimensions
         or descriptor.normalization != space.payload["normalization"]
@@ -91,8 +90,7 @@ def require_publication(job_id, vector_space, vectors, record):
         or descriptor.dimensions != vector_space.dimensions
         or descriptor.normalization != vector_space.payload["normalization"]
         or descriptor.metric != "cosine"
-        or len(record.facet_set.declarations) != 1
-        or record.facet_set.declarations[0].facet_id != "message.text"
+        or not any(item.facet_id == "message.text" for item in record.facet_set.declarations)
         or record.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE
     ):
         raise MessageVectorStorageError("Message vector Job or space differs.")

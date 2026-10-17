@@ -635,21 +635,126 @@ a replacement exception. Ruff, AST parsing and the default structure checks
 passed for the three affected code directories; the structure report is
 `/private/tmp/brane-provider-state-structure.json`.
 
+## Real text-worker integration checkpoint — 2026-10-17
+
+The actual host maintenance worker and first-party Local Vector plugin now use
+an operation-scoped typed view over the selected database for text-message
+indexing. The view exposes captured source references, journal records,
+generation progress, bounded vector publication and seed copying. It exposes no
+SQL executor, native session, credentials, DDL or other Job. The real composition
+validates the exact current operation, maintenance grant and message ownership in
+the same selected snapshot/writer. Full route and model authority remain checked
+at dispatch and receipt release.
+
+The model is called outside database transactions. After its response is
+validated, the bounded vector batch, lexical terms, provider receipt and generation
+progress commit together. The plugin retains ranking and recovery-proof behavior;
+Core retains checkpoint and promotion authority. Recovery contexts have no model
+or vector access, and an uncertain transaction cannot release a successful
+receipt even when plugin code catches the exception. Incremental generation
+seeding reuses the exact captured published base and currently eligible messages.
+
+The worker context is separate from the query context. A regression makes the
+old private SQLite controller raise if the real indexing worker enters it. The
+scenario still passes and reads the resulting vectors, receipts and progress
+from the selected database. This proves the worker path only: the query path and
+legacy plugin activation schema are still pending replacement.
+
+Focused results, using the isolated plugin checkout through
+`BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017`:
+
+- SQLite: all 11 `SQLiteSelectedWorkerTests` passed in 38.879 seconds. They cover
+  initial indexing, incremental reuse, lost provider replies, uncertain Core
+  checkpoint acknowledgement, contention, revoked authority, foreign sources,
+  deletion, atomic rollback and model dispatch outside a writer.
+- PostgreSQL: three real-worker cases (initial, incremental and lost response)
+  plus the vector-count/eligibility case passed in 118.119 seconds.
+- MySQL: two real-worker cases (initial and incremental) plus the
+  vector-count/eligibility case passed in 82.974 seconds.
+- The three new worker-context cases, nine SQLite provider-state cases, three
+  worker-binding cases and one import-boundary check passed together: 16 tests
+  in 8.515 seconds. A separate five-test effects/boundary run passed in 11.173
+  seconds; three of those worker scenarios overlap the final SQLite run.
+
+The model is deterministic test infrastructure; these runs send no real
+conversation content to a model provider. Server-engine runs use disposable
+namespaces or containers and do not change the live development database.
+
+Commands from the isolated Core checkout:
+
+```sh
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.relevance.runtime.test_selected_worker.SQLiteSelectedWorkerTests
+
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py \
+  tests.integration.relevance.runtime.test_selected_worker.PostgreSQLSelectedWorkerTests.test_real_worker_embeds_private_message_and_promotes_durable_job \
+  tests.integration.relevance.runtime.test_selected_worker.PostgreSQLSelectedWorkerTests.test_incremental_generation_reuses_prior_vectors_and_embeds_only_new_message \
+  tests.integration.relevance.runtime.test_selected_worker.PostgreSQLSelectedWorkerTests.test_lost_provider_response_recovers_receipt_with_a_fresh_service \
+  tests.integration.relevance.storage.test_message_vectors.PostgreSQLMessageVectorTests.test_source_archive_filters_and_content_deletion_removes_vectors
+
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/run_mysql_generations_2gb.py \
+  tests.integration.relevance.runtime.test_selected_worker.MySQLSelectedWorkerTests.test_real_worker_embeds_private_message_and_promotes_durable_job \
+  tests.integration.relevance.runtime.test_selected_worker.MySQLSelectedWorkerTests.test_incremental_generation_reuses_prior_vectors_and_embeds_only_new_message \
+  tests.integration.relevance.storage.test_message_vectors.MySQLMessageVectorTests.test_source_archive_filters_and_content_deletion_removes_vectors
+```
+
+Logs are `/private/tmp/brane-selected-worker-sqlite-final.log`,
+`/private/tmp/brane-selected-worker-postgresql-final.log`,
+`/private/tmp/brane-selected-worker-mysql.log`,
+`/private/tmp/brane-worker-context-boundaries.log`, and
+`/private/tmp/brane-worker-effects-boundaries.log`.
+
+The first real SQLite run exposed a nested source snapshot; current-source checks
+now participate in the existing selected transaction. A second exposed an overly
+narrow facet-declaration check: a text-message generation can declare other
+facets, although this slice still rejects non-text materials before model
+dispatch. PostgreSQL caught a Boolean predicate copied from integer-backed
+adapters; the corrected native query passed the final run. These failures remain
+in the earlier `brane-selected-worker-{first,second,postgresql}.log` logs.
+
+Oracle's real worker workflow is **not verified**. Repeated disposable runs
+failed at different setup/permission stages with listener connection refusal;
+the protected diagnostic retained only error codes `DPY-6005`, `DPY-6000` and
+`ORA-12516` in `/private/tmp/brane-selected-worker-oracle-cause.log`. No database
+configuration was changed. Earlier native-vector and facade checks do not prove
+this longer workflow. SQL Server execution remains unrun without a local ODBC
+driver.
+
+The existing query-context synthetic fixture also fails before provider entry
+with `route_no_longer_current`. The same selected test fails with the committed
+query-context source restored temporarily, so it is not caused by this worker
+extraction. Evidence is `/private/tmp/brane-query-context-baseline.log`. Query
+fixtures and older maintenance tests that stub private SQL still need conversion;
+this checkpoint does not claim those suites pass.
+
+Ruff, AST parsing and diff whitespace checks passed for the touched code. The
+15 affected Core directory scopes pass the default structure checker
+(`/private/tmp/brane-worker-core-structure.json`). The Local Vector package has an
+existing mixed files/subdirectories layout violation, recorded in
+`/private/tmp/brane-plugin-worker-structure.json`; it is unresolved and is not
+claimed compliant or silently exempted.
+
 ## Outstanding before dev cutover
 
-The existing relevance plugin still uses its old private database path. This
-checkpoint does not claim to fix live Semantic Space or remove that split yet.
-The next integration must wire the typed maintenance transaction into the actual
-worker, add the scoped query operations, retain receipt/checkpoint/promotion/
-deletion/recovery semantics, and remove the raw private-SQL facade. It must cover
-other facets and record sources, not silently route them to SQLite. Native
-similarity-search support must be exercised through the chosen adapter with
-explicit supported versions.
+The existing relevance query path and plugin activation still use the old private
+database path. This checkpoint does not claim to fix live Semantic Space or remove
+the whole split. Scoped query operations, operator retirement, other facets and
+record sources must move to selected storage without a private SQLite fallback.
+Native capability discovery, planner selection and provisioning still need to be
+composed with the actual worker and query path; adapter-level ANN evidence alone
+is insufficient. The existing PostgreSQL/MySQL worker evidence covers bounded
+exact text indexing, not their native ANN profiles.
 
 Memory's proposition/version/vector/forget state, ordinary plugin activation
 records, skill operation ledgers and the remaining relational normalization in
-the audit are unfinished. SQL Server native execution, complete fresh-instance
-integration, coordinated deletion/rebuild and current-version recovery remain
-required. Native recovery profiles are intentionally not repinned during R&D.
-No old-home import, compatibility shim, dev reset, Core restart, public deployment
-or release qualification is part of this checkpoint.
+the audit are unfinished. Oracle's real workflow, SQL Server native execution,
+complete fresh-instance integration, coordinated deletion/rebuild and
+current-version recovery remain required. Native recovery profiles are
+intentionally not repinned during R&D. No old-home import, compatibility shim,
+dev reset, Core restart, public deployment or release qualification is part of
+this checkpoint.

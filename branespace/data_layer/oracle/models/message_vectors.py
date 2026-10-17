@@ -154,6 +154,19 @@ class OracleMessageVectorStore:
             )
         )
 
+    def count(self, *, job_id):
+        self._require_readable()
+        require_page(job_id, None, 1)
+        result = self._row(
+            "SELECT COUNT(*) AS vector_count FROM relevance_message_vectors v "
+            "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
+            "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
+            "AND s.content_object_id=m.content_object_id "
+            "WHERE v.job_id=:1 AND s.eligible=1",
+            (job_id,),
+        )
+        return result["vector_count"]
+
     def read_candidates(self, *, job_id, vector_space, candidates):
         self._require_readable()
         require_candidates(job_id, vector_space, candidates)

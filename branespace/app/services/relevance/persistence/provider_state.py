@@ -5,13 +5,19 @@ from threading import Lock, get_ident
 from typing import Literal
 
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionOperationKind,
+)
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageProvider,
     ConversationStorageSession,
 )
 from branespace.kernel.ports.relevance.message_vectors import MessageVector, MessageVectorCandidate
-from branespace.kernel.ports.relevance.projection_generations import ProjectionGenerationRecord
+from branespace.kernel.ports.relevance.projection_generations import (
+    ProjectionGenerationRecord,
+    ProjectionPublicationState,
+)
 from branespace.kernel.ports.relevance.projection_journal import (
     ProjectionOperationRecord,
     ProjectionOperationState,
@@ -21,6 +27,8 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    ProjectionSeedPage,
+    ProjectionStorageBinding,
     ProjectionStorageUnavailable,
 )
 
@@ -72,10 +80,18 @@ class SelectedProjectionStateController:
         self._require_current = require_current
         self._vector_space = vector_space
         self._allowed = {item.message_id: item.content_object_id for item in allowed_vectors}
+        self._binding = ProjectionStorageBinding(
+            record.job_id, record.inflight_operation, request_digest, phase, allowed_vectors
+        )
         self._thread = get_ident()
         self._lock = Lock()
         self._active, self._busy = True, False
         self._unknown: TransactionOutcomeUnknownError | None = None
+
+    @property
+    def binding(self):
+        self._require_live()
+        return self._binding
 
     def with_snapshot(self, work):
         return self._run(work, writing=False)
@@ -212,6 +228,64 @@ class _ProjectionStateTransaction:
         return self.__invoke(
             lambda session, _: session.relevance_generations.get(job_id=self.__owner._record.job_id)
         )
+
+    def vector_count(self):
+        def count(session, _):
+            if self.__owner._phase != "execute":
+                raise ProjectionStorageUnavailable("Recovery has no vector access.")
+            return session.message_vectors.count(job_id=self.__owner._record.job_id)
+
+        return self.__invoke(count)
+
+    def seed_vectors(self, *, after_message_id=None):
+        def seed(session, scope):
+            owner = self.__owner
+            base = owner._record.base_generation
+            journal = self.operation()
+            if (
+                owner._phase != "execute"
+                or owner._vector_space is None
+                or base is None
+                or owner._record.inflight_operation.operation_kind
+                is not RelevanceHostProjectionOperationKind.SEED
+                or journal is None
+                or journal.state is not ProjectionOperationState.RESERVED
+            ):
+                raise ProjectionStorageUnavailable("Exact seed operation is unavailable.")
+            parent = session.relevance_projections.get(base.job_id)
+            publication = session.relevance_generations.get(job_id=base.job_id)
+            if (
+                parent is None
+                or parent.as_promoted_base_generation() != base
+                or publication is None
+                or publication.state is not ProjectionPublicationState.READY
+                or publication.indexed_through_revision != base.indexed_through_revision
+                or (
+                    publication.base_job_id is not None
+                    and not publication.inherited_state_materialized
+                )
+                or parent.ranking_descriptor.vector_space_digest != owner._vector_space.digest
+            ):
+                raise ProjectionStorageUnavailable("Exact published seed base is unavailable.")
+            if after_message_id is None and session.message_vectors.count(job_id=base.job_id) == 0:
+                return ProjectionSeedPage(after_message_id, 0, True)
+            vectors = session.message_vectors.read_page(
+                job_id=base.job_id, after_message_id=after_message_id
+            )
+            if vectors:
+                session.message_vectors.publish(
+                    job_id=owner._record.job_id,
+                    vector_space=owner._vector_space,
+                    vectors=vectors,
+                    scope=scope,
+                )
+            return ProjectionSeedPage(
+                vectors[-1].message_id if vectors else after_message_id,
+                len(vectors),
+                len(vectors) < 32,
+            )
+
+        return self.__invoke(seed, writing=True)
 
     def save_operation(self, record, *, previous):
         def save(session, scope):

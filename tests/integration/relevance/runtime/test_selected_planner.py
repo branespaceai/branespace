@@ -146,7 +146,9 @@ class SelectedPlannerContract:
         return route
 
     def authorize(self):
-        missing = self.route()["embedding_permission"]
+        route = self.route()
+        self.assertIn("embedding_permission", route, route)
+        missing = route["embedding_permission"]
         response = self.client.post(
             API + "/embedding-authorizations/grant",
             headers=AUTHORIZATION,

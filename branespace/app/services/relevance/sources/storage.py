@@ -1,6 +1,6 @@
 """Pinned personal Core source storage; shared namespaces need scoped service readers."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
@@ -32,11 +32,12 @@ def require_relevance_storage_provider(
 
 
 class RelevanceSourceStorage:
-    def __init__(self, *, session, expected_history=None):
+    def __init__(self, *, session, expected_history=None, existing_snapshot=False):
         if session is None:
             raise CoreStorageUnavailable("Selected relevance storage is unavailable.")
         self.session = session
-        with session.read_snapshot():
+        with nullcontext() if existing_snapshot else session.read_snapshot():
+            session.require_coherent_read()
             self.history = session.history.require_current(expected_history)
             self.principal = self._personal_scope()
         self.messages, self.feedback = session.relevance_messages, session.feedback

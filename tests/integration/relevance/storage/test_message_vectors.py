@@ -466,8 +466,11 @@ class MessageVectorContract:
 
     def test_source_archive_filters_and_content_deletion_removes_vectors(self):
         job, space, vectors, conversation = self.fixture()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.count(job_id=job), 0)
         self.publish(job, space, vectors)
         with self.provider.session() as session, session.transaction():
+            self.assertEqual(session.message_vectors.count(job_id=job), 2)
             session.events.append(
                 event_type="kernel.conversation.session.archived",
                 source="kernel.conversation.runtime",
@@ -476,6 +479,7 @@ class MessageVectorContract:
             )
         self.assertEqual(self.read(job), ())
         with self.provider.session() as session, session.transaction() as scope:
+            self.assertEqual(session.message_vectors.count(job_id=job), 0)
             session.events.append(
                 event_type="kernel.conversation.session.restored",
                 source="kernel.conversation.runtime",
@@ -487,6 +491,8 @@ class MessageVectorContract:
             )
             self.assertEqual(session.message_vectors._read_terms(job, (vectors[0].message_id,)), {})
         self.assertEqual(self.read(job), (vectors[1],))
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.count(job_id=job), 1)
 
     def test_writer_scope_and_read_snapshot_are_required(self):
         job, space, vectors, _ = self.fixture()
@@ -497,6 +503,8 @@ class MessageVectorContract:
                 )
             with self.assertRaises(TransactionScopeError):
                 session.message_vectors.read_page(job_id=job)
+            with self.assertRaises(TransactionScopeError):
+                session.message_vectors.count(job_id=job)
         self.publish(job, space, vectors)
         for bound in (0, 33, True):
             with self.assertRaises(MessageVectorStorageError):

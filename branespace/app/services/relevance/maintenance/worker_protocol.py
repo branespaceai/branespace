@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -12,9 +13,6 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    RelevanceProviderDatabaseMode,
-)
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.commands import (
     INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
@@ -34,21 +32,20 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
     relevance_host_projection_maintenance_grant,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.relevance.message_vectors import MessageVectorCandidate
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..persistence.projections import projection_storage_snapshot
-from ..runtime.context import (
+from ..persistence.provider_state import SelectedProjectionStateController
+from ..runtime.worker_context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
     RelevanceHostProjectionWorkerOperationBindingContext,
     _seal_relevance_host_projection_worker_context,
     _validated_base_generation_handoff,
-)
-from ..runtime.database import (
-    open_relevance_provider_database_controller,
-    prepare_relevance_provider_database_binding,
 )
 from ..sources.canonical import is_message_source
 from ..sources.message_images import require_message_image_material_authority
@@ -192,26 +189,10 @@ class RelevanceHostProjectionWorkerInvoker:
         )
         if request.payload.get("base_generation_handoff") != handoff:
             raise RelevanceHostProjectionMaintenanceUnavailable("base-generation handoff changed")
-        activated_provider = (
-            prepared.activated_provider if recovery else prepared.provider_plan.activated_provider
-        )
-        database_binding = prepare_relevance_provider_database_binding(
-            app_home=self._app_home,
-            activated_provider=activated_provider,
-            provider_id=record.authorization.payload["provider_id"],
-            provider_plugin_id=record.authorization.payload["provider_plugin_id"],
-            provider_runtime_artifact_digest=(
-                prepared.sealed_route.provider.provider_runtime_artifact_digest
-                if retirement
-                else record.authorization.payload["provider_runtime_artifact_digest"]
-            ),
-            operation_binding_digest=request.digest,
-            mode=(
-                RelevanceProviderDatabaseMode.READ
-                if retirement_lookup
-                else RelevanceProviderDatabaseMode.MAINTENANCE
-            ),
-        )
+        if retirement:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "selected-storage generation retirement is not available"
+            )
 
         def require_current() -> None:
             self._require_operation_current(
@@ -223,10 +204,14 @@ class RelevanceHostProjectionWorkerInvoker:
             )
             require_material_authority()
 
-        def require_material_authority() -> None:
+        def require_material_authority(selected=None) -> None:
             # A retained batch is no authority to disclose a now-unowned resource.
             # Recovery-only requests carry no items and gain no content access.
-            with projection_storage_snapshot(storage=self._storage) as storage:
+            with (
+                projection_storage_snapshot(storage=self._storage)
+                if selected is None
+                else nullcontext(selected)
+            ) as storage:
                 for item, tombstone in (
                     *((item, False) for item in request.payload.get("items", ())),
                     *((item, True) for item in request.payload.get("tombstones", ())),
@@ -251,10 +236,10 @@ class RelevanceHostProjectionWorkerInvoker:
                     else:
                         storage.source.require_owned_record(identity)
 
-        def require_database_effect_current() -> None:
+        def require_database_effect_current(selected=None) -> None:
             # The full source/provider/ranking plan is fenced before provider
             # dispatch, around every embedding egress, and before receipt
-            # release. Provider-private database effects need the cheaper exact
+            # release. Selected-database provider effects need the cheaper exact
             # durable-operation and maintenance-grant fence so transaction
             # count cannot multiply catalog/model-plan reconstruction cost.
             self._require_operation_authority_current(
@@ -262,15 +247,51 @@ class RelevanceHostProjectionWorkerInvoker:
                 prepared=prepared,
                 operation=operation,
                 retirement=retirement,
+                selected=selected,
             )
 
         def require_embedding_current() -> None:
             require_database_effect_current()
             require_material_authority()
 
-        database = open_relevance_provider_database_controller(
-            binding=database_binding,
-            revalidate=require_database_effect_current,
+        vector_space = (
+            None
+            if recovery
+            else prepared.provider_plan.document_embedding_child.binding.vector_space
+        )
+        allowed_vectors = []
+        with projection_storage_snapshot(storage=self._storage) as storage:
+            require_material_authority(storage)
+            for item in request.payload.get("items", ()):
+                if (
+                    not is_message_source(prepared.source)
+                    or item["facet"]["facet_id"] != "message.text"
+                    or "document_text" not in item
+                ):
+                    raise RelevanceHostProjectionMaintenanceUnavailable(
+                        "selected-storage vector facet is not available"
+                    )
+                message = storage.source.messages.get(item["target"]["brane_id"])
+                if message is None or message.reference != item["target"]:
+                    raise RelevanceHostProjectionMaintenanceUnavailable("message source changed")
+                allowed_vectors.append(
+                    MessageVectorCandidate(message.message_id, ObjectId(message.content_object_id))
+                )
+
+        def require_selected_current(session):
+            selected = self._storage.bind_session(session)
+            require_database_effect_current(selected)
+            require_material_authority(selected)
+
+        database = SelectedProjectionStateController(
+            provider=self._storage.provider,
+            history=self._storage.history,
+            record=record,
+            request_digest=request.digest,
+            phase="recover_receipt" if recovery else "execute",
+            require_current=require_selected_current,
+            vector_space=vector_space,
+            allowed_vectors=tuple(allowed_vectors),
         )
         binding = RelevanceHostProjectionWorkerOperationBindingContext(
             schema_id=RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
@@ -320,6 +341,11 @@ class RelevanceHostProjectionWorkerInvoker:
                     "relevance document embedding is unavailable"
                 )
             require_current()
+            database.require_outside_transaction()
+            if material_inputs is None and text_inputs != tuple(
+                item["document_text"] for item in request.payload.get("items", ())
+            ):
+                raise RelevanceHostProjectionMaintenanceUnavailable("text batch changed")
             if material_inputs is not None:
                 expected = tuple(
                     item.get(
@@ -362,14 +388,9 @@ class RelevanceHostProjectionWorkerInvoker:
                 )
             return result.response
 
-        vector_space = (
-            None
-            if recovery
-            else prepared.provider_plan.document_embedding_child.binding.vector_space
-        )
         context = _seal_relevance_host_projection_worker_context(
             operation_binding_context=binding,
-            provider_database=database,
+            projection_storage=database,
             vector_space=vector_space,
             embed_documents=None if recovery else embed_documents,
         )
@@ -381,6 +402,7 @@ class RelevanceHostProjectionWorkerInvoker:
         scope = self._mounted_runtime.open_operation_scope()
         try:
             raw = scope._run_while_active(invoke_current_worker)
+            database.require_outside_transaction()  # A caught uncertain outcome cannot release a receipt.
             if retirement:
                 result = validate_retirement_receipt(raw, request=request, record=record)
                 require_current()
@@ -478,10 +500,15 @@ class RelevanceHostProjectionWorkerInvoker:
         prepared: PreparedRelevanceHostProjectionOperation,
         operation: RelevanceHostProjectionOperation,
         retirement: bool = False,
+        selected=None,
     ) -> None:
-        """Fence one private database effect without reconstructing the full plan."""
+        """Fence one selected-database effect without reconstructing the full plan."""
 
-        with projection_storage_snapshot(storage=self._storage) as storage:
+        with (
+            projection_storage_snapshot(storage=self._storage)
+            if selected is None
+            else nullcontext(selected)
+        ) as storage:
             store = storage.projections
             durable = store.get(record.job_id)
             frozen = store.get_outcome_unknown_for_source(

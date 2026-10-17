@@ -111,6 +111,14 @@ class MessageVectorCandidate:
 
 
 class MessageVectorStore(Protocol):
+    def count(self, *, job_id: str) -> int:
+        """Count currently eligible stored messages in the caller's snapshot.
+
+        This performs no vector/material reads and grants no query authority.
+        A generation with no retained vectors has count zero.
+        """
+        ...
+
     def read_candidates(
         self,
         *,
