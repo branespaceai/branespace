@@ -195,6 +195,7 @@ class _Harness:
             _MemoryRevectorizationProviderContextPhase.BUILD
         ),
         authorization_state: MemoryRevectorizeJobAuthorizationState | None = None,
+        prepare_generation=None,
     ) -> None:
         self.phase = phase
         self.authorization_state = (
@@ -249,6 +250,7 @@ class _Harness:
             ),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             host_checkpoint=self._checkpoint,
+            host_prepare_generation=prepare_generation,
             host_reserve_cutover=(
                 self._reserve_cutover
                 if phase

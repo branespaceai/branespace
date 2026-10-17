@@ -1,0 +1,111 @@
+"""A scoped maintenance phase outside content transactions and before embeddings."""
+
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, patch
+
+from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_provider_context import (
+    MemoryRevectorizeJobAuthorizationState as State,
+)
+from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_provider_context import (
+    _Harness,
+    _successful_embedding_result,
+    provider_context,
+)
+from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_provider_context import (
+    _MemoryRevectorizationContextOutcomeUnknown as Unknown,
+)
+from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_provider_context import (
+    _MemoryRevectorizationContextUnavailable as Unavailable,
+)
+
+
+class NativePreparationContextTests(unittest.TestCase):
+    def confirm(self, harness):
+        harness.context.provider_database.with_transaction(harness.confirmation_work)
+
+    def test_preparation_follows_committed_confirmation_and_precedes_model(self):
+        calls = []
+        harness = _Harness(prepare_generation=lambda: calls.append("prepare"))
+        self.confirm(harness)
+        harness.context.prepare_generation()
+        self.assertEqual(calls, ["prepare"])
+        with patch.object(
+            provider_context,
+            "_invoke_presealed_model_embedding",
+            return_value=_successful_embedding_result(1),
+        ) as model:
+            harness.context.embed_documents(text_inputs=("Synthetic fact",))
+        model.assert_called_once()
+
+    def test_missing_preparation_blocks_model_dispatch(self):
+        prepare = Mock(return_value=None)
+        harness = _Harness(prepare_generation=prepare)
+        self.confirm(harness)
+        with (
+            patch.object(provider_context, "_invoke_presealed_model_embedding") as model,
+            self.assertRaises(Unavailable),
+        ):
+            harness.context.embed_documents(text_inputs=("Synthetic fact",))
+        prepare.assert_not_called()
+        model.assert_not_called()
+
+    def test_arguments_nested_call_and_cancelled_job_do_not_reach_operator(self):
+        for mode in ("argument", "nested", "cancelled", "unconfirmed"):
+            with self.subTest(mode=mode):
+                prepare = Mock(return_value=None)
+                harness = _Harness(prepare_generation=prepare)
+                if mode != "unconfirmed":
+                    self.confirm(harness)
+                if mode == "cancelled":
+                    harness.authorization_state = State.CANCEL_REQUESTED
+                with self.assertRaises(Unavailable):
+                    if mode == "argument":
+                        harness.context.prepare_generation(sql="arbitrary")
+                    elif mode == "nested":
+                        harness.context.provider_database.with_transaction(
+                            lambda _, current=harness: current.context.prepare_generation()
+                        )
+                    else:
+                        harness.context.prepare_generation()
+                prepare.assert_not_called()
+
+    def test_lost_maintenance_acknowledgement_preserves_unknown_and_blocks_model(self):
+        harness = _Harness(prepare_generation=Mock(side_effect=TimeoutError("synthetic")))
+        self.confirm(harness)
+        with self.assertRaises(Unknown):
+            harness.context.prepare_generation()
+        self.assertTrue(harness.controller.freeze().outcome_unknown)
+        with (
+            patch.object(provider_context, "_invoke_presealed_model_embedding") as model,
+            self.assertRaises(Unavailable),
+        ):
+            harness.context.embed_documents(text_inputs=("Synthetic fact",))
+        model.assert_not_called()
+
+    def test_cross_thread_and_retained_context_cannot_prepare(self):
+        for mode in ("thread", "revoked"):
+            with self.subTest(mode=mode):
+                prepare = Mock(return_value=None)
+                harness = _Harness(prepare_generation=prepare)
+                self.confirm(harness)
+                if mode == "thread":
+                    with ThreadPoolExecutor(max_workers=1) as pool, self.assertRaises(Unavailable):
+                        pool.submit(harness.context.prepare_generation).result()
+                else:
+                    harness.controller.interrupt()
+                    with self.assertRaises(Unavailable):
+                        harness.context.prepare_generation()
+                prepare.assert_not_called()
+
+    def test_interrupted_preparation_cannot_release_success(self):
+        harness = None
+
+        def prepare():
+            harness.controller.interrupt()
+
+        harness = _Harness(prepare_generation=prepare)
+        self.confirm(harness)
+        with self.assertRaises(Unavailable):
+            harness.context.prepare_generation()
+        self.assertTrue(harness.controller.freeze().outcome_unknown)

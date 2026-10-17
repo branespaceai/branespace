@@ -980,3 +980,95 @@ initial-generation preparation, a sealed Memory index recipe and index-construct
 phase, native candidate search under the existing eligibility/ranking contract,
 managed composition and the other selected adapters. This slice neither promotes
 an index nor claims full installed-plugin, mixed-engine or release qualification.
+
+
+## Memory host invocation with native preparation (R&D, 2026-10-17)
+
+The existing Memory rebuild workflow now invokes the captured selected-adapter
+preparation port. Both the server wake worker and the CLI foreground driver pass
+that host-owned port to the acquired Job runner. It is not published on plugin
+runtime metadata, rediscovered from a path, or exposed as operator credentials.
+This is implementation of the approved bounded provisioning decision, not a new
+maintenance authority or release-qualified workflow.
+
+The first-party Memory handler commits its source confirmation and shadow rebuild
+record, then calls the argument-free `prepare_generation()` context operation
+before its first embedding batch. The host checks the exact acquired authorization,
+vector space and settings revision from the selected store, ends that read snapshot,
+and asks the captured adapter to prepare the target. The adapter revalidates its
+own store/history, acquisition, source and write-fence custody around DDL. Content
+transactions and ordinary runtime credentials do not perform schema changes.
+
+Preparation is confined to the build phase and current owner thread. Nested calls,
+caller-supplied arguments, missing source confirmation, cancellation and retained
+contexts cannot reach the maintenance callback. Embedding is blocked until native
+preparation succeeds. An interruption or lost acknowledgement retains an unknown
+outcome; it cannot release embedding success or manufacture a terminal rebuild
+proof. Existing cancellation/cutover/promotion reconciliation keeps its own lanes.
+
+The existing driver's bounded reacquisition can reconcile a previously created
+exact table and continue without repeating CREATE. If entered DDL has no matching
+object, later wakeups retain the unresolved outcome, do not repeat the DDL and do
+not embed. A partially committed batch resumes from its durable checkpoint rather
+than embedding it again. The old generation remains active until normal promotion.
+
+### Focused host-workflow evidence
+
+All runs used the isolated Core/plugin worktrees and disposable homes/schemas.
+The real plugin was selected with
+`BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory`.
+No external embedding service was called; the fixture model records each synthetic
+batch while the actual Memory strategy, host runner and selected adapter execute.
+
+- The native Oracle happy path prepared before model dispatch, mirrored all ten
+  vectors, and completed without a private database. It passed in
+  `/private/tmp/brane-memory-native-host-oracle-isolated.log`.
+- Lost-acknowledgement reconciliation and unresolved-absence/no-replay checks
+  passed as two cases in 32.741 seconds in
+  `/private/tmp/brane-memory-native-host-oracle-recovery.log`.
+- Restart after a committed batch, cancellation after a batch, and cancellation
+  before a shadow generation passed as three cases in 42.448 seconds in
+  `/private/tmp/brane-memory-native-host-oracle-lifecycle.log`.
+- The six existing actual-plugin SQLite rebuild cases passed in 11.301 seconds
+  in `/private/tmp/brane-memory-native-host-sqlite.log`.
+- Twenty-six context checks, twelve wake-worker checks and three import/SQL
+  boundary checks passed as 41 cases in 14.900 seconds in
+  `/private/tmp/brane-memory-native-host-focused.log`.
+- Twelve CLI lifecycle/composition checks passed in 0.287 seconds in
+  `/private/tmp/brane-memory-native-host-cli.log`. The existing start/cancel tests
+  now assert that the exact captured port reaches the foreground driver.
+- Fourteen first-party Memory strategy checks passed in 0.012 seconds in
+  `/private/tmp/brane-memory-native-plugin-strategy-final.log`.
+
+The Oracle commands used `PYTHONPATH="$PWD"` and the existing
+`/private/tmp/brane-run-oracle-record-vectors.py` runner followed by exact methods
+on `tests.integration.memory.revectorization_execution.test_selected_native_rebuild.OracleNativeActualRebuildTests`.
+The SQLite, context, wake-worker and CLI commands used Python 3.14
+`-B -m unittest` with the corresponding test modules/classes. Plugin tests used
+`PYTHONPATH=<isolated-core>:memory:memory/tests` and
+`-B -m unittest discover -s memory/tests -p test_local_vector_memory_revectorization.py -v`.
+
+Initial failure evidence is retained. One context test exposed interruption losing
+its unknown outcome and passed after correction. The first combined Oracle run
+reused plugin settings across scenarios; the fixture now owns a fresh schema per
+test. The first lost-ack assertion expected a wakeup to stop after one attempt,
+but the existing driver correctly reacquired and reconciled the exact table.
+The replacement test explicitly verifies the higher acquisition generation,
+exactly one CREATE, one grant and no model dispatch before reconciliation. Those
+initial runs are not described as green module-wide runs.
+
+Ruff checks, formatting and diff checks passed for every changed Python file.
+Eleven affected directory scopes passed the strict structure checker with no
+exceptions; the detailed output is
+`/private/tmp/brane-memory-native-host-structure.json`. All twenty exact temporary
+Oracle principals from the four host-workflow runs were verified absent; see
+`/private/tmp/brane-memory-native-host-cleanup-check.txt`.
+
+The implementation review also found and connected the CLI foreground path, which
+otherwise would have omitted the captured preparation port. Native readiness is
+still narrower than ANN readiness: this slice prepares/mirrors a rebuild table,
+but does not select an ANN recipe or make an index query-eligible. Initial model
+selection, a sealed Memory index recipe, index construction, native candidate
+querying, managed composition and other native adapters remain outstanding.
+No full installed workflow, live dev-home reset/activation, compatibility repin,
+release artifact or release qualification was performed.

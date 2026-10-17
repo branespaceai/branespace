@@ -44,7 +44,10 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         self.storage_provider = object()
         selection = patch("branespace.app.cli.commands.agentic.memory.select_core_storage")
         self.addCleanup(selection.stop)
-        selection.start().return_value.conversation_storage.return_value = self.storage_provider
+        selected = selection.start().return_value
+        selected.conversation_storage.return_value = self.storage_provider
+        self.native_vector_layouts = object()
+        selected.memory_native_vector_layouts.return_value = self.native_vector_layouts
 
     def test_help_exposes_only_the_three_dedicated_commands(self) -> None:
         code, stdout, stderr = self.run_cli(["memory", "revectorize", "--help"])
@@ -195,6 +198,7 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             actor_id=ACTOR_ID,
         )
         driver_type.assert_called_once_with(
+            native_vector_layouts=self.native_vector_layouts,
             app_home=APP_HOME,
             plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
             mounted_runtime=runtime,
@@ -281,6 +285,7 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             actor_id=ACTOR_ID,
         )
         driver_type.assert_called_once_with(
+            native_vector_layouts=self.native_vector_layouts,
             app_home=APP_HOME,
             plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
             mounted_runtime=runtime,

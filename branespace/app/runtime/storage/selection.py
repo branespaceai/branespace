@@ -25,6 +25,7 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.kernel.ports.governance.browser_bindings import LocalShellBrowserBindingStore
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.storage import CoreStorageBootstrap
@@ -222,6 +223,10 @@ class SelectedCoreStorage:
     def native_vector_layouts(self) -> NativeVectorLayoutProvisioner | None:
         """Captured operator port; never rediscover a destination or open storage."""
         return self._services.native_vector_layouts
+
+    def memory_native_vector_layouts(self) -> MemoryNativeVectorLayoutProvisioner | None:
+        """Captured Memory maintenance port; no selection or database side effects."""
+        return self._services.memory_native_vector_layouts
 
     def conversation_storage(self) -> ConversationStorageProvider:
         return self._services.conversations

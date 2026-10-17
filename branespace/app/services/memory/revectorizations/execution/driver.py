@@ -26,6 +26,7 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
     MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
     MemoryRevectorizeJobAuthorizationRecord,
 )
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 
 from .acquisition import (
     _MemoryRevectorizationJobAcquisitionLane,
@@ -210,6 +211,7 @@ class _MemoryRevectorizationDriver:
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime,
         _runner: _MemoryRevectorizationRunner = _run_memory_revectorization_job_once,
+        native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
     ) -> None:
         exact_home, exact_roots = _require_driver_host(
             app_home=app_home,
@@ -224,6 +226,10 @@ class _MemoryRevectorizationDriver:
         self._storage_provider = runtime_storage_provider(
             exact_home, mounted_runtime.loading_result
         )
+        if native_vector_layouts is not None:
+            from functools import partial
+
+            _runner = partial(_runner, native_vector_layouts=native_vector_layouts)
         self._runner = _runner
 
     def __repr__(self) -> str:

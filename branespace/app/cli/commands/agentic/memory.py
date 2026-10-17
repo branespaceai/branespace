@@ -125,8 +125,10 @@ def register_memory_parsers(
 def run_memory_revectorize_start(args: argparse.Namespace) -> int:
     source_roots = plugin_source_roots_from_args(args)
     try:
+        selected = select_core_storage(resolve_home(args.home))
         result, status = start_and_drive_memory_revectorization_from_local_operator(
-            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
+            storage_provider=selected.conversation_storage(),
+            native_vector_layouts=selected.memory_native_vector_layouts(),
             home=args.home,
             memory_provider_id=args.memory_provider_id,
             memory_scope_id=args.memory_scope_id,
@@ -164,8 +166,10 @@ def run_memory_revectorize_start(args: argparse.Namespace) -> int:
 def run_memory_revectorize_cancel(args: argparse.Namespace) -> int:
     source_roots = plugin_source_roots_from_args(args)
     try:
+        selected = select_core_storage(resolve_home(args.home))
         result, status = cancel_and_drive_memory_revectorization_from_local_operator(
-            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
+            storage_provider=selected.conversation_storage(),
+            native_vector_layouts=selected.memory_native_vector_layouts(),
             home=args.home,
             job_id=args.job_id,
             plugin_source_roots=source_roots,

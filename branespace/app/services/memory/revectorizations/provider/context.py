@@ -90,6 +90,9 @@ class _MemoryRevectorizationProviderContextController:
         "_failure_state",
         "_fatal_base_exception",
         "_host_checkpoint",
+        "_host_prepare_generation",
+        "_preparation_in_flight",
+        "_generation_prepared",
         "_host_reserve_cutover",
         "_job_authorization_digest",
         "_job_id",
@@ -136,6 +139,7 @@ class _MemoryRevectorizationProviderContextController:
         command_origin: str,
         host_checkpoint: Callable[[], _MemoryRevectorizationContextCheckpoint],
         host_reserve_cutover: (Callable[[], _MemoryRevectorizationContextCheckpoint] | None),
+        host_prepare_generation: Callable[[], None] | None = None,
     ) -> None:
         try:
             if not isinstance(app_home, Path):
@@ -176,6 +180,10 @@ class _MemoryRevectorizationProviderContextController:
                 phase=phase,
                 role=active_generation_role,
             )
+            if host_prepare_generation is not None and _rejects_async_or_generator_callable(
+                host_prepare_generation
+            ):
+                raise ValueError
             _validate_embedding_child(
                 phase=phase,
                 child=document_embedding_child,
@@ -201,6 +209,9 @@ class _MemoryRevectorizationProviderContextController:
         self._failure_state: str | None = None
         self._fatal_base_exception: BaseException | None = None
         self._host_checkpoint = host_checkpoint
+        self._host_prepare_generation = host_prepare_generation
+        self._preparation_in_flight = False
+        self._generation_prepared = host_prepare_generation is None
         self._host_reserve_cutover = host_reserve_cutover
         self._job_authorization_digest = job_authorization_digest
         self._job_id = job_id
@@ -248,7 +259,7 @@ class _MemoryRevectorizationProviderContextController:
         with self._lock:
             if get_ident() != self._owner_thread_id:
                 self._mark_failure_locked("provider_failed")
-            if self._database_in_flight or self._embedding_in_flight or self._terminal_in_flight:
+            if self._activity_in_flight_locked():
                 self._mark_outcome_unknown_locked(None)
             if self._embedding_requires_private_commit and self._known_private_outcome is None:
                 self._mark_failure_locked("provider_failed")
@@ -295,6 +306,8 @@ class _MemoryRevectorizationProviderContextController:
     def interrupt(self) -> None:
         with self._lock:
             self._active = False
+            if self._preparation_in_flight:
+                self._mark_outcome_unknown_locked(None)
             if self._known_private_outcome is None and not self._outcome_unknown:
                 self._mark_failure_locked("provider_failed")
         self._revoke_pin_no_raise()
@@ -381,6 +394,48 @@ class _MemoryRevectorizationProviderContextController:
                 self._embedding_requires_private_commit = False
         return result
 
+    def _prepare_generation(self, *, args: tuple[object, ...], kwargs: dict[str, object]) -> None:
+        with self._lock:
+            self._require_live_owner_locked()
+            if (
+                args
+                or kwargs
+                or self._phase is not _MemoryRevectorizationProviderContextPhase.BUILD
+                or self._active_generation_role_value
+                is not _MemoryRevectorizationActiveGenerationRole.SOURCE_ACTIVE
+                or self._activity_in_flight_locked()
+                or not self._source_confirmation_committed
+                or self._embedding_requires_private_commit
+            ):
+                self._mark_failure_locked("provider_failed")
+                raise _context_unavailable() from None
+            self._preparation_in_flight = True
+        try:
+            self._require_checkpoint_state(MemoryRevectorizeJobAuthorizationState.ACTIVE)
+            if self._host_prepare_generation is not None:
+                try:
+                    result = self._host_prepare_generation()
+                    if _is_escaped_async_or_generator(result):
+                        _close_escaped_callable_result(result)
+                        raise _context_unavailable()
+                    if result is not None:
+                        raise _context_unavailable()
+                except BaseException as exc:
+                    # The adapter may have committed DDL before acknowledgement.
+                    # Its canonical intent remains the recovery authority.
+                    with self._lock:
+                        self._mark_outcome_unknown_locked(exc)
+                    if not isinstance(exc, Exception):
+                        raise
+                    raise _context_outcome_unknown() from None
+            self._require_checkpoint_state(MemoryRevectorizeJobAuthorizationState.ACTIVE)
+            with self._lock:
+                self._require_live_owner_locked()
+                self._generation_prepared = True
+        finally:
+            with self._lock:
+                self._preparation_in_flight = False
+
     def _embed_documents(
         self,
         *,
@@ -402,6 +457,7 @@ class _MemoryRevectorizationProviderContextController:
                 or type(self._document_embedding_child) is not _PresealedModelEmbeddingChild
                 or self._activity_in_flight_locked()
                 or not self._source_confirmation_committed
+                or not self._generation_prepared
                 or self._embedding_requires_private_commit
             ):
                 self._mark_failure_locked("provider_failed")
@@ -606,7 +662,7 @@ class _MemoryRevectorizationProviderContextController:
         self._require_checkpoint_state(expected_state)
         with self._lock:
             self._require_live_owner_locked()
-            if self._database_in_flight or self._embedding_in_flight:
+            if self._database_in_flight or self._embedding_in_flight or self._preparation_in_flight:
                 self._mark_failure_locked("provider_failed")
                 raise _context_unavailable() from None
             if not terminal and self._terminal_in_flight:
@@ -830,7 +886,12 @@ class _MemoryRevectorizationProviderContextController:
             raise _context_unavailable() from None
 
     def _activity_in_flight_locked(self) -> bool:
-        return self._database_in_flight or self._embedding_in_flight or self._terminal_in_flight
+        return (
+            self._database_in_flight
+            or self._embedding_in_flight
+            or self._terminal_in_flight
+            or self._preparation_in_flight
+        )
 
     def _mark_failure_locked(self, state: str) -> None:
         if self._known_private_outcome is not None or self._outcome_unknown:

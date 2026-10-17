@@ -9,6 +9,7 @@ from branespace.app.services.extensions.runtime import (
     load_and_mount_plugin_runtime,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 
 from ..execution.driver import _MemoryRevectorizationDriver
 from .cancel import cancel_memory_revectorization_from_local_operator
@@ -31,6 +32,7 @@ _LIVE_JOB_STATES = frozenset(("queued", "running"))
 def start_and_drive_memory_revectorization_from_local_operator(
     *,
     storage_provider: ConversationStorageProvider,
+    native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
     home: Path | None,
     memory_provider_id: str,
     memory_scope_id: str,
@@ -81,6 +83,7 @@ def start_and_drive_memory_revectorization_from_local_operator(
         result = command_result
         try:
             status = _drive_live_job(
+                native_vector_layouts=native_vector_layouts,
                 storage_provider=storage_provider,
                 result_app_home=result.app_home,
                 source_roots=source_roots,
@@ -106,6 +109,7 @@ def start_and_drive_memory_revectorization_from_local_operator(
 def cancel_and_drive_memory_revectorization_from_local_operator(
     *,
     storage_provider: ConversationStorageProvider,
+    native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
     home: Path | None,
     job_id: str,
     plugin_source_roots: Iterable[Path],
@@ -136,6 +140,7 @@ def cancel_and_drive_memory_revectorization_from_local_operator(
         )
         asyncio.run(mounted_runtime.start())
         status = _drive_live_job(
+            native_vector_layouts=native_vector_layouts,
             storage_provider=storage_provider,
             result_app_home=result.app_home,
             source_roots=source_roots,
@@ -158,6 +163,7 @@ def cancel_and_drive_memory_revectorization_from_local_operator(
 def _drive_live_job(
     *,
     storage_provider: ConversationStorageProvider,
+    native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
     result_app_home: Path | None,
     source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
@@ -169,6 +175,7 @@ def _drive_live_job(
     if result_app_home is None:
         raise RuntimeError("Memory revectorization foreground drive unavailable.")
     driver = _MemoryRevectorizationDriver(
+        native_vector_layouts=native_vector_layouts,
         app_home=result_app_home,
         plugin_source_roots=source_roots,
         mounted_runtime=mounted_runtime,

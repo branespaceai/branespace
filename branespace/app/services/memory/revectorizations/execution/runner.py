@@ -25,6 +25,7 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from ..provider.checkpoints import (
@@ -125,6 +126,7 @@ def _run_memory_revectorization_job_once(
     mounted_runtime: MountedPluginRuntime,
     job_id: str,
     lane: _MemoryRevectorizationJobAcquisitionLane,
+    native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> _MemoryRevectorizationRunnerResult:
     """Run one exact Memory revectorization lane without a generic worker seam."""
 
@@ -191,6 +193,7 @@ def _run_memory_revectorization_job_once(
         )
         operation.__enter__()
         controller = _provider_context_controller(
+            native_vector_layouts=native_vector_layouts,
             app_home=exact_home,
             source_roots=source_roots,
             mounted_runtime=mounted_runtime,
@@ -294,6 +297,7 @@ def _provider_context_controller(
     mounted_runtime: MountedPluginRuntime,
     attempt: _MemoryRevectorizationReacquiredProviderAttempt,
     operation: MemoryProviderDatabaseOperation,
+    native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> _MemoryRevectorizationProviderContextController:
     acquisition = attempt.acquisition
     reserve_cutover = None
@@ -310,7 +314,15 @@ def _provider_context_controller(
                 attempt=attempt,
             )
 
+    from .native_layouts import prepare_rebuild_generation
+
     return _MemoryRevectorizationProviderContextController(
+        host_prepare_generation=(
+            None
+            if native_vector_layouts is None
+            or attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD
+            else lambda: prepare_rebuild_generation(attempt, native_vector_layouts)
+        ),
         app_home=app_home,
         plugin_source_roots=source_roots,
         job_id=acquisition.job.id,

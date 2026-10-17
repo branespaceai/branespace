@@ -8,6 +8,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 
 from .driver import (
     _MemoryRevectorizationDriver,
@@ -90,6 +91,7 @@ class MemoryRevectorizationWakeWorker:
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime,
         queue_capacity: int = _DEFAULT_QUEUE_CAPACITY,
+        native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
     ) -> None:
         if (
             type(queue_capacity) is not int
@@ -101,6 +103,7 @@ class MemoryRevectorizationWakeWorker:
         try:
             source_roots = tuple(plugin_source_roots)
             driver = _MemoryRevectorizationDriver(
+                native_vector_layouts=native_vector_layouts,
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 mounted_runtime=mounted_runtime,

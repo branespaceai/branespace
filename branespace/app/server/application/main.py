@@ -291,6 +291,9 @@ def create_server_app(
         ),
     )
     memory_revectorization_wake_worker = MemoryRevectorizationWakeWorker(
+        native_vector_layouts=selected_storage.memory_native_vector_layouts()
+        if database_is_current
+        else None,
         app_home=app_home,
         plugin_source_roots=source_roots,
         mounted_runtime=mounted_runtime,
