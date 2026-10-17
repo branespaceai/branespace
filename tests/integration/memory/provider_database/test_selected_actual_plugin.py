@@ -37,7 +37,6 @@ from branespace.app.services.memory.operation_invocations.observe_execution impo
 from branespace.app.services.memory.operation_invocations.recall_execution import (
     _invoke_memory_recall_participant,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_management import (
     MemoryItemForgetRequest,
@@ -64,7 +63,7 @@ class InstalledMemoryContract:
             initialize_local_identity_in_session(session, scope=scope)
         build_fixture(self)
         self.owner = MemoryCorpusOwner(PLUGIN_ID, "fixture.memory.scope.r" + uuid4().hex)
-        self.private = plugin_database_path(self.home, plugin_id=PLUGIN_ID)
+        self.private = self.home / "data" / "plugins" / PLUGIN_ID / "plugin.sqlite3"
         self.assertFalse(self.private.exists(), "Activation created a second database")
 
     def materialize(self, kind):

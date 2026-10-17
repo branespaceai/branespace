@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.binding_resolution as binding_resolution
 import branespace.app.services.memory.operation_coordination.plans.currentness as memory_operation_plans
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsInspectResult,
     PluginSettingsSnapshotResult,
@@ -45,10 +46,6 @@ from branespace.app.services.models.embedding.bindings import (
     _resolve_compatible_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.providers.plugin import (
@@ -63,6 +60,7 @@ from tests.support.memory.providers.plugin import (
     RECALL_PROVIDER_ID,
     UNAVAILABLE_SCOPE_ID,
     _build_fixture,
+    _generation_row,
     _insert_active_generation,
     _observe_selection,
     _recall_selection,
@@ -88,6 +86,9 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         self.addCleanup(temporary_directory.cleanup)
         self.fixture = _build_fixture(Path(temporary_directory.name))
         self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
+        self.addCleanup(
+            lambda: self.assertFalse((self.fixture.app_home / "data" / "plugins").exists())
+        )
 
     def test_active_recall_and_observe_bind_stored_target_and_keep_opaque_pin(self) -> None:
         fixture = self.fixture
@@ -201,7 +202,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         fixture = self.fixture
         _insert_active_generation(fixture)
         legacy_binding = fixture.embedding_binding
-        pin_before = _active_generation_row(fixture)
+        pin_before = _generation_row(fixture, ACTIVE_SCOPE_ID)
         self.assertIsNotNone(pin_before)
         assert pin_before is not None
         self.assertEqual(pin_before[-1], legacy_binding.vector_space_digest)
@@ -270,7 +271,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             compatible_binding.provider_runtime_artifact_revision,
             current_provider_activation.runtime_artifact_revision,
         )
-        self.assertEqual(_active_generation_row(fixture), pin_before)
+        self.assertEqual(_generation_row(fixture, ACTIVE_SCOPE_ID), pin_before)
         self._assert_handlers_untouched()
 
     def test_legacy_embedding_dependency_remains_current_across_unrelated_release(
@@ -324,7 +325,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         fixture = self.fixture
         _insert_active_generation(fixture)
         legacy_binding = fixture.embedding_binding
-        pin_before = _active_generation_row(fixture)
+        pin_before = _generation_row(fixture, ACTIVE_SCOPE_ID)
         self.assertIsNotNone(pin_before)
         assert pin_before is not None
         self.assertEqual(pin_before[-1], legacy_binding.vector_space_digest)
@@ -359,7 +360,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             participant.participant.selection.dependency.query_embedding.binding.vector_space_digest,
             legacy_binding.vector_space_digest,
         )
-        self.assertEqual(_active_generation_row(fixture), pin_before)
+        self.assertEqual(_generation_row(fixture, ACTIVE_SCOPE_ID), pin_before)
         self._assert_handlers_untouched()
 
     def test_empty_recall_is_dependency_free_without_settings_or_model_inspection(self) -> None:
@@ -570,6 +571,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         settings_reader.assert_called_once_with(
             home=fixture.app_home,
             plugin_id=MEMORY_PLUGIN_ID,
+            storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
         )
         self._assert_handlers_untouched()
 
@@ -672,6 +674,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         settings_reader.assert_called_once_with(
             home=fixture.app_home,
             plugin_id=MEMORY_PLUGIN_ID,
+            storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
         )
         self.assertEqual(
             str(raised.exception),
@@ -783,10 +786,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
             _ = context.provider_database
         with self.assertRaises(MemoryCorpusUnavailable):
-            database.fetch_one(
-                "SELECT generation_pin FROM active_generations WHERE memory_scope_id = ?",
-                (ACTIVE_SCOPE_ID,),
-            )
+            database.snapshot()
 
     def _assert_handlers_untouched(self) -> None:
         self.assertFalse(self.fixture.memory_handler_log.exists())
@@ -817,28 +817,6 @@ def _resolve_current_embedding_binding(
         provider_id=EMBEDDING_PROVIDER_ID,
         model_id=EMBEDDING_MODEL_ID,
     )
-
-
-def _active_generation_row(fixture: Any) -> tuple[Any, ...] | None:
-    connection = connect_plugin_database(
-        plugin_database_path(fixture.app_home, plugin_id=MEMORY_PLUGIN_ID)
-    )
-    try:
-        row = connection.execute(
-            """
-            SELECT generation_pin,
-                   embedding_provider_id,
-                   embedding_model_id,
-                   vector_space_schema_id,
-                   vector_space_digest
-            FROM active_generations
-            WHERE memory_scope_id = ?
-            """.strip(),
-            (ACTIVE_SCOPE_ID,),
-        ).fetchone()
-        return None if row is None else tuple(row)
-    finally:
-        connection.close()
 
 
 if __name__ == "__main__":

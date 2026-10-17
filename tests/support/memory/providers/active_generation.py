@@ -150,10 +150,13 @@ def _semantic_memory_runtime_source(
     retained_database_key: str,
     retained_generation_key: str,
 ) -> str:
-    return f'''from __future__ import annotations
+    return f"""from __future__ import annotations
 
+import base64
 import builtins
 import json
+from uuid import uuid4
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusGeneration, MemoryRetainedItem
 
 MODE_PATH = {str(mode_path)!r}
 HANDLER_LOG = {str(handler_log)!r}
@@ -172,19 +175,13 @@ def _append_log(payload):
         stream.write(json.dumps(payload, sort_keys=True) + "\\n")
 
 
-def _row(database, memory_scope_id):
-    return database.fetch_one(
-        """
-        SELECT generation_pin,
-               embedding_provider_id,
-               embedding_model_id,
-               vector_space_schema_id,
-               vector_space_digest
-        FROM active_generations
-        WHERE memory_scope_id = ?
-        """.strip(),
-        (memory_scope_id,),
-    )
+def _row(database):
+    stored = database.snapshot().generation
+    if stored is None:
+        return None
+    space = stored.vector_space
+    return (stored.generation_pin, space.payload["provider_id"], space.model_id,
+            space.payload["schema_id"], space.digest)
 
 
 def _confirm_current(generation, row):
@@ -233,7 +230,7 @@ def handle_recall(_request, context):
 
     if mode == "active_recall_mismatch_caught":
         def mismatch(database):
-            row = _row(database, context.memory_scope_id)
+            row = _row(database)
             generation.confirm_current(
                 generation_pin="wrong-generation-pin",
                 embedding_provider_id=row[1],
@@ -251,8 +248,8 @@ def handle_recall(_request, context):
 
     row = context.provider_database.with_transaction(
         lambda database: (
-            _confirm_current(generation, _row(database, context.memory_scope_id)),
-            _row(database, context.memory_scope_id),
+            _confirm_current(generation, _row(database)),
+            _row(database),
         )[1]
     )
     phases.append("confirmed_before_embedding")
@@ -260,8 +257,8 @@ def handle_recall(_request, context):
     phases.append("embedded")
     row = context.provider_database.with_transaction(
         lambda database: (
-            _confirm_current(generation, _row(database, context.memory_scope_id)),
-            _row(database, context.memory_scope_id),
+            _confirm_current(generation, _row(database)),
+            _row(database),
         )[1]
     )
     if row is None:
@@ -294,28 +291,23 @@ def handle_observe(_request, context):
         def confirm_and_decline(database):
             _confirm_current(
                 generation,
-                _row(database, context.memory_scope_id),
+                _row(database),
             )
-            return database.execute(
-                "UPDATE active_generations SET generation_pin = generation_pin "
-                "WHERE memory_scope_id = ?",
-                (context.memory_scope_id,),
-            )
+            database.reserve()
+            return database.decline()
 
-        call["decline_write_row_count"] = (
-            context.provider_database.with_transaction(confirm_and_decline)
+        call["decline_disposition"] = (
+            context.provider_database.with_transaction(confirm_and_decline).disposition
         )
         phases.append("confirmed_empty_decline_write")
         _append_log(call)
         return {{"schema_version": 1, "disposition": "declined"}}
 
     if mode == "empty_observe_establish":
-        context.provider_database.with_transaction(
-            lambda database: _confirm_current(
-                generation,
-                _row(database, context.memory_scope_id),
-            )
-        )
+        def confirm_and_reserve(database):
+            _confirm_current(generation, _row(database))
+            database.reserve()
+        context.provider_database.with_transaction(confirm_and_reserve)
         phases.append("confirmed_empty")
         embedding = context.embed_documents(text_inputs=({_PROMPT_SENTINEL!r},))
         phases.append("embedded")
@@ -327,19 +319,10 @@ def handle_observe(_request, context):
                 embedding=embedding,
                 revision=revision,
             )
-            database.execute(
-                "INSERT INTO active_generations ("
-                "memory_scope_id, generation_pin, embedding_provider_id, "
-                "embedding_model_id, vector_space_schema_id, vector_space_digest"
-                ") VALUES (?, ?, ?, ?, ?, ?)",
-                (
-                    context.memory_scope_id,
-                    {_FIRST_GENERATION_PIN!r},
-                    embedding.vector_space.payload["provider_id"],
-                    embedding.vector_space.payload["model_id"],
-                    embedding.vector_space.payload["schema_id"],
-                    embedding.vector_space.digest,
-                ),
+            database.retain(
+                generation=MemoryCorpusGeneration({_FIRST_GENERATION_PIN!r}, embedding.vector_space, revision),
+                items=(MemoryRetainedItem(str(uuid4()), 1, {_PROMPT_SENTINEL!r},
+                    base64.b64decode(embedding.payload["vectors"][0]["data"])),),
             )
 
         context.provider_database.with_transaction(establish)
@@ -348,12 +331,11 @@ def handle_observe(_request, context):
         return {{"schema_version": 1, "disposition": "retained"}}
 
     if mode == "active_observe_stale_after_retention":
-        context.provider_database.with_transaction(
-            lambda database: _confirm_current(
-                generation,
-                _row(database, context.memory_scope_id),
-            )
-        )
+        # The installed plugin reserves the observation before retention inference.
+        def confirm_and_reserve(database):
+            _confirm_current(generation, _row(database))
+            database.reserve()
+        context.provider_database.with_transaction(confirm_and_reserve)
         phases.append("confirmed_before_retention")
         context.infer_retention(text_inputs=({_PROMPT_SENTINEL!r},))
         phases.append("retention_inferred")
@@ -364,27 +346,21 @@ def handle_observe(_request, context):
         _append_log(call)
         return {{"schema_version": 1, "disposition": "retained"}}
 
-    def confirm_and_touch(database):
-        row = _row(database, context.memory_scope_id)
-        _confirm_current(generation, row)
-        database.execute(
-            "UPDATE active_generations SET generation_pin = generation_pin "
-            "WHERE memory_scope_id = ?",
-            (context.memory_scope_id,),
-        )
-
-    context.provider_database.with_transaction(confirm_and_touch)
+    def confirm_and_reserve(database):
+        _confirm_current(generation, _row(database))
+        database.reserve()
+    context.provider_database.with_transaction(confirm_and_reserve)
     phases.append(
         "confirmed_committed_write"
         if mode == "active_observe_mismatch_after_commit"
         else "confirmed_before_embedding"
     )
-    context.embed_documents(text_inputs=({_PROMPT_SENTINEL!r},))
+    embedding = context.embed_documents(text_inputs=({_PROMPT_SENTINEL!r},))
     phases.append("embedded")
 
     if mode == "active_observe_mismatch_after_commit":
         def mismatch(database):
-            row = _row(database, context.memory_scope_id)
+            row = _row(database)
             generation.confirm_current(
                 generation_pin="wrong-generation-pin",
                 embedding_provider_id=row[1],
@@ -400,7 +376,14 @@ def handle_observe(_request, context):
         _append_log(call)
         return {{"schema_version": 1, "disposition": "retained"}}
 
-    context.provider_database.with_transaction(confirm_and_touch)
+    def retain(database):
+        _confirm_current(generation, _row(database))
+        database.retain(
+            generation=database.snapshot().generation,
+            items=(MemoryRetainedItem(str(uuid4()), 1, {_PROMPT_SENTINEL!r},
+                base64.b64decode(embedding.payload["vectors"][0]["data"])),),
+        )
+    context.provider_database.with_transaction(retain)
     phases.append("confirmed_in_commit")
     _append_log(call)
     return {{"schema_version": 1, "disposition": "retained"}}
@@ -411,7 +394,7 @@ def _resolve_pin(query, context):
     database = context.provider_database
     RETAINED_CONTEXT = context
     RETAINED_DATABASE = database
-    row = _row(database, query.memory_scope_id)
+    row = _row(database)
     if query.memory_scope_id == {pin_fixtures.MALFORMED_SCOPE_ID!r}:
         return {{"schema_id": {pin_values.MEMORY_ACTIVE_GENERATION_PIN_RESULT_SCHEMA_ID!r}, "state": "empty"}}
     if query.memory_scope_id == {pin_fixtures.UNAVAILABLE_SCOPE_ID!r}:
@@ -478,4 +461,4 @@ def register(context):
         provider_id={pin_fixtures.RECALL_PROVIDER_ID!r},
         resolver=resolve_recall_pin,
     )
-'''
+"""

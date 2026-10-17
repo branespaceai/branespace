@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
@@ -36,10 +37,6 @@ from branespace.app.services.memory.operation_invocations.recall_context import 
 )
 from branespace.app.services.models.inference import bound_invocations
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory import memory_operations as memory_contracts
 from branespace.kernel.domain.memory.memory_operation_invocations import (
@@ -49,7 +46,11 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
 )
-from branespace.kernel.domain.models.model_inference import ModelInferenceResponse
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
+    ModelInferenceResponse,
+)
 from tests.support.memory.providers import plugin as pin_fixtures
 from tests.support.memory.providers.active_generation import (
     _FIRST_GENERATION_PIN,
@@ -78,6 +79,9 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
         self.fixture = _build_fixture(Path(temporary_directory.name))
         self.addCleanup(lambda: asyncio.run(self.fixture.base.mounted_runtime.stop()))
         self.addCleanup(self._clear_retained_generation)
+        self.addCleanup(
+            lambda: self.assertFalse((self.fixture.app_home / "data" / "plugins").exists())
+        )
 
     def test_empty_recall_records_valid_empty_without_disclosing_input_or_touching_semantics(
         self,
@@ -290,7 +294,7 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
             ["confirmed_empty", "embedded", "established"],
         )
         self.assertEqual(
-            _generation_row(self.fixture, pin_fixtures.EMPTY_SCOPE_ID),
+            pin_fixtures._generation_row(self.fixture.base, pin_fixtures.EMPTY_SCOPE_ID),
             (
                 _FIRST_GENERATION_PIN,
                 pin_fixtures.EMBEDDING_PROVIDER_ID,
@@ -336,7 +340,9 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
         invoke_inference.assert_not_called()
         invoke_embedding.assert_not_called()
         self.assertEqual(_model_calls(self.fixture), ())
-        self.assertIsNone(_generation_row(self.fixture, pin_fixtures.EMPTY_SCOPE_ID))
+        self.assertIsNone(
+            pin_fixtures._generation_row(self.fixture.base, pin_fixtures.EMPTY_SCOPE_ID)
+        )
         call = _only_handler_call(self.fixture)
         self.assertEqual(call["generation_state"], "empty")
         self.assertEqual(
@@ -344,7 +350,7 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
             self.fixture.base.settings_revision,
         )
         self.assertEqual(call["phases"], ["confirmed_empty_decline_write"])
-        self.assertEqual(call["decline_write_row_count"], 0)
+        self.assertEqual(call["decline_disposition"], "declined")
 
     def test_retention_inference_invalidates_active_confirmation_before_embedding(
         self,
@@ -374,7 +380,12 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
             patch.object(
                 observe_invocations_observe_execution_2,
                 "_retention_inference_child",
-                return_value=object(),
+                return_value=SimpleNamespace(
+                    provider_contract=SimpleNamespace(
+                        contract_id=MODEL_INFER_CONTRACT_ID,
+                        contract_digest=MODEL_INFER_CONTRACT_DIGEST,
+                    )
+                ),
             ),
             patch.object(
                 observe_invocations_observe_context_1,
@@ -404,7 +415,7 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            _generation_row(self.fixture, pin_fixtures.ACTIVE_SCOPE_ID),
+            pin_fixtures._generation_row(self.fixture.base, pin_fixtures.ACTIVE_SCOPE_ID),
             (
                 pin_fixtures.GENERATION_PIN,
                 pin_fixtures.EMBEDDING_PROVIDER_ID,
@@ -443,7 +454,9 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
         self.assertIsNone(result.response)
         self.assertEqual(_handler_calls(self.fixture), ())
         self.assertEqual(_model_calls(self.fixture), ())
-        self.assertIsNone(_generation_row(self.fixture, pin_fixtures.EMPTY_SCOPE_ID))
+        self.assertIsNone(
+            pin_fixtures._generation_row(self.fixture.base, pin_fixtures.EMPTY_SCOPE_ID)
+        )
         self.assertNotIn(
             _PROMPT_SENTINEL.encode(),
             database_path(self.fixture.app_home).read_bytes(),
@@ -468,7 +481,7 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
             ["confirmed_before_embedding", "embedded", "confirmed_in_commit"],
         )
         self.assertEqual(
-            _generation_row(self.fixture, pin_fixtures.ACTIVE_SCOPE_ID),
+            pin_fixtures._generation_row(self.fixture.base, pin_fixtures.ACTIVE_SCOPE_ID),
             (
                 pin_fixtures.GENERATION_PIN,
                 pin_fixtures.EMBEDDING_PROVIDER_ID,
@@ -577,31 +590,6 @@ def _invoke_observe(fixture: _Fixture, materialized: Any):
         vault=None,
         revalidate_outer_flow=lambda: None,
     )
-
-
-def _generation_row(fixture: _Fixture, scope_id: str):
-    connection = connect_plugin_database(
-        plugin_database_path(
-            fixture.app_home,
-            plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,
-        )
-    )
-    try:
-        row = connection.execute(
-            """
-            SELECT generation_pin,
-                   embedding_provider_id,
-                   embedding_model_id,
-                   vector_space_schema_id,
-                   vector_space_digest
-            FROM active_generations
-            WHERE memory_scope_id = ?
-            """.strip(),
-            (scope_id,),
-        ).fetchone()
-        return None if row is None else tuple(row)
-    finally:
-        connection.close()
 
 
 def _retained_generation(fixture: _Fixture) -> Any:

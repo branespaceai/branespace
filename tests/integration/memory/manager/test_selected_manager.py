@@ -23,7 +23,6 @@ from branespace.app.services.memory.provider_databases.manager_binding import ma
 from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.domain.memory.memory_management import (
     MemoryItemForgetRequest,
     MemoryItemsQueryRequest,
@@ -95,8 +94,10 @@ class SelectedManagerTests(unittest.TestCase):
         self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
         self.provider = select_core_storage(self.fixture.app_home).conversation_storage()
         self.owner = MemoryCorpusOwner(pins.MEMORY_PLUGIN_ID, "manager.scope")
-        self.private = plugin_database_path(self.fixture.app_home, plugin_id=pins.MEMORY_PLUGIN_ID)
-        self.private.unlink()
+        self.private = (
+            self.fixture.app_home / "data" / "plugins" / pins.MEMORY_PLUGIN_ID / "plugin.sqlite3"
+        )
+        self.assertFalse(self.private.exists())
         self.manager = MemoryManagerService(
             app_home=self.fixture.app_home,
             plugin_source_roots=(self.fixture.source_root,),

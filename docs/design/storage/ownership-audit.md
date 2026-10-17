@@ -1107,3 +1107,53 @@ because older test fixtures import it; that fixture/backend retirement remains
 open. The sealed empty migration field is also unchanged. Standalone plugin
 ledgers and business-record ownership remain separate outstanding work. The live
 dev home, main/plugin checkouts, release pins and artifacts were unchanged.
+
+## Selected Memory generation fixtures — 2026-10-17
+
+The active-generation tests still installed a private SQL migration and failed
+before reaching the intended currentness checks. Their provider now activates
+without migration SQL, seeds generation/vector data through the selected corpus
+port, and uses the same bounded snapshot/reserve/retain/decline methods as the
+installed Memory plugin. Post-scenario checks reject a private database directory.
+The manager fixture no longer creates and then deletes a second database.
+
+The original assertions remain: empty recall discloses no input; stale or revoked
+bindings stop dispatch; retained facades expire; exact stored vector spaces
+survive compatible release changes; stale confirmation after a committed
+observation remains uncertain rather than being replayed. The retention mock now
+supplies the registered structured-inference contract instead of an untyped object.
+Four related selected-storage modules also stopped importing the retired migration
+loader merely to assert the absence of its old database path.
+
+Focused commands (from this isolated worktree):
+
+```bash
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.active_generation.test_memory_active_generation_pin_materialization \
+  tests.integration.memory.active_generation.test_memory_active_generation_semantic_invocation
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.provider_database.test_selected_runtime
+
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.manager.test_selected_manager
+```
+
+There are **29 distinct passing checks**: 23 generation tests (32.133 seconds),
+three selected-runtime cases (run alongside one overlapping generation case,
+7.611 seconds), and three actual manager cases (4.082 seconds). Logs are
+`/private/tmp/brane-memory-generation-fixtures-final.log`,
+`/private/tmp/brane-memory-generation-pin-first.log`, and
+`/private/tmp/brane-memory-generation-manager.log`. The original two activation
+errors and intermediate stale mock failures are retained in
+`/private/tmp/brane-memory-generation-fixtures-before.log` and
+`/private/tmp/brane-memory-generation-fixtures-focused.log`.
+
+Ruff lint/format and diff whitespace pass for the nine changed Python files.
+The unchanged structure checker passes all five affected Python directories.
+No test module was added or removed; no exhaustive suite or global inventory
+reconciliation was run. The private migration backend still has other legacy
+test consumers and is not yet deleted. This is focused SQLite R&D evidence,
+not native multi-engine or release qualification. No live-home, main-checkout,
+plugin-checkout, package or publication state changed.

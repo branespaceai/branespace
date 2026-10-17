@@ -19,7 +19,6 @@ from branespace.app.services.memory.provider_databases.rebuild_binding import (
 from branespace.app.services.memory.revectorizations.execution.driver import (
     _MemoryRevectorizationDriver,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
@@ -120,7 +119,9 @@ class SelectedActualRebuildTests(unittest.TestCase):
             self.facts(owner=self.owner, generation=self.generation, count=2),
             expected_pin=self.generation.generation_pin,
         )
-        self.private_database = plugin_database_path(self.home, plugin_id=source.MEMORY_PLUGIN_ID)
+        self.private_database = (
+            self.home / "data" / "plugins" / source.MEMORY_PLUGIN_ID / "plugin.sqlite3"
+        )
         self.assertFalse(self.private_database.exists())
         self.wake = UnavailableWake()
 

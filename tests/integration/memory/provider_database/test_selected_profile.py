@@ -25,7 +25,6 @@ from branespace.app.services.memory.provider_databases.corpus_binding import (
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionOutcome as Outcome,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.memory.profile_data.operation_facets.memory_profile_operation_database_facet_support import (
@@ -50,8 +49,12 @@ class SelectedMemoryProfileTests(unittest.TestCase):
         owner, other, custody, lane = claim(joined)
         self.addCleanup(_release_and_stop, joined, owner=owner, other=other, custody=custody)
         participant = lane.participant
-        private = plugin_database_path(
-            joined.fixture.memory.app_home, plugin_id=participant.provider.provider_plugin_id
+        private = (
+            joined.fixture.memory.app_home
+            / "data"
+            / "plugins"
+            / participant.provider.provider_plugin_id
+            / "plugin.sqlite3"
         )
         self.assertFalse(private.exists())
         prepare = (
