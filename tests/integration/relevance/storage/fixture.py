@@ -63,6 +63,7 @@ class OracleVectorFixture(OracleFixture):
         self.provider = OracleConversationProofProvider(
             self.runtime, self.initialization_identity.store_id
         )
+        self.addCleanup(self.provider.close)
 
 
 class MySQLVectorFixture:

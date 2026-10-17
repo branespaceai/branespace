@@ -31,12 +31,14 @@ class OracleRestoreFixture(unittest.TestCase):
             OracleConversationProofProvider,
         )
 
-        return OracleConversationProofProvider(
+        provider = OracleConversationProofProvider(
             self.operator if operator else self.runtime,
             self.identity.store_id,
             expected_revision=self.revision,
             expected_history=history,
         )
+        self.addCleanup(provider.close)
+        return provider
 
     def configuration_provider(self, history=None):
         from branespace.data_layer.oracle.extensions.composition import (

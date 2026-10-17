@@ -42,6 +42,7 @@ from branespace.data_layer.oracle.computer.quarantine import OracleComputerQuara
 from branespace.data_layer.oracle.database.connection import (
     OracleCleanupReceipt,
     OracleDestination,
+    OracleReadConnectionPool,
     open_connection,
 )
 from branespace.data_layer.oracle.database.statements import row as native_row
@@ -743,6 +744,14 @@ class OracleConversationProofProvider:
         default_factory=NoWorkProof, init=False, repr=False, compare=False
     )
 
+    _read_pool: OracleReadConnectionPool = field(
+        default_factory=OracleReadConnectionPool, init=False, repr=False, compare=False
+    )
+
+    def close(self):
+        """Release this concrete adapter's idle read resources; active leases refuse."""
+        self._read_pool.close()
+
     @contextmanager
     def session(
         self, *, readonly: bool = False, wait_for_locks: bool = True
@@ -750,14 +759,22 @@ class OracleConversationProofProvider:
         proof = self._no_work_proof.lease(readonly=readonly)
         cleanup = OracleCleanupReceipt()
         try:
-            with open_connection(self.destination, cleanup_receipt=cleanup) as connection:
+            with open_connection(
+                self.destination,
+                cleanup_receipt=cleanup,
+                read_pool=(
+                    self._read_pool
+                    if readonly and self.destination.user != self.destination.namespace
+                    else None
+                ),
+            ) as connection:
                 require_session_admission(
                     connection,
                     expected_store_id=self.expected_store_id,
                     expected_revision=self.expected_revision,
                     expected_history=self.expected_history,
                 )
-                yield OracleConversationSession(
+                session = OracleConversationSession(
                     connection,
                     self.expected_store_id,
                     expected_revision=self.expected_revision,
@@ -766,6 +783,12 @@ class OracleConversationProofProvider:
                     readonly=readonly,
                     wait_for_locks=wait_for_locks,
                 )
+                try:
+                    yield session
+                finally:
+                    # A caught rollback failure still makes the physical read
+                    # session unsuitable for reuse. It is never reset into success.
+                    cleanup.reusable = not session.transactions._uncertain
         except BaseException:
             proof.fail()
             raise

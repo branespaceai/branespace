@@ -9,10 +9,12 @@ import re
 import ssl
 import stat
 import sys
+import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 
 import oracledb
 
@@ -219,9 +221,156 @@ def _tls_context(destination: OracleDestination) -> ssl.SSLContext | None:
     return context
 
 
+class _ReadPoolConnection(oracledb.Connection):
+    """Only the adapter may release a clean lease; close always discards it.
+
+    In particular, failed DBMS_LOCK cleanup must terminate the native session,
+    not return its surviving session lock to another caller.
+    """
+
+    def __init__(self, *args, pool=None, **kwargs):
+        super().__init__(*args, pool=pool, **kwargs)
+        self._owner_pool = pool
+        self._lease_ended = False
+
+    def close(self):
+        if not self._lease_ended:
+            self._owner_pool.drop(self)
+            self._lease_ended = True
+
+
+def _close_orphaned_read_pool(pool):
+    try:
+        pool.close(force=True)
+    except BaseException:
+        # Finalizer failures cannot expose native connection details or claim
+        # that cleanup succeeded. Explicit owner close remains inspectable.
+        with suppress(BaseException):
+            logging.getLogger(__name__).warning(
+                "Oracle idle read pool cleanup could not be confirmed."
+            )
+
+
+class OracleReadConnectionPool:
+    """Lazy, provider-owned read connections; no process-global cache or I/O at construction.
+
+    Every acquisition resolves credentials and validates TLS inputs again. A
+    changed credential/trust binding replaces an idle pool, never an active lease.
+    Source, history and permission checks are performed by the ordinary adapter
+    session after acquisition. A pool is never an admission decision.
+    """
+
+    def __init__(self):
+        self._lock = Lock()
+        self._pool = self._key = self._finalizer = None
+        self._leased = 0
+        self._closed = self._failed = False
+
+    def acquire(self, parameters):
+        context = parameters["ssl_context"]
+        trust = (
+            None
+            if context is None
+            else (
+                context.minimum_version,
+                context.maximum_version,
+                context.verify_mode,
+                context.check_hostname,
+                tuple(
+                    sorted(
+                        hashlib.sha256(cert).digest()
+                        for cert in context.get_ca_certs(binary_form=True)
+                    )
+                ),
+            )
+        )
+        key = (
+            tuple(
+                sorted(
+                    (name, value)
+                    for name, value in parameters.items()
+                    if name not in ("password", "ssl_context")
+                )
+            ),
+            hashlib.sha256(parameters["password"].encode("utf-8")).digest(),
+            trust,
+        )
+        with self._lock:
+            if self._closed or self._failed:
+                raise ConversationStorageError("Oracle read connection owner is unavailable.")
+            if self._pool is not None and key != self._key:
+                if self._leased:
+                    raise ConversationStorageError("Oracle connection binding changed during use.")
+                self._pool.close()
+                self._finalizer.detach()
+                self._pool = self._key = self._finalizer = None
+            if self._pool is None:
+                self._pool = oracledb.create_pool(
+                    **parameters,
+                    min=0,
+                    max=4,
+                    increment=1,
+                    getmode=oracledb.POOL_GETMODE_TIMEDWAIT,
+                    wait_timeout=2000,
+                    timeout=60,
+                    max_lifetime_session=300,
+                    ping_interval=30,
+                    connectiontype=_ReadPoolConnection,
+                )
+                self._key = key
+                # A live session retains its provider and this owner. Finalization
+                # only closes abandoned idle ownership; explicit close is preferred.
+                self._finalizer = weakref.finalize(self, _close_orphaned_read_pool, self._pool)
+            pool = self._pool
+            self._leased += 1
+        try:
+            return pool.acquire()
+        except BaseException:
+            with self._lock:
+                self._leased -= 1
+            raise
+
+    def finish(self, connection, *, reuse):
+        try:
+            if connection._owner_pool is not self._pool:
+                raise ConversationStorageError("Oracle read lease belongs to another owner.")
+            if not connection._lease_ended:
+                if (
+                    reuse
+                    and not connection.autocommit
+                    and not connection.transaction_in_progress
+                    and connection.is_healthy()
+                ):
+                    # ConnectionPool.release calls connection.close. Our close
+                    # deliberately discards, so invoke the public base method
+                    # only after this clean-lease proof to return it to its pool.
+                    oracledb.Connection.close(connection)
+                    connection._lease_ended = True
+                else:
+                    connection.close()
+        except BaseException:
+            with self._lock:
+                self._failed = True
+            raise
+        finally:
+            with self._lock:
+                self._leased -= 1
+
+    def close(self):
+        with self._lock:
+            if self._leased:
+                raise ConversationStorageError("Oracle read sessions are still active.")
+            if self._pool is not None:
+                self._pool.close()
+                self._finalizer.detach()
+                self._pool = self._key = self._finalizer = None
+            self._closed = True
+
+
 @dataclass(slots=True)
 class OracleCleanupReceipt:
     confirmed: bool = False
+    reusable: bool = False
 
 
 @contextmanager
@@ -230,18 +379,26 @@ def open_connection(
     *,
     cleanup_receipt: OracleCleanupReceipt | None = None,
     namespace_required: bool = True,
+    read_pool: OracleReadConnectionPool | None = None,
 ) -> Iterator[oracledb.Connection]:
     if type(namespace_required) is not bool:
         raise ConversationStorageError("Oracle namespace admission option is invalid.")
+    if read_pool is not None and (
+        type(read_pool) is not OracleReadConnectionPool
+        or destination.user == destination.namespace
+        or not namespace_required
+        or cleanup_receipt is None
+    ):
+        raise ConversationStorageError("Oracle read pooling requires an exact runtime lease.")
     if cleanup_receipt is not None:
-        cleanup_receipt.confirmed = False
+        cleanup_receipt.confirmed = cleanup_receipt.reusable = False
     connection = None
     try:
         context = _tls_context(destination)
         password = destination.password()
         if type(password) is not str or not password or "\x00" in password:
             raise ConversationStorageError("Oracle credential is unavailable.")
-        connection = oracledb.connect(
+        parameters = dict(
             host=destination.host,
             port=destination.port,
             service_name=destination.service_name or None,
@@ -254,10 +411,13 @@ def open_connection(
             tcp_connect_timeout=5,
             retry_count=0,
         )
+        connection = (
+            oracledb.connect(**parameters) if read_pool is None else read_pool.acquire(parameters)
+        )
         connection.call_timeout = 5000
         connection.autocommit = False
         # No driver-global defaults, current-schema discovery or string DSNs.
-        # These settings belong to this fresh native connection only.
+        # Reset and verify these settings for every acquired native lease.
         execute(connection, "ALTER SESSION SET NLS_COMP=BINARY")
         execute(connection, "ALTER SESSION SET NLS_SORT=BINARY")
         execute(connection, "ALTER SESSION SET NLS_NUMERIC_CHARACTERS='.,'")
@@ -286,7 +446,13 @@ def open_connection(
         primary = sys.exception()
         if connection is not None:
             try:
-                connection.close()
+                if read_pool is None:
+                    connection.close()
+                else:
+                    read_pool.finish(
+                        connection,
+                        reuse=primary is None and cleanup_receipt.reusable,
+                    )
                 if cleanup_receipt is not None:
                     cleanup_receipt.confirmed = True
             except BaseException as error:

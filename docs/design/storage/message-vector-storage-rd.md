@@ -837,6 +837,115 @@ directory scopes and plugin runtime scope passed the default structure checker
 `/private/tmp/brane-selected-query-plugin-structure.json`). These are focused
 R&D results, not whole-product or release evidence.
 
+## Oracle read-connection reuse checkpoint — 2026-10-17
+
+The same real worker/query scenario initially failed before search while opening
+an Oracle connection during receipt settlement. Its retained driver codes were
+`DPY-6000`, `DPY-6005` and `ORA-12516`
+(`/private/tmp/brane-selected-query-oracle.log`). A subsequent resource sample
+showed process/session peaks below their configured limits; that sample does not
+establish the listener's internal cause. No Oracle configuration, existing user
+or live development schema was changed.
+
+A disposable probe replaced repeated runtime connections with a small native
+pool. The complete scenario passed. A narrower probe pooled only read sessions:
+425 acquisitions used at most three physical sessions and the workflow passed
+in 34.644 seconds. This is a workflow elapsed time, not ANN-query latency.
+The probe is retained in `/private/tmp/brane-run-oracle-read-pool-probe.py`, with
+results in `/private/tmp/brane-selected-query-oracle-read-pool-probe.log`.
+
+The concrete Oracle conversation adapter now owns a lazy pool for its read
+sessions. It admits at most four physical connections, waits at most two seconds
+for an occupied pool, and has bounded idle/lifetime settings. It has no global
+connection registry, creates no native pool or credential reads at construction,
+and returns neither a pool nor a native connection through the plugin interface.
+Write and operator/DDL paths keep their standalone connection custody.
+
+Each acquisition resolves the credential reference and validates TLS material.
+Changed credential/trust inputs cannot reuse a previous authenticated pool;
+replacement requires its existing leases to end. Each acquired lease still
+resets session settings and checks namespace, exact revision/history and current
+authority through the existing adapter operations. The pool retains no permission
+answer. This does not claim that an already authenticated session reauthenticates
+on every statement when a database password changes independently of its
+configured credential reference.
+
+Only clean, healthy, transaction-free read leases are returned. Caught rollback
+uncertainty, active transactions and exceptional exits discard the physical
+session. Native `close` on a pooled read connection also discards it, so a failed
+session-lock release cannot leave that lock for another caller. A clean release
+uses the public base `Connection.close` operation. The first implementation used
+`ConnectionPool.release`, which calls the overridden `close` and consequently
+discarded every lease; the native reuse assertion caught this, and the corrected
+implementation passed. Initial failures remain in
+`/private/tmp/brane-oracle-read-pool-first.log` and
+`/private/tmp/brane-selected-query-oracle-read-reuse-observed.log`.
+
+Explicit adapter resource close refuses active leases. Abandoned idle ownership
+has a finalizer whose failure reports only a content-free warning. Native test
+fixtures explicitly close their provider resources before removing their own
+principals. These choices implement connection ownership inside the existing
+adapter and do not change storage admission or effect authority.
+
+### Verification
+
+Seven native cases passed in **49.724 seconds**:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py \
+  tests.integration.substrate.restore.oracle.test_read_reuse.OracleReadReuseTests
+```
+
+They cover physical reuse with revoked old handles, independent active leases,
+close refusal during use, swallowed rollback acknowledgement loss, failed native
+lock release, actual SQL-grant revocation, changed credentials and bounded pool
+exhaustion. The expected invalid-login and exhausted-pool cases retain only
+`ORA-01017` and `DPY-4005` codes. Evidence:
+`/private/tmp/brane-oracle-read-pool-boundaries.log`.
+
+The actual indexing/query and post-response grant-revocation cases both passed
+in **70.632 seconds**, with no listener refusal:
+
+```sh
+PYTHONPATH="$PWD" \
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py \
+  tests.integration.relevance.runtime.test_selected_retrieval.OracleSelectedRetrievalTests.test_real_query_returns_indexed_private_target \
+  tests.integration.relevance.runtime.test_selected_retrieval.OracleSelectedRetrievalTests.test_maintenance_revocation_after_provider_response_withholds_results
+```
+
+The first case had 425 pooled read acquisitions, one pool owner and 45 remaining
+standalone runtime connections. The second case withheld the prepared result
+after grant revocation. Each uses a deterministic model, fresh temporary users
+and a disposable namespace. Evidence:
+`/private/tmp/brane-selected-query-oracle-read-pool-final.log`. These two passing
+runs support this bounded text workflow; they do not establish a general Oracle
+load/availability guarantee or prove native ANN composition.
+
+Three no-database ownership/logging cases passed in **0.523 seconds**:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.substrate.storage.test_oracle_read_reuse -v
+```
+
+They prove inert construction, refusal to pool an operator connection, and
+content-free finalizer failure reporting. The native TLS handshake path, the
+whole Oracle suite and release qualification were not run for this read-reuse
+slice. Existing schema/recovery profile fingerprints and release artifacts remain
+unchanged.
+
+The three import/port architecture checks passed in **3.337 seconds**
+(`/private/tmp/brane-oracle-read-reuse-boundaries.log`): kernel layer independence,
+data-layer independence from application/bootstrap/surfaces, and port-only Core
+consumers. Ruff check, format check and AST parsing passed for the six changed
+Python files. The five affected source/test directory scopes passed the default
+structure checker (`/private/tmp/brane-oracle-read-reuse-structure.json`), and
+`git diff --check` passed. Final diff review found no change to admission,
+credential disclosure, feature SQL access or release coordinates.
+
 ## Outstanding before dev cutover
 
 The canonical text-message maintenance and query paths now use selected storage.
@@ -848,8 +957,8 @@ alone is insufficient. PostgreSQL/MySQL evidence above covers bounded exact text
 retrieval, not their native ANN profiles.
 
 Memory's proposition/version/vector/forget state, skill operation ledgers and
-remaining relational normalization in the audit are unfinished. Oracle's real
-workflow, SQL Server native execution, complete fresh-instance integration,
+remaining relational normalization in the audit are unfinished. SQL Server native
+execution, complete fresh-instance integration,
 coordinated deletion/rebuild and current-version recovery remain required.
 Native recovery profiles are intentionally not repinned during R&D. No old-home
 import, compatibility shim, dev reset, Core restart, public deployment or release
