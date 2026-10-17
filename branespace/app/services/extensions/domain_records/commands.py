@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from branespace.app.services.extensions.domain_records.authority import (
     core_local_record_storage,
+    publish_record_fields,
     require_expected_local_domain_record_authority,
 )
 from branespace.app.services.extensions.domain_records.catalog import (
@@ -252,6 +253,13 @@ def create_domain_record(
                         changed_event_sequence=event.sequence,
                         changed_event_at=event.created_at,
                     )
+                )
+                publish_record_fields(
+                    session,
+                    activated=activated,
+                    row=row,
+                    document=frozen,
+                    scope=transaction,
                 )
                 corpus_revision = projections.advance_corpus_revision(
                     source_event_sequence=event.sequence
@@ -580,6 +588,13 @@ def _mutate_existing(
                         changed_event_id=event.id,
                         changed_event_sequence=event.sequence,
                         changed_event_at=event.created_at,
+                    )
+                    publish_record_fields(
+                        session,
+                        activated=activated,
+                        row=row,
+                        document=reference_document,
+                        scope=transaction,
                     )
                     result_state = "updated"
                 else:

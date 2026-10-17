@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.domain_records.storage import (
+    RecordFieldsIntegrityError as RecordFieldsIntegrityError,
+)
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordTypeDeclaration,
     domain_record_declaration_digest,
@@ -20,10 +23,6 @@ MAX_LAYOUT_TABLES = 128
 
 class RecordLayoutUnsupported(ValueError):
     """The exact declaration cannot be represented by this finite layout."""
-
-
-class RecordFieldsIntegrityError(RuntimeError):
-    """Native fields do not prove the exact requested immutable record version."""
 
 
 @dataclass(frozen=True, slots=True)

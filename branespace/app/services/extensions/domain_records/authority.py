@@ -10,6 +10,11 @@ from typing import Any
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.domain_records.storage import (
+    RecordSchemaUnavailable,
+    RecordVersion,
+    RecordVersionKey,
+)
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
     DomainRecordAuthorityModeDeclaration,
@@ -72,6 +77,9 @@ class CoreLocalRecordStorage:
                     session.domain_records = session.domain_records.for_private_scope(
                         self.principal
                     )
+                    fields = getattr(session, "record_fields", None)
+                    if fields is not None:
+                        session.record_fields = fields.for_private_scope(self.principal)
                 yield session
         except (
             CoreStorageUnavailable,
@@ -314,3 +322,40 @@ __all__ = (
     "ResolvedDomainRecordAuthority",
     "resolve_domain_record_authority",
 )
+
+
+def _record_fields(session, activated):
+    fields = getattr(session, "record_fields", None)
+    if fields is None or activated.schema_request is None:
+        raise RecordSchemaUnavailable("Selected native record fields are unavailable.")
+    return fields
+
+
+def publish_record_fields(session, *, activated, row, document, scope):
+    _record_fields(session, activated).publish(
+        request=activated.schema_request,
+        record_type_id=activated.declaration.record_type_id,
+        version=RecordVersion(
+            row.record_id,
+            row.revision,
+            row.current_version_brane_id,
+            row.content_object_id,
+            row.changed_event_id,
+        ),
+        document=document,
+        scope=scope,
+    )
+
+
+def read_record_fields(session, *, activated, row):
+    # A tombstone changes the current lifecycle event, not the retained version.
+    return _record_fields(session, activated).read(
+        request=activated.schema_request,
+        record_type_id=activated.declaration.record_type_id,
+        version=RecordVersionKey(
+            row.record_id,
+            row.revision,
+            row.current_version_brane_id,
+            row.content_object_id,
+        ),
+    )

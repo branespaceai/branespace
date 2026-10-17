@@ -4,9 +4,6 @@ Host activation/maintenance integration and prepared-catalog admission remain
 separate consumers. Constructing this adapter grants no runtime eligibility.
 """
 
-from dataclasses import dataclass
-
-from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
 from branespace.data_layer.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
     FieldRow,
@@ -15,34 +12,15 @@ from branespace.data_layer.domain_record_fields.rows import (
     decompose_record,
     reconstruct_record,
 )
-from branespace.kernel.domain.extensions.domain_records import (
-    validate_domain_record_document,
-    validate_domain_record_revision,
-    validate_domain_record_uuid,
+from branespace.kernel.domain.domain_records.storage import (
+    RecordFieldsIntegrityError,
+    RecordVersion,
+    RecordVersionKey,
 )
+from branespace.kernel.domain.extensions.domain_records import validate_domain_record_document
 from branespace.kernel.domain.governance.identity import PrincipalScope
 
 from .field_schema import identifier
-
-
-@dataclass(frozen=True, slots=True)
-class RecordVersion:
-    record_id: str
-    revision: int
-    version_id: str
-    content_object_id: str
-    lifecycle_event_id: str
-
-    def __post_init__(self):
-        for name in ("record_id", "version_id", "lifecycle_event_id"):
-            validate_domain_record_uuid(name, getattr(self, name))
-        validate_domain_record_revision(self.revision)
-        if (
-            type(self.content_object_id) is not str
-            or len(self.content_object_id) != 64
-            or any(c not in "0123456789abcdef" for c in self.content_object_id)
-        ):
-            raise RecordFieldsIntegrityError("Native record content identity is invalid.")
 
 
 class SQLiteRecordFields:
@@ -99,9 +77,9 @@ class SQLiteRecordFields:
                 values,
             )
 
-    def read(self, version: RecordVersion):
+    def read(self, version: RecordVersionKey):
         self._require_transaction()
-        if type(version) is not RecordVersion:
+        if type(version) is not RecordVersionKey:
             raise RecordFieldsIntegrityError("Native record version is required.")
         self._require_owner(version.record_id)
         root = self.connection.execute(
@@ -109,11 +87,10 @@ class SQLiteRecordFields:
             "WHERE version_id=?",
             (version.version_id,),
         ).fetchone()
-        if root is None or tuple(root) != (
+        if root is None or tuple(root[:3]) != (
             version.record_id,
             version.revision,
             version.content_object_id,
-            version.lifecycle_event_id,
         ):
             raise RecordFieldsIntegrityError("Native record version coordinate differs.")
         rows = []

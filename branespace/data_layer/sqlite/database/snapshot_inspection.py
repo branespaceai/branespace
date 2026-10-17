@@ -10,6 +10,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.data_layer.sqlite.extensions.domain_records.recovery import RetainedRecordCatalog
 from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
 
@@ -74,6 +75,7 @@ def hold_stopped_node_databases(
         _require_integrity(connection)
         require_selected_revision(connection, core_revision)
         _require_single_store_history(connection)
+        RetainedRecordCatalog(connection).inspect()
         evidence = _database_evidence(connection)
         for path in coordination:
             connection = _acquire_exclusive_lock(path)
@@ -122,6 +124,7 @@ def inspect_snapshot_databases(
         _require_integrity(connection)
         require_selected_revision(connection, core_revision)
         _require_single_store_history(connection)
+        RetainedRecordCatalog(connection).inspect()
         return (_database_evidence(connection),)
     except NodeSnapshotDatabaseError:
         raise

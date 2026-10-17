@@ -1,5 +1,9 @@
 """One selected snapshot for the facts preceding runtime registration."""
 
+from branespace.kernel.domain.domain_records.storage import (
+    RecordSchemaRequest,
+    RecordSchemaUnavailable,
+)
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -44,3 +48,32 @@ def runtime_facts_in_snapshot(session, *, expected_history=None):
         )
     )
     return cursor, records, statuses, history
+
+
+def require_prepared_record_schemas(provider, activated_plugins, *, expected_history):
+    """An old activation receipt cannot bypass exact native admission on restart."""
+    requests = tuple(
+        RecordSchemaRequest(
+            plugin.plugin_id,
+            plugin.version,
+            plugin.manifest_digest,
+            plugin.runtime_artifact_revision,
+            plugin.manifest.domain_record_types,
+        )
+        for plugin in activated_plugins
+        if plugin.manifest.domain_record_types
+    )
+    if not requests:
+        return
+    try:
+        with provider.runtime_session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(expected_history)
+            fields = getattr(session, "record_fields", None)
+            if fields is None:
+                raise RecordSchemaUnavailable("Selected native record fields are unavailable.")
+            for request in requests:
+                fields.require_prepared(request)
+    except CoreStorageUnavailable, ConversationStorageError, ValueError:
+        raise PluginConfigurationStorageError(
+            "Selected native record schemas require verified preparation before runtime loading."
+        ) from None

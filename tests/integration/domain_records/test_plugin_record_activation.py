@@ -66,6 +66,7 @@ class PluginActivationTests(unittest.TestCase):
             source_conflicts=(),
             read_existing_activation_events=lambda: (),
             actor_id="user",
+            record_schema_validator=lambda _request: True,
             runtime_artifact_phase_result=runtime_artifact_phase(original),
             runtime_artifact_phase_validator=lambda _phase: True,
         )
@@ -102,6 +103,7 @@ class PluginActivationTests(unittest.TestCase):
             source_conflicts=(),
             read_existing_activation_events=lambda: tuple(original_events.events),
             actor_id="user",
+            record_schema_validator=lambda _request: True,
             runtime_artifact_phase_result=runtime_artifact_phase(changed),
             runtime_artifact_phase_validator=lambda _phase: True,
         )
@@ -336,6 +338,7 @@ class PluginActivationTests(unittest.TestCase):
             source_conflicts=(),
             read_existing_activation_events=lambda: (incumbent_success,),
             actor_id="user",
+            record_schema_validator=lambda _request: True,
         )
 
         self.assertFalse(rejected_result.activated)
@@ -377,6 +380,7 @@ class PluginActivationTests(unittest.TestCase):
             source_conflicts=(),
             read_existing_activation_events=lambda: history,
             actor_id="user",
+            record_schema_validator=lambda _request: True,
         )
 
         self.assertTrue(current_result.activated)
@@ -425,6 +429,288 @@ class PluginActivationTests(unittest.TestCase):
 
         self.assertFalse(declaration_catalog_capacity_exceeded_for_candidate(at_limit))
         self.assertTrue(declaration_catalog_capacity_exceeded_for_candidate(over_limit))
+
+
+class SQLiteRecordSchemaPreparationTests(unittest.TestCase):
+    """Real selected storage, exclusive host custody and activation receipt checks."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            enable_plugin,
+            install_plugin,
+        )
+        from branespace.data_layer.sqlite.extensions.domain_records.catalog import schema_plan
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.domain.extensions.plugins import PluginManifest
+        from branespace.kernel.services.extensions.plugins.activation import (
+            manifest_contract_digest,
+        )
+        from tests.integration.domain_records import test_domain_record_commands as fixture
+        from tests.support.plugins.lifecycle import initialized_home
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = initialized_home(root)
+        self.sources = root / "catalog"
+        fixture._write_plugin(self.sources)
+        manifest = PluginManifest.from_mapping(
+            json.loads((self.sources / "catalog_item" / "plugin.json").read_text())
+        )
+        self.plugin_id = manifest.id
+        self.request = RecordSchemaRequest(
+            manifest.id,
+            manifest.version,
+            manifest_contract_digest(manifest),
+            None,
+            manifest.domain_record_types,
+        )
+        self.plan = schema_plan(self.request)
+        self.selected = select_core_storage(self.home)
+        self.storage = self.selected.conversation_storage()
+        install_plugin(
+            home=self.home,
+            plugin_id=self.plugin_id,
+            plugin_source_roots=(self.sources,),
+            command_origin="local.cli",
+        )
+        enable_plugin(home=self.home, plugin_id=self.plugin_id, command_origin="local.cli")
+
+    def prepare(self):
+        from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+            prepare_record_schema_under_maintenance,
+        )
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+        with personal_storage_maintenance(self.home) as custody:
+            return prepare_record_schema_under_maintenance(
+                home=self.home,
+                plugin_id=self.plugin_id,
+                plugin_source_roots=(self.sources,),
+                custody=custody,
+            )
+
+    def activate(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
+
+        return activate_plugin(
+            home=self.home,
+            plugin_id=self.plugin_id,
+            plugin_source_roots=(self.sources,),
+            command_origin="local.cli",
+            storage_provider=self.storage,
+        )
+
+    def catalog_count(self):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            names = tuple(obj.name for objects in self.plan.objects for obj in objects)
+            return session._connection.execute(
+                "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ("
+                + ",".join("?" for _ in names)
+                + ")",
+                names,
+            ).fetchone()[0]
+
+    def test_activation_requires_preparation_then_reuses_the_exact_receipt(self):
+        from branespace.kernel.services.extensions.plugins.activation import (
+            ACTIVATION_RECORD_SCHEMA_REQUIRED,
+        )
+
+        blocked = self.activate()
+        self.assertFalse(blocked.activated)
+        self.assertEqual(blocked.failure_code, ACTIVATION_RECORD_SCHEMA_REQUIRED)
+        self.assertEqual(self.catalog_count(), 0)
+        receipt = self.prepare()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.record_fields.require_prepared(self.request), receipt)
+            before = len(session.events.list_events())
+        self.assertEqual(self.prepare(), receipt)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(len(session.events.list_events()), before)
+        self.assertTrue(self.activate().activated)
+
+    def test_runtime_and_expired_custody_cannot_prepare_schema(self):
+        from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+            prepare_record_schema_under_maintenance,
+        )
+        from branespace.bootstrap.storage.runtime import (
+            personal_storage_maintenance,
+            personal_storage_runtime,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with personal_storage_runtime(self.home), self.assertRaises(CoreStorageUnavailable):
+            self.prepare()
+        self.assertEqual(self.catalog_count(), 0)
+        with personal_storage_maintenance(self.home) as custody:
+            pass
+        with self.assertRaises(CoreStorageUnavailable):
+            prepare_record_schema_under_maintenance(
+                home=self.home,
+                plugin_id=self.plugin_id,
+                plugin_source_roots=(self.sources,),
+                custody=custody,
+            )
+        self.assertEqual(self.catalog_count(), 0)
+
+    def test_failure_after_ddl_rolls_back_objects_but_preserves_exact_intent(self):
+        from unittest.mock import patch
+
+        from branespace.app.services.backups.commands import create_node_snapshot
+        from branespace.app.services.backups.queries import verify_node_snapshot
+        from branespace.data_layer.sqlite.extensions.domain_records.preparation import SchemaJournal
+
+        with (
+            patch.object(
+                SchemaJournal, "settle", side_effect=RuntimeError("fixture-before-receipt")
+            ),
+            self.assertRaisesRegex(RuntimeError, "fixture-before-receipt"),
+        ):
+            self.prepare()
+        self.assertEqual(self.catalog_count(), 0)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            pending = session._connection.execute(
+                "SELECT completion_event_id FROM plugin_record_schema_preparations"
+            ).fetchall()
+            self.assertEqual(tuple(map(tuple, pending)), ((None,),))
+        snapshot = self.home.parent / "interrupted-snapshot"
+        create_node_snapshot(app_home=self.home, destination=snapshot, node_is_stopped=True)
+        verify_node_snapshot(snapshot)
+        self.assertEqual(self.catalog_count(), 0)
+        self.prepare()
+        self.assertTrue(self.activate().activated)
+
+    def test_lost_acknowledgement_reconciles_without_replaying_ddl(self):
+        from unittest.mock import patch
+
+        from branespace.data_layer.sqlite.extensions.domain_records.preparation import (
+            SQLiteRecordSchemaMaintenance,
+        )
+
+        original = SQLiteRecordSchemaMaintenance.prepare
+
+        def lose_reply(port, request):
+            original(port, request)
+            raise RuntimeError("fixture-lost-acknowledgement")
+
+        with (
+            patch.object(SQLiteRecordSchemaMaintenance, "prepare", lose_reply),
+            self.assertRaisesRegex(RuntimeError, "fixture-lost-acknowledgement"),
+        ):
+            self.prepare()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            before = len(session.events.list_events())
+        self.prepare()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(len(session.events.list_events()), before)
+
+    def test_missing_completed_object_is_never_silently_rebuilt(self):
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+        self.prepare()
+        trigger = next(obj for obj in self.plan.objects[0] if obj.kind == "trigger")
+        with self.storage.session() as session, session.transaction():
+            session._connection.execute("DROP TRIGGER " + identifier(trigger.name))
+        with self.assertRaises(RecordSchemaUnavailable):
+            self.prepare()
+        self.assertFalse(self.activate().activated)
+        self.assertEqual(self.catalog_count(), sum(map(len, self.plan.objects)) - 1)
+
+    def test_unowned_even_exact_object_is_not_adopted(self):
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+        with self.storage.session() as session, session.transaction():
+            session._connection.execute(self.plan.objects[0][0].sql)
+        with self.assertRaises(RecordSchemaUnavailable):
+            self.prepare()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session._connection.execute(
+                    "SELECT COUNT(*) FROM plugin_record_schema_preparations"
+                ).fetchone()[0],
+                0,
+            )
+        self.assertEqual(self.catalog_count(), 1)
+
+    def test_altered_preparation_projection_cannot_authorize_activation(self):
+        self.prepare()
+        with self.storage.session() as session, session.transaction():
+            session._connection.execute(
+                "UPDATE plugin_record_field_objects SET definition_digest=? WHERE ordinal=0",
+                ("sha256:" + "f" * 64,),
+            )
+        self.assertFalse(self.activate().activated)
+
+    def test_same_type_cannot_change_meaning_under_a_new_release(self):
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+        self.prepare()
+        declaration = self.request.declarations[0]
+        schema = dict(declaration.record_schema)
+        schema["properties"] = dict(schema["properties"])
+        schema["properties"]["note"] = {"type": "string", "maxLength": 600}
+        changed = replace(
+            self.request,
+            plugin_version="0.2.0",
+            declarations=(replace(declaration, record_schema=schema),),
+        )
+        with personal_storage_maintenance(self.home), self.assertRaises(RecordSchemaUnavailable):
+            self.selected.record_schema_maintenance().prepare(changed)
+
+    def test_normal_cli_activation_prepares_fields_without_an_extra_command(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        from branespace.app.cli.main import main
+
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            result = main(
+                [
+                    "plugins",
+                    "activate",
+                    self.plugin_id,
+                    "--home",
+                    str(self.home),
+                    "--plugin-source-root",
+                    str(self.sources),
+                ]
+            )
+        self.assertEqual(result, 0, output.getvalue())
+        self.assertNotIn("preparation is required", output.getvalue())
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            session.record_fields.require_prepared(self.request)
+        self.assertTrue(self.activate().activated)
+
+    def test_restart_rejects_changed_native_schema_before_loading_plugin_code(self):
+        from unittest.mock import patch
+
+        from branespace.app.services.extensions.runtime.loading.runtime_loading import (
+            load_plugin_runtime_providers,
+        )
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
+        from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+
+        self.prepare()
+        self.assertTrue(self.activate().activated)
+        trigger = next(obj for obj in self.plan.objects[0] if obj.kind == "trigger")
+        with self.storage.session() as session, session.transaction():
+            session._connection.execute("DROP TRIGGER " + identifier(trigger.name))
+        with (
+            patch(
+                "branespace.app.services.extensions.runtime.loading.runtime_loading.load_runtime_contribution",
+                side_effect=AssertionError("Plugin code must not load"),
+            ),
+            self.assertRaisesRegex(PluginConfigurationStorageError, "verified preparation"),
+        ):
+            load_plugin_runtime_providers(
+                home=self.home, plugin_source_roots=(self.sources,), storage_provider=self.storage
+            )
 
 
 if __name__ == "__main__":

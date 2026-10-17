@@ -143,7 +143,7 @@ def load_plugin_runtime_providers(
             memory_native_vector_layouts = selected.memory_native_vector_layouts()
         if native_stats_repository is None:
             native_stats_repository = selected.native_statistics_repository()
-    from .storage import selected_runtime_facts
+    from .storage import require_prepared_record_schemas, selected_runtime_facts
 
     publication_cursor, lifecycle_records, activation_statuses, publication_history = (
         selected_runtime_facts(storage_provider, expected_history=expected_history)
@@ -165,6 +165,9 @@ def load_plugin_runtime_providers(
         activated_plugins = tuple(
             activated for activated in activated_plugins if activated.plugin_id in included
         )
+    require_prepared_record_schemas(
+        storage_provider, activated_plugins, expected_history=publication_history
+    )
     publication_metadata = (
         capture_runtime_publication_metadata(
             publication_cursor,

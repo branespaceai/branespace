@@ -211,4 +211,4 @@ class NativeRecordFieldLayoutTests(unittest.TestCase):
         self.assertTrue(objects)
         for obj in objects:
             self.assertNotIn(malicious, obj.sql)
-            self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_g)?$")
+            self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_[gud])?$")

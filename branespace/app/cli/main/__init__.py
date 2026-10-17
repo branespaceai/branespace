@@ -819,6 +819,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     resolved_argv = tuple(sys.argv[1:] if argv is None else argv)
     args = parse_args(resolved_argv)
     try:
+        if args.func is administration.run_plugins_activate:
+            return plugin_commands.activate_with_maintenance(args)
         if getattr(args, "oauth_action", None) == "recover-tool-use":
             from branespace.bootstrap.home.paths import resolve_home
             from branespace.bootstrap.storage.runtime import personal_storage_runtime

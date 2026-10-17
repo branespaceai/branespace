@@ -77,6 +77,9 @@ from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionError,
     SQLiteDatabaseSessionFactory,
 )
+from branespace.data_layer.sqlite.extensions.domain_records.session import (
+    SQLiteDomainRecordFieldStore,
+)
 from branespace.data_layer.sqlite.extensions.domain_records.store import (
     SQLiteDomainRecordProjectionStore,
 )
@@ -272,6 +275,9 @@ class SQLiteConversationSession:
         )
         self.ownership = SQLiteResourceOwnershipStore(connection, transactions=self.transactions)
         self.domain_records = SQLiteDomainRecordProjectionStore(
+            connection, transactions=self.transactions, ownership=self.ownership
+        )
+        self.record_fields = SQLiteDomainRecordFieldStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
         self.conversations = SQLitePrivateConversationMetadataStore(connection, self.ownership)
@@ -567,6 +573,7 @@ class SQLiteConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
@@ -689,6 +696,7 @@ class SQLiteConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,

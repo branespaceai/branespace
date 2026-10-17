@@ -9,6 +9,9 @@ from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
 from branespace.data_layer.sqlite.extensions.configuration.composition import (
     SQLitePluginConfigurationProvider,
 )
+from branespace.data_layer.sqlite.extensions.domain_records.preparation import (
+    SQLiteRecordSchemaMaintenance,
+)
 from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     SQLiteLocalShellBrowserBindingStore,
 )
@@ -48,4 +51,5 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
             path, before=before, after=after, migration_digest=digest
         ),
         location=str(path),
+        record_schemas=SQLiteRecordSchemaMaintenance(path, revision),
     )

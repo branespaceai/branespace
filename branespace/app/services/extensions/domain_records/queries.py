@@ -9,6 +9,7 @@ from typing import Any
 from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
     core_local_record_storage,
+    read_record_fields,
     require_expected_local_domain_record_authority,
     resolve_domain_record_authority,
 )
@@ -32,6 +33,7 @@ from branespace.kernel.domain.domain_records.projections import (
     DomainRecordLifecycleState,
     DomainRecordProjectionConflict,
 )
+from branespace.kernel.domain.domain_records.storage import RecordFieldsIntegrityError
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordTypeDeclaration,
     DomainRecordValidationError,
@@ -47,9 +49,8 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
-    ObjectNotFoundError,
-    ObjectStoreIntegrityError,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.branes import BraneReadError, BraneStore
 from branespace.kernel.ports.substrate.events import EventReadError
 from branespace.kernel.ports.substrate.relations import RelationReadError, RelationStore
@@ -807,32 +808,16 @@ def _read_exact_document(
     activated: ActivatedDomainRecordType,
 ) -> Mapping[str, Any]:
     try:
-        content = storage_session.structured_content.read(
-            brane_id=row.current_version_brane_id,
-            schema_id=activated.declaration.record_schema_id,
-            object_id=ObjectId(row.content_object_id),
-            max_bytes=65_536,
-        )
-        if content is None:
-            raise DomainRecordQueryUnavailable("The domain-record object exceeds its limit.")
-        decoded = json.loads(content.decode("utf-8", errors="strict"))
-        if canonical_json_bytes(decoded) != content:
-            raise DomainRecordQueryUnavailable("The domain-record object is not canonical.")
-        if not isinstance(decoded, dict) or set(decoded) != {"record_schema_id", "value"}:
-            raise DomainRecordQueryUnavailable("The domain-record object envelope is invalid.")
-        if decoded["record_schema_id"] != activated.declaration.record_schema_id:
-            raise DomainRecordQueryUnavailable("The domain-record schema identity has drifted.")
-        document = decoded["value"]
+        document = read_record_fields(storage_session, activated=activated, row=row)
         label, summary, semantic_text = project_domain_record_text(
             activated.declaration,
             document,
         )
     except (
-        UnicodeDecodeError,
+        CoreStorageUnavailable,
+        RecordFieldsIntegrityError,
         ValueError,
         DomainRecordValidationError,
-        ObjectNotFoundError,
-        ObjectStoreIntegrityError,
     ) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record object cannot be proven current and valid."

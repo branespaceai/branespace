@@ -15,6 +15,7 @@ from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
+from branespace.kernel.ports.extensions.record_fields import RecordSchemaMaintenance
 from branespace.kernel.ports.governance.browser_bindings import LocalShellBrowserBindingStore
 from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
@@ -57,6 +58,7 @@ class CoreStorageServices:
     require_maintenance_target: Callable[[], None]
     maintain: Callable[[CoreStorageRevision, CoreStorageRevision, str], int]
     location: str
+    record_schemas: RecordSchemaMaintenance | None = None
     native_vector_layouts: NativeVectorLayoutProvisioner | None = None
     memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None
 

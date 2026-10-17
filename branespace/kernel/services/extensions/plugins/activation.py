@@ -11,6 +11,7 @@ from branespace.kernel.domain.capabilities.contract_manifests import (
     capability_contract_reference_manifest_value,
     required_capability_contract_requirement_manifest_value,
 )
+from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     domain_record_authority_manifest_value,
 )
@@ -65,6 +66,7 @@ from branespace.kernel.services.extensions.plugins.declaration_identity_history 
 )
 from branespace.kernel.services.extensions.plugins.source_catalog import SourceManifestConflict
 
+ACTIVATION_RECORD_SCHEMA_REQUIRED = "activation_record_schema_preparation_required"
 ACTIVATION_RUNTIME_ARTIFACT_PHASE_REQUIRED = "activation_runtime_artifact_phase_required"
 ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED = "activation_runtime_artifact_phase_failed"
 ACTIVATION_RUNTIME_ARTIFACT_DRIFT = "activation_runtime_artifact_drift"
@@ -406,6 +408,7 @@ class PluginActivationService:
         read_existing_activation_events: Callable[[], Iterable[Event]],
         actor_id: str | None,
         runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None = None,
+        record_schema_validator: Callable[[RecordSchemaRequest], bool] | None = None,
         runtime_artifact_phase_validator: (
             Callable[[PluginRuntimeArtifactPhaseResult], bool] | None
         ) = None,
@@ -553,6 +556,23 @@ class PluginActivationService:
                     failure_detail=failure_detail,
                     actor_id=actor_id,
                 )
+            if manifest.domain_record_types:
+                request = RecordSchemaRequest(
+                    manifest.id,
+                    manifest.version,
+                    manifest_digest,
+                    runtime_artifact_revision,
+                    manifest.domain_record_types,
+                )
+                if record_schema_validator is None or not record_schema_validator(request):
+                    return self._record_failure(
+                        lifecycle_record=lifecycle_record,
+                        manifest_path=candidate_manifest_path,
+                        manifest_digest=manifest_digest,
+                        failure_code=ACTIVATION_RECORD_SCHEMA_REQUIRED,
+                        failure_detail="Native record schema preparation is required before activation.",
+                        actor_id=actor_id,
+                    )
             if plugin_is_currently_activated(
                 lifecycle_record=lifecycle_record,
                 manifest_path=candidate_manifest_path,

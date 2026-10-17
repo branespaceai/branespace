@@ -15,6 +15,7 @@ from branespace.app.services.governance.authorizations.registration.plugins impo
     validate_plugin_registration_declarations,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -84,6 +85,17 @@ def activate_selected_plugin(
             activation_candidates=candidates,
         )
     with storage_provider.runtime_session() as session:
+
+        def verify_record_schema(request):
+            fields = getattr(session, "record_fields", None)
+            if fields is None:
+                return False
+            try:
+                fields.require_prepared(request)
+            except RecordSchemaUnavailable:
+                return False
+            return True
+
         owner = PluginActivationService(
             events=session.events,
             transactions=ValidatedConfigurationTransactions(
@@ -103,6 +115,7 @@ def activate_selected_plugin(
             ),
             actor_id=actor_id,
             runtime_artifact_phase_result=phase,
+            record_schema_validator=verify_record_schema,
             runtime_artifact_phase_validator=lambda current: (
                 activation_runtime_artifact_phase_is_current(
                     app_home=app_home,

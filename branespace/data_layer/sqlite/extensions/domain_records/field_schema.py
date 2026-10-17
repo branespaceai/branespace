@@ -187,4 +187,47 @@ def record_schema_objects(layout: RecordLayout, *, declarations: tuple[RecordLay
             "BEGIN SELECT RAISE(ABORT,'Native record reference mismatch'); END",
         )
     )
-    return tuple(objects)
+    return (*objects, *mutation_guards(layout))
+
+
+def mutation_guards(layout):
+    """Immutable versions/children and bounded parent membership use native guards."""
+    guards = []
+    tables = {table.name: table for table in layout.tables}
+    for name in (layout.root.name + "_id", *tables):
+        for action, suffix in (("UPDATE", "u"), ("DELETE", "d")):
+            guard = name + "_" + suffix
+            guards.append(
+                NativeRecordObject(
+                    guard,
+                    "trigger",
+                    f"CREATE TRIGGER {identifier(guard)} BEFORE {action} ON {identifier(name)} "
+                    "BEGIN SELECT RAISE(ABORT,'Native record versions are immutable'); END",
+                )
+            )
+    for table in layout.tables:
+        if table.parent is None:
+            continue
+        parent = tables[table.parent]
+        extra = None
+        if parent.kind == "array":
+            extra = f"NEW.{identifier(table.keys[-1])}<p.item_count"
+        else:
+            field = next(field for field in parent.fields if field.child is table)
+            if field.presence_column:
+                extra = f"p.{identifier(field.presence_column)}=1"
+        if extra is not None:
+            match = " AND ".join(
+                f"p.{identifier(key)}=NEW.{identifier(key)}" for key in parent.keys
+            )
+            name = table.name + "_g"
+            guards.append(
+                NativeRecordObject(
+                    name,
+                    "trigger",
+                    f"CREATE TRIGGER {identifier(name)} BEFORE INSERT ON {identifier(table.name)} "
+                    f"WHEN NOT EXISTS (SELECT 1 FROM {identifier(parent.name)} p WHERE {match} AND {extra}) "
+                    "BEGIN SELECT RAISE(ABORT,'Native record child membership differs'); END",
+                )
+            )
+    return tuple(guards)

@@ -47,6 +47,9 @@ from tests.integration.substrate.restore.native.fixture import PostgreSQLRestore
 class SelectedRecordContract:
     arrange = sources.SelectedSourcesContract.arrange
 
+    def prepare_record_schema(self):
+        raise NotImplementedError("Selected adapter native schema preparation remains required.")
+
     def prepare(self):
         self.arrange()
         self.root = self.home / "catalog"
@@ -66,6 +69,7 @@ class SelectedRecordContract:
         )
         install_plugin(**values)
         enable_plugin(**values)
+        self.prepare_record_schema()
         activated = activate_plugin(**values)
         self.assertTrue(activated.activated, activated.failure_code)
         loading = load_plugin_runtime_providers(
@@ -618,6 +622,34 @@ class SelectedRecordContract:
 class SQLiteSelectedRecordTests(SelectedRecordContract, unittest.TestCase):
     setUp = retrieval.SQLiteSelectedRetrievalTests.setUp
 
+    def prepare_record_schema(self):
+        from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+            prepare_record_schema_under_maintenance,
+        )
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+        with personal_storage_maintenance(self.home.resolve()) as custody:
+            prepare_record_schema_under_maintenance(
+                home=self.home,
+                plugin_id=fixture.PLUGIN_ID,
+                plugin_source_roots=(self.root,),
+                custody=custody,
+            )
+
+    def test_http_read_uses_native_fields_without_decoding_the_retained_document(self):
+        from branespace.data_layer.sqlite.substrate.content.store import (
+            SQLiteStructuredContentStore,
+        )
+
+        self.prepare()
+        created, _ = self.create()
+        with patch.object(
+            SQLiteStructuredContentStore, "read", side_effect=AssertionError("JSON document read")
+        ):
+            response = self.send("read", record_id=created["record_id"])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["document"]["title"], "Private selected item")
+
 
 class PostgreSQLSelectedRecordTests(SelectedRecordContract, PostgreSQLRestoreFixture):
     def setUp(self):
@@ -652,7 +684,7 @@ class PostgreSQLSelectedRecordTests(SelectedRecordContract, PostgreSQLRestoreFix
 
 
 class SQLiteNativeRecordFieldsTests(unittest.TestCase):
-    """Adapter slice in a real disposable Core DB; activation is not yet wired."""
+    """Internal DML checks; ordinary activation is covered by the selected contract."""
 
     def setUp(self):
         from branespace.app.services.governance.identity.local import (
@@ -781,7 +813,7 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
             with patch(
                 "json.loads", side_effect=AssertionError("Record decoded a saved JSON document")
             ):
-                return store.read(version)
+                return store.read(version.key)
 
     def test_native_round_trip_preserves_values_without_json_document_reads(self):
         from tests.unit.extensions.test_native_record_fields import sample_document
@@ -802,6 +834,8 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
         array = next(field.child for field in self.layout.root.fields if field.name == "tags")
         items = array.fields[0].child
         with self.storage.session() as session, session.transaction():
+            # Operator-only fault injection removes the immutability guard.
+            session._connection.execute("DROP TRIGGER " + identifier(items.name + "_d"))
             session._connection.execute(
                 f"DELETE FROM {identifier(items.name)} WHERE version_id=? AND i0=1",
                 (version.version_id,),
@@ -860,6 +894,9 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
 
         version = self.publish({"label": "Bounds", "text": "a\x00b", "count": 1, "enabled": True})
         columns = {field.name: identifier(field.column) for field in self.layout.root.fields}
+        # Isolate CHECK constraints from the independent immutability guard.
+        with self.storage.session() as session, session.transaction():
+            session._connection.execute("DROP TRIGGER " + identifier(self.layout.root.name + "_u"))
         for name, value in (
             ("text", "a\x00" + "b" * 8),
             ("count", -1),
@@ -878,6 +915,32 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
                 )
         self.assertEqual(self.read(version)["text"], "a\x00b")
 
+    def test_native_versions_and_child_membership_reject_ordinary_mutation(self):
+        import sqlite3
+
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
+
+        document = {"label": "Immutable", "tags": ["first"]}
+        version = self.publish(document)
+        array = next(field.child for field in self.layout.root.fields if field.name == "tags")
+        items = array.fields[0].child
+        names = (self.layout.root.name + "_id", self.layout.root.name, array.name, items.name)
+        with self.storage.session() as session, session.transaction():
+            for name in names:
+                key = "record_id" if name.endswith("_id") else "version_id"
+                for command in (
+                    f"UPDATE {identifier(name)} SET {key}={key}",
+                    f"DELETE FROM {identifier(name)}",
+                ):
+                    with self.subTest(command=command), self.assertRaises(sqlite3.IntegrityError):
+                        session._connection.execute(command)
+            with self.assertRaises(sqlite3.IntegrityError):
+                session._connection.execute(
+                    f"INSERT INTO {identifier(items.name)}(version_id,i0,f0) VALUES (?,?,?)",
+                    (version.version_id, 1, "uncommitted extra item"),
+                )
+        self.assertEqual(dict(self.read(version)), document)
+
     def test_field_dml_requires_the_callers_transaction(self):
         from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
         from branespace.data_layer.sqlite.extensions.domain_records.fields import SQLiteRecordFields
@@ -886,4 +949,4 @@ class SQLiteNativeRecordFieldsTests(unittest.TestCase):
         with self.storage.session() as session, self.assertRaises(RecordFieldsIntegrityError):
             SQLiteRecordFields(
                 session._connection, layout=self.layout, principal=self.principal
-            ).read(version)
+            ).read(version.key)

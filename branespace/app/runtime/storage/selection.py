@@ -24,6 +24,7 @@ from branespace.bootstrap.storage.runtime import (
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
+from branespace.kernel.ports.extensions.record_fields import RecordSchemaMaintenance
 from branespace.kernel.ports.governance.browser_bindings import LocalShellBrowserBindingStore
 from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
@@ -219,6 +220,10 @@ class SelectedCoreStorage:
 
     def browser_binding_storage(self) -> LocalShellBrowserBindingStore:
         return self._services.browser_bindings
+
+    def record_schema_maintenance(self) -> RecordSchemaMaintenance | None:
+        """Captured operator-only schema port; construction performs no effects."""
+        return self._services.record_schemas
 
     def native_vector_layouts(self) -> NativeVectorLayoutProvisioner | None:
         """Captured operator port; never rediscover a destination or open storage."""

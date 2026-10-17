@@ -95,6 +95,18 @@ def install_enable_activate_plugin(
         plugin_id=plugin_id,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+    from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+        prepare_record_schema_under_maintenance,
+    )
+    from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+    with personal_storage_maintenance(app_home) as custody:
+        prepare_record_schema_under_maintenance(
+            home=app_home,
+            plugin_id=plugin_id,
+            plugin_source_roots=(plugin_source_root,),
+            custody=custody,
+        )
     activate_plugin(
         home=app_home,
         plugin_id=plugin_id,

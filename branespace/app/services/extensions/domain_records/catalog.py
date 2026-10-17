@@ -13,6 +13,7 @@ from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
     configuration_facts_for_session,
 )
+from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityDeclaration,
     domain_record_authority_declaration_digest,
@@ -46,6 +47,7 @@ class ActivatedDomainRecordType:
     runtime_artifact_revision: str | None = None
     authority: DomainRecordAuthorityDeclaration | None = None
     authority_digest: str | None = None
+    schema_request: RecordSchemaRequest | None = None
 
 
 def list_activated_domain_record_types(
@@ -120,6 +122,13 @@ def _list_activated_domain_record_types_from_sources(
                     runtime_artifact_revision=plugin.runtime_artifact_revision,
                     authority=plugin.manifest.domain_record_authority,
                     authority_digest=authority_digest,
+                    schema_request=RecordSchemaRequest(
+                        plugin.plugin_id,
+                        plugin.version,
+                        plugin.manifest_digest,
+                        plugin.runtime_artifact_revision,
+                        plugin.manifest.domain_record_types,
+                    ),
                 )
             )
             if len(records) > MAX_ACTIVATED_DOMAIN_RECORD_TYPES:

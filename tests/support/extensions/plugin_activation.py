@@ -280,6 +280,8 @@ def activate_domain_record_manifest(
         source_conflicts=(),
         read_existing_activation_events=lambda: existing_events,
         actor_id="user",
+        # This fixture isolates declaration history; native receipt tests use real storage.
+        record_schema_validator=lambda _request: True,
     )
     return result, appended
 

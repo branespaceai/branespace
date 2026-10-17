@@ -57,6 +57,7 @@ from branespace.kernel.ports.extensions.plugins import (
     PluginLifecycleStore,
 )
 from branespace.kernel.ports.extensions.preparation_changes import ProfilePreparationChangeQuery
+from branespace.kernel.ports.extensions.record_fields import DomainRecordFieldStore
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.ports.extensions.view_results import PluginViewResultStore
 from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -283,6 +284,7 @@ class ConversationStorageSession(Protocol):
         ...
 
     domain_records: DomainRecordProjectionStore
+    record_fields: DomainRecordFieldStore
     structured_content: StructuredContentStore
     message_vectors: MessageVectorStore
     record_vectors: RecordVectorStore

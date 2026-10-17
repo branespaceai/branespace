@@ -228,3 +228,208 @@ class PersonalSnapshotInventoryTests(unittest.TestCase):
         path.chmod(0o600)
         path.write_bytes(canonical_json_bytes(manifest) + b"\n")
         path.chmod(0o400)
+
+
+class NativeRecordSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        from branespace.app.services.extensions.domain_records.catalog import (
+            list_activated_domain_record_types,
+        )
+        from branespace.data_layer.sqlite.extensions.domain_records.catalog import schema_plan
+        from tests.integration.domain_records import test_domain_record_commands as fixture
+        from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
+
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = initialized_home(self.root)
+        self.sources = self.root / "catalog"
+        fixture._write_plugin(self.sources)
+        install_enable_activate_plugin(self.home, fixture.PLUGIN_ID, self.sources)
+        (self.activated,) = list_activated_domain_record_types(
+            app_home=self.home, plugin_source_roots=(self.sources,)
+        )
+        self.request = self.activated.schema_request
+        self.plan = schema_plan(self.request)
+        self.snapshot = self.root / "snapshot"
+
+    def test_database_only_restore_preserves_historical_native_versions_after_disable(self):
+        from uuid import uuid4
+
+        from branespace.app.services.extensions.domain_records.authority import (
+            core_local_record_storage,
+        )
+        from branespace.app.services.extensions.domain_records.commands import (
+            create_domain_record,
+            replace_domain_record,
+        )
+        from branespace.app.services.extensions.domain_records.queries import read_domain_record
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+        from branespace.data_layer.sqlite.substrate.content.store import (
+            SQLiteStructuredContentStore,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordVersionKey
+
+        common = dict(
+            app_home=self.home,
+            plugin_source_roots=(self.sources,),
+            declaring_plugin_id=self.request.plugin_id,
+            record_type_id=self.request.declarations[0].record_type_id,
+            declaration_digest=self.activated.declaration_digest,
+        )
+        versions = []
+        documents = (
+            {"title": "First", "note": "Original"},
+            {"title": "Second", "note": "Replacement"},
+        )
+        for index, document in enumerate(documents):
+            action = str(uuid4())
+            arguments = dict(
+                common,
+                authority_scope="snapshot-fixture",
+                idempotency_key=action,
+                action_id=action,
+                document=document,
+            )
+            if index == 0:
+                result = create_domain_record(**arguments)
+            else:
+                result = replace_domain_record(
+                    **arguments, record_id=result.record_id, expected_revision=1
+                )
+            exact = read_domain_record(**common, record_id=result.record_id)
+            with core_local_record_storage(self.home).snapshot() as session:
+                retained = session.domain_records.get(
+                    declaring_plugin_id=self.request.plugin_id,
+                    record_type_id=common["record_type_id"],
+                    record_id=result.record_id,
+                )
+                self.assertEqual(retained.current_version_brane_id, exact.version_brane_id)
+                versions.append(
+                    RecordVersionKey(
+                        retained.record_id,
+                        retained.revision,
+                        retained.current_version_brane_id,
+                        retained.content_object_id,
+                    )
+                )
+        disable_plugin(home=self.home, plugin_id=self.request.plugin_id, command_origin="local.cli")
+        create_node_snapshot(app_home=self.home, destination=self.snapshot, node_is_stopped=True)
+        inspected = verify_node_snapshot(self.snapshot)
+        self.assertEqual([row.path for row in inspected.databases], ["data/branespace.sqlite3"])
+        restored = self.root / "restored"
+        restore_node_snapshot(snapshot_path=self.snapshot, app_home=restored)
+        storage = core_local_record_storage(restored)
+        with (
+            storage.snapshot() as session,
+            patch.object(
+                SQLiteStructuredContentStore,
+                "read",
+                side_effect=AssertionError("Document fallback"),
+            ),
+        ):
+            session.record_fields.require_prepared(self.request)
+            for version, document in zip(versions, documents, strict=True):
+                self.assertEqual(
+                    dict(
+                        session.record_fields.read(
+                            request=self.request,
+                            record_type_id=common["record_type_id"],
+                            version=version,
+                        )
+                    ),
+                    document,
+                )
+        self.assertFalse((restored / "data" / "plugins").exists())
+
+    def test_incomplete_preparation_survives_without_claiming_completion(self):
+        from dataclasses import replace
+
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.data_layer.sqlite.extensions.domain_records.preparation import SchemaJournal
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+        selected = select_core_storage(self.home)
+        changed_release = replace(self.request, plugin_version="0.2.0")
+        with (
+            personal_storage_maintenance(self.home),
+            patch.object(SchemaJournal, "settle", side_effect=RuntimeError("fixture-interrupted")),
+            self.assertRaisesRegex(RuntimeError, "fixture-interrupted"),
+        ):
+            selected.record_schema_maintenance().prepare(changed_release)
+        create_node_snapshot(app_home=self.home, destination=self.snapshot, node_is_stopped=True)
+        verify_node_snapshot(self.snapshot)
+        restored = self.root / "restored"
+        restore_node_snapshot(snapshot_path=self.snapshot, app_home=restored)
+        with (
+            select_core_storage(restored).conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            session.record_fields.require_prepared(self.request)
+            with self.assertRaises(RecordSchemaUnavailable):
+                session.record_fields.require_prepared(changed_release)
+            self.assertEqual(
+                session._connection.execute(
+                    "SELECT count(*) FROM plugin_record_schema_preparations WHERE completion_event_id IS NULL"
+                ).fetchone()[0],
+                1,
+            )
+
+    def test_changed_native_catalog_is_rejected_even_with_updated_archive_hashes(self):
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
+
+        create_node_snapshot(app_home=self.home, destination=self.snapshot, node_is_stopped=True)
+        for mode in ("missing_guard", "extra_dependent", "altered_roster", "missing_projection"):
+            with self.subTest(mode=mode):
+                candidate = self.root / mode
+                shutil.copytree(self.snapshot, candidate)
+                path = database_path(candidate / "home")
+                path.chmod(0o600)
+                with closing(connect_database(path)) as connection:
+                    if mode == "missing_guard":
+                        trigger = next(
+                            item for item in self.plan.objects[0] if item.kind == "trigger"
+                        )
+                        connection.execute("DROP TRIGGER " + identifier(trigger.name))
+                    elif mode == "extra_dependent":
+                        connection.execute(
+                            "CREATE INDEX rogue_record_index ON "
+                            + identifier(self.plan.layouts[0].root.name)
+                            + "(revision)"
+                        )
+                    elif mode == "altered_roster":
+                        connection.execute(
+                            "UPDATE plugin_record_field_objects SET definition_digest=? WHERE ordinal=0",
+                            ("sha256:" + "f" * 64,),
+                        )
+                    else:
+                        connection.execute("DELETE FROM plugin_record_preparation_layouts")
+                        connection.execute("DELETE FROM plugin_record_schema_preparations")
+                        connection.execute("DELETE FROM plugin_record_field_objects")
+                        connection.execute("DELETE FROM plugin_record_field_layouts")
+                manifest_path = candidate / "manifest.json"
+                manifest = json.loads(manifest_path.read_bytes())
+                raw = path.read_bytes()
+                next(
+                    item for item in manifest["files"] if item["path"] == "data/branespace.sqlite3"
+                ).update(sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
+                PersonalSnapshotInventoryTests._write_canonical_manifest(
+                    self, manifest_path, manifest
+                )
+                with self.assertRaises(NodeSnapshotError):
+                    verify_node_snapshot(candidate)
+                target = self.root / (mode + "-restored")
+                with self.assertRaises(NodeSnapshotError):
+                    restore_node_snapshot(snapshot_path=candidate, app_home=target)
+                self.assertFalse(target.exists())
+
+    def test_source_snapshot_refuses_a_missing_native_guard(self):
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import identifier
+
+        trigger = next(item for item in self.plan.objects[0] if item.kind == "trigger")
+        with closing(connect_database(database_path(self.home))) as connection:
+            connection.execute("DROP TRIGGER " + identifier(trigger.name))
+        with self.assertRaises(NodeSnapshotError):
+            create_node_snapshot(
+                app_home=self.home, destination=self.snapshot, node_is_stopped=True
+            )
+        self.assertFalse(self.snapshot.exists())

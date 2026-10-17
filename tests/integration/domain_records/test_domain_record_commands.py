@@ -223,6 +223,9 @@ class DomainRecordCommandTests(unittest.TestCase):
                     ("example.catalog_item.content", content_relation_id),
                 )
             with closing(connect_existing_database(database_path(app_home))) as connection:
+                # Explicit operator corruption bypasses the native FK for this
+                # independent readback check; ordinary DML cannot create it.
+                connection.execute("PRAGMA foreign_keys = OFF")
                 connection.execute(
                     """
                     UPDATE plugin_domain_record_current

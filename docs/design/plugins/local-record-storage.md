@@ -7,12 +7,14 @@ release qualification.
 
 ## Concrete remaining gap
 
-Core-local records now retain their documents inside the selected database. The
-current version has an exact native foreign key to its retained document. However,
-`app/services/extensions/domain_records/queries.py::_read_exact_document` still
-reconstructs the complete business record by decoding that document. The existing
-`DomainRecordProjectionStore` contains identity, lifecycle and derived display
-fields, not the complete relational business model.
+SQLite's ordinary record writes and reads now use prepared native fields through
+a typed selected-session port. Create/replace publish fields atomically with the
+canonical graph and retained encoding; reads no longer decode that encoding.
+The other four adapters still need this native-field implementation and currently
+refuse record preparation rather than use a serialized fallback. The existing
+`DomainRecordProjectionStore` remains an identity, lifecycle and derived display
+projection, separate from complete native business fields. Running-service
+maintenance orchestration and the report/reference correction below also remain.
 
 Source inspection of official plugin commit `95e152f568246b74e8f56c3da6d28b28c5bc6c6c`
 found these current consumers:
@@ -273,12 +275,122 @@ modules remain, and the inventory's pre-existing 1,680-line violation is unchang
 No size exception or limit was added. Full test inventory or exhaustive suites
 were not run.
 
-Still required: the host-only session port and ordinary CRUD composition; exact
-catalog intent/reconciliation, controlled maintenance and activation; native
-mutation/recovery guards; PostgreSQL/Oracle/MySQL/SQL Server implementations; the
+At this foundation checkpoint, still required were the host-only session port and
+ordinary CRUD composition; exact catalog intent/reconciliation, controlled
+maintenance and activation; native mutation/recovery guards;
+PostgreSQL/Oracle/MySQL/SQL Server implementations; the
 new CRM historical report/reference grammar and each owner's functional-dependency
 review. Presence/cardinality fields in this prototype are structural projections
 of an exact version, not a claim that schema conversion proves 3NF. Application
-reads still use the old document decoder until that integration is complete.
-This is focused R&D evidence, not release qualification, a live-home migration or
+reads still used the old document decoder at this checkpoint; the next checkpoint
+records its replacement. This is focused R&D evidence, not release qualification, a live-home migration or
 permission to activate an incomplete schema.
+
+
+## SQLite activation, ordinary records and recovery — 2026-10-17
+
+The host-only `DomainRecordFieldStore` and separate `RecordSchemaMaintenance`
+ports are now connected to the selected SQLite adapter. A preparation request
+contains one exact release/artifact/declaration set. It conveys no operator
+permission by itself. Maintenance retains the existing exclusive home custody
+and native SQLite exclusion, verifies the selected revision, records canonical
+brane/event intent and normalized catalog projections, then applies only the
+missing objects from that exact plan. SQLite DDL and completion are transactional;
+confirmed absence can be reconciled after interruption, while a lost response
+requires exact readback. Missing objects from a completed plan and unexplained
+existing objects are refused rather than rebuilt or adopted.
+
+Normal CLI activation prepares missing fields when stopped-node custody is
+available, then verifies them before activation success. Already prepared schemas
+are reused. Native admission runs again before plugin runtime loading on restart;
+a prior activation event cannot admit a missing constraint. The runtime session
+exposes DML only, keeps fields in the caller's selected transaction and checks
+private ownership. It reuses only pure layout compilation within a session,
+never permission or history observations. All native details stay in data-layer
+packages, and feature handlers retain the closed record service.
+
+HTTP create, replace, read and tombstone flows now use the port. Native fields,
+ordered children, the canonical version and the action receipt commit together.
+Readback works when retained-document reads are deliberately disabled. Replacement
+preserves old fields; tombstone preserves its preceding version coordinate.
+Native update/delete guards protect immutable versions and child tables; insert
+guards enforce declared parent membership and array bounds. Missing rows remain
+integrity failures rather than a reason to decode a saved document.
+
+Stopped-node snapshot creation and archive verification now inspect every
+retained preparation and native object against canonical intent, exact definition
+digests and completion facts, independently of currently installed manifests.
+Unresolved intent survives as unresolved. A disposable database-only snapshot
+and restore preserved both native record versions after plugin disable. Missing
+constraints, an extra dependent index, changed object rosters and deleted journal
+projections were rejected even after updating the archive's outer file hashes.
+No restoration executes saved SQL or admits objects from a name prefix.
+
+Focused commands used the development Python 3.14 interpreter, `-B`, and
+`PYTHONPATH=.` from this isolated checkout:
+
+```sh
+python -B -m unittest -v \
+  tests.integration.domain_records.test_plugin_record_activation \
+  tests.integration.domain_records.test_selected_records.SQLiteSelectedRecordTests \
+  tests.integration.domain_records.test_selected_records.SQLiteNativeRecordFieldsTests \
+  tests.integration.domain_records.test_domain_record_commands \
+  tests.unit.extensions.test_native_record_fields
+
+python -B -m unittest -v \
+  tests.integration.substrate.restore.custody.test_personal_snapshot_inventory \
+  tests.integration.domain_records.test_selected_records.SQLiteNativeRecordFieldsTests.test_native_versions_and_child_membership_reject_ordinary_mutation \
+  tests.integration.domain_records.test_plugin_record_activation.SQLiteRecordSchemaPreparationTests
+
+python -B -m unittest -v \
+  tests.integration.substrate.restore.custody.test_personal_snapshot_inventory.NativeRecordSnapshotTests.test_database_only_restore_preserves_historical_native_versions_after_disable \
+  tests.integration.substrate.local_access.test_cli_plugin_activation \
+  tests.integration.substrate.local_access.test_cli_plugin_activation_integrity \
+  tests.integration.substrate.persistence.test_conversation_storage.SQLiteConversationStorageTests.test_foreign_scope_and_connection_cannot_join_session \
+  tests.integration.substrate.persistence.test_conversation_storage.SQLiteConversationStorageTests.test_foreign_read_participants_cannot_escape_selected_snapshot
+
+python -B -m unittest -v \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+```
+
+Across these commands and the targeted reruns below, **82 distinct focused checks
+passed**; overlapping runs are not added to that count. Exact test IDs and passing
+logs are in `/private/tmp/brane-native-record-focused-checks.json`. The principal
+logs are `/private/tmp/brane-native-record-lifecycle-fields.log` (48 passes),
+`/private/tmp/brane-native-record-lifecycle-consumers.log` (12 passes), and
+`/private/tmp/brane-native-record-lifecycle-boundaries.log` (12 passes).
+The recovery run, `/private/tmp/brane-native-record-recovery-first.log`, had 18
+passes and a fixture lookup error; its corrected restore case passed in the
+consumer run. An editing error in the activation test module was caught by the
+restart run; its 13 HTTP checks passed. The restored full activation module,
+including the restart check, then passed all 18 cases in 9.382 seconds:
+
+```sh
+python -B -m unittest -v \
+  tests.integration.domain_records.test_plugin_record_activation.SQLiteRecordSchemaPreparationTests.test_restart_rejects_changed_native_schema_before_loading_plugin_code \
+  tests.integration.domain_records.test_selected_records.SQLiteSelectedRecordTests
+python -B -m unittest -v tests.integration.domain_records.test_plugin_record_activation
+```
+
+Those logs remain at `/private/tmp/brane-native-record-runtime-admission.log` and
+`/private/tmp/brane-native-record-activation-corrected.log`. Earlier failures also
+remain in `brane-native-record-lifecycle-first.log`, `...-corrected.log` and
+`...-workflow.log`: they exposed fixture custody path spelling, integrity-error
+translation, a missing synthetic preparation receipt and an old corruption fixture
+now prevented by a native FK. No test module was removed or skipped. `ruff check --no-cache` and
+`ruff format --no-cache --check` pass for all 33 changed Python files. The skill's
+read-only structure checker passes all 21 affected source/test scopes, using its
+unchanged default policy; details are in
+`/private/tmp/brane-native-record-lifecycle-structure.json`. No structural exception
+was introduced. A final import-boundary rerun also passed.
+
+This completes the SQLite implementation slice, not the five-engine change or
+release qualification. PostgreSQL, Oracle, MySQL and SQL Server still need their
+native record preparation/field adapters and real-interface verification. The
+normal installed lifecycle must still coordinate idle stop/prepare/resume and
+postpone active work. CLI preparation currently requires exclusive custody;
+running Core is not stopped implicitly. The revised CRM historical report grammar,
+exact historical references, owner-level normalization review and cross-engine
+integrated rehearsal remain. No live home was reset, migrated, restarted or
+activated, and no package artifact, compatibility lock or public release was made.
