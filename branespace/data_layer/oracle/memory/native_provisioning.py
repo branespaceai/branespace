@@ -1,8 +1,11 @@
 """Prepare only an existing acquired Memory rebuild's native shadow table."""
 
+from contextlib import contextmanager
+
 from branespace.data_layer.oracle.database.connection import open_connection
 from branespace.data_layer.oracle.database.locks import session_lock
 from branespace.data_layer.oracle.database.statements import row
+from branespace.data_layer.oracle.memory.native_indexes import create_index_sql, inspect_index
 from branespace.data_layer.oracle.memory.native_journal import MemoryLayoutJournal
 from branespace.data_layer.oracle.memory.native_layout import (
     create_layout_sql,
@@ -26,6 +29,7 @@ from branespace.data_layer.oracle.substrate.memory_jobs import (
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.memory.native_vector_layouts import (
+    MemoryNativeVectorIndexReceipt,
     MemoryNativeVectorLayoutReceipt,
     MemoryNativeVectorLayoutRequest,
 )
@@ -37,6 +41,81 @@ class OracleMemoryNativeVectorLayoutProvisioner:
         self._operator, self._runtime, self._revision = operator, runtime, revision
 
     def prepare_rebuild_layout(self, request):
+        with self._custody(request) as (connection, transactions, journal, current, key, rebuild):
+            _step(
+                connection,
+                transactions,
+                journal,
+                "table",
+                current,
+                lambda: inspect_layout(connection, request, key, rebuild),
+                create_layout_sql(request, key, rebuild),
+            )
+            completion = _step(
+                connection,
+                transactions,
+                journal,
+                "grant",
+                current,
+                lambda: inspect_table_grants(
+                    connection, layout_name(request.job_id), self._runtime.user
+                ),
+                f'GRANT SELECT, INSERT, DELETE ON "{layout_name(request.job_id)}" TO "{self._runtime.user}"',
+            )
+            return MemoryNativeVectorLayoutReceipt(request.job_id, journal.digest, completion)
+
+    def build_rebuild_index(self, request):
+        with self._custody(request, building_index=True) as (
+            connection,
+            transactions,
+            journal,
+            current,
+            key,
+            rebuild,
+        ):
+            table = layout_name(request.job_id)
+            with transactions.transaction():
+                current()
+                for step in ("table", "grant"):
+                    retained = journal.read(step)
+                    if retained is None or retained["completion_event_id"] is None:
+                        raise CoreStorageUnavailable("Memory layout is not prepared for indexing.")
+                if not inspect_layout(
+                    connection, request, key, rebuild, allow_index=journal.read("index") is not None
+                ) or not inspect_table_grants(connection, table, self._runtime.user):
+                    raise CoreStorageUnavailable("Memory layout changed before indexing.")
+                missing = row(
+                    connection,
+                    "SELECT 1 FROM memory_corpus_vectors v WHERE v.scope_key=:key "
+                    "AND v.generation_pin=:pin AND NOT EXISTS("
+                    f'SELECT 1 FROM "{table}" n WHERE n.scope_key=v.scope_key '
+                    "AND n.generation_pin=v.generation_pin AND n.memory_id=v.memory_id "
+                    "AND n.revision=v.revision) FETCH FIRST 1 ROW ONLY",
+                    {"key": key, "pin": request.target_generation_pin},
+                )
+                if missing is not None:
+                    raise CoreStorageUnavailable("Memory native vector coverage is incomplete.")
+                populated = row(connection, f'SELECT 1 FROM "{table}" FETCH FIRST 1 ROW ONLY')
+                if (populated is not None) != (rebuild.checkpoint_sequence > 0):
+                    raise CoreStorageUnavailable(
+                        "Memory index coverage differs from its checkpoint."
+                    )
+            connection.call_timeout = 60_000
+            completion = _step(
+                connection,
+                transactions,
+                journal,
+                "index",
+                current,
+                lambda: inspect_index(
+                    connection, table, empty_at_build=rebuild.checkpoint_sequence == 0
+                ),
+                create_index_sql(table),
+            )
+            return MemoryNativeVectorIndexReceipt(request.job_id, journal.digest, completion)
+
+    @contextmanager
+    def _custody(self, request, *, building_index=False):
         if type(request) is not MemoryNativeVectorLayoutRequest:
             raise CoreStorageUnavailable("Memory native layout request is invalid.")
         request.__post_init__()
@@ -69,7 +148,7 @@ class OracleMemoryNativeVectorLayoutProvisioner:
                     transactions=transactions,
                 )
                 key, corpus_owner, rebuild = require_target(
-                    connection, transactions, request, authorizations
+                    connection, transactions, request, authorizations, building_index=building_index
                 )
                 populated = row(
                     connection,
@@ -105,24 +184,4 @@ class OracleMemoryNativeVectorLayoutProvisioner:
                         rebuild,
                     ),
                 )
-            _step(
-                connection,
-                transactions,
-                journal,
-                "table",
-                require_current,
-                lambda: inspect_layout(connection, request, key, rebuild),
-                create_layout_sql(request, key, rebuild),
-            )
-            completion = _step(
-                connection,
-                transactions,
-                journal,
-                "grant",
-                require_current,
-                lambda: inspect_table_grants(
-                    connection, layout_name(request.job_id), self._runtime.user
-                ),
-                f'GRANT SELECT, INSERT, DELETE ON "{layout_name(request.job_id)}" TO "{self._runtime.user}"',
-            )
-            return MemoryNativeVectorLayoutReceipt(request.job_id, journal.digest, completion)
+            yield connection, transactions, journal, require_current, key, rebuild

@@ -173,7 +173,7 @@ CREATE TABLE memory_native_vector_layouts (
 /
 CREATE TABLE memory_native_vector_steps (
     job_id VARCHAR2(36 BYTE) NOT NULL,
-    step VARCHAR2(8 CHAR) NOT NULL CHECK(step IN ('table','grant')),
+    step VARCHAR2(8 CHAR) NOT NULL CHECK(step IN ('table','grant','index')),
     intent_event_id VARCHAR2(36 CHAR) NOT NULL UNIQUE,
     completion_event_id VARCHAR2(36 CHAR) UNIQUE,
     PRIMARY KEY(job_id,step),

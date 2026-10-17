@@ -91,6 +91,8 @@ class _MemoryRevectorizationProviderContextController:
         "_fatal_base_exception",
         "_host_checkpoint",
         "_host_prepare_generation",
+        "_host_build_index",
+        "_index_prepared",
         "_preparation_in_flight",
         "_generation_prepared",
         "_host_reserve_cutover",
@@ -140,6 +142,7 @@ class _MemoryRevectorizationProviderContextController:
         host_checkpoint: Callable[[], _MemoryRevectorizationContextCheckpoint],
         host_reserve_cutover: (Callable[[], _MemoryRevectorizationContextCheckpoint] | None),
         host_prepare_generation: Callable[[], None] | None = None,
+        host_build_index: Callable[[], None] | None = None,
     ) -> None:
         try:
             if not isinstance(app_home, Path):
@@ -180,8 +183,11 @@ class _MemoryRevectorizationProviderContextController:
                 phase=phase,
                 role=active_generation_role,
             )
-            if host_prepare_generation is not None and _rejects_async_or_generator_callable(
-                host_prepare_generation
+            if (host_prepare_generation is None) != (host_build_index is None):
+                raise ValueError
+            if any(
+                callback is not None and _rejects_async_or_generator_callable(callback)
+                for callback in (host_prepare_generation, host_build_index)
             ):
                 raise ValueError
             _validate_embedding_child(
@@ -210,6 +216,8 @@ class _MemoryRevectorizationProviderContextController:
         self._fatal_base_exception: BaseException | None = None
         self._host_checkpoint = host_checkpoint
         self._host_prepare_generation = host_prepare_generation
+        self._host_build_index = host_build_index
+        self._index_prepared = host_build_index is None
         self._preparation_in_flight = False
         self._generation_prepared = host_prepare_generation is None
         self._host_reserve_cutover = host_reserve_cutover
@@ -395,6 +403,13 @@ class _MemoryRevectorizationProviderContextController:
         return result
 
     def _prepare_generation(self, *, args: tuple[object, ...], kwargs: dict[str, object]) -> None:
+        self._prepare_native(args=args, kwargs=kwargs, build_index=False)
+
+    def _prepare_index(self, *, args: tuple[object, ...], kwargs: dict[str, object]) -> None:
+        self._prepare_native(args=args, kwargs=kwargs, build_index=True)
+
+    def _prepare_native(self, *, args, kwargs, build_index):
+        callback = self._host_build_index if build_index else self._host_prepare_generation
         with self._lock:
             self._require_live_owner_locked()
             if (
@@ -412,9 +427,9 @@ class _MemoryRevectorizationProviderContextController:
             self._preparation_in_flight = True
         try:
             self._require_checkpoint_state(MemoryRevectorizeJobAuthorizationState.ACTIVE)
-            if self._host_prepare_generation is not None:
+            if callback is not None:
                 try:
-                    result = self._host_prepare_generation()
+                    result = callback()
                     if _is_escaped_async_or_generator(result):
                         _close_escaped_callable_result(result)
                         raise _context_unavailable()
@@ -431,7 +446,10 @@ class _MemoryRevectorizationProviderContextController:
             self._require_checkpoint_state(MemoryRevectorizeJobAuthorizationState.ACTIVE)
             with self._lock:
                 self._require_live_owner_locked()
-                self._generation_prepared = True
+                if build_index:
+                    self._index_prepared = True
+                else:
+                    self._generation_prepared = True
         finally:
             with self._lock:
                 self._preparation_in_flight = False
@@ -520,6 +538,7 @@ class _MemoryRevectorizationProviderContextController:
                 or self._active_generation_role_value
                 is not _MemoryRevectorizationActiveGenerationRole.SOURCE_ACTIVE
                 or self._embedding_requires_private_commit
+                or not self._index_prepared
                 or _rejects_async_or_generator_callable(self._host_reserve_cutover)
             ):
                 self._mark_failure_locked("provider_failed")

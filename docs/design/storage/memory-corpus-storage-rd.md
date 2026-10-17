@@ -1072,3 +1072,88 @@ selection, a sealed Memory index recipe, index construction, native candidate
 querying, managed composition and other native adapters remain outstanding.
 No full installed workflow, live dev-home reset/activation, compatibility repin,
 release artifact or release qualification was performed.
+
+
+## Memory rebuild index construction and promotion gate (R&D, 2026-10-17)
+
+The captured preparation adapter now also builds the native Oracle Memory IVF
+index after every shadow vector has committed and before cutover. The argument-free
+`prepare_index()` context operation uses the current acquired Job, settings,
+vector space and ready shadow. Plugins receive no SQL, object names, operator
+credentials or general DDL facility. The ordinary selected-store connection
+retains no DDL privilege.
+
+The canonical layout intent seals the existing admitted float32/cosine IVF
+recipe (eight requested partitions and target accuracy 95). Index intent,
+construction and catalog reconciliation reuse the bounded maintenance custody
+mechanism. Table, grants, vector coverage and the exact catalog recipe must match.
+The content transaction ends before construction. Both the invocation context
+and selected Oracle corpus adapter prevent promotion without a settled index
+receipt. The fresh schema permits the additional index step; no legacy migration
+was added.
+
+The old generation stays active and readable during construction. A lost
+acknowledgement can reconcile the exact existing index without re-embedding or
+reissuing CREATE. If entered DDL has no matching object, later wakeups preserve
+the unresolved outcome and cannot promote. Cancellation during construction
+retains the unsettled intent and leaves the source generation available.
+Oracle's [ONLINE IVF documentation](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/online-ivf-indexes.html)
+provides the platform operation; the implemented admission remains the tested
+Oracle 23.26.3+ profile, not a claim about all Oracle versions.
+
+An empty build may be catalog-normalized to one partition. Memory records the
+empty-at-build fact through its immutable ready checkpoint, checks that fact
+against actual native population before construction, and keeps accepting that
+exact normalized definition after later retention. An initial test found that
+the Memory wrapper omitted this flag; the corrected test passed. The initial
+failure remains in `/private/tmp/brane-memory-native-index-adapter.log`.
+
+### Focused evidence
+
+All scenarios used disposable schemas/homes and synthetic embedding vectors.
+The actual first-party Memory strategy was selected with
+`BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory`.
+The Oracle runner command was Python 3.14 `-B` with
+`PYTHONPATH="$PWD" /private/tmp/brane-run-oracle-record-vectors.py` followed by
+exact methods on `tests.integration.memory.revectorization_execution.test_selected_native_rebuild.OracleNativeActualRebuildTests`
+or `tests.integration.memory.revectorization_storage.test_oracle_native_provisioning.OracleMemoryNativeProvisioningTests`.
+
+- Eight distinct Memory Oracle cases passed across the happy-path, adapter,
+  recovery and cancellation runs. They cover complete coverage and settled
+  receipt gates, missing vectors, atomic publication/retention, empty index
+  normalization, actual plugin ordering, lost acknowledgement, unresolved absent
+  index, and cancellation. The happy-path log is
+  `/private/tmp/brane-memory-native-index-oracle-first.log`; the adapter log
+  contains three passing cases and the initial empty-index failure. The corrected
+  empty case and two recovery cases passed in 46.083 seconds in
+  `/private/tmp/brane-memory-native-index-recovery.log`. Cancellation and a repeat
+  unresolved-index case with typed source-read assertions passed in 33.823 seconds
+  in `/private/tmp/brane-memory-native-index-cancel.log`.
+- Twenty-nine context checks passed in 0.017 seconds using `-B -m unittest` on
+  `tests.unit.memory.revectorization_lifecycle.test_native_preparation_context`
+  and `test_memory_revectorization_provider_context`. See
+  `/private/tmp/brane-memory-native-index-context.log`.
+- Six actual-plugin SQLite rebuild cases and three SQL/import boundary checks
+  passed in 19.549 seconds in
+  `/private/tmp/brane-memory-native-index-sqlite-boundaries.log`.
+- All seven existing `tests.integration.relevance.storage.test_oracle_vector_indexes`
+  cases passed in 23.452 seconds. This includes the executed native IVF query
+  plan and changed-recipe rejection for the shared adapter helpers. See
+  `/private/tmp/brane-memory-native-index-message-regression.log`.
+- Sixteen plugin checks passed in 0.014 seconds with
+  `PYTHONPATH=<isolated-core>:memory:memory/tests` and
+  `-B -m unittest discover -s memory/tests -p test_local_vector_memory_revectorization.py -v`.
+  See `/private/tmp/brane-memory-native-index-plugin.log`.
+
+Ruff checks, formatting, diff checks and twelve affected strict directory scopes
+passed. Detailed structural results are in
+`/private/tmp/brane-memory-native-index-structure.json`. All 21 exact temporary
+Oracle principals were verified absent in
+`/private/tmp/brane-memory-native-index-cleanup-check.txt`.
+
+This completes index construction for acquired native Memory rebuilds, not
+native Memory search or initial model setup. Recall still uses its existing
+bounded candidate scan until the native candidate query is connected. Initial
+model selection, native eligibility/ranking queries, managed composition, other
+adapters and a complete disposable installed workflow remain outstanding. No
+live home, release artifact, dependency pin or canonical qualification changed.

@@ -143,6 +143,9 @@ class _MemoryRevectorizationProviderContext:
     def prepare_generation(self, *args: object, **kwargs: object) -> None:
         return self.__controller._prepare_generation(args=args, kwargs=kwargs)
 
+    def prepare_index(self, *args: object, **kwargs: object) -> None:
+        return self.__controller._prepare_index(args=args, kwargs=kwargs)
+
     def embed_documents(self, *args: object, **kwargs: object) -> ModelEmbeddingResponse:
         return self.__controller._embed_documents(args=args, kwargs=kwargs)
 

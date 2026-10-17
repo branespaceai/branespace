@@ -323,6 +323,14 @@ def _provider_context_controller(
             or attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD
             else lambda: prepare_rebuild_generation(attempt, native_vector_layouts)
         ),
+        host_build_index=(
+            None
+            if native_vector_layouts is None
+            or attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD
+            else lambda: prepare_rebuild_generation(
+                attempt, native_vector_layouts, build_index=True
+            )
+        ),
         app_home=app_home,
         plugin_source_roots=source_roots,
         job_id=acquisition.job.id,

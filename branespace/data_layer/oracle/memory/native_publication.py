@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.memory.native_indexes import recipe_identity
 from branespace.data_layer.oracle.memory.native_journal import MemoryLayoutJournal
 from branespace.data_layer.oracle.memory.native_layout import layout_name
 from branespace.data_layer.oracle.models.native_vector_values import from_native
@@ -19,6 +20,41 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
     error; there is no partial publication or silent omission of the mirror.
     """
     transactions.require_writable(connection)
+    prepared = _prepared_layout(connection, transactions, key=key, pin=pin)
+    if prepared is None:
+        return
+    job_id, _journal = prepared
+    table = layout_name(job_id)
+    for memory_id, revision, raw in vectors:
+        bindings = {"key": key, "pin": pin, "memory": memory_id, "revision": revision}
+        predicate = (
+            "scope_key=:key AND generation_pin=:pin AND memory_id=:memory AND revision=:revision"
+        )
+        execute(
+            connection,
+            f'INSERT INTO "{table}" (scope_key,generation_pin,memory_id,revision,vector_data) '
+            "SELECT scope_key,generation_pin,memory_id,revision,vector_data FROM memory_corpus_vectors "
+            "WHERE " + predicate,
+            bindings,
+        )
+        copied = rows(connection, f'SELECT vector_data FROM "{table}" WHERE ' + predicate, bindings)
+        if len(copied) != 1 or from_native(copied[0]["vector_data"]) != raw:
+            raise MemoryCorpusStorageError("Native Memory vector copy differs.")
+
+
+def require_promotable_index(connection, transactions, *, key, pin):
+    transactions.require_writable(connection)
+    prepared = _prepared_layout(connection, transactions, key=key, pin=pin)
+    if prepared is None:
+        return
+    _job_id, journal = prepared
+    completed = journal.read("index")
+    if completed is None or completed["completion_event_id"] is None:
+        raise MemoryCorpusStorageError("Native Memory index has not settled.")
+
+
+def _prepared_layout(connection, transactions, *, key, pin):
+    transactions.require_readable(connection)
     parent = row(
         connection,
         "SELECT l.job_id,l.request_digest,g.desired_settings_revision,s.* "
@@ -49,6 +85,7 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
     if (
         facts.get("corpus") != "memory"
         or facts.get("layout_version") != 1
+        or any(facts.get(name) != value for name, value in recipe_identity().items())
         or facts.get("job_id") != parent["job_id"]
         or facts.get("scope_key") != key
         or facts.get("generation_pin") != pin
@@ -65,19 +102,4 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
         for step in (journal.read("table"), journal.read("grant"))
     ):
         raise MemoryCorpusStorageError("Native Memory preparation has not settled.")
-    table = layout_name(parent["job_id"])
-    for memory_id, revision, raw in vectors:
-        bindings = {"key": key, "pin": pin, "memory": memory_id, "revision": revision}
-        predicate = (
-            "scope_key=:key AND generation_pin=:pin AND memory_id=:memory AND revision=:revision"
-        )
-        execute(
-            connection,
-            f'INSERT INTO "{table}" (scope_key,generation_pin,memory_id,revision,vector_data) '
-            "SELECT scope_key,generation_pin,memory_id,revision,vector_data FROM memory_corpus_vectors "
-            "WHERE " + predicate,
-            bindings,
-        )
-        copied = rows(connection, f'SELECT vector_data FROM "{table}" WHERE ' + predicate, bindings)
-        if len(copied) != 1 or from_native(copied[0]["vector_data"]) != raw:
-            raise MemoryCorpusStorageError("Native Memory vector copy differs.")
+    return parent["job_id"], journal

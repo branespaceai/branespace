@@ -5,6 +5,11 @@ from hashlib import sha256
 from branespace.data_layer.memory_corpus.store import SelectedMemoryCorpusStore
 from branespace.data_layer.oracle.database.snapshots import decode
 from branespace.data_layer.oracle.database.statements import row
+from branespace.data_layer.oracle.memory.native_indexes import (
+    index_name,
+    inspect_index,
+    recipe_identity,
+)
 from branespace.data_layer.oracle.models.native_vector_catalog import inspect_definition
 from branespace.data_layer.oracle.substrate.memory_corpus import OracleMemoryCorpusStore
 from branespace.kernel.domain.memory.revectorization_jobs import (
@@ -19,7 +24,7 @@ def layout_name(job_id):
     return "BMV_" + sha256(job_id.encode("ascii")).hexdigest()[:24].upper()
 
 
-def require_target(connection, transactions, request, authorizations):
+def require_target(connection, transactions, request, authorizations, *, building_index=False):
     record = authorizations.get(request.job_id)
     if (
         record is None
@@ -62,7 +67,7 @@ def require_target(connection, transactions, request, authorizations):
     target = facts["target_embedding"]
     if (
         rebuild is None
-        or rebuild.state != "building"
+        or rebuild.state != ("ready" if building_index else "building")
         or rebuild.target.generation_pin != request.target_generation_pin
         or rebuild.target.desired_settings_revision != facts["desired_settings_revision"]
         or rebuild.target.vector_space.digest != target["vector_space"]["digest"]
@@ -82,7 +87,7 @@ def require_target(connection, transactions, request, authorizations):
     )
     if snapshot.generation != rebuild.source or fence != {
         "job_id": request.job_id,
-        "phase": "building",
+        "phase": "ready" if building_index else "building",
     }:
         raise CoreStorageUnavailable("Memory native layout source or write fence changed.")
     source = metadata.payload["source"]
@@ -100,6 +105,7 @@ def layout_facts(request, revision, history, runtime_user, key, owner, rebuild):
     return {
         "corpus": "memory",
         "layout_version": 1,
+        **recipe_identity(),
         "job_id": request.job_id,
         "authorization_digest": request.authorization_digest,
         "scope_key": key,
@@ -144,8 +150,16 @@ def definition(request, key, rebuild):
     )
 
 
-def inspect_layout(connection, request, key, rebuild):
-    return inspect_definition(connection, **definition(request, key, rebuild))
+def inspect_layout(connection, request, key, rebuild, *, allow_index=False):
+    table = layout_name(request.job_id)
+    return inspect_definition(
+        connection,
+        **definition(request, key, rebuild),
+        vector_index_name=index_name(table) if allow_index else None,
+        inspect_vector_index=lambda: inspect_index(
+            connection, table, empty_at_build=rebuild.checkpoint_sequence == 0
+        ),
+    )
 
 
 def create_layout_sql(request, key, rebuild):

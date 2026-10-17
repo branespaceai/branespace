@@ -10,19 +10,34 @@ def index_name(job_id):
 
 
 def create_index_sql(request):
+    return create_ivf_index_sql(
+        table=layout_name(request.job_id), index=index_name(request.job_id), recipe=INDEX_RECIPE
+    )
+
+
+def create_ivf_index_sql(*, table, index, recipe):
     return (
-        f'CREATE VECTOR INDEX "{index_name(request.job_id)}" '
-        f'ON "{layout_name(request.job_id)}" (vector_data) '
+        f'CREATE VECTOR INDEX "{index}" '
+        f'ON "{table}" (vector_data) '
         "ORGANIZATION NEIGHBOR PARTITIONS DISTANCE COSINE "
-        f"WITH TARGET ACCURACY {INDEX_RECIPE['target_accuracy']} "
-        f"PARAMETERS(TYPE IVF, NEIGHBOR PARTITIONS {INDEX_RECIPE['neighbor_partitions']}) "
+        f"WITH TARGET ACCURACY {recipe['target_accuracy']} "
+        f"PARAMETERS(TYPE IVF, NEIGHBOR PARTITIONS {recipe['neighbor_partitions']}) "
         "PARALLEL 1 ONLINE"
     )
 
 
 def inspect_index(connection, request):
     """Only absence returns False; partial or changed native definitions fail."""
-    name, table = index_name(request.job_id), layout_name(request.job_id)
+    return inspect_ivf_index(
+        connection,
+        table=layout_name(request.job_id),
+        index=index_name(request.job_id),
+        recipe=INDEX_RECIPE,
+    )
+
+
+def inspect_ivf_index(connection, *, table, index, recipe, empty_at_build=None):
+    name = index
     objects = rows(
         connection,
         "SELECT object_type,status FROM user_objects WHERE object_name=:name",
@@ -69,22 +84,39 @@ def inspect_index(connection, request):
         "SELECT DBMS_METADATA.GET_DDL('VECTOR_INDEX',:name) AS definition FROM dual",
         {"name": name},
     )["definition"]
-    require_index_recipe(
+    require_ivf_recipe(
         metadata,
         connection.username.upper(),
-        request.job_id,
-        empty=row(connection, f'SELECT 1 FROM "{table}" FETCH FIRST 1 ROW ONLY') is None,
+        table=table,
+        index=name,
+        recipe=recipe,
+        empty=(
+            row(connection, f'SELECT 1 FROM "{table}" FETCH FIRST 1 ROW ONLY') is None
+            if empty_at_build is None
+            else empty_at_build
+        ),
     )
     return True
 
 
 def require_index_recipe(metadata, owner, job_id, *, empty):
-    name, table = index_name(job_id), layout_name(job_id)
+    require_ivf_recipe(
+        metadata,
+        owner,
+        table=layout_name(job_id),
+        index=index_name(job_id),
+        recipe=INDEX_RECIPE,
+        empty=empty,
+    )
+
+
+def require_ivf_recipe(metadata, owner, *, table, index, recipe, empty):
+    name = index
     expected_ddl = (
         f'CREATE VECTOR INDEX "{owner}"."{name}" ON "{owner}"."{table}" ("VECTOR_DATA") '
         "ORGANIZATION NEIGHBOR PARTITIONS WITH DISTANCE COSINE "
-        f"WITH TARGET ACCURACY {INDEX_RECIPE['target_accuracy']} "
-        f"PARAMETERS (TYPE IVF, NEIGHBOR PARTITIONS {INDEX_RECIPE['neighbor_partitions']}) PARALLEL 1"
+        f"WITH TARGET ACCURACY {recipe['target_accuracy']} "
+        f"PARAMETERS (TYPE IVF, NEIGHBOR PARTITIONS {recipe['neighbor_partitions']}) PARALLEL 1"
     )
     accepted = {"".join(expected_ddl.split())}
     if empty:
@@ -93,8 +125,8 @@ def require_index_recipe(metadata, owner, job_id, *, empty):
         accepted.add(
             "".join(
                 expected_ddl.replace(
-                    f"NEIGHBOR PARTITIONS {INDEX_RECIPE['neighbor_partitions']}",
-                    f"NEIGHBOR PARTITIONS {INDEX_RECIPE['empty_catalog_partitions']}",
+                    f"NEIGHBOR PARTITIONS {recipe['neighbor_partitions']}",
+                    f"NEIGHBOR PARTITIONS {recipe['empty_catalog_partitions']}",
                 ).split()
             )
         )

@@ -44,6 +44,15 @@ class MemoryNativeVectorLayoutReceipt:
     completion_event_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryNativeVectorIndexReceipt:
+    """Physical index construction; promotion still belongs to the rebuild owner."""
+
+    job_id: str
+    request_digest: str
+    completion_event_id: str
+
+
 class MemoryNativeVectorLayoutProvisioner(Protocol):
     def prepare_rebuild_layout(
         self, request: MemoryNativeVectorLayoutRequest
@@ -53,5 +62,15 @@ class MemoryNativeVectorLayoutProvisioner(Protocol):
         Dimensions and ownership are resolved from the selected database and
         matched against Job authority. Lost acknowledgements retain DDL intent;
         absence after an entered step never authorizes an automatic retry.
+        """
+        ...
+
+    def build_rebuild_index(
+        self, request: MemoryNativeVectorLayoutRequest
+    ) -> MemoryNativeVectorIndexReceipt:
+        """Build/reconcile the prepared, ready shadow generation's admitted index.
+
+        This cannot select a model, publish content or promote the generation.
+        Missing evidence after entered DDL remains unresolved, never replayable.
         """
         ...

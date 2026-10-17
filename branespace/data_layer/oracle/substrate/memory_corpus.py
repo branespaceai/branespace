@@ -445,6 +445,9 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
         )
 
     def _switch_generation(self, key, source_pin, target_pin):
+        from branespace.data_layer.oracle.memory.native_publication import require_promotable_index
+
+        require_promotable_index(self._connection, self._transactions, key=key, pin=target_pin)
         self._execute(
             "UPDATE memory_corpus_active SET generation_pin=:1 WHERE scope_key=:2 AND generation_pin=:3",
             (target_pin, key, source_pin),

@@ -11,7 +11,11 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner, MemoryCorpusStorageError
+from branespace.kernel.ports.memory.corpus import (
+    MemoryCorpusOwner,
+    MemoryCorpusStorageError,
+    MemoryForgetAction,
+)
 from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutRequest
 from tests.integration.memory.provider_database.test_selected_corpus import MemoryCorpusContract
 from tests.integration.relevance.storage.fixture import OracleVectorFixture
@@ -47,12 +51,21 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
             self.owner, self.runtime, self.revision
         )
 
-    def prepared_request(self, *, dimensions=768, pin=None):
+    def prepared_request(self, *, dimensions=768, pin=None, empty=False):
         facts = self.facts(
             dimensions=3, owner=MemoryCorpusOwner("test.memory.p" + uuid4().hex, "scope")
         )
         self.publish(facts)
-        owner, _, source, _ = facts
+        owner, _, source, items = facts
+        if empty:
+            with self.provider.session() as session, session.transaction() as scope:
+                for item in items:
+                    session.memory_corpus.record_forget(
+                        owner=owner,
+                        action=MemoryForgetAction(str(uuid4()), item.memory_id, item.revision),
+                        outcome="forgotten",
+                        scope=scope,
+                    )
         target = replace(
             self.facts(dimensions=dimensions)[2],
             desired_settings_revision="settings-revision-7",
@@ -320,6 +333,8 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
         with self.provider.session() as session, session.transaction() as scope:
             ready = session.memory_corpus.ready_rebuild(owner=owner, expected=rebuild, scope=scope)
             self.assertEqual(ready.state, "ready")
+        self.provisioner.build_rebuild_index(request)
+        with self.provider.session() as session, session.transaction() as scope:
             session.memory_corpus.promote_rebuild(owner=owner, job_id=request.job_id, scope=scope)
         facts = self.facts(dimensions=4, owner=owner, generation=rebuild.target, count=1)
         self.publish(facts, expected_pin=rebuild.target.generation_pin)
@@ -423,6 +438,64 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
         self.assertEqual(self.vector_counts(request, owner), (0, 0))
         self.commit_vectors(request, owner, rebuild)
         self.assertEqual(self.vector_counts(request, owner), (2, 2))
+
+    def ready_index_request(self, *, empty=False):
+        request, owner, rebuild = self.prepared_request(dimensions=4, empty=empty)
+        self.provisioner.prepare_rebuild_layout(request)
+        if not empty:
+            rebuild = self.commit_vectors(request, owner, rebuild)
+        with self.provider.session() as session, session.transaction() as scope:
+            ready = session.memory_corpus.ready_rebuild(owner=owner, expected=rebuild, scope=scope)
+        return request, owner, ready
+
+    def test_index_requires_complete_shadow_and_settled_receipt_before_promotion(self):
+        request, owner, rebuild = self.prepared_request(dimensions=4)
+        self.provisioner.prepare_rebuild_layout(request)
+        with self.assertRaises(CoreStorageUnavailable):
+            self.provisioner.build_rebuild_index(request)
+        rebuilt = self.commit_vectors(request, owner, rebuild)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.memory_corpus.ready_rebuild(owner=owner, expected=rebuilt, scope=scope)
+            with self.assertRaises(MemoryCorpusStorageError):
+                session.memory_corpus.promote_rebuild(
+                    owner=owner, job_id=request.job_id, scope=scope
+                )
+            self.assertEqual(session.memory_corpus.snapshot(owner=owner).generation, rebuild.source)
+        receipt = self.provisioner.build_rebuild_index(request)
+        with patch.object(steps, "execute", side_effect=AssertionError("index DDL repeated")):
+            self.assertEqual(self.provisioner.build_rebuild_index(request), receipt)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.memory_corpus.promote_rebuild(owner=owner, job_id=request.job_id, scope=scope)
+            self.assertEqual(session.memory_corpus.snapshot(owner=owner).generation, rebuild.target)
+
+    def test_missing_native_vector_blocks_index_without_entering_ddl(self):
+        request, _owner, _ready = self.ready_index_request()
+        with open_connection(self.owner) as connection:
+            execute(connection, f'DELETE FROM "{layout_name(request.job_id)}"')
+            connection.commit()
+        with self.assertRaisesRegex(CoreStorageUnavailable, "coverage is incomplete"):
+            self.provisioner.build_rebuild_index(request)
+        self.assertNotIn("index", {step["step"] for step in self.retained(request)})
+
+    def test_empty_index_normalization_survives_later_retention(self):
+        from branespace.data_layer.oracle.memory.native_indexes import inspect_index
+
+        request, owner, ready = self.ready_index_request(empty=True)
+        self.assertEqual(ready.checkpoint_sequence, 0)
+        self.provisioner.build_rebuild_index(request)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.memory_corpus.promote_rebuild(owner=owner, job_id=request.job_id, scope=scope)
+        self.publish(
+            self.facts(dimensions=4, owner=owner, generation=ready.target, count=1),
+            expected_pin=ready.target.generation_pin,
+        )
+        self.assertEqual(self.vector_counts(request, owner), (1, 1))
+        with open_connection(self.owner) as connection:
+            self.assertTrue(
+                inspect_index(connection, layout_name(request.job_id), empty_at_build=True)
+            )
+            with self.assertRaises(CoreStorageUnavailable):
+                inspect_index(connection, layout_name(request.job_id), empty_at_build=False)
 
 
 class MemoryNativeVectorRequestTests(unittest.TestCase):

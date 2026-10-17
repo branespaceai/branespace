@@ -109,3 +109,37 @@ class NativePreparationContextTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             harness.context.prepare_generation()
         self.assertTrue(harness.controller.freeze().outcome_unknown)
+
+    def test_index_preparation_must_complete_before_cutover(self):
+        build = Mock(return_value=None)
+        harness = _Harness(prepare_generation=lambda: None, build_index=build)
+        self.confirm(harness)
+        harness.context.prepare_generation()
+        harness.context.prepare_index()
+        harness.context.promote(harness.confirmation_work)
+        build.assert_called_once_with()
+        self.assertIn("reserve_cutover", harness.events)
+        self.assertFalse(harness.controller.freeze().outcome_unknown)
+
+    def test_skipped_index_preparation_cannot_reserve_cutover(self):
+        harness = _Harness(prepare_generation=lambda: None)
+        self.confirm(harness)
+        harness.context.prepare_generation()
+        with self.assertRaises(Unavailable):
+            harness.context.promote(harness.confirmation_work)
+        self.assertNotIn("reserve_cutover", harness.events)
+        self.assertEqual(harness.authorization_state, State.ACTIVE)
+
+    def test_lost_index_acknowledgement_cannot_release_promotion(self):
+        harness = _Harness(
+            prepare_generation=lambda: None,
+            build_index=Mock(side_effect=TimeoutError("synthetic index")),
+        )
+        self.confirm(harness)
+        harness.context.prepare_generation()
+        with self.assertRaises(Unknown):
+            harness.context.prepare_index()
+        with self.assertRaises(Unavailable):
+            harness.context.promote(harness.confirmation_work)
+        self.assertTrue(harness.controller.freeze().outcome_unknown)
+        self.assertNotIn("reserve_cutover", harness.events)

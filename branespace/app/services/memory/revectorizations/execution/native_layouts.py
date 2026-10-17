@@ -4,6 +4,7 @@ from branespace.app.services.agents.tools.preparation.storage import runtime_sto
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 from branespace.kernel.ports.memory.native_vector_layouts import (
+    MemoryNativeVectorIndexReceipt,
     MemoryNativeVectorLayoutProvisioner,
     MemoryNativeVectorLayoutReceipt,
     MemoryNativeVectorLayoutRequest,
@@ -15,6 +16,8 @@ from .reacquisition import _MemoryRevectorizationReacquiredProviderAttempt
 def prepare_rebuild_generation(
     attempt: _MemoryRevectorizationReacquiredProviderAttempt,
     provisioner: MemoryNativeVectorLayoutProvisioner,
+    *,
+    build_index: bool = False,
 ) -> None:
     acquired = attempt.acquisition.authorization_record
     prepared = attempt.prepared_database
@@ -29,7 +32,7 @@ def prepare_rebuild_generation(
         rebuild = session.memory_corpus.read_rebuild(owner=owner, job_id=acquired.job_id)
         if (
             rebuild is None
-            or rebuild.state != "building"
+            or rebuild.state != ("ready" if build_index else "building")
             or rebuild.target.vector_space.payload != attempt.target_vector_space.payload
             or rebuild.target.desired_settings_revision
             != attempt.desired_embedding_settings_revision
@@ -43,6 +46,11 @@ def prepare_rebuild_generation(
         acquired.acquisition_generation,
         rebuild.target.generation_pin,
     )
-    receipt = provisioner.prepare_rebuild_layout(request)
-    if type(receipt) is not MemoryNativeVectorLayoutReceipt or receipt.job_id != acquired.job_id:
+    if build_index:
+        receipt = provisioner.build_rebuild_index(request)
+        expected = MemoryNativeVectorIndexReceipt
+    else:
+        receipt = provisioner.prepare_rebuild_layout(request)
+        expected = MemoryNativeVectorLayoutReceipt
+    if type(receipt) is not expected or receipt.job_id != acquired.job_id:
         raise CoreStorageUnavailable("Memory preparation receipt is unavailable.")
