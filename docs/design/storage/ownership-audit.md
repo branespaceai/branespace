@@ -469,3 +469,15 @@ for tested scenarios, initial failures, commands, cleanup and limits. This follo
 the [completed scheduled-command slice](scheduled-command-storage-rd.md); older
 inventory statements above describe their earlier baselines, not a reason to
 reintroduce split storage or compatibility work.
+
+
+## Standalone operation-ledger conversion review — 2026-10-17
+
+Source inspection confirms the Adobe PDF, Mailopoly and Zoom packages still
+persist their own operation/review ledgers in OS-user directories. They are
+skill-plus-script packages without an admitted selected-storage context. The
+[conversion proposal](plugin-operation-storage.md) recommends registered runtime
+capabilities and closed same-owner storage facets with per-contract normalized
+models. It is proposed architecture, not implemented storage or permission to
+execute any external request. The earlier one-database correction does not make
+these standalone scripts compliant merely because Core's own storage is unified.
