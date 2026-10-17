@@ -97,8 +97,9 @@ APIs; pointing a server at Oracle must not require a client's local SQLite file.
   This execution path is now removed; see the activation checkpoint below.
   [SQLite migration custody](../../../branespace/data_layer/sqlite/extensions/plugins/migrations.py)
   determines the per-plugin physical file and owns its migration ledger.
-- [Memory database preparation](../../../branespace/app/services/memory/provider_databases/commands.py)
-  imports the SQLite controller directly. At audit time the plugin's
+- At audit time, [Memory database preparation](../../../branespace/app/services/memory/provider_databases/commands.py)
+  imported the private SQLite controller directly. It now composes typed
+  selected-store corpus operations. At audit time the plugin's
   `memory/migrations/001_memory.sql` stored retained text/vectors and
   `003_memory_manager.sql` stored deletion/idempotency records. Those private
   migrations have since been removed; see the current checkpoint below.
@@ -731,3 +732,56 @@ changed. This is a combined R&D check, not completion of plugin business-field
 normalization, standalone operation-ledger conversion, native-engine verification
 or release qualification. Both owned disposable instances were removed after
 their logs were retained. The live dev home and main checkout were not modified.
+
+
+## Memory admission fixtures use selected storage — 2026-10-17
+
+The shared admission fixture still declared a private SQLite migration. The
+activation owner correctly rejected it, so its later lifetime and identity
+assertions could not run. That fixture and the revectorization pin fixture now
+activate without private migrations and assert that activation creates no private
+plugin database. The affected tests use typed selected-corpus reads, explicit
+scope identities and the current selected-store controller. Production admission,
+permission and persistence code is unchanged.
+
+The retained checks cover plugin isolation within one database, exact mounted
+home/source roots, contract and handler identity, malformed custody snapshots,
+provider disable, interruption, async/control-flow failures, source-publication
+reuse, read-handle expiry and withholding results after authority changes. A
+poisoned unrelated file at the former private database location cannot replace a
+selected-store receipt. New private migration identities injected into a sealed
+binding still fail. The old private-migration source-drift test and frozen source
+hashes were removed with their obsolete assumptions. The one-read and authority
+boundaries are tested behaviorally; the number of internal validation calls is
+not frozen to the retired SQLite controller implementation.
+
+From this checkout, the following command passed 47 tests in 40.007 seconds:
+
+```bash
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.provider_database.test_memory_provider_database_facet \
+  tests.integration.memory.provider_database.test_memory_source_discovery_reuse \
+  tests.integration.memory.active_generation.test_memory_active_generation_pin_database_custody \
+  tests.integration.memory.profile_data.provider_runtime.test_memory_profile_provider_database_seam \
+  tests.integration.memory.profile_data.provider_runtime.test_memory_profile_exact_database_seam \
+  tests.integration.memory.revectorization_storage.test_memory_revectorization_active_generation_pin_database_custody
+```
+
+Two focused `CorpusControllerTests` cases also passed with the same executable,
+`PYTHONPATH=.` and `-B -m unittest -v`:
+`tests.integration.memory.provider_database.test_corpus_controller.CorpusControllerTests.test_recall_and_pin_cannot_write_or_read_other_observations`
+and
+`tests.integration.memory.provider_database.test_corpus_controller.CorpusControllerTests.test_native_profile_and_search_are_recall_only`.
+They confirm the visible typed methods do not authorize writes from a read pin or
+native search from an Observe/pin operation. This is 49 distinct passing checks.
+Logs are `/private/tmp/brane-memory-selected-admission-second.log` and
+`/private/tmp/brane-memory-selected-read-scope-corrected.log`; the initial activation,
+stale facade expectation and mistyped test-selector failures remain beside them.
+
+Ruff lint/format, Python parsing, diff whitespace and the default structure checker
+passed for the six changed scopes. No structure-policy exception was introduced.
+These are focused SQLite R&D checks, not a full Memory suite or native-engine or
+release qualification. Other legacy raw-SQL fixtures and the now-unused private
+Memory storage implementation remain to retire. The pending business-field and
+standalone-ledger decisions still limit the overall ownership correction. No live
+home, main checkout, plugin source, release pin or artifact was changed.

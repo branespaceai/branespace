@@ -7,6 +7,9 @@ from typing import Any
 from unittest.mock import patch
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.memory.provider_databases.corpus_controller import (
+    SelectedMemoryCorpusController,
+)
 from branespace.app.services.memory.provider_databases.pin_reads import (
     MemoryActiveGenerationPinDatabaseReadUnavailable,
     _read_prepared_memory_active_generation_pin_database,
@@ -15,10 +18,6 @@ from branespace.app.services.memory.provider_databases.queries import (
     MemoryProviderDatabaseFacetUnavailable,
     _prepare_memory_provider_database,
     _prepare_memory_revectorization_active_generation_pin_database,
-)
-from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
-    MemoryProviderDatabaseUnavailable,
-    SQLiteMemoryProviderDatabaseController,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_active_generation_pins import (
@@ -33,6 +32,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
     MemoryProviderDatabaseMode,
 )
+from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
@@ -110,10 +110,10 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
             provider = _add_revectorization_provider(fixture, "read")
             mounted = fixture.mount()
             transaction_count = 0
-            original = SQLiteMemoryProviderDatabaseController.with_transaction
+            original = SelectedMemoryCorpusController.with_transaction
 
             def tracked(
-                controller: SQLiteMemoryProviderDatabaseController,
+                controller: SelectedMemoryCorpusController,
                 work: Any,
             ) -> Any:
                 nonlocal transaction_count
@@ -130,7 +130,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
             )
             retained_databases: list[Any] = []
             with patch.object(
-                SQLiteMemoryProviderDatabaseController,
+                SelectedMemoryCorpusController,
                 "with_transaction",
                 new=tracked,
             ):
@@ -147,24 +147,34 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                             retained_databases.append(database)
                             self.assertEqual(
                                 tuple(name for name in dir(database) if not name.startswith("_")),
-                                ("fetch_all", "fetch_one"),
+                                (
+                                    "decline",
+                                    "native_search_profile",
+                                    "observation",
+                                    "read_page",
+                                    "reserve",
+                                    "retain",
+                                    "search_native",
+                                    "snapshot",
+                                ),
                             )
-                            return database.fetch_all("SELECT scope_id FROM active_generations")
+                            return database.snapshot().generation
 
                         self.assertEqual(
                             _read_prepared_memory_active_generation_pin_database(
                                 prepared=prepared,
+                                memory_scope_id="fixture.memory.scope.v1",
                                 work=read,
                                 revalidate=lambda: None,
                             ),
-                            (),
+                            None,
                         )
 
             self.assertEqual(transaction_count, 2)
             self.assertEqual(len(retained_databases), 2)
             for database in retained_databases:
-                with self.assertRaises(MemoryProviderDatabaseUnavailable):
-                    database.fetch_all("SELECT scope_id FROM active_generations")
+                with self.assertRaises(MemoryCorpusUnavailable):
+                    database.snapshot()
 
     def test_revectorization_preparation_is_capability_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -213,6 +223,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=forbidden,
                     revalidate=lambda: None,
                 )
@@ -232,6 +243,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
                 _read_prepared_memory_active_generation_pin_database(
                     prepared=current,
+                    memory_scope_id="fixture.memory.scope.v1",
                     work=forbidden,
                     revalidate=lambda: None,
                 )
@@ -292,18 +304,6 @@ def register(context):
 """.strip(),
         encoding="utf-8",
     )
-    migration_path = plugin_dir / "migrations" / "001_memory.sql"
-    migration_path.parent.mkdir()
-    migration_path.write_text(
-        """
-        CREATE TABLE active_generations (
-            scope_id TEXT PRIMARY KEY NOT NULL,
-            generation_pin TEXT NOT NULL,
-            vector_space_digest TEXT NOT NULL
-        );
-        """.strip(),
-        encoding="utf-8",
-    )
     _write_json(
         plugin_dir / "plugin.json",
         {
@@ -335,7 +335,7 @@ def register(context):
             "event_types": [],
             "projections": [],
             "streams": [],
-            "migrations": ["migrations/001_memory.sql"],
+            "migrations": [],
             "runtime_artifacts": ["runtime.py"],
             "settings_schema": {},
         },

@@ -96,7 +96,16 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 retained_database = database
                 self.assertEqual(
                     tuple(name for name in dir(database) if not name.startswith("_")),
-                    ("decline", "observation", "read_page", "reserve", "retain", "snapshot"),
+                    (
+                        "decline",
+                        "native_search_profile",
+                        "observation",
+                        "read_page",
+                        "reserve",
+                        "retain",
+                        "search_native",
+                        "snapshot",
+                    ),
                 )
                 self.assertFalse(hasattr(database, "with_transaction"))
                 self.assertFalse(hasattr(database, "execute"))

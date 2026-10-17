@@ -36,6 +36,7 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
     _revalidate_prepared_memory_provider_database,
 )
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
@@ -71,7 +72,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
             prepared = fixture.prepare(mounted, provider)
             private = plugin_database_path(fixture.app_home, plugin_id=provider.plugin_id)
-            private.unlink()
+            self.assertFalse(private.exists())
             with _open_memory_provider_database(
                 prepared, corpus_binding=selected_corpus_binding(prepared)
             ) as operation:
@@ -152,7 +153,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self.assertEqual(prepared.binding.mode, MemoryProviderDatabaseMode.WRITE)
             self.assertEqual(
                 tuple(item.migration_path for item in prepared.binding.migrations),
-                ("migrations/001_memory.sql",),
+                (),
             )
             self.assertEqual(prepared.binding.operation_binding_digest, OPERATION_BINDING_DIGEST)
             self.assertNotIn(tmpdir, repr(prepared))
@@ -397,10 +398,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             provider = fixture.add_provider("disabled")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
-            database_file = plugin_database_path(
-                fixture.app_home,
-                plugin_id=provider.plugin_id,
-            )
+            database_file = database_path(fixture.app_home)
             self.assertTrue(database_file.is_file())
 
             disable_plugin(

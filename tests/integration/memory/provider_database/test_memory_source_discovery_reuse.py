@@ -4,10 +4,9 @@ import asyncio
 import copy
 import json
 import pickle
-import shutil
 import tempfile
 import unittest
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -29,15 +28,14 @@ from branespace.app.services.memory.provider_databases import binding_evidence, 
 from branespace.app.services.memory.provider_databases.commands import (
     _open_memory_profile_provider_database,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
-)
 from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.memory.memory_operations import seal_memory_provider_database_binding
+from branespace.kernel.domain.memory.memory_operations import (
+    MemoryProviderDatabaseMigration,
+    seal_memory_provider_database_binding,
+)
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
@@ -122,7 +120,7 @@ def _prepare(fixture, selection, role):
 
 
 def _measure_boundary_counts(root):
-    fixture, model_log = _build_dependency_fixture(root, with_memory_provider_database=True)
+    fixture, model_log = _build_dependency_fixture(root, with_memory_provider_database=False)
     observe, recall = _dependent_selections(fixture)
     prepared = {
         role: _prepare(fixture, selection, role)
@@ -186,7 +184,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         )
         return fixture, provider, mounted, prepared
 
-    def test_prepared_database_reuses_release_with_fresh_route_and_migrations(self):
+    def test_prepared_database_reuses_release_with_fresh_route_and_empty_migration_set(self):
         fixture, provider, _, prepared = self._database_preparation()
         with ExitStack() as stack:
             for name in (
@@ -263,21 +261,6 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
             queries._revalidate_prepared_memory_profile_provider_database(prepared)
         self.assertFalse(provider.marker_path.exists())
 
-    def test_prepared_database_migration_source_drift_blocks_next_callback(self):
-        _, provider, _, prepared = self._database_preparation("release_migration")
-        calls = []
-        with _open_memory_profile_provider_database(
-            prepared, corpus_binding=selected_corpus_binding(prepared)
-        ) as operation:
-            context = operation.provider_context
-            context.with_transaction(lambda _database: None)
-            migration = provider.plugin_dir / "migrations" / "001_memory.sql"
-            migration.write_text(migration.read_text() + "\n-- changed migration bytes\n")
-            with self.assertRaises(MemoryCorpusUnavailable):
-                context.with_transaction(lambda _database: calls.append("forbidden"))
-        self.assertEqual(calls, [])
-        self.assertTrue(operation.snapshot.revoked)
-
     def test_prepared_database_rejects_foreign_release_and_changed_binding(self):
         _, _, _, prepared = self._database_preparation("release_selected")
         _, _, _, foreign = self._database_preparation("release_foreign")
@@ -311,7 +294,13 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                 binding=seal_memory_provider_database_binding(
                     **(
                         values
-                        | {"migrations": (replace(values["migrations"][0], checksum="f" * 64),)}
+                        | {
+                            "migrations": (
+                                MemoryProviderDatabaseMigration(
+                                    "migrations/001_memory.sql", "f" * 64
+                                ),
+                            )
+                        }
                     )
                 ),
             ),
@@ -339,34 +328,32 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         self.assertEqual(release.evidence.activation_event_id, prepared.binding.activation_event_id)
         queries._revalidate_prepared_memory_profile_provider_database(prepared)
 
-    def test_legacy_private_file_does_not_control_selected_corpus_custody(self):
-        for mutation in ("ledger", "replacement"):
+    def test_unrelated_private_file_does_not_control_selected_corpus_custody(self):
+        for mutation in ("contents", "replacement"):
             fixture, provider, _, prepared = self._database_preparation("release_" + mutation)
-            path = plugin_database_path(fixture.app_home, plugin_id=provider.plugin_id)
-            calls = []
+            path = fixture.app_home / "data" / "plugins" / provider.plugin_id / "plugin.sqlite3"
+            self.assertFalse(path.exists())
             with self.subTest(mutation=mutation):
                 with _open_memory_profile_provider_database(
                     prepared, corpus_binding=selected_corpus_binding(prepared)
                 ) as operation:
                     context = operation.provider_context
-                    context.with_transaction(lambda _database: None)
-                    if mutation == "ledger":
-                        with closing(connect_plugin_database(path)) as connection:
-                            connection.execute(
-                                "UPDATE branespace_plugin_migrations SET checksum = ?",
-                                ("f" * 64,),
-                            )
+                    context.with_transaction(lambda database: database.reserve())
+                    context.with_transaction(lambda database: database.decline())
+                    path.parent.mkdir(parents=True)
+                    path.write_bytes(b"Unrelated synthetic file, not a database")
+                    if mutation == "contents":
+                        path.write_bytes(b"Unrelated changed contents")
                     else:
                         replacement = path.with_name("replacement.sqlite3")
-                        shutil.copyfile(path, replacement)
+                        replacement.write_bytes(b"Unrelated replacement contents")
                         replacement.replace(path)
-                    self.assertIsNone(
-                        context.with_transaction(lambda database: database.snapshot().generation)
+                    self.assertEqual(
+                        context.with_transaction(
+                            lambda database: database.observation().disposition
+                        ),
+                        "declined",
                     )
-                    context.with_transaction(
-                        lambda _database, calls=calls: calls.append("selected")
-                    )
-                self.assertEqual(calls, ["selected"])
                 self.assertTrue(operation.snapshot.revoked)
 
     def test_unpublished_database_preparation_never_acquires_release_reuse(self):
@@ -453,7 +440,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
     def test_database_validation_observes_canonical_deactivation(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture, model_log = _build_dependency_fixture(
-                Path(tmpdir), with_memory_provider_database=True
+                Path(tmpdir), with_memory_provider_database=False
             )
             _, recall = _dependent_selections(fixture)
             prepared = _prepare(fixture, recall, "recall")

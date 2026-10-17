@@ -86,17 +86,6 @@ class MemoryDatabaseFacetFixture:
             ),
             encoding="utf-8",
         )
-        migration_path = plugin_dir / "migrations" / "001_memory.sql"
-        migration_path.parent.mkdir()
-        migration_path.write_text(
-            """
-            CREATE TABLE memory_items (
-                item_key TEXT PRIMARY KEY NOT NULL,
-                item_value TEXT NOT NULL
-            );
-            """.strip(),
-            encoding="utf-8",
-        )
         _write_json(
             plugin_dir / "plugin.json",
             _provider_manifest(plugin_id=plugin_id),
@@ -145,6 +134,8 @@ class MemoryDatabaseFacetFixture:
         )
         if not result.activated:
             raise AssertionError(result.failure_detail)
+        if any((self.app_home / "data" / "plugins").rglob("*.sqlite3")):
+            raise AssertionError("Memory fixture activation created a private database")
 
 
 def _provider_manifest(*, plugin_id: str) -> dict[str, Any]:
@@ -175,7 +166,7 @@ def _provider_manifest(*, plugin_id: str) -> dict[str, Any]:
         "event_types": [],
         "projections": [],
         "streams": [],
-        "migrations": ["migrations/001_memory.sql"],
+        "migrations": [],
         "runtime_artifacts": ["runtime.py"],
         "settings_schema": {},
     }
