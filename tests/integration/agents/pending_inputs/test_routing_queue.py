@@ -2,16 +2,19 @@
 
 import unittest
 from contextlib import closing
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
     AppPendingInputEndpoint,
 )
 from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+from branespace.data_layer.sqlite.agents.pending_inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.sqlite.agents.pending_inputs.store import SQLitePendingInputStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from tests.integration.agents.routing import test_submission as routing
+from tests.support.agents.inputs.routing import persist_synthetic_router
 
 
 class RoutingQueueTests(unittest.TestCase):
@@ -19,6 +22,7 @@ class RoutingQueueTests(unittest.TestCase):
         f = routing.RoutingSubmissionTests()
         self.addCleanup(f.doCleanups)
         f.setUp()
+        persist_synthetic_router(f.service, f.profile)
         endpoint = AppPendingInputEndpoint(
             home=f.service.app_home, session=f.sessions, function_tools=f.tools, routing=f.owner
         )
@@ -47,6 +51,19 @@ class RoutingQueueTests(unittest.TestCase):
 
     def test_routed_handoff_and_restart_keep_one_target(self):
         f, endpoint, item = self.fixture()
+        original = PersonalCommandContentStore.read
+        reads = []
+
+        def relational_read(store, **kwargs):
+            with patch.object(
+                store._content, "read", side_effect=AssertionError("Serialized router command read")
+            ):
+                value = original(store, **kwargs)
+            self.assertEqual(value["family"], "routing")
+            reads.append(value)
+            return value
+
+        self.enterContext(patch.object(PersonalCommandContentStore, "read", relational_read))
         endpoint._dispatch(endpoint.service.claim(f.session))
         self.assertTrue(f.started.wait(5))
         self.settle(f)
@@ -57,6 +74,7 @@ class RoutingQueueTests(unittest.TestCase):
         self.assertIsNotNone(snapshot["items"][0]["turn_id"])
         self.assertEqual(len(f.calls), 1)
         self.assertIsNone(endpoint.service.claim(f.session))
+        self.assertGreater(len(reads), 0)
 
     def test_routing_uncertainty_pauses_without_fallback_or_retry(self):
         f, endpoint, item = self.fixture()

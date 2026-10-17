@@ -180,7 +180,7 @@ class ToolCommandContract:
         ):
             self.native_update(
                 session,
-                "personal_tool_read_requests",
+                "personal_execution_read_bindings",
                 "binding_digest",
                 new_binding.digest,
                 "object_id",
@@ -195,8 +195,8 @@ class ToolCommandContract:
         saved = self.capture_contextual(queue, conversation, command)
         for table, column, value in (
             ("personal_tool_commands", "profile_revision", "rev_" + "f" * 32),
-            ("personal_tool_read_requests", "binding_digest", "sha256:" + "f" * 64),
-            ("personal_tool_read_arguments", "request_position", 2),
+            ("personal_execution_read_bindings", "binding_digest", "sha256:" + "f" * 64),
+            ("personal_execution_read_arguments", "request_position", 2),
         ):
             with (
                 self.subTest(column=column),
@@ -208,14 +208,14 @@ class ToolCommandContract:
                     session, table, column, value, "object_id", saved.command_object_id
                 )
         for table, column, value in (
-            ("personal_tool_commands", "computer_allowance", 0),
-            ("personal_tool_commands", "delegation_lifetime_seconds", 9007199254740992),
-            ("personal_tool_commands", "attachments_present", 0),
-            ("personal_tool_commands", "response_construction_present", 0),
-            ("personal_tool_read_requests", "maximum_call_count", 33),
-            ("personal_tool_read_arguments", "position", 0),
-            ("personal_tool_read_arguments", "arguments_json", "[]"),
-            ("personal_tool_response_operators", "position", 33),
+            ("personal_execution_controls", "computer_allowance", 0),
+            ("personal_execution_controls", "delegation_lifetime_seconds", 9007199254740992),
+            ("personal_execution_controls", "attachments_present", 0),
+            ("personal_execution_controls", "response_construction_present", 0),
+            ("personal_execution_read_requests", "maximum_call_count", 33),
+            ("personal_execution_read_arguments", "position", 0),
+            ("personal_execution_read_arguments", "arguments_json", "[]"),
+            ("personal_execution_response_operators", "position", 33),
         ):
             with (
                 self.subTest(column=column),
@@ -231,7 +231,7 @@ class ToolCommandContract:
             self.assertRaises(getattr(self, "check_constraint_error", self.constraint_error)),
             session.transaction(),
         ):
-            session.personal_inputs._commands._tools._insert_argument(
+            session.personal_inputs._commands._execution._insert_argument(
                 saved.command_object_id,
                 1,
                 3,
@@ -272,9 +272,9 @@ class ToolCommandContract:
             | {"goal": [dict(type="text", text="Changed tool goal")]},
         )
         for table in (
-            "personal_tool_read_arguments",
-            "personal_tool_read_requests",
-            "personal_tool_response_operators",
+            "personal_execution_read_arguments",
+            "personal_execution_read_requests",
+            "personal_execution_response_operators",
             "personal_command_attachments",
         ):
             with self.provider.session() as session, session.transaction():
@@ -294,7 +294,7 @@ class ToolCommandContract:
         with self.provider.session() as session, session.transaction():
             self.native_update(
                 session,
-                "personal_tool_read_arguments",
+                "personal_execution_read_arguments",
                 "arguments_json",
                 '{"tampered":true}',
                 "object_id",
@@ -321,7 +321,7 @@ class ToolCommandContract:
             before = store._events.list_events()
             with (
                 patch.object(
-                    store._commands._tools,
+                    store._commands._execution,
                     "_insert_argument",
                     side_effect=RuntimeError("argument write failed"),
                 ),
@@ -331,7 +331,7 @@ class ToolCommandContract:
             self.assertIsNone(store.get(record.input_id))
             self.assertEqual(store._events.list_events(), before)
             with self.assertRaises(ObjectStoreIntegrityError):
-                store._commands._tools._profile(profile.preset_id, profile.revision)
+                store._commands._execution._tool_profile(profile.preset_id, profile.revision)
         self.assertEqual(self.body_count(identity), 0)
         command["submission"]["read_requests"][0]["binding_id"] = str(uuid4())
         with self.assertRaises(ObjectStoreIntegrityError):
@@ -345,7 +345,7 @@ class ToolCommandContract:
         saved = self.capture_contextual(queue, conversation, command)
         self.assertEqual(self.read_ordinary(queue, saved), command)
         with self.provider.session() as session, session.transaction():
-            tools = session.personal_inputs._commands._tools
+            tools = session.personal_inputs._commands._execution
             tools._insert_argument(saved.command_object_id, 2, 17, "{}")
             tools._insert_argument(saved.command_object_id, 2, 18, "{}")
             self.assertEqual(len(tools._arguments(saved.command_object_id)), 33)

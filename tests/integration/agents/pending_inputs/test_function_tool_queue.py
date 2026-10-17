@@ -20,6 +20,7 @@ from tests.integration.agents.function_tool_preparation.submissions.test_web_con
 )
 from tests.integration.agents.function_tools.profiles.test_http_presets import services
 from tests.integration.agents.routing import test_web_handoff as routing_fixture
+from tests.support.agents.inputs.routing import persist_synthetic_router
 from tests.support.http.fakes import FakeAuthorityVerifier
 
 
@@ -28,6 +29,7 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
         f = routing_fixture.RoutingHttpTests()
         self.addCleanup(f.doCleanups)
         f.setUp()
+        persist_synthetic_router(f.f.service, f.f.profile)
         queue = AppPendingInputEndpoint(
             home=f.f.service.app_home,
             session=f.f.sessions,
@@ -54,7 +56,9 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
             thread.join(5)
             self.assertFalse(thread.is_alive())
         final = f.f.owner.read_submission(
-            session_id=f.f.session, idempotency_key="pending-input-" + input_id, **f.f.surface,
+            session_id=f.f.session,
+            idempotency_key="pending-input-" + input_id,
+            **f.f.surface,
         )
         headers = f.headers | {"Idempotency-Key": "pending-input-" + input_id}
         read = f.client.get(f.path + "/submission", headers=headers)

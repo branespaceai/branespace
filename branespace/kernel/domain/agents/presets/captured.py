@@ -79,3 +79,45 @@ def sequential_profile_snapshot(event, *, function_tools=False):
     )
     require_sequential_preset_snapshot(record, event)
     return record
+
+
+def routing_profile_snapshot(event):
+    """Check one immutable saved router snapshot, never current execution authority."""
+    from branespace.kernel.domain.agents.presets.composition_presets import (
+        validate_command_origin,
+        validate_preset_revision,
+    )
+    from branespace.kernel.domain.agents.presets.routing_presets import (
+        ROUTING_PROFILE_EVENT_PREFIX,
+        ROUTING_PROFILE_EVENT_SOURCE,
+        ROUTING_PROFILE_FAMILY,
+        RoutingProfileRecord,
+    )
+    from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+    if (
+        event is None
+        or event.source != ROUTING_PROFILE_EVENT_SOURCE
+        or event.event_type
+        not in {ROUTING_PROFILE_EVENT_PREFIX + "created", ROUTING_PROFILE_EVENT_PREFIX + "replaced"}
+    ):
+        raise ValueError("Captured router snapshot is unavailable.")
+    value = to_json_compatible(event.payload)
+    if (
+        set(value) != {"family", "profile_id", "previous_revision", "command_origin", "record"}
+        or value["family"] != ROUTING_PROFILE_FAMILY
+    ):
+        raise ValueError("Captured router snapshot fields are invalid.")
+    validate_command_origin(value["command_origin"])
+    record = RoutingProfileRecord.from_payload(value["record"])
+    if (
+        record.profile_id != value["profile_id"]
+        or record.status is not AgentRunCompositionPresetStatus.ACTIVE
+    ):
+        raise ValueError("Captured router identity is invalid.")
+    if event.event_type.endswith("created"):
+        if value["previous_revision"] is not None or record.created_at != record.updated_at:
+            raise ValueError("Captured router creation is invalid.")
+    elif validate_preset_revision(value["previous_revision"]) == record.revision:
+        raise ValueError("Captured router replacement is invalid.")
+    return record

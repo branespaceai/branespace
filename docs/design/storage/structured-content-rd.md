@@ -927,6 +927,57 @@ owner normalization and fresh-instance/recovery integration. This is a completed
 storage slice, not completion of the single-database correction. No live dev-home
 reset, restart, migration, activation, release build or qualification occurred.
 
+## Normalized queued router commands checkpoint — 2026-10-17
+
+Router commands now read relational rows in all five adapters. The exact saved
+router revision references its canonical event. Agent and router commands share
+execution controls, ordered read requests, opaque argument values and response
+selections; separate typed rows retain the exact selected profile revision.
+This replaces the preceding checkpoint's tool-only table names. Profile-owner
+normalization remains separate unfinished work.
+
+A router has not chosen its destination at capture time. One binding ID can name
+different exact bindings in its candidate Agents, so each request references all
+matching saved bindings. Missing even one alternative fails verification, although
+the serialized command still contains the same binding ID. These are historical
+references, not grants or destination selection. Reads use no serialized command
+fallback; rebuild retains edited revisions, and failed captures roll back together.
+
+With the main checkout's Python 3.14, `PYTHONPATH=.` and `-B -m unittest -v`, these
+six methods on `<Engine>StructuredContentTests` in
+`tests.integration.substrate.objects.test_object_store` pass on all four tested DBs:
+
+- `test_router_command_reopens_without_serialized_command_reads`
+- `test_router_command_preserves_optional_fields_and_basic_destination`
+- `test_router_command_keeps_historical_candidate_binding_alternatives`
+- `test_router_command_constraints_and_exact_router_witness`
+- `test_router_command_missing_alternative_and_children_fail_until_rebuilt`
+- `test_router_command_failed_capture_rolls_back_all_candidate_references`
+
+The preceding checkpoint's native runners received these six selectors and its
+seven function-tool selectors: 13 cases pass per native database. Logs are
+`/private/tmp/brane-router-{postgresql,oracle,mysql}.log`; SQLite and typed cases
+are in `brane-router-sqlite.log` and `brane-router-tool-regressions.log` there.
+All ten `test_ordinary_*`/`test_contextual_*` SQLite methods pass too.
+The initial `brane-router-before.log` preserves the forbidden JSON-read failure.
+
+The three cases in `tests.integration.agents.pending_inputs.test_routing_queue`,
+`QueuedFunctionToolHttpTests.test_routed_queue_receipt_is_readable_but_its_key_cannot_submit_or_cancel`
+in `test_function_tool_queue`, and the preceding hosted-worker selector pass with
+`BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017`.
+Log: `/private/tmp/brane-router-handoffs.log`. Production intake restrictions remain.
+The preceding PostgreSQL restore command passes its three ordinary-text cases
+with disposable schema profiles: `brane-router-restore-postgresql.log`.
+
+The challenge pass covered unresolved alternatives, historical/current authority,
+missing children, rollback and rebuild. Three preceding import-boundary checks,
+Ruff, whitespace checks, AST-equivalent common adapter logic, and the default
+structure checker pass (20 scopes, no exceptions; `brane-router-structure.json`).
+Oracle cleanup independently confirmed zero retained fixture principals (three).
+SQL Server native execution is unverified. No live-home change, compatibility
+migration, release repin or qualification occurred. Next: captured schedule
+submissions and remaining owner normalization before fresh-instance integration.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas

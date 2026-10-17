@@ -2,9 +2,10 @@
 
 import json
 
-from branespace.data_layer.sqlserver.agents.inputs.tool_commands import FunctionToolCommandStore
+from branespace.data_layer.sqlserver.agents.inputs.execution_commands import ExecutionCommandStore
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
+from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
 from branespace.kernel.domain.agents.presets.captured import sequential_profile_snapshot
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
@@ -37,7 +38,7 @@ class PersonalCommandContentStore:
     def __init__(self, connection, transactions, *, content, models, require_readable):
         self._connection, self._transactions = connection, transactions
         self._content, self._models, self._require_readable = content, models, require_readable
-        self._tools = FunctionToolCommandStore(self)
+        self._execution = ExecutionCommandStore(self)
         if models._connection is not connection or models._transactions is not transactions:
             raise TransactionScopeError("Command profile custody belongs to another session.")
 
@@ -46,7 +47,13 @@ class PersonalCommandContentStore:
         value = json.loads(raw)
         kind = command_kind(value)
         command = OrdinaryCommand.from_bytes(raw) if kind in {"ordinary_text", "ordinary"} else None
-        tool = FunctionToolCommand.from_bytes(raw) if kind == "function_tools" else None
+        controlled = (
+            FunctionToolCommand.from_bytes(raw)
+            if kind == "function_tools"
+            else RoutingCommand.from_bytes(raw)
+            if kind == "routing"
+            else None
+        )
         if canonical_json_bytes(value) != raw:
             raise PendingInputConflict("Captured execution command is not canonical.")
         if command is not None:
@@ -55,7 +62,7 @@ class PersonalCommandContentStore:
             )
         if command is not None:
             self._capture_context(command)
-        tool_bindings = None if tool is None else self._tools.capture(tool)
+        choices = None if controlled is None else self._execution.capture(kind, controlled)
         stored = self._content.publish(
             brane_id=brane_id,
             schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
@@ -68,8 +75,8 @@ class PersonalCommandContentStore:
                 raise ObjectStoreIntegrityError("Captured command identity conflicts.")
             return stored
         self._insert_kind(identity, kind)
-        if tool is not None:
-            self._tools.insert(identity, tool, tool_bindings)
+        if controlled is not None:
+            self._execution.insert(identity, kind, controlled, choices)
         if command is not None:
             self._insert_fields(
                 (
@@ -99,28 +106,17 @@ class PersonalCommandContentStore:
         kind = self._kind(object_id.value)
         if kind is None:
             raise ObjectStoreIntegrityError("Captured command kind is unavailable.")
-        if kind == "function_tools":
-            command = self._tools.read(object_id.value)
+        if kind in {"function_tools", "routing"}:
+            if stored.size_bytes > 2_000_000:
+                raise ObjectStoreIntegrityError("Captured execution command exceeds its bound.")
+            command = self._execution.read(object_id.value, kind)
             value = command.payload()
             raw = canonical_json_bytes(value)
             if len(raw) != stored.size_bytes or ObjectId.from_bytes(raw) != object_id:
-                raise ObjectStoreIntegrityError("Function-tool fields differ from captured intent.")
+                raise ObjectStoreIntegrityError("Execution fields differ from captured intent.")
             return value
-        if kind not in {"ordinary_text", "ordinary"}:
-            # Routing remains explicit unfinished normalization;
-            # there is no JSON fallback for an ordinary conversation command.
-            raw = self._content.read(
-                brane_id=brane_id,
-                schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-                object_id=object_id,
-                max_bytes=2_000_000,
-            )
-            if raw is None:
-                raise ObjectStoreIntegrityError("Captured command exceeds its read bound.")
-            value = json.loads(raw)
-            if command_kind(value) != kind:
-                raise ObjectStoreIntegrityError("Captured command kind differs from its body.")
-            return value
+        if kind not in {"ordinary", "ordinary_text"}:
+            raise ObjectStoreIntegrityError("Captured command kind is invalid.")
         if stored.size_bytes > 131_072:
             raise ObjectStoreIntegrityError("Ordinary command exceeds its read bound.")
         fields = self._fields(object_id.value)

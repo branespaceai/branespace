@@ -235,9 +235,16 @@ CREATE TABLE captured_tool_binding_references (
     FOREIGN KEY (source_event_id) REFERENCES events(id)
 );
 
-CREATE TABLE personal_tool_commands (
+CREATE TABLE captured_routing_profile_revisions (
+    revision TEXT PRIMARY KEY NOT NULL CHECK (length(revision)=36 AND substr(revision,1,4)='rev_' AND substr(revision,5) NOT GLOB '*[^0-9a-f]*'),
+    profile_id TEXT NOT NULL,
+    source_event_id TEXT NOT NULL UNIQUE,
+    FOREIGN KEY (profile_id) REFERENCES routing_profiles(profile_id),
+    FOREIGN KEY (source_event_id) REFERENCES events(id)
+);
+
+CREATE TABLE personal_execution_controls (
     object_id TEXT NOT NULL,
-    profile_revision TEXT NOT NULL,
     computer_allowance BIGINT NOT NULL CHECK (computer_allowance BETWEEN 1 AND 9007199254740991 AND typeof(computer_allowance)='integer'),
     delegation_lifetime_seconds BIGINT NOT NULL CHECK (delegation_lifetime_seconds BETWEEN 1 AND 9007199254740991 AND typeof(delegation_lifetime_seconds)='integer'),
     attachments_present INTEGER NOT NULL CHECK (attachments_present IN (0,1)),
@@ -252,37 +259,61 @@ CREATE TABLE personal_tool_commands (
     presenter_session_id TEXT CHECK (length(CAST(presenter_session_id AS BLOB))=36),
     PRIMARY KEY (object_id),
     FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
-    FOREIGN KEY (profile_revision) REFERENCES captured_sequential_profile_revisions(revision),
     CHECK (attachment_egress_confirmed=0 OR (attachments_present=1 AND attachment_egress_confirmed_present=1)),
     CHECK (response_selection_present=0 OR response_construction_present=1),
     CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
 );
 
-CREATE TABLE personal_tool_read_requests (
+CREATE TABLE personal_tool_commands (
+    object_id TEXT NOT NULL,
+    profile_revision TEXT NOT NULL,
+    PRIMARY KEY (object_id),
+    FOREIGN KEY (object_id) REFERENCES personal_execution_controls(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_sequential_profile_revisions(revision)
+);
+
+CREATE TABLE personal_router_commands (
+    object_id TEXT NOT NULL,
+    profile_revision TEXT NOT NULL,
+    PRIMARY KEY (object_id),
+    FOREIGN KEY (object_id) REFERENCES personal_execution_controls(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_routing_profile_revisions(revision)
+);
+
+CREATE TABLE personal_execution_read_requests (
     object_id TEXT NOT NULL,
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
-    binding_digest TEXT NOT NULL,
     maximum_call_count INTEGER NOT NULL CHECK (maximum_call_count BETWEEN 1 AND 32),
     PRIMARY KEY (object_id,position),
-    FOREIGN KEY (object_id) REFERENCES personal_tool_commands(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (object_id) REFERENCES personal_execution_controls(object_id) ON DELETE CASCADE
+);
+
+CREATE TABLE personal_execution_read_bindings (
+    object_id TEXT NOT NULL,
+    request_position INTEGER NOT NULL CHECK (request_position BETWEEN 1 AND 32),
+    binding_digest TEXT NOT NULL,
+    PRIMARY KEY (object_id,request_position,binding_digest),
+    FOREIGN KEY (object_id,request_position) REFERENCES personal_execution_read_requests(object_id,position) ON DELETE CASCADE,
     FOREIGN KEY (binding_digest) REFERENCES captured_tool_binding_references(binding_digest)
 );
 
-CREATE TABLE personal_tool_read_arguments (
+CREATE TABLE personal_execution_read_arguments (
     object_id TEXT NOT NULL,
     request_position INTEGER NOT NULL CHECK (request_position BETWEEN 1 AND 32),
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
     arguments_json TEXT NOT NULL CHECK (json_valid(arguments_json) AND json_type(arguments_json)='object' AND length(CAST(arguments_json AS BLOB)) BETWEEN 2 AND 131072),
     PRIMARY KEY (object_id,request_position,position),
-    FOREIGN KEY (object_id,request_position) REFERENCES personal_tool_read_requests(object_id,position) ON DELETE CASCADE
+    FOREIGN KEY (object_id,request_position) REFERENCES personal_execution_read_requests(object_id,position) ON DELETE CASCADE
 );
 
-CREATE TABLE personal_tool_response_operators (
+CREATE TABLE personal_execution_response_operators (
     object_id TEXT NOT NULL,
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
     provider_id TEXT NOT NULL CHECK (length(CAST(provider_id AS BLOB)) BETWEEN 1 AND 255),
     PRIMARY KEY (object_id,position),
-    FOREIGN KEY (object_id) REFERENCES personal_tool_commands(object_id) ON DELETE CASCADE
+    FOREIGN KEY (object_id) REFERENCES personal_execution_controls(object_id) ON DELETE CASCADE
 );
 CREATE INDEX personal_tool_profile_idx ON personal_tool_commands(profile_revision);
-CREATE INDEX personal_tool_read_binding_idx ON personal_tool_read_requests(binding_digest);
+CREATE INDEX personal_tool_read_binding_idx ON personal_execution_read_bindings(binding_digest);
+CREATE INDEX personal_router_profile_idx ON personal_router_commands(profile_revision);
+CREATE INDEX captured_router_profile_idx ON captured_routing_profile_revisions(profile_id);
