@@ -63,12 +63,15 @@ def resolve_query_binding(
 
         reads = RelevanceQueryStorageReads(lambda: resolver._storage.open(readonly=True))
 
+        def revalidate_selected_storage_authority(storage) -> None:
+            require_relevance_host_projection_maintenance_authorization(
+                authority_scope=maintenance_scope,
+                storage=storage,
+            )
+
         def revalidate_operation_authority() -> None:
             with reads.snapshot() as storage:
-                require_relevance_host_projection_maintenance_authorization(
-                    authority_scope=maintenance_scope,
-                    storage=storage,
-                )
+                revalidate_selected_storage_authority(storage)
 
         revalidate_operation_authority()
         query_child = _PresealedModelEmbeddingChild(
@@ -118,6 +121,9 @@ def resolve_query_binding(
             promoted_projection=promoted_record,
             embedding_child=query_child,
             revalidate_operation_authority=revalidate_operation_authority,
+            selected_storage_history=resolver._storage.history,
+            selected_storage_snapshot=reads.snapshot,
+            revalidate_selected_storage_authority=revalidate_selected_storage_authority,
             revalidate_release_currentness=revalidate_release_currentness,
             revalidate_recovery_currentness=revalidate_local_dependencies,
             invocation_read_scope=reads.scope,

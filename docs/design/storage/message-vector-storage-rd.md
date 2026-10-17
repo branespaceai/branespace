@@ -739,22 +739,118 @@ existing mixed files/subdirectories layout violation, recorded in
 `/private/tmp/brane-plugin-worker-structure.json`; it is unresolved and is not
 claimed compliant or silently exempted.
 
+## Real selected-database query checkpoint — 2026-10-17
+
+The real Local Vector HTTP query now reads the same selected database as the
+indexing worker. Its scoped interface supplies immutable publication facts,
+eligible vector counts and pages of at most 32 message vectors. It exposes no SQL,
+writer, session, DDL or source-body access. The host captures exact history,
+promotion, model space and maintenance authority. It rechecks those facts inside
+coherent snapshots and fences results again before release. Connections are
+reused within one invocation; authorizations are not cached across transactions.
+
+The callback view is read-only, owner-thread-bound and invalid after return.
+Model dispatch cannot occur inside it. A caught invalid read poisons the callback;
+revocation prevents later reads or result release without claiming native driver
+cancellation. The real scenario runs with the former private SQLite controller
+patched to raise and still returns the indexed related message.
+
+The plugin's private SQL store, migrations, compaction and old recovery modules
+were removed. Its ranking helpers now consume typed selected-storage records.
+The current integration supports canonical text-message corpora of at most 4,096
+eligible vectors. The planner rejects a larger fresh generation before model
+effects; query rejects an oversized captured corpus before loading vectors.
+Native ANN composition is unfinished and there is no unbounded/private-store
+fallback. This temporary R&D limit is not a final product capacity claim.
+
+### Focused verification
+
+Using the isolated plugin checkout through
+`BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017`:
+
+- Ten existing SQLite retrieval transitions passed in 47.938 seconds, covering
+  the real target, restart, fresh promotion, model-upgrade reuse, changed source,
+  grant revocation, foreign history and scoped connection reuse.
+- Three added SQLite callback/oversize boundary cases passed in 12.938 seconds.
+  After the final exact-history type check, the real-target and foreign-history
+  cases passed again in 8.828 seconds.
+- PostgreSQL and MySQL each passed the real-target and revoked-before-release
+  cases: 67.234 and 65.603 seconds respectively, using disposable containers.
+- Eighteen pure plugin ranking/accelerator cases passed in 0.040 seconds. Twelve
+  planner cases and three manifest/registration cases passed in 0.007 seconds.
+- The three kernel, persistence and consumer import/port checks passed in
+  3.253 seconds.
+
+The SQLite test class is
+`tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests`.
+The three added cases are
+`test_selected_query_view_is_readonly_scoped_and_excludes_model_dispatch`,
+`test_caught_invalid_vector_read_cannot_release_a_query_snapshot`, and
+`test_oversized_exact_query_rejects_before_loading_vectors`.
+Native commands from the isolated Core checkout were:
+
+```sh
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py \
+  tests.integration.relevance.runtime.test_selected_retrieval.PostgreSQLSelectedRetrievalTests.test_real_query_returns_indexed_private_target \
+  tests.integration.relevance.runtime.test_selected_retrieval.PostgreSQLSelectedRetrievalTests.test_maintenance_revocation_after_provider_response_withholds_results
+
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/run_mysql_generations_2gb.py \
+  tests.integration.relevance.runtime.test_selected_retrieval.MySQLSelectedRetrievalTests.test_real_query_returns_indexed_private_target \
+  tests.integration.relevance.runtime.test_selected_retrieval.MySQLSelectedRetrievalTests.test_maintenance_revocation_after_provider_response_withholds_results
+```
+
+The pure plugin command used its directory and `tests` directory plus this Core
+checkout on `PYTHONPATH`, running `python -B -m unittest` with
+`test_hybrid_relevance test_conversation_ranking test_accelerator
+test_accelerator_generations`, followed by `test_planner` and the three selected
+`ContractAndRegistrationTests` for manifest validation, registration and missing
+accelerator refusal.
+
+Evidence is retained in `/private/tmp/brane-selected-query-transitions.log`,
+`/private/tmp/brane-selected-query-boundaries-final.log`,
+`/private/tmp/brane-selected-query-history-final.log`,
+`/private/tmp/brane-selected-query-postgresql.log`,
+`/private/tmp/brane-selected-query-mysql.log`,
+`/private/tmp/brane-query-plugin-ranking.log`, and
+`/private/tmp/brane-selected-query-planner.log`.
+The initial missing-result reproduction is
+`/private/tmp/brane-selected-query-before.log`. An initial implementation run
+caught use of a nonexistent authorization payload field; the final view uses the
+validated operation's target-authority binding. The first callback-boundary
+fixture recursively entered its own patch; the corrected fixture invokes its
+captured original method and has a bounded child-thread wait. Product guards
+were not weakened for either correction.
+
+Older Core query fixtures still construct private SQL bindings and already had
+an independent stale-route failure at the preceding checkpoint. Older plugin
+maintenance tests also target removed private-SQL fixtures. They require porting;
+neither complete suite is claimed passing. The Local Vector runtime package's
+mixed-layout violation is now removed; oversized legacy test files remain
+unresolved. Ruff check, format check, AST parsing and `git diff --check` passed
+for the six changed Core and twelve changed plugin Python files. The five Core
+directory scopes and plugin runtime scope passed the default structure checker
+(`/private/tmp/brane-selected-query-core-structure.json` and
+`/private/tmp/brane-selected-query-plugin-structure.json`). These are focused
+R&D results, not whole-product or release evidence.
+
 ## Outstanding before dev cutover
 
-The existing relevance query path and plugin activation still use the old private
-database path. This checkpoint does not claim to fix live Semantic Space or remove
-the whole split. Scoped query operations, operator retirement, other facets and
-record sources must move to selected storage without a private SQLite fallback.
-Native capability discovery, planner selection and provisioning still need to be
-composed with the actual worker and query path; adapter-level ANN evidence alone
-is insufficient. The existing PostgreSQL/MySQL worker evidence covers bounded
-exact text indexing, not their native ANN profiles.
+The canonical text-message maintenance and query paths now use selected storage.
+Ordinary plugin activation still needs removal of its private schema records.
+Operator retirement, other facets and record sources must also move to selected
+storage. Native capability discovery, planner selection and provisioning still
+need composition with the actual worker and query; adapter-level ANN evidence
+alone is insufficient. PostgreSQL/MySQL evidence above covers bounded exact text
+retrieval, not their native ANN profiles.
 
-Memory's proposition/version/vector/forget state, ordinary plugin activation
-records, skill operation ledgers and the remaining relational normalization in
-the audit are unfinished. Oracle's real workflow, SQL Server native execution,
-complete fresh-instance integration, coordinated deletion/rebuild and
-current-version recovery remain required. Native recovery profiles are
-intentionally not repinned during R&D. No old-home import, compatibility shim,
-dev reset, Core restart, public deployment or release qualification is part of
-this checkpoint.
+Memory's proposition/version/vector/forget state, skill operation ledgers and
+remaining relational normalization in the audit are unfinished. Oracle's real
+workflow, SQL Server native execution, complete fresh-instance integration,
+coordinated deletion/rebuild and current-version recovery remain required.
+Native recovery profiles are intentionally not repinned during R&D. No old-home
+import, compatibility shim, dev reset, Core restart, public deployment or release
+qualification is part of this checkpoint.

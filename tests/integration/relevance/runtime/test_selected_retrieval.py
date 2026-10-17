@@ -4,6 +4,7 @@ import json
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -23,6 +24,9 @@ from tests.integration.relevance.runtime import test_selected_planner as planner
 from tests.integration.relevance.runtime import test_selected_reindex as reindex
 from tests.integration.relevance.runtime import test_selected_worker as worker
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED
 
 
 class SelectedRetrievalContract:
@@ -123,25 +127,23 @@ class SelectedRetrievalContract:
         self.assertTrue(later.json()["results"], later.text)
 
     def test_maintenance_revocation_between_transactions_blocks_further_reads(self):
-        from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-            RelevanceProviderDatabaseMode,
-            SQLiteRelevanceProviderDatabaseController,
+        from branespace.app.services.relevance.persistence.provider_query import (
+            SelectedMessageQueryController,
         )
 
         self.prepare_index()
         self.authorize_query()
         completed = []
-        original = SQLiteRelevanceProviderDatabaseController.with_transaction
+        original = SelectedMessageQueryController.with_snapshot
 
         def read(controller, work):
             result = original(controller, work)
-            if controller.mode is RelevanceProviderDatabaseMode.READ:
-                completed.append(controller)
-                if len(completed) == 1:
-                    self.revoke(self.maintenance_authorization)
+            completed.append(controller)
+            if len(completed) == 1:
+                self.revoke(self.maintenance_authorization)
             return result
 
-        with patch.object(SQLiteRelevanceProviderDatabaseController, "with_transaction", read):
+        with patch.object(SelectedMessageQueryController, "with_snapshot", read):
             response = self.query()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(len(completed), 1)
@@ -151,7 +153,16 @@ class SelectedRetrievalContract:
     def test_real_query_returns_indexed_private_target(self):
         self.prepare_index()
         self.authorize_query()
-        result = self.query()
+        from branespace.data_layer.sqlite.relevance.projections.provider_database import (
+            SQLiteRelevanceProviderDatabaseController,
+        )
+
+        with patch.object(
+            SQLiteRelevanceProviderDatabaseController,
+            "with_transaction",
+            side_effect=AssertionError("Private projection database is forbidden"),
+        ):
+            result = self.query()
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.headers["cache-control"], "no-store")
         self.assertTrue(result.json()["results"], result.text)
@@ -308,6 +319,113 @@ class SelectedRetrievalContract:
         self.assertIn(self.target, result.text)
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
+    def test_selected_query_view_is_readonly_scoped_and_excludes_model_dispatch(self):
+        from branespace.app.services.governance.connection_context import (
+            RuntimeConnectionResolutionError,
+        )
+        from branespace.app.services.relevance.persistence.provider_query import (
+            SelectedMessageQueryController,
+        )
+        from branespace.app.services.relevance.runtime.context import (
+            _seal_relevance_provider_execution_context,
+        )
+        from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+            ProjectionStorageUnavailable,
+        )
+
+        self.prepare_index()
+        self.authorize_query()
+        observed, model_calls, contexts = [], [], []
+        original = SelectedMessageQueryController.with_snapshot
+
+        def inspect(controller, work):
+            if observed:
+                return original(controller, work)
+            with (
+                ThreadPoolExecutor(max_workers=1) as workers,
+                self.assertRaises(ProjectionStorageUnavailable),
+            ):
+                workers.submit(original, controller, lambda view: view.generation()).result(
+                    timeout=5
+                )
+            context = _seal_relevance_provider_execution_context(
+                operation_binding_context=controller._operation,
+                projection_storage=controller,
+                vector_space=controller._space,
+                embed_query=lambda: model_calls.append(True),
+                operation_authority_guard=lambda: True,
+            )
+            contexts.append(context)
+
+            def check(view):
+                observed.append(view)
+                for name in (
+                    "execute",
+                    "fetch_one",
+                    "connection",
+                    "transaction",
+                    "publish_vectors",
+                ):
+                    self.assertFalse(hasattr(view, name), name)
+                with self.assertRaises(RuntimeConnectionResolutionError):
+                    context.embed_query()
+                return work(view)
+
+            result = original(controller, check)
+            with self.assertRaises(ProjectionStorageUnavailable):
+                observed[0].generation()
+            return result
+
+        with patch.object(SelectedMessageQueryController, "with_snapshot", inspect):
+            response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(self.target, response.text)
+        self.assertEqual(model_calls, [])
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            contexts[0].embed_query()
+        self.assertEqual(model_calls, [])
+
+    def test_caught_invalid_vector_read_cannot_release_a_query_snapshot(self):
+        from branespace.app.services.relevance.persistence.provider_query import (
+            SelectedMessageQueryController,
+        )
+
+        self.prepare_index()
+        self.authorize_query()
+        original = SelectedMessageQueryController.with_snapshot
+        attempts = []
+
+        def invalid(controller, work):
+            def read(view):
+                attempts.append(True)
+                with self.assertRaises(ValueError):
+                    view.vectors(after_message_id="not-a-message-id")
+                return work(view)
+
+            return original(controller, read)
+
+        with patch.object(SelectedMessageQueryController, "with_snapshot", invalid):
+            response = self.query()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(attempts, [True])
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_oversized_exact_query_rejects_before_loading_vectors(self):
+        self.prepare_index()
+        self.authorize_query()
+        with self.storage.session(readonly=True) as session:
+            store_type = type(session.message_vectors)
+        with (
+            patch.object(store_type, "count", return_value=4097),
+            patch.object(
+                store_type, "read_page", side_effect=AssertionError("Unbounded vector read")
+            ) as reads,
+        ):
+            response = self.query()
+        self.assertEqual(response.status_code, 503, response.text)
+        reads.assert_not_called()
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
 
 class SQLiteSelectedRetrievalTests(SelectedRetrievalContract, unittest.TestCase):
     setUp = reindex.SQLiteSelectedReindexTests.setUp
@@ -320,3 +438,18 @@ class PostgreSQLSelectedRetrievalTests(SelectedRetrievalContract, PostgreSQLRest
         with self.provider().session(readonly=True) as session, session.read_snapshot():
             self.history = session.history.current()
         self.storage = self.provider(self.history)
+
+
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
+class MySQLSelectedRetrievalTests(SelectedRetrievalContract, unittest.TestCase):
+    setUp = worker.MySQLSelectedWorkerTests.setUp
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleSelectedRetrievalTests(SelectedRetrievalContract, unittest.TestCase):
+    setUp = worker.OracleSelectedWorkerTests.setUp
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
+class SQLServerSelectedRetrievalTests(SelectedRetrievalContract, unittest.TestCase):
+    setUp = worker.SQLServerSelectedWorkerTests.setUp

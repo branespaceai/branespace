@@ -1,0 +1,229 @@
+"""Revocable read-only message projection view over the selected database."""
+
+from contextlib import suppress
+from threading import Lock, get_ident
+from time import time
+
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.relevance.message_source import (
+    MESSAGE_SOURCE_CORPUS_ID,
+    MESSAGE_SOURCE_PLUGIN_ID,
+)
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.relevance.projection_generations import ProjectionPublicationState
+from branespace.kernel.ports.relevance.relevance_projections import (
+    RelevanceHostProjectionCoordinationRecord,
+)
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    ProjectionQueryGeneration,
+    ProjectionStorageUnavailable,
+)
+
+
+class SelectedMessageQueryController:
+    """Host composition supplies exact history, promotion and live authority.
+
+    A worker-owned read scope reuses its connection, never an authorization
+    answer or an open transaction between callbacks. Model effects cannot occur
+    inside these snapshots. Revocation fences result release; it makes no claim
+    to interrupt a native driver call already in progress.
+    """
+
+    def __init__(
+        self,
+        *,
+        operation,
+        record,
+        vector_space,
+        history,
+        open_snapshot,
+        require_authority,
+        require_selected_authority,
+    ):
+        if (
+            type(record) is not RelevanceHostProjectionCoordinationRecord
+            or type(history) is not CoreHistoryAdmission
+            or type(vector_space) is not ModelEmbeddingVectorSpace
+            or record.ranking_descriptor.vector_space_digest != vector_space.digest
+            or record.authorization.payload["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID
+            or record.authorization.payload["source_corpus_id"] != MESSAGE_SOURCE_CORPUS_ID
+            or not all(
+                callable(value)
+                for value in (
+                    open_snapshot,
+                    require_authority,
+                    require_selected_authority,
+                )
+            )
+        ):
+            raise ProjectionStorageUnavailable("Message query storage binding is unavailable.")
+        self._promoted = record.as_promoted_base_generation()
+        self._operation, self._record, self._space = operation, record, vector_space
+        self._history, self._open_snapshot = history, open_snapshot
+        self._require_authority = require_authority
+        self._require_selected_authority = require_selected_authority
+        self._thread, self._lock = get_ident(), Lock()
+        self._active, self._busy, self._used = True, False, False
+        self._observer = None
+
+    def matches(self, operation, space):
+        self._require_live()
+        return operation == self._operation and space == self._space
+
+    def _require_live(self):
+        with self._lock:
+            if (
+                not self._active
+                or self._thread != get_ident()
+                or time() * 1000 >= self._operation.deadline_unix_ms
+            ):
+                raise ProjectionStorageUnavailable("Message query view is unavailable.")
+
+    def require_outside_transaction(self):
+        self._require_live()
+        with self._lock:
+            if self._busy:
+                raise ProjectionStorageUnavailable("Message query snapshot is still open.")
+
+    def revoke(self):
+        with self._lock:
+            self._active = False
+
+    def _set_transaction_observer(self, observer):
+        self._require_live()
+        if self._used or not callable(observer):
+            return False
+        self._observer = observer
+        return True
+
+    def _current(self, storage):
+        self._require_live()
+        session = storage.source.session
+        session.require_coherent_read()
+        session.history.require_current(self._history)
+        current = session.relevance_projections.get_promoted_for_route(
+            self._record.maintenance_route_digest
+        )
+        publication = session.relevance_generations.get(job_id=self._record.job_id)
+        if (
+            current != self._record
+            or publication is None
+            or publication.state is not ProjectionPublicationState.READY
+            or publication.indexed_through_revision != self._promoted.indexed_through_revision
+            or (
+                publication.base_job_id is not None and not publication.inherited_state_materialized
+            )
+        ):
+            raise ProjectionStorageUnavailable("Exact published message generation changed.")
+        if self._require_selected_authority(storage) is not None:
+            raise ProjectionStorageUnavailable("Message query authority is unavailable.")
+        payload = current.authorization.payload
+        return ProjectionQueryGeneration(
+            self._promoted,
+            current.ranking_descriptor,
+            current.facet_set,
+            current.base_generation,
+            publication,
+            payload["source_authority_id"],
+            self._operation.authority_id,
+            self._operation.authority_binding_digest,
+            payload["source_plugin_id"],
+            payload["source_corpus_id"],
+            payload["provider_id"],
+            payload["provider_runtime_artifact_digest"],
+            payload["privacy_scope_digest"],
+            payload["tenant_scope_digest"],
+        )
+
+    def with_snapshot(self, work):
+        self.require_outside_transaction()
+        if not callable(work):
+            raise ProjectionStorageUnavailable("Message query callback is unavailable.")
+        self._require_authority()
+        self._busy, self._used = True, True
+        view, finish = None, None
+        try:
+            with suppress(BaseException):
+                if self._observer is not None:
+                    finish = self._observer()
+            with self._open_snapshot() as storage:
+                generation = self._current(storage)
+                view = _MessageQuerySnapshot(self, storage.source.session, generation)
+                try:
+                    result = work(view)
+                    view._require_clean()
+                    if self._current(storage) != generation:
+                        raise ProjectionStorageUnavailable("Message publication changed.")
+                finally:
+                    view._revoke()
+            self._require_authority()
+            self._require_live()
+            return result
+        except Exception:
+            raise ProjectionStorageUnavailable("Message query read is unavailable.") from None
+        finally:
+            self._busy = False
+            with suppress(BaseException):
+                if finish is not None:
+                    finish()
+
+
+class _MessageQuerySnapshot:
+    __slots__ = (
+        "__owner",
+        "__session",
+        "__generation",
+        "__active",
+        "__failed",
+        "__rows",
+        "__count",
+    )
+
+    def __init__(self, owner, session, generation):
+        self.__owner, self.__session, self.__generation = owner, session, generation
+        self.__active, self.__failed, self.__rows = True, False, 0
+        self.__count = None
+
+    def _require_clean(self):
+        self.__owner._require_live()
+        if not self.__active or self.__failed:
+            raise ProjectionStorageUnavailable("Message query snapshot is unavailable.")
+
+    def _revoke(self):
+        self.__active, self.__session = False, None
+
+    def __invoke(self, read):
+        try:
+            self._require_clean()
+            result = read()
+            self._require_clean()
+            return result
+        except BaseException:
+            self.__failed = True
+            raise
+
+    def generation(self):
+        return self.__invoke(lambda: self.__generation)
+
+    def vector_count(self):
+        def count():
+            if self.__count is None:
+                self.__count = self.__session.message_vectors.count(
+                    job_id=self.__generation.promoted.job_id,
+                )
+            return self.__count
+
+        return self.__invoke(count)
+
+    def vectors(self, *, after_message_id=None):
+        def read():
+            if self.vector_count() > 4096 or self.__rows >= 4096:
+                raise ProjectionStorageUnavailable("Message exact-read bound exceeded.")
+            rows = self.__session.message_vectors.read_page(
+                job_id=self.__generation.promoted.job_id,
+                after_message_id=after_message_id,
+            )
+            self.__rows += len(rows)
+            return rows
+
+        return self.__invoke(read)

@@ -17,9 +17,6 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
-from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    RelevanceProviderDatabaseMode,
-)
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -48,13 +45,10 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
 )
 
 from ..persistence.projections import projection_storage_snapshot
+from ..persistence.provider_query import SelectedMessageQueryController
 from ..runtime.context import (
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
-)
-from ..runtime.database import (
-    open_relevance_provider_database_controller,
-    prepare_relevance_provider_database_binding,
 )
 from ..sources.catalog import _DiscoveredRoute
 from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
@@ -252,6 +246,9 @@ def prepare_relevance_host_local_query_execution_binding(
     promoted_projection: RelevanceHostProjectionCoordinationRecord,
     embedding_child: _PresealedModelEmbeddingChild,
     revalidate_operation_authority: Callable[[], None],
+    selected_storage_history,
+    selected_storage_snapshot,
+    revalidate_selected_storage_authority,
     revalidate_release_currentness: Callable[[], None],
     revalidate_recovery_currentness: Callable[[], None] | None = None,
     invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext,
@@ -295,21 +292,14 @@ def prepare_relevance_host_local_query_execution_binding(
             operation_authority_guard: Callable[[], bool],
         ):
             require_current(operation, operation_authority_guard)
-            binding = prepare_relevance_provider_database_binding(
-                app_home=home,
-                activated_provider=activated_provider,
-                provider_id=sealed_route.provider.provider_id,
-                provider_plugin_id=sealed_route.provider.provider_plugin_id,
-                provider_runtime_artifact_digest=(
-                    sealed_route.provider.provider_runtime_artifact_digest
-                ),
-                operation_binding_digest=operation.request_digest,
-                mode=RelevanceProviderDatabaseMode.READ,
-            )
-            require_current(operation, operation_authority_guard)
-            return open_relevance_provider_database_controller(
-                binding=binding,
-                revalidate=lambda: require_current(operation, operation_authority_guard),
+            return SelectedMessageQueryController(
+                operation=operation,
+                record=promoted_projection,
+                vector_space=vector_space,
+                history=selected_storage_history,
+                open_snapshot=selected_storage_snapshot,
+                require_authority=lambda: require_current(operation, operation_authority_guard),
+                require_selected_authority=revalidate_selected_storage_authority,
             )
 
         def embed_query(
@@ -344,7 +334,7 @@ def prepare_relevance_host_local_query_execution_binding(
 
         return RelevanceQueryLocalExecutionBinding(
             vector_space=vector_space,
-            open_provider_database=open_database,
+            open_projection_storage=open_database,
             embed_query=embed_query,
             revalidate_currentness=revalidate_release_currentness,
             revalidate_recovery_currentness=revalidate_recovery_currentness,

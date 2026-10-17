@@ -11,8 +11,8 @@ from branespace.app.services.governance.connection_context import (
     RuntimeConnection,
     RuntimeConnectionResolutionError,
 )
-from branespace.data_layer.sqlite.relevance.projections.provider_database import (
-    SQLiteRelevanceProviderDatabaseController,
+from branespace.app.services.relevance.persistence.provider_query import (
+    SelectedMessageQueryController,
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.models.model_embedding_multimodal import (
@@ -24,6 +24,9 @@ from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES,
 )
 from branespace.kernel.ports.relevance.relevance_sources import RelevanceQuerySourceReader
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    MessageProjectionQueryStorage,
+)
 
 from ..query.diagnostics import _RelevanceQueryTimings
 
@@ -182,7 +185,7 @@ class _RelevanceProviderExecutionContext:
         self,
         *,
         operation_binding_context: object,
-        provider_database: SQLiteRelevanceProviderDatabaseController,
+        projection_storage: SelectedMessageQueryController,
         vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None,
         embed_documents: Callable[..., Any] | None,
         embed_query: Callable[[], Any] | None,
@@ -192,7 +195,7 @@ class _RelevanceProviderExecutionContext:
     ) -> None:
         if (
             _guard is not _PROVIDER_CONTEXT_GUARD
-            or type(provider_database) is not SQLiteRelevanceProviderDatabaseController
+            or type(projection_storage) is not SelectedMessageQueryController
             or (
                 vector_space is not None
                 and type(vector_space)
@@ -210,7 +213,7 @@ class _RelevanceProviderExecutionContext:
             raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
         self.__active = True
         self.__authority_guard = operation_authority_guard
-        self.__database = provider_database
+        self.__database = projection_storage
         self.__embed_documents = embed_documents
         self.__embed_query = embed_query
         self.__lock = Lock()
@@ -228,7 +231,7 @@ class _RelevanceProviderExecutionContext:
             return self.__operation_binding
 
     @property
-    def provider_database(self) -> SQLiteRelevanceProviderDatabaseController:
+    def projection_storage(self) -> MessageProjectionQueryStorage:
         self.__require_authority()
         with self.__lock:
             self.__require_active()
@@ -292,6 +295,7 @@ class _RelevanceProviderExecutionContext:
                 raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
         try:
             self.__require_authority()
+            self.__database.require_outside_transaction()
             if self.__query_completion is not None:
                 if text_inputs is not None and not _valid_query_inputs(text_inputs):
                     raise ValueError(_CONTEXT_UNAVAILABLE)
@@ -315,7 +319,7 @@ class _RelevanceProviderExecutionContext:
             self.__embed_documents = None
             self.__embed_query = None
             database = self.__database
-        database.interrupt_and_revoke()
+        database.revoke()
         if self.__query_completion is not None:
             self.__query_completion._closed = True
 
@@ -340,9 +344,9 @@ class RelevanceQueryLocalExecutionBinding:
     """App-private factories for one exact host-local query route."""
 
     vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace
-    open_provider_database: Callable[
+    open_projection_storage: Callable[
         [RelevanceQueryOperationBindingContext, Callable[[], bool]],
-        SQLiteRelevanceProviderDatabaseController,
+        SelectedMessageQueryController,
     ]
     embed_query: Callable[
         [RelevanceQueryOperationBindingContext, tuple[str, ...], Callable[[], bool]],
@@ -356,7 +360,7 @@ class RelevanceQueryLocalExecutionBinding:
         if (
             type(self.vector_space)
             not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
-            or not callable(self.open_provider_database)
+            or not callable(self.open_projection_storage)
             or not callable(self.embed_query)
             or not callable(self.revalidate_currentness)
             or not callable(self.invocation_read_scope)
@@ -402,27 +406,19 @@ class RelevanceQueryLocalExecutionBinding:
         if not _authority_guard_succeeds(operation_authority_guard):
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
         try:
-            database = self.open_provider_database(
+            database = self.open_projection_storage(
                 operation_binding,
                 operation_authority_guard,
             )
         except Exception:
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
-        if (
-            type(database) is not SQLiteRelevanceProviderDatabaseController
-            or database.mode.value != "read"
-            or database._binding.operation_binding.provider_id != operation_binding.provider_id
-            or database._binding.operation_binding.provider_plugin_id
-            != operation_binding.provider_plugin_id
-            or database._binding.operation_binding.provider_runtime_artifact_digest
-            != operation_binding.provider_runtime_artifact_digest
-            or database._binding.operation_binding.operation_binding_digest
-            != operation_binding.request_digest
+        if type(database) is not SelectedMessageQueryController or not database.matches(
+            operation_binding, self.vector_space
         ):
-            database.interrupt_and_revoke()
+            database.revoke()
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
         if not _authority_guard_succeeds(operation_authority_guard):
-            database.interrupt_and_revoke()
+            database.revoke()
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
         if _timings is not None:
             with suppress(BaseException):
@@ -442,7 +438,7 @@ class RelevanceQueryLocalExecutionBinding:
 
         execution = _seal_relevance_provider_execution_context(
             operation_binding_context=operation_binding,
-            provider_database=database,
+            projection_storage=database,
             vector_space=self.vector_space,
             embed_query=embed,
             operation_authority_guard=operation_authority_guard,
@@ -522,13 +518,13 @@ class RelevanceQueryProviderContext:
         return connection
 
     @property
-    def provider_database(self) -> SQLiteRelevanceProviderDatabaseController:
+    def projection_storage(self) -> MessageProjectionQueryStorage:
         with self.__lock:
             self.__require_active()
             execution = self.__local_execution
         if execution is None:
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
-        return execution.provider_database
+        return execution.projection_storage
 
     @property
     def vector_space(self) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
@@ -613,7 +609,7 @@ def _seal_relevance_query_provider_context(
 def _seal_relevance_provider_execution_context(
     *,
     operation_binding_context: object,
-    provider_database: SQLiteRelevanceProviderDatabaseController,
+    projection_storage: SelectedMessageQueryController,
     vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None,
     embed_documents: Callable[..., Any] | None = None,
     embed_query: Callable[[], Any] | None = None,
@@ -622,7 +618,7 @@ def _seal_relevance_provider_execution_context(
 ) -> _RelevanceProviderExecutionContext:
     return _RelevanceProviderExecutionContext(
         operation_binding_context=operation_binding_context,
-        provider_database=provider_database,
+        projection_storage=projection_storage,
         vector_space=vector_space,
         embed_documents=embed_documents,
         embed_query=embed_query,

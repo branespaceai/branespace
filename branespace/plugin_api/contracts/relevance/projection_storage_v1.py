@@ -9,7 +9,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypeVar
 
-from branespace.kernel.domain.relevance.host_projection_jobs import RelevanceHostProjectionOperation
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionBaseGeneration,
+    RelevanceHostProjectionFacetSet,
+    RelevanceHostProjectionOperation,
+    RelevanceHostProjectionRankingDescriptor,
+)
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageLexicalTerm,
     MessageVector,
@@ -95,7 +100,53 @@ class ProjectionStateStorage(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class ProjectionQueryGeneration:
+    """Captured publication facts, not permission to read or promote a generation."""
+
+    promoted: RelevanceHostProjectionBaseGeneration
+    ranking: RelevanceHostProjectionRankingDescriptor
+    facets: RelevanceHostProjectionFacetSet
+    base: RelevanceHostProjectionBaseGeneration | None
+    publication: ProjectionGenerationRecord
+    source_authority_id: str
+    target_authority_id: str
+    authority_binding_digest: str
+    source_plugin_id: str
+    corpus_id: str
+    provider_id: str
+    provider_runtime_artifact_digest: str
+    privacy_scope_digest: str
+    tenant_scope_digest: str
+
+
+class MessageProjectionQuerySnapshot(Protocol):
+    """Read-only callback view of one already-authorized message generation."""
+
+    def generation(self) -> ProjectionQueryGeneration: ...
+
+    def vector_count(self) -> int: ...
+
+    def vectors(self, *, after_message_id: str | None = None) -> tuple[MessageVector, ...]:
+        """At most 32 eligible vectors, within the bounded exact-read profile.
+
+        Sources, versions, generation and space remain database-enforced facts.
+        This profile rejects corpora above 4,096 entries instead of scanning
+        without a bound. Native nomination is a separate adapter operation.
+        """
+        ...
+
+
+class MessageProjectionQueryStorage(Protocol):
+    def with_snapshot(self, work: Callable[[MessageProjectionQuerySnapshot], _Result]) -> _Result:
+        """One coherent selected-store read; callbacks expose no SQL or writer."""
+        ...
+
+
 __all__ = (
+    "MessageProjectionQuerySnapshot",
+    "MessageProjectionQueryStorage",
+    "ProjectionQueryGeneration",
     "MessageLexicalTerm",
     "MessageVector",
     "ProjectionGenerationRecord",
