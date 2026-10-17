@@ -140,7 +140,7 @@ def _decode(value, column):
             result = int(text)
         elif tag == "D" and kind == "decimal":
             result = Decimal(text)
-        elif tag == "X" and kind in {"binary", "varbinary"}:
+        elif tag == "X" and kind in {"binary", "varbinary", "blob", "longblob"}:
             result = bytes.fromhex(text)
         elif tag == "F" and kind == "double":
             result = float.fromhex(text)

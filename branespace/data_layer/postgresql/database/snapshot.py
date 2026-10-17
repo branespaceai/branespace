@@ -38,6 +38,8 @@ def _value(value):
         return b"B1" if value else b"B0"
     if type(value) is int:
         return b"I" + str(value).encode("ascii")
+    if type(value) is bytes:
+        return b"X" + value.hex().encode("ascii")
     if type(value) is str:
         return b"S" + value.encode("utf-8")
     if type(value) is Decimal and value.is_finite():

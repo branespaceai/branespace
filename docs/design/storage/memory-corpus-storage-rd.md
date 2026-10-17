@@ -466,16 +466,102 @@ change removes the separate revectorization size violation without adding an
 exception. Source formatting, Ruff, AST parsing, diff and local link checks are
 recorded separately from runtime evidence.
 
+## Current-version Memory recovery — 2026-10-17
+
+The current-schema rehearsal now backs up all twelve Memory relations together
+with embedding-space identities and Core Jobs, changes the live disposable
+state, then replaces it from the retained archive. It covers promoted, ready,
+partially built and abandoned generations, pending/declined/retained observation
+receipts, logical tombstones and exact 3-, 4-, 1,536- and 8,192-dimensional vectors.
+The synthetic data includes Unicode propositions and signed-zero float32 bytes.
+
+SQLite uses the actual stopped-node snapshot/create/verify/restore service into
+an absent home. Its inventory contains one Core database and no plugin database.
+PostgreSQL uses actual native `pg_dump`/`pg_restore`; Oracle and MySQL use their
+selected adapters' typed logical archives under namespace exclusion. The server
+rehearsals publish a new history and reject both newly opened and already-held
+handles bound to the departed history. Restored pending observations and Jobs
+stay unresolved. Reading the restored data does not embed, settle or replay
+anything. A subsequent explicit storage operation resumes the unfinished rebuild
+from its exact persisted checkpoint; this is adapter recovery evidence, not an
+automatic host Job restart or an installed-plugin recovery qualification.
+
+This uncovered actual capture failures in the new schemas: PostgreSQL's recovery
+catalog rejected `BYTEA` and length-constrained `VARCHAR`; its row fingerprint
+could not encode bytes. MySQL's catalog/decoder rejected `BLOB` Memory vectors
+and `LONGBLOB` record vectors. The adapters now support those native values with
+unambiguous, byte-exact fingerprints/encoding. Exact catalog comparison still
+rejects unadmitted columns, even when their value type is supported. No canonical
+recovery profile, schema, migration checksum or release compatibility pin changed.
+
+As in the earlier Oracle vector archive experiment, each native test freezes the
+actual freshly initialized disposable catalog and then applies real comparisons
+against that exact catalog. PostgreSQL also freezes the fixture's native archive
+object roster. These temporary resources cannot admit production databases.
+Qualified catalog and archive profiles must be regenerated once during the later
+authorized qualification phase; current R&D source is not a qualified backup tool.
+
+All **ten focused behavior checks** passed: one SQLite snapshot, three binary/type
+checks and two native recovery checks each on PostgreSQL, Oracle and MySQL.
+The final native pairs completed in 12.584, 47.531 and 28.783 seconds respectively;
+the local four completed in 1.300 seconds. The two existing kernel/data-layer
+import-boundary checks also passed (`/private/tmp/brane-memory-recovery-boundaries.log`).
+
+Ruff, format and AST checks passed for all nine changed/new Python files; diff
+whitespace and all 85 local documentation links passed. The strict structure
+checker passed all five affected source-directory scopes without added exclusions or
+exceptions (`/private/tmp/brane-memory-recovery-structure.json`). Both disposable
+containers were absent after cleanup, and a native Oracle catalog read confirmed
+that all five principals created by the final fixture were removed.
+
+The final focused checks are:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.integration.memory.revectorization_storage.test_selected_snapshot tests.unit.substrate.storage.test_binary_recovery_values -v
+```
+
+The native runners execute
+`tests.integration.memory.revectorization_storage.test_selected_restore.<Engine>MemoryRestoreTests`
+for PostgreSQL, Oracle and MySQL. Each class checks actual replacement, corrupt
+archive rejection before any mutation, departed-history read/write refusal and
+rejection of schema drift. SQL Server has the equivalent scenario but has not
+been executed. The PostgreSQL runner supplies its disposable container through
+`BRANESPACE_TEST_POSTGRES_CONTAINER` for the existing native-tool test transport.
+
+Commands and logs for the native rehearsals:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-memory-recovery-postgresql.py tests.integration.memory.revectorization_storage.test_selected_restore.PostgreSQLMemoryRestoreTests
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-run-oracle-record-vectors.py tests.integration.memory.revectorization_storage.test_selected_restore.OracleMemoryRestoreTests
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-run-mysql-record-2g.py tests.integration.memory.revectorization_storage.test_selected_restore.MySQLMemoryRestoreTests
+```
+
+Evidence is retained in `/private/tmp/brane-memory-recovery-local-persisted.log`
+and `/private/tmp/brane-memory-recovery-<engine>-final.log`. The initial native
+capture failures, the complete native type inventory and fixture corrections are
+retained separately in the `*-first.log`, `*-types.log`, `*-complete-types.log`
+and earlier local logs. No failure was overwritten as success. Database fixture
+cleanup is checked separately from the test outcome.
+
+The substantive challenge pass checked the archive's actual replaced contents,
+not just a generated manifest. A bad archive digest leaves the exact pre-attempt
+native fingerprint unchanged; a post-baseline extra binary column is still
+rejected. The test also preserves nonterminal canonical Jobs alongside private
+terminal receipts, so the corpus's promotion/abandonment cannot incorrectly
+settle the host's recovery state. Binary codec checks distinguish NULL, text,
+numbers and bytes and reject malformed/noncanonical encodings.
+
 ## Remaining before dev activation
 
 The converted runtime paths have focused evidence; the full plugin activation
 and migration-record cutover still needs its disposable integrated rehearsal.
 Older private-SQL lifecycle fixtures have not all been converted or exhaustively
-rerun. Current-version backup and restore of the new corpus tables remain
-unverified. Server-database recovery/cancellation workflows beyond the tested
-promotion path also need coverage before qualification.
+rerun. The current-version adapter archive/snapshot checks above do not replace
+the full installed-plugin backup/restore rehearsal. Server-database Job
+recovery/cancellation workflows beyond the tested promotion path also need
+coverage before qualification.
 
-Native Memory ANN layouts/provisioning, SQL Server execution, current-version
-backup/restore and the complete disposable installed workflow remain unverified.
+Native Memory ANN layouts/provisioning, SQL Server execution/recovery, qualified
+recovery profiles and the complete disposable installed workflow remain unverified.
 No live dev home, plugin activation, Core process, compatibility pin or release
 artifact was changed. No old-home import or backward-compatibility layer is added.

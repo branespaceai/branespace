@@ -298,8 +298,13 @@ Revectorization now keeps shadow generations, checkpoints and promotion in the
 selected database as well. The actual plugin completes the existing Job workflow
 on SQLite, PostgreSQL, Oracle and MySQL; restart and cancellation checks preserve
 committed batches and the old searchable generation. The rehearsal also corrected
-a missed mounted-runtime argument in child embedding dispatch. Native Memory ANN,
-recovery, SQL Server and the complete cutover remain unfinished; no live plugin
-activation or dev-home cutover has occurred. See the
+a missed mounted-runtime argument in child embedding dispatch. Current-version
+Memory recovery now has focused snapshot/archive replacement evidence on SQLite,
+PostgreSQL, Oracle and MySQL. It preserves exact vector bytes, tombstones,
+observation receipts and all rebuild states without settling unfinished Jobs.
+This rehearsal corrected missing binary and bounded-text value support in the
+PostgreSQL/MySQL archive readers. Native Memory ANN, SQL Server recovery and the
+complete cutover remain unfinished; no live plugin activation or dev-home cutover
+has occurred. See the
 [Memory corpus checkpoint](memory-corpus-storage-rd.md) for exact scope and
 verification limits.

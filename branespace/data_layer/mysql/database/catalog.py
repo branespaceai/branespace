@@ -99,6 +99,8 @@ def read_catalog(connection):
             "double",
             "binary",
             "varbinary",
+            "blob",
+            "longblob",
         }
         or item["expression"]
         for item in columns

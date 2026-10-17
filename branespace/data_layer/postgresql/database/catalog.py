@@ -1,6 +1,7 @@
 """Closed PostgreSQL 17 catalog contract for native Core backup and restore."""
 
 import json
+import re
 from importlib import resources
 
 from branespace.data_layer.postgresql.database.migrations import (
@@ -14,6 +15,7 @@ from branespace.kernel.domain.substrate.storage import (
 
 _SUPPORTED_TYPES = {
     "text",
+    "bytea",
     "bigint",
     "integer",
     "smallint",
@@ -21,6 +23,15 @@ _SUPPORTED_TYPES = {
     "double precision",
     "numeric",
 }
+
+
+def supported_value_type(name):
+    # Length-constrained text remains a string value. Its exact typmod is still
+    # retained and compared in the admitted native catalog fingerprint.
+    return (
+        name in _SUPPORTED_TYPES
+        or re.fullmatch(r"character varying\([1-9][0-9]*\)", name) is not None
+    )
 
 
 def read_catalog(connection):
@@ -54,7 +65,7 @@ def read_catalog(connection):
         'ORDER BY c.relname COLLATE "C", a.attnum',
         (namespace,),
     ).fetchall()
-    if any(row["type"] not in _SUPPORTED_TYPES for row in columns):
+    if any(not supported_value_type(row["type"]) for row in columns):
         raise CoreStorageUnavailable("Core schema contains an unsupported native value type.")
     constraints = connection.execute(
         "SELECT c.relname AS table_name, k.conname AS name, k.contype AS kind, "

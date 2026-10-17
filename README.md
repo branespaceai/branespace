@@ -69,8 +69,10 @@ existing runtime and profile permissions. Mounted-runtime checks pass on SQLite;
 plugin workflows pass on four real database engines. All five adapters implement
 corpus persistence. Memory management and logical forgetting now use that same
 store. Job-bound rebuilding, shadow vectors, checkpoints and promotion now use
-selected storage too, with actual-plugin checks on four engines. Native Memory
-ANN, current-version recovery and the full cutover remain unfinished.
+selected storage too, with actual-plugin checks on four engines. Current-version
+Memory snapshot/archive replacement has focused evidence on SQLite, PostgreSQL,
+Oracle and MySQL, including unfinished rebuilds and tombstones. Native Memory
+ANN, SQL Server recovery and the full cutover remain unfinished.
 Physical artifact files intentionally remain outside relational storage.
 Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
 [cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)
