@@ -12,6 +12,9 @@ from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseOperation,
     _open_memory_provider_database,
 )
+from branespace.app.services.memory.provider_databases.rebuild_binding import (
+    MemoryRebuildOperationBinding,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_scope_fence,
@@ -183,7 +186,9 @@ def _run_memory_revectorization_job_once(
             acquisition=acquisition,
         )
         request = MemoryRevectorizeRequest.from_payload({"schema_version": 1})
-        operation = _open_memory_provider_database(attempt.prepared_database)
+        operation = _open_memory_provider_database(
+            attempt.prepared_database, corpus_binding=MemoryRebuildOperationBinding(attempt)
+        )
         operation.__enter__()
         controller = _provider_context_controller(
             app_home=exact_home,
@@ -320,6 +325,7 @@ def _provider_context_controller(
         active_generation_role=attempt.active_generation_role,
         active_generation_pin=attempt._claim_active_generation_pin(),
         provider_database=operation.provider_context,
+        mounted_runtime=mounted_runtime,
         document_embedding_child=attempt.document_embedding_child,
         command_origin=acquisition.metadata.payload["command_origin"],
         host_checkpoint=lambda: _checkpoint_memory_revectorization_provider_attempt(

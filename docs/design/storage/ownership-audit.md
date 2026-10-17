@@ -294,7 +294,12 @@ permission checks pass on SQLite without the old private database file.
 Manager listing/search and exact-revision forgetting now use the same selected
 store, with native tombstone/receipt references and Job-linked rebuild interlocks.
 The actual manager passes mounted-runtime checks without its private file.
-Revectorization shadow/checkpoint/promotion state remains unfinished, so no live
-plugin activation or dev-home cutover has occurred. See the
+Revectorization now keeps shadow generations, checkpoints and promotion in the
+selected database as well. The actual plugin completes the existing Job workflow
+on SQLite, PostgreSQL, Oracle and MySQL; restart and cancellation checks preserve
+committed batches and the old searchable generation. The rehearsal also corrected
+a missed mounted-runtime argument in child embedding dispatch. Native Memory ANN,
+recovery, SQL Server and the complete cutover remain unfinished; no live plugin
+activation or dev-home cutover has occurred. See the
 [Memory corpus checkpoint](memory-corpus-storage-rd.md) for exact scope and
 verification limits.

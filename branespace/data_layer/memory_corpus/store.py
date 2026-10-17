@@ -27,6 +27,7 @@ from branespace.kernel.ports.memory.corpus import (
 )
 
 from .management import MemoryCorpusManagement
+from .rebuild import MemoryCorpusRebuild
 
 
 def require_vector_bytes(raw, space):
@@ -36,7 +37,7 @@ def require_vector_bytes(raw, space):
         raise MemoryCorpusStorageError("Memory vector dimensions or values differ.") from None
 
 
-class SelectedMemoryCorpusStore(MemoryCorpusManagement):
+class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
     def __init__(self, connection, transactions, *, require_readable):
         self._connection, self._transactions = connection, transactions
         self._require_readable = require_readable

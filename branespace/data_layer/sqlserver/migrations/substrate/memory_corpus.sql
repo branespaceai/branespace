@@ -22,7 +22,11 @@ CREATE TABLE memory_corpus_generations (
     generation_pin NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
     space_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2 NOT NULL,
     desired_settings_revision NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
-    origin_observation_id NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    origin_observation_id NVARCHAR(255) COLLATE Latin1_General_100_BIN2,
+    origin_job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8,
+    CHECK ((origin_observation_id IS NOT NULL AND origin_job_id IS NULL) OR (origin_observation_id IS NULL AND origin_job_id IS NOT NULL)),
+    FOREIGN KEY(origin_job_id) REFERENCES jobs(id),
+    UNIQUE(scope_key,generation_pin,origin_job_id),
     PRIMARY KEY NONCLUSTERED(scope_key,generation_pin),
     FOREIGN KEY(scope_key,origin_observation_id) REFERENCES memory_corpus_observations(scope_key,observation_id),
     FOREIGN KEY(space_digest) REFERENCES relevance_vector_spaces(space_digest)
@@ -126,4 +130,36 @@ CREATE TRIGGER memory_corpus_immutable_4_delete ON memory_corpus_forget_actions 
 CREATE TRIGGER memory_corpus_immutable_5_update ON memory_corpus_tombstones AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Memory facts are immutable',1; END
 /
 CREATE TRIGGER memory_corpus_immutable_5_delete ON memory_corpus_tombstones AFTER DELETE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Memory facts are immutable',1; END
+/
+
+CREATE UNIQUE INDEX memory_corpus_generation_job ON memory_corpus_generations(origin_job_id) WHERE origin_job_id IS NOT NULL
+/
+
+CREATE TABLE memory_corpus_rebuilds (
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL PRIMARY KEY NONCLUSTERED,
+    scope_key NVARCHAR(64) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    source_generation_pin NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    target_generation_pin NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    state NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL CHECK(state IN ('building','ready','promoted','abandoned')),
+    source_high_water BIGINT NOT NULL CHECK(source_high_water>=0),
+    checkpoint_sequence BIGINT NOT NULL CHECK(checkpoint_sequence>=0),
+    last_memory_id NVARCHAR(255) COLLATE Latin1_General_100_BIN2,
+    promotion_high_water BIGINT,
+    CHECK(source_generation_pin<>target_generation_pin),
+    CHECK((checkpoint_sequence=0 AND last_memory_id IS NULL) OR (checkpoint_sequence>0 AND last_memory_id IS NOT NULL)),
+    CHECK((state='promoted' AND promotion_high_water IS NOT NULL AND promotion_high_water>=source_high_water AND promotion_high_water=checkpoint_sequence) OR (state<>'promoted' AND promotion_high_water IS NULL)),
+    FOREIGN KEY(job_id) REFERENCES jobs(id),
+    FOREIGN KEY(scope_key,source_generation_pin) REFERENCES memory_corpus_generations(scope_key,generation_pin),
+    FOREIGN KEY(scope_key,target_generation_pin,job_id) REFERENCES memory_corpus_generations(scope_key,generation_pin,origin_job_id),
+    FOREIGN KEY(scope_key,last_memory_id) REFERENCES memory_corpus_items(scope_key,memory_id)
+)
+/
+
+CREATE TRIGGER memory_corpus_rebuild_guard ON memory_corpus_rebuilds AFTER UPDATE, DELETE AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS(SELECT 1 FROM deleted d LEFT JOIN inserted i ON i.job_id=d.job_id WHERE i.job_id IS NULL)
+       OR EXISTS(SELECT 1 FROM inserted i JOIN deleted d ON d.job_id=i.job_id WHERE i.job_id<>d.job_id OR i.scope_key<>d.scope_key OR i.source_generation_pin<>d.source_generation_pin OR i.target_generation_pin<>d.target_generation_pin OR i.source_high_water<>d.source_high_water OR d.state IN ('promoted','abandoned') OR NOT ((d.state='building' AND i.state IN ('building','ready','abandoned')) OR (d.state='ready' AND i.state IN ('promoted','abandoned'))) OR i.checkpoint_sequence<d.checkpoint_sequence OR (d.state='ready' AND (i.checkpoint_sequence<>d.checkpoint_sequence OR COALESCE(i.last_memory_id,'-')<>COALESCE(d.last_memory_id,'-'))) OR (i.checkpoint_sequence=d.checkpoint_sequence AND d.last_memory_id IS NOT NULL AND (i.last_memory_id IS NULL OR i.last_memory_id<d.last_memory_id)))
+        THROW 51000, 'Memory rebuild transition conflicts', 1;
+END
 /

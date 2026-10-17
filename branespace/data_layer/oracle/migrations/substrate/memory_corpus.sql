@@ -22,7 +22,11 @@ CREATE TABLE memory_corpus_generations (
     generation_pin VARCHAR2(255 CHAR) NOT NULL,
     space_digest VARCHAR2(71 CHAR) NOT NULL,
     desired_settings_revision VARCHAR2(255 CHAR) NOT NULL,
-    origin_observation_id VARCHAR2(255 CHAR) NOT NULL,
+    origin_observation_id VARCHAR2(255 CHAR),
+    origin_job_id VARCHAR2(36 BYTE),
+    CHECK ((origin_observation_id IS NOT NULL AND origin_job_id IS NULL) OR (origin_observation_id IS NULL AND origin_job_id IS NOT NULL)),
+    FOREIGN KEY(origin_job_id) REFERENCES jobs(id),
+    UNIQUE(scope_key,generation_pin,origin_job_id),
     PRIMARY KEY(scope_key,generation_pin),
     FOREIGN KEY(scope_key,origin_observation_id) REFERENCES memory_corpus_observations(scope_key,observation_id),
     FOREIGN KEY(space_digest) REFERENCES relevance_vector_spaces(space_digest)
@@ -126,4 +130,34 @@ CREATE OR REPLACE TRIGGER memory_corpus_immutable_4_delete BEFORE DELETE ON memo
 CREATE OR REPLACE TRIGGER memory_corpus_immutable_5_update BEFORE UPDATE ON memory_corpus_tombstones BEGIN RAISE_APPLICATION_ERROR(-20024,'Memory facts are immutable'); END;
 /
 CREATE OR REPLACE TRIGGER memory_corpus_immutable_5_delete BEFORE DELETE ON memory_corpus_tombstones BEGIN RAISE_APPLICATION_ERROR(-20024,'Memory facts are immutable'); END;
+/
+
+CREATE UNIQUE INDEX memory_corpus_generation_job ON memory_corpus_generations(origin_job_id)
+/
+
+CREATE TABLE memory_corpus_rebuilds (
+    job_id VARCHAR2(36 BYTE) NOT NULL PRIMARY KEY,
+    scope_key VARCHAR2(64 CHAR) NOT NULL,
+    source_generation_pin VARCHAR2(255 CHAR) NOT NULL,
+    target_generation_pin VARCHAR2(255 CHAR) NOT NULL,
+    state VARCHAR2(255 CHAR) NOT NULL CHECK(state IN ('building','ready','promoted','abandoned')),
+    source_high_water NUMBER(19) NOT NULL CHECK(source_high_water>=0),
+    checkpoint_sequence NUMBER(19) NOT NULL CHECK(checkpoint_sequence>=0),
+    last_memory_id VARCHAR2(255 CHAR),
+    promotion_high_water NUMBER(19),
+    CHECK(source_generation_pin<>target_generation_pin),
+    CHECK((checkpoint_sequence=0 AND last_memory_id IS NULL) OR (checkpoint_sequence>0 AND last_memory_id IS NOT NULL)),
+    CHECK((state='promoted' AND promotion_high_water IS NOT NULL AND promotion_high_water>=source_high_water AND promotion_high_water=checkpoint_sequence) OR (state<>'promoted' AND promotion_high_water IS NULL)),
+    FOREIGN KEY(job_id) REFERENCES jobs(id),
+    FOREIGN KEY(scope_key,source_generation_pin) REFERENCES memory_corpus_generations(scope_key,generation_pin),
+    FOREIGN KEY(scope_key,target_generation_pin,job_id) REFERENCES memory_corpus_generations(scope_key,generation_pin,origin_job_id),
+    FOREIGN KEY(scope_key,last_memory_id) REFERENCES memory_corpus_items(scope_key,memory_id)
+)
+/
+
+CREATE OR REPLACE TRIGGER memory_corpus_rebuild_guard BEFORE UPDATE OR DELETE ON memory_corpus_rebuilds FOR EACH ROW
+BEGIN
+    IF DELETING THEN RAISE_APPLICATION_ERROR(-20001,'Memory rebuild receipt is retained'); END IF;
+    IF :NEW.job_id<>:OLD.job_id OR :NEW.scope_key<>:OLD.scope_key OR :NEW.source_generation_pin<>:OLD.source_generation_pin OR :NEW.target_generation_pin<>:OLD.target_generation_pin OR :NEW.source_high_water<>:OLD.source_high_water OR :OLD.state IN ('promoted','abandoned') OR NOT ((:OLD.state='building' AND :NEW.state IN ('building','ready','abandoned')) OR (:OLD.state='ready' AND :NEW.state IN ('promoted','abandoned'))) OR :NEW.checkpoint_sequence<:OLD.checkpoint_sequence OR (:OLD.state='ready' AND (:NEW.checkpoint_sequence<>:OLD.checkpoint_sequence OR COALESCE(:NEW.last_memory_id,'-')<>COALESCE(:OLD.last_memory_id,'-'))) OR (:NEW.checkpoint_sequence=:OLD.checkpoint_sequence AND :OLD.last_memory_id IS NOT NULL AND (:NEW.last_memory_id IS NULL OR :NEW.last_memory_id<:OLD.last_memory_id)) THEN RAISE_APPLICATION_ERROR(-20001,'Memory rebuild transition conflicts'); END IF;
+END;
 /

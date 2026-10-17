@@ -302,3 +302,126 @@ class PostgreSQLMemoryCorpusStore(SelectedMemoryCorpusStore):
             raise
         else:
             self._execute("RELEASE memory_corpus_batch")
+
+    def _generation_row(self, key, pin):
+        return self._row(
+            (
+                "SELECT g.generation_pin, g.desired_settings_revision, s.* FROM memory_corpus_generations g JOIN "
+                "relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.scope_key=%s AND "
+                "g.generation_pin=%s"
+            ),
+            (key, pin),
+        )
+
+    def _insert_shadow_generation(self, key, target, job_id):
+        self._execute(
+            (
+                "INSERT INTO memory_corpus_generations(scope_key, generation_pin, space_digest, "
+                "desired_settings_revision, origin_job_id) VALUES (%s, %s, %s, %s, %s)"
+            ),
+            (
+                key,
+                target.generation_pin,
+                target.vector_space.digest,
+                target.desired_settings_revision,
+                job_id,
+            ),
+        )
+
+    def _rebuild_row(self, job_id):
+        return self._row(
+            (
+                "SELECT scope_key, source_generation_pin, target_generation_pin, state, source_high_water, "
+                "checkpoint_sequence, last_memory_id, promotion_high_water FROM memory_corpus_rebuilds WHERE "
+                "job_id=%s"
+            ),
+            (job_id,),
+        )
+
+    def _insert_rebuild(self, key, job_id, source_pin, target_pin, high_water):
+        self._execute(
+            (
+                "INSERT INTO "
+                "memory_corpus_rebuilds(job_id,scope_key,source_generation_pin,target_generation_pin,state,source_hig"
+                "h_water,checkpoint_sequence,last_memory_id,promotion_high_water) VALUES "
+                "(%s,%s,%s,%s,'building',%s,0,NULL,NULL)"
+            ),
+            (job_id, key, source_pin, target_pin, high_water),
+        )
+
+    def _rebuild_candidates(self, key, pin, after, limit):
+        return self._rows(
+            (
+                "SELECT t.mutation_sequence, r.memory_id, r.revision, r.proposition_text FROM memory_corpus_items i "
+                "JOIN memory_corpus_revisions r ON r.scope_key=i.scope_key AND r.memory_id=i.memory_id AND "
+                "r.revision=i.current_revision JOIN memory_corpus_retentions t ON t.scope_key=r.scope_key AND "
+                "t.observation_id=r.observation_id WHERE i.scope_key=%s AND NOT EXISTS(SELECT 1 FROM "
+                "memory_corpus_tombstones d WHERE d.scope_key=i.scope_key AND d.memory_id=i.memory_id) AND NOT "
+                "EXISTS(SELECT 1 FROM memory_corpus_vectors v WHERE v.scope_key=i.scope_key AND v.generation_pin=%s "
+                "AND v.memory_id=i.memory_id AND v.revision=i.current_revision) AND (t.mutation_sequence>%s OR "
+                "(t.mutation_sequence=%s AND r.memory_id>%s)) ORDER BY t.mutation_sequence,r.memory_id LIMIT %s"
+            ),
+            (key, pin, after[0], after[0], after[1], limit),
+        )
+
+    def _rebuild_item(self, key, memory_id):
+        return self._row(
+            (
+                "SELECT t.mutation_sequence, r.memory_id, r.revision, r.proposition_text FROM memory_corpus_items i "
+                "JOIN memory_corpus_revisions r ON r.scope_key=i.scope_key AND r.memory_id=i.memory_id AND "
+                "r.revision=i.current_revision JOIN memory_corpus_retentions t ON t.scope_key=r.scope_key AND "
+                "t.observation_id=r.observation_id WHERE i.scope_key=%s AND NOT EXISTS(SELECT 1 FROM "
+                "memory_corpus_tombstones d WHERE d.scope_key=i.scope_key AND d.memory_id=i.memory_id) AND "
+                "i.memory_id=%s"
+            ),
+            (key, memory_id),
+        )
+
+    def _rebuild_last_item(self, key):
+        return self._row(
+            (
+                "SELECT t.mutation_sequence, r.memory_id FROM memory_corpus_items i JOIN memory_corpus_revisions r "
+                "ON r.scope_key=i.scope_key AND r.memory_id=i.memory_id AND r.revision=i.current_revision JOIN "
+                "memory_corpus_retentions t ON t.scope_key=r.scope_key AND t.observation_id=r.observation_id WHERE "
+                "i.scope_key=%s AND NOT EXISTS(SELECT 1 FROM memory_corpus_tombstones d WHERE "
+                "d.scope_key=i.scope_key AND d.memory_id=i.memory_id) ORDER BY t.mutation_sequence DESC,r.memory_id "
+                "DESC LIMIT 1"
+            ),
+            (key,),
+        )
+
+    def _rebuild_vector(self, key, pin, candidate):
+        return self._row(
+            (
+                "SELECT vector_data FROM memory_corpus_vectors WHERE scope_key=%s AND generation_pin=%s AND "
+                "memory_id=%s AND revision=%s"
+            ),
+            (key, pin, candidate.memory_id, candidate.revision),
+        )
+
+    def _insert_rebuild_vector(self, key, pin, candidate, raw):
+        self._many(
+            (
+                "INSERT INTO memory_corpus_vectors(scope_key, generation_pin, memory_id, revision, vector_data) "
+                "VALUES (%s, %s, %s, %s, %s)"
+            ),
+            ((key, pin, candidate.memory_id, candidate.revision, self._encode(raw)),),
+        )
+
+    def _update_rebuild_checkpoint(self, job_id, state, sequence, memory_id):
+        self._execute(
+            "UPDATE memory_corpus_rebuilds SET state=%s,checkpoint_sequence=%s,last_memory_id=%s WHERE job_id=%s",
+            (state, sequence, memory_id, job_id),
+        )
+
+    def _finish_rebuild(self, job_id, state, high_water):
+        self._execute(
+            "UPDATE memory_corpus_rebuilds SET state=%s,promotion_high_water=%s WHERE job_id=%s",
+            (state, high_water, job_id),
+        )
+
+    def _switch_generation(self, key, source_pin, target_pin):
+        self._execute(
+            "UPDATE memory_corpus_active SET generation_pin=%s WHERE scope_key=%s AND generation_pin=%s",
+            (target_pin, key, source_pin),
+        )

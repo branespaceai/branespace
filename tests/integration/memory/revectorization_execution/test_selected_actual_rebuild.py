@@ -1,0 +1,382 @@
+"""Actual plugin rebuilding through HTTP admission, selected custody and Job recovery."""
+
+import asyncio
+import json
+import os
+import shutil
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+import branespace.app.services.models.embedding.bound_invocations as bound_embedding
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
+from branespace.app.services.memory.provider_databases.rebuild_binding import (
+    SelectedMemoryRebuildController,
+)
+from branespace.app.services.memory.revectorizations.execution.driver import (
+    _MemoryRevectorizationDriver,
+)
+from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
+from branespace.kernel.domain.memory.revectorization_jobs import (
+    MemoryRevectorizeJobAuthorizationState,
+)
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
+from branespace.kernel.ports.memory.rebuild import MemoryRebuildRecord
+from tests.integration.memory.provider_database.test_selected_corpus import MemoryCorpusContract
+from tests.integration.memory.revectorization_execution.test_selected_workflow import (
+    SelectedMemoryWorkflow,
+    UnavailableWake,
+)
+from tests.integration.memory.revectorization_lifecycle import (
+    test_http_memory_revectorizations as http,
+)
+from tests.integration.relevance.storage.fixture import MySQLVectorFixture, OracleVectorFixture
+from tests.integration.substrate.persistence import test_runtime_storage as storage
+from tests.support.memory.revectorization import start as source
+from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+
+
+class SelectedActualRebuildTests(unittest.TestCase):
+    facts = MemoryCorpusContract.facts
+    publish = MemoryCorpusContract.publish
+    endpoint = SelectedMemoryWorkflow.endpoint
+    queue_http = SelectedMemoryWorkflow.queue_http
+    work = SelectedMemoryWorkflow.work
+    assert_terminal = SelectedMemoryWorkflow.assert_terminal
+    _client = SelectedMemoryWorkflow._client
+    reopen = storage.SQLiteRuntimeStorageTests.reopen
+    setup_storage = storage.SQLiteRuntimeStorageTests.setUp
+
+    def setUp(self):
+        configured = os.environ.get("BRANESPACE_MEMORY_PLUGIN_SOURCE")
+        if not configured:
+            self.skipTest("Memory plugin source not configured")
+        plugin = Path(configured) / "memory_runtime"
+        self.setup_storage()
+        with self.provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        original_write, original_source = (
+            source._write_memory_provider,
+            source._memory_runtime_source,
+        )
+
+        def runtime_source(**kwargs):
+            text = original_source(**kwargs)
+            start, end = text.index("def handle_revectorize("), text.index("def register(context):")
+            return (
+                text[:start]
+                + (
+                    "from selected_memory.revectorization import revectorize as handle_revectorize\n"
+                    "from selected_memory.selected_corpus import resolve_active_generation\n\n"
+                )
+                + text[end:]
+            )
+
+        def write_provider(source_root, **kwargs):
+            original_write(source_root, **kwargs)
+            target = source_root / "memory_revectorization_start"
+            package = target / "selected_memory"
+            package.mkdir()
+            manifest_path = target / "plugin.json"
+            manifest = json.loads(manifest_path.read_text())
+            for name in (
+                "__init__.py",
+                "revectorization.py",
+                "selected_corpus.py",
+                "strategy.py",
+                "retention.py",
+            ):
+                shutil.copy2(plugin / name, package / name)
+                manifest["runtime_artifacts"].append("selected_memory/" + name)
+            manifest_path.write_text(json.dumps(manifest))
+
+        with (
+            patch.object(source, "_memory_runtime_source", side_effect=runtime_source),
+            patch.object(source, "_write_memory_provider", side_effect=write_provider),
+        ):
+            self.fixture = source._build_fixture(
+                self.home / "memory-provider",
+                app_home=self.home,
+                storage_provider=self.provider,
+            )
+        self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
+        self.owner = MemoryCorpusOwner(source.MEMORY_PLUGIN_ID, source.MEMORY_SCOPE_ID)
+        facts = self.facts(owner=self.owner, count=8)
+        payload = dict(facts[2].vector_space.payload, model_id="source-model-for-rebuild")
+        self.generation = replace(
+            facts[2], vector_space=ModelEmbeddingVectorSpace.from_payload(payload)
+        )
+        self.publish((facts[0], facts[1], self.generation, facts[3]))
+        self.publish(
+            self.facts(owner=self.owner, generation=self.generation, count=2),
+            expected_pin=self.generation.generation_pin,
+        )
+        self.private_database = plugin_database_path(self.home, plugin_id=source.MEMORY_PLUGIN_ID)
+        self.private_database.unlink()
+        self.wake = UnavailableWake()
+
+    @contextmanager
+    def target(self):
+        # The synthetic embedding provider has no production connection-type
+        # package. Keep its fixture class consistent at dispatch as at admission.
+        original = bound_embedding.resolve_model_embedding_operation_binding
+
+        def binding(**kwargs):
+            return replace(
+                original(**kwargs),
+                provider_class="local_runtime",
+                data_egress_class="local_process",
+                connection_type_id=source.CONNECTION_TYPE_ID,
+            )
+
+        with (
+            SelectedMemoryWorkflow.target(self),
+            patch.object(
+                bound_embedding, "resolve_model_embedding_operation_binding", side_effect=binding
+            ),
+        ):
+            yield
+
+    def remount(self):
+        asyncio.run(self.fixture.mounted_runtime.stop())
+        mounted = load_and_mount_plugin_runtime(
+            storage_provider=self.reopen(),
+            home=self.home,
+            plugin_source_roots=(self.fixture.source_root,),
+        )
+        self.fixture = replace(
+            self.fixture, runtime=mounted.loading_result, mounted_runtime=mounted
+        )
+        return _MemoryRevectorizationDriver(
+            app_home=self.home,
+            plugin_source_roots=(self.fixture.source_root,),
+            mounted_runtime=mounted,
+        )
+
+    def corpus_state(self, job_id):
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            return session.memory_corpus.read_rebuild(
+                owner=self.owner, job_id=job_id
+            ), session.memory_corpus.snapshot(owner=self.owner)
+
+    def test_actual_plugin_rebuild_promotes_and_reconciles_without_private_database(self):
+        job_id = self.queue_http()
+        driver = self.remount()
+        with self.target():
+            recovered = driver.recover_startup()
+        self.assertEqual(recovered.terminal_count, 1, recovered)
+        self.assert_terminal(job_id, "completed")
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "promoted")
+        self.assertEqual(snapshot.generation, state.target)
+        self.assertNotEqual(snapshot.generation.vector_space, self.generation.vector_space)
+        self.assertFalse(self.private_database.exists())
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            items = session.memory_corpus.query_items(plugin_id=self.owner.plugin_id)
+            self.assertEqual(len(items), 10)
+        self.assertEqual(driver.recover_startup().candidate_count, 0)
+
+    def test_cancelled_http_job_reconciles_without_embedding_or_shadow_generation(self):
+        job_id = self.queue_http()
+        with self._client(self.endpoint()) as client:
+            response = client.post(
+                http.PATH + "/" + job_id + "/cancel",
+                headers=http.AUTHORIZATION | {"Idempotency-Key": "cancel"},
+            )
+        self.assertEqual(response.status_code, 202)
+        driver = self.remount()
+        with self.target():
+            recovered = driver.recover_startup()
+        self.assertEqual(recovered.terminal_count, 1, recovered)
+        self.assert_terminal(job_id, "cancelled")
+        state, snapshot = self.corpus_state(job_id)
+        self.assertIsNone(state)
+        self.assertEqual(snapshot.generation, self.generation)
+        self.assertFalse(self.fixture.model_handler_log.exists())
+        self.assertFalse(self.private_database.exists())
+
+    def model_calls(self):
+        if not self.fixture.model_handler_log.exists():
+            return 0
+        return len(self.fixture.model_handler_log.read_text().splitlines())
+
+    def test_restart_after_committed_batch_uses_checkpoint_without_reembedding_it(self):
+        job_id = self.queue_http()
+        driver = self.remount()
+
+        class SyntheticProcessExit(BaseException):
+            pass
+
+        original = SelectedMemoryRebuildController.with_transaction
+        interrupted = False
+
+        def lose_result(controller, work):
+            nonlocal interrupted
+            result = original(controller, work)
+            if (
+                not interrupted
+                and type(result) is MemoryRebuildRecord
+                and result.state == "building"
+                and result.checkpoint_sequence > 0
+            ):
+                interrupted = True
+                raise SyntheticProcessExit("synthetic process stop after committed batch")
+            return result
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "with_transaction", lose_result),
+            self.assertRaises(SyntheticProcessExit),
+        ):
+            driver.recover_startup()
+        self.assertTrue(interrupted)
+        self.assertEqual(self.model_calls(), 1)
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "building")
+        self.assertGreater(state.checkpoint_sequence, 0)
+        self.assertEqual(snapshot.generation, self.generation)
+        driver = self.remount()
+        with self.target():
+            resumed = driver.recover_startup()
+        self.assertEqual(resumed.terminal_count, 1, resumed)
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(self.model_calls(), 2)
+        self.assertFalse(self.private_database.exists())
+
+    def test_cancel_after_committed_batch_keeps_source_and_releases_write_fence(self):
+        job_id = self.queue_http()
+        driver = self.remount()
+        original = SelectedMemoryRebuildController.with_transaction
+        cancelled = False
+
+        def cancel_after_batch(controller, work):
+            nonlocal cancelled
+            result = original(controller, work)
+            if (
+                not cancelled
+                and type(result) is MemoryRebuildRecord
+                and result.state == "building"
+                and result.checkpoint_sequence > 0
+            ):
+                cancelled = True
+                with self._client(self.endpoint()) as client:
+                    response = client.post(
+                        http.PATH + "/" + job_id + "/cancel",
+                        headers=http.AUTHORIZATION | {"Idempotency-Key": "cancel-after-batch"},
+                    )
+                    self.assertEqual(response.status_code, 202, response.text)
+            return result
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "with_transaction", cancel_after_batch),
+        ):
+            recovered = driver.recover_startup()
+        self.assertTrue(cancelled)
+        self.assertEqual(recovered.terminal_count, 1, recovered)
+        self.assert_terminal(job_id, "cancelled")
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "abandoned")
+        self.assertEqual(snapshot.generation, self.generation)
+        self.assertEqual(self.model_calls(), 1)
+        self.publish(
+            self.facts(owner=self.owner, generation=self.generation, count=1),
+            expected_pin=self.generation.generation_pin,
+        )
+        self.assertFalse(self.private_database.exists())
+
+    def test_provider_cannot_promote_before_host_reserves_cutover(self):
+        job_id = self.queue_http()
+        driver = self.remount()
+
+        def premature(_request, context):
+            def work(database):
+                generation = database.snapshot().generation
+                space = generation.vector_space
+                context.active_generation.confirm_current(
+                    generation_pin=generation.generation_pin,
+                    embedding_provider_id=space.payload["provider_id"],
+                    embedding_model_id=space.model_id,
+                    vector_space_schema_id=space.payload["schema_id"],
+                    vector_space_digest=space.digest,
+                )
+                return database.promote()
+
+            return context.provider_database.with_transaction(work)
+
+        source._install_handler(self.fixture, premature)
+        with self.target():
+            recovered = driver.recover_startup()
+        self.assertEqual(recovered.terminal_count, 0)
+        state, snapshot = self.corpus_state(job_id)
+        self.assertIsNone(state)
+        self.assertEqual(snapshot.generation, self.generation)
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIs(
+                session.memory_authorizations.get(job_id).state,
+                MemoryRevectorizeJobAuthorizationState.ACTIVE,
+            )
+        self.assertEqual(self.model_calls(), 0)
+
+    def test_lost_batch_acknowledgement_reconciles_without_reembedding(self):
+        job_id = self.queue_http()
+        driver = self.remount()
+        original = SelectedMemoryRebuildController.with_transaction
+        interrupted = False
+
+        def lose_acknowledgement(controller, work):
+            nonlocal interrupted
+            result = original(controller, work)
+            if (
+                not interrupted
+                and type(result) is MemoryRebuildRecord
+                and result.state == "building"
+                and result.checkpoint_sequence > 0
+            ):
+                interrupted = True
+                raise RuntimeError("synthetic lost committed-batch acknowledgement")
+            return result
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "with_transaction", lose_acknowledgement),
+        ):
+            recovered = driver.recover_startup()
+        self.assertTrue(interrupted)
+        self.assertEqual(recovered.terminal_count, 1)
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(self.model_calls(), 2)
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "promoted")
+        self.assertEqual(snapshot.generation, state.target)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "PostgreSQL fixture not configured"
+)
+class PostgreSQLActualRebuildTests(SelectedActualRebuildTests):
+    setup_storage = storage.PostgreSQLRuntimeStorageTests.setUp
+    reopen = storage.PostgreSQLRuntimeStorageTests.reopen
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE or ORACLE_REQUIRED, "Oracle fixture not configured")
+class OracleActualRebuildTests(OracleVectorFixture, SelectedActualRebuildTests):
+    setUp = SelectedActualRebuildTests.setUp
+    setup_storage = OracleVectorFixture.setUp
+
+    def reopen(self):
+        return self.provider
+
+
+@unittest.skipUnless(MYSQL_AVAILABLE or MYSQL_REQUIRED, "MySQL fixture not configured")
+class MySQLActualRebuildTests(MySQLVectorFixture, SelectedActualRebuildTests):
+    setUp = SelectedActualRebuildTests.setUp
+    setup_storage = MySQLVectorFixture.setUp
+
+    def reopen(self):
+        return self.provider

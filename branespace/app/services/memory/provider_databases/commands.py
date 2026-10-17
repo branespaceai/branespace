@@ -43,6 +43,7 @@ from .queries import (
     _revalidate_prepared_memory_profile_provider_database,
     _revalidate_prepared_memory_provider_database,
 )
+from .rebuild_binding import MemoryRebuildOperationBinding
 
 
 class MemoryProviderDatabaseContext:
@@ -83,6 +84,7 @@ class MemoryProviderDatabaseOperation:
         if corpus_binding is not None and type(corpus_binding) not in {
             MemoryCorpusOperationBinding,
             MemoryManagerOperationBinding,
+            MemoryRebuildOperationBinding,
         }:
             raise MemoryProviderDatabaseFacetUnavailable(
                 MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON

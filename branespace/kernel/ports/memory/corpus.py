@@ -5,11 +5,16 @@ permission. Application composition must bind the owner and current authority
 before exposing a scoped facade to a plugin.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+if TYPE_CHECKING:
+    from .rebuild import MemoryRebuildCandidate, MemoryRebuildRecord
 
 
 class MemoryCorpusStorageError(RuntimeError):
@@ -215,3 +220,68 @@ class MemoryCorpusStore(Protocol):
     def clear_write_fence(
         self, *, owner: MemoryCorpusOwner, job_id: str, scope: TransactionScope
     ) -> None: ...
+
+    def read_rebuild(
+        self, *, owner: MemoryCorpusOwner, job_id: str
+    ) -> MemoryRebuildRecord | None: ...
+
+    def begin_rebuild(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        job_id: str,
+        source_generation_pin: str,
+        target: MemoryCorpusGeneration,
+        scope: TransactionScope,
+    ) -> MemoryRebuildRecord: ...
+
+    def read_rebuild_page(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        expected: MemoryRebuildRecord,
+        limit: int = 8,
+        scope: TransactionScope,
+    ) -> tuple[MemoryRebuildCandidate, ...]: ...
+
+    def commit_rebuild_page(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        expected: MemoryRebuildRecord,
+        page: tuple[MemoryRebuildCandidate, ...],
+        vectors: tuple[bytes, ...],
+        scope: TransactionScope,
+    ) -> MemoryRebuildRecord: ...
+
+    def ready_rebuild(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        expected: MemoryRebuildRecord,
+        scope: TransactionScope,
+    ) -> MemoryRebuildRecord: ...
+
+    def promote_rebuild(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        job_id: str,
+        scope: TransactionScope,
+    ) -> MemoryRebuildRecord: ...
+
+    def verify_rebuild_promoted(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        job_id: str,
+    ) -> MemoryRebuildRecord: ...
+
+    def abandon_rebuild(
+        self,
+        *,
+        owner: MemoryCorpusOwner,
+        job_id: str,
+        source_generation_pin: str,
+        scope: TransactionScope,
+    ) -> MemoryRebuildRecord | None: ...

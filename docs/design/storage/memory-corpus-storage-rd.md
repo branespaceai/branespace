@@ -19,7 +19,7 @@ snapshot pages. The owner is the exact plugin and logical Memory scope.
 The interface exists because the selected storage adapter must enforce actual
 same-database relationships without exposing SQL to the feature plugin. It does
 not select propositions, call a model, choose an embedding target, rank recall
-results, grant access or promote a revectorization. Those remain with their
+results, grant access or decide when to promote a revectorization. Those remain with their
 existing plugin and application owners. Logical Memory privacy remains intact;
 this does not create a new Core-canonical Memory graph.
 
@@ -42,7 +42,7 @@ existing recall scan/ranking bound is not changed by this storage port.
 | --- | --- |
 | `memory_corpus_scopes` | Exact plugin/scope ownership, with a unique natural key and an internal digest key for bounded foreign keys. |
 | `memory_corpus_observations` | Observation identity, operation binding, causal exclusion and reserved/retained/declined disposition. |
-| `memory_corpus_generations` | Immutable generation pin, exact embedding descriptor and desired-settings revision; references the establishing observation. |
+| `memory_corpus_generations` | Immutable generation pin, exact embedding descriptor and desired-settings revision; references either the establishing observation or the rebuild Job, with an exclusive-origin check. |
 | `memory_corpus_active` | One current generation pointer per owner, referencing that owner's generation. |
 | `memory_corpus_retentions` | Observation result: generation, expected proposition count and mutation order. References both the observation and generation. |
 | `memory_corpus_revisions` | Versioned proposition text with a unique observation ordinal and a foreign key to its retention result. |
@@ -50,6 +50,7 @@ existing recall scan/ranking bound is not changed by this storage port.
 | `memory_corpus_vectors` | Exact generation/revision vector with foreign keys to both records. |
 | `memory_corpus_forget_actions` | Immutable exact-action receipts, scoped to one plugin and requested owner/item/revision. Stable missing/conflict outcomes do not invent a retained item. |
 | `memory_corpus_tombstones` | Logical removal, referencing both the exact source revision and its matching successful forget receipt. |
+| `memory_corpus_rebuilds` | Existing Job-owned shadow-generation lifecycle, bounded checkpoint and promotion marker. References the Job, same-owner source, exact Job-owned target and checkpoint item. |
 | `memory_corpus_write_fences` | The existing rebuild interlock, referencing the selected-store Job and exact corpus owner. This is not a new Job lifecycle. |
 
 The existing normalized `relevance_vector_spaces` relation retains the embedding
@@ -357,14 +358,122 @@ still has the same two unchanged size violations: `strategy.py` (1,411 lines) an
 `revectorization.py` (1,358 lines); no exception was added. Structure report:
 `/private/tmp/brane-memory-management-structure.json`.
 
+## Job-owned rebuild integration — 2026-10-17
+
+The selected adapter now implements the existing rebuild lifecycle through typed
+[`MemoryRebuildRecord`](../../../branespace/kernel/ports/memory/rebuild.py) values
+and the scoped
+[`rebuild_v1`](../../../branespace/plugin_api/memory/rebuild_v1.py) transaction view.
+The plugin still selects its page strategy, validates model output, checkpoints
+with the host, and requests promotion or abandonment. It receives no SQL, path,
+connection, owner selector or DDL permission. The view captures the exact
+reacquired Job and checks its current authorization and acquisition generation in
+the selected transaction. Promotion requires the host's existing cutover
+reservation; a provider cannot obtain it by calling a transaction method early.
+The selected callback also binds a vector commit to the page that it returned.
+
+Initial generations retain their observation reference. Shadow generations use
+an exclusive Job origin, and the rebuild's target foreign key includes that Job
+and logical owner. The active generation remains unchanged while bounded pages
+are built. A short owner lock serializes final coverage checks with retention;
+ready state fences new retention, but allows completed receipt replay and decline.
+Forget remains deferred during building/ready. Atomic promotion changes the active
+pointer and records the promotion watermark before releasing the interlock.
+Abandonment preserves the old generation and releases the fence. Native guards
+reject identity changes, backward checkpoints, illegal transitions and terminal
+receipt rewrites. These are fresh R&D schema amendments, not old-home migrations.
+
+The first-party `revectorization.py` now uses only the scoped interface and model
+callbacks. Its former 1,358-line private-SQL implementation is reduced below the
+1,000-line limit. The native rehearsal exposed an existing missed runtime
+argument: rebuild embedding preflight rediscovered storage from the home instead
+of receiving the acquired mount. The context now requires and forwards that
+mount, so model admission, grants, events and receipts stay with its captured
+selected provider. Plugin-facing views were extracted into the cohesive
+[`access.py`](../../../branespace/app/services/memory/revectorizations/provider/access.py)
+module to keep the controller under the source-size limit.
+
+### Focused evidence
+
+**87 distinct behavior checks and two import-boundary checks pass:**
+
+- eight shared adapter scenarios on each of SQLite, PostgreSQL, Oracle and MySQL
+  (32): reopened checkpoints, old-generation recall, catch-up, write interlocks,
+  exact Job/owner/target identity, atomic rollback, tombstone exclusion and native
+  origin/transition constraints;
+- six actual-plugin SQLite workflows through HTTP admission and the existing Job
+  runner: normal promotion, cancellation before work, cancellation after one
+  committed batch, process interruption and restart, lost acknowledgement
+  reconciliation, and rejection of promotion before host reservation;
+- the actual-plugin promotion/reconciliation workflow on each of PostgreSQL,
+  Oracle and MySQL (3), including host-mediated synthetic embedding dispatch;
+- 20 existing provider-context checks for exact confirmation, grants, revocation,
+  unknown outcomes, terminal proof and cancellation;
+- 26 selected retention, manager, profile and transaction-custody regressions,
+  plus two kernel/data-layer import-boundary checks.
+
+All model handlers use synthetic local test responses. No user content or live
+model account is used. The actual-plugin fixture deletes its legacy private
+Memory database before admission and verifies it is not recreated. A committed
+batch is not embedded again after restart or a lost acknowledgement. Every
+native runner removes only its disposable container/schema users.
+
+Commands, from this isolated Core worktree with Python 3.14:
+
+```sh
+python -B -m unittest tests.integration.memory.provider_database.test_selected_rebuild.SQLiteMemoryRebuildTests -v
+PYTHONPATH="$PWD" python -B /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py tests.integration.memory.provider_database.test_selected_rebuild.PostgreSQLMemoryRebuildTests
+PYTHONPATH="$PWD" python -B /private/tmp/brane-run-oracle-record-vectors.py tests.integration.memory.provider_database.test_selected_rebuild.OracleMemoryRebuildTests
+PYTHONPATH="$PWD" python -B /private/tmp/brane-run-mysql-record-2g.py tests.integration.memory.provider_database.test_selected_rebuild.MySQLMemoryRebuildTests
+```
+
+For actual-plugin cases, set
+`BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory`.
+The SQLite/context command was:
+
+```sh
+python -B -m unittest tests.integration.memory.revectorization_execution.test_selected_actual_rebuild.SelectedActualRebuildTests tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_provider_context -v
+```
+
+Each native runner then ran
+`tests.integration.memory.revectorization_execution.test_selected_actual_rebuild.<Engine>ActualRebuildTests.test_actual_plugin_rebuild_promotes_and_reconciles_without_private_database`.
+The focused regression command was:
+
+```sh
+python -B -m unittest tests.integration.memory.provider_database.test_selected_rebuild.SQLiteMemoryRebuildTests tests.integration.memory.provider_database.test_selected_management.SQLiteMemoryManagementTests tests.integration.memory.manager.test_selected_manager tests.integration.memory.provider_database.test_corpus_controller tests.integration.memory.provider_database.test_selected_actual_plugin tests.integration.memory.provider_database.test_selected_profile tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces -v
+```
+
+Evidence: `/private/tmp/brane-memory-rebuild-{postgresql,oracle,mysql}-guarded.log`,
+`/private/tmp/brane-memory-rebuild-regression.log`,
+`/private/tmp/brane-memory-rebuild-mounted-custody.log`, and
+`/private/tmp/brane-memory-rebuild-native-host-{postgresql,oracle,mysql}-mounted.log`.
+The initial PostgreSQL schema failure, the plugin's settings-field typo, the
+synthetic model-class fixture mismatch and the native dispatch failure are
+preserved in the corresponding `*-first.log`, `*-diagnostic.log`, `*-fixed.log`
+and initial `*-native-host-<engine>.log` files. Their exact scenarios were fixed
+and rerun; no failed evidence was overwritten as success.
+
+Ruff and format checks pass for all 21 changed/new Core Python files and two
+plugin Python files; AST parsing and diff checks pass too. Documentation links
+resolve against these isolated checkouts, with the audit's historical references
+checked against the original neighboring plugin checkout. Both import-boundary
+checks and the final process-stop case pass after the context extraction
+(`/private/tmp/brane-memory-rebuild-final-boundaries.log`).
+
+All 22 affected Core source-directory scopes pass the strict structure check
+(`/private/tmp/brane-memory-rebuild-structure.json`). The unchanged `strategy.py` remains a pre-existing 1,411-line violation; this
+change removes the separate revectorization size violation without adding an
+exception. Source formatting, Ruff, AST parsing, diff and local link checks are
+recorded separately from runtime evidence.
+
 ## Remaining before dev activation
 
-Revectorization shadow generations, checkpoints, promotion and reconciliation
-still need their selected-store operations and runtime integration. The manager
-and retention interlock is ready for that integration, but the existing rebuild
-entrypoint still uses its old private SQL lifecycle. Legacy SQL-facade fixtures
-for that path have not been ported or exhaustively rerun. Current-version backup
-and restore of the new corpus tables also remain unverified.
+The converted runtime paths have focused evidence; the full plugin activation
+and migration-record cutover still needs its disposable integrated rehearsal.
+Older private-SQL lifecycle fixtures have not all been converted or exhaustively
+rerun. Current-version backup and restore of the new corpus tables remain
+unverified. Server-database recovery/cancellation workflows beyond the tested
+promotion path also need coverage before qualification.
 
 Native Memory ANN layouts/provisioning, SQL Server execution, current-version
 backup/restore and the complete disposable installed workflow remain unverified.

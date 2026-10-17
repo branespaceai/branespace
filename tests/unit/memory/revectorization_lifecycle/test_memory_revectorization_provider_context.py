@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
     _VolatileMemoryActiveGenerationPin,
@@ -223,6 +224,8 @@ class _Harness:
         self.database_mode = "normal"
         self.pin = _VolatileMemoryActiveGenerationPin(GENERATION_PIN)
         self.database = MemoryProviderDatabaseContext(self._invoke_transaction)
+        # Inert identity only: this unit harness mocks every embedding dispatch.
+        self.mounted_runtime = object.__new__(MountedPluginRuntime)
         self.controller = _MemoryRevectorizationProviderContextController(
             app_home=Path("/tmp/branespace-provider-context-test"),
             plugin_source_roots=(),
@@ -238,6 +241,7 @@ class _Harness:
             active_generation_role=self.role,
             active_generation_pin=self.pin,
             provider_database=self.database,
+            mounted_runtime=self.mounted_runtime,
             document_embedding_child=(
                 _embedding_child()
                 if phase is _MemoryRevectorizationProviderContextPhase.BUILD

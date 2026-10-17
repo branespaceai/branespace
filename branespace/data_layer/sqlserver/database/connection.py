@@ -160,6 +160,7 @@ _MEMORY_CORPUS_TABLES = frozenset(
         "memory_corpus_forget_actions",
         "memory_corpus_tombstones",
         "memory_corpus_write_fences",
+        "memory_corpus_rebuilds",
     )
 )
 _SUBSTRATE_TABLES = (
