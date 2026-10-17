@@ -946,12 +946,172 @@ structure checker (`/private/tmp/brane-oracle-read-reuse-structure.json`), and
 `git diff --check` passed. Final diff review found no change to admission,
 credential disclosure, feature SQL access or release coordinates.
 
+## Record-vector storage checkpoint — 2026-10-17
+
+The selected session now has a bounded
+[`RecordVectorStore`](../../../branespace/kernel/ports/relevance/record_vectors.py)
+participant implemented by SQLite, PostgreSQL, Oracle, MySQL and SQL Server.
+It persists exact vectors and hashed lexical counts for immutable Core-local
+record versions and declared facets on the selected database's existing
+connection, writer and coherent snapshot. Model execution, source authorization,
+ranking, checkpoint settlement and promotion retain their existing owners.
+Feature plugins receive no SQL, driver, connection or DDL authority.
+
+This is a storage foundation. The real record maintenance worker still rejects
+non-message sources before embedding; publication and query integration are
+unfinished. The initial reproduction was:
+
+```sh
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.SQLiteSelectedRecordRetrievalTests.test_real_record_index_and_query_use_selected_private_storage
+```
+
+It failed in 2.829 seconds with `provider_outcome_unresolved` at the existing
+worker guard before a model call (`/private/tmp/brane-record-vector-current.log`).
+That end-to-end failure is not claimed as fixed by these adapter checks.
+
+### Normalized relationships and lifecycle
+
+Message and record vectors now share `relevance_vector_spaces` and
+`relevance_vector_generations`. These replace the original message-specific
+names in fresh schemas only; no old-schema migration or compatibility alias is
+added. Their descriptor/Job relationships are unchanged. Added tables have these
+functional dependencies:
+
+| Table | Key and dependent facts |
+| --- | --- |
+| `relevance_vector_facets` | Exact declaration digest determines source plugin and facet ID. The existing digest includes the plugin and full declaration. |
+| `relevance_vector_generation_facets` | Job/facet membership; foreign keys reference the generation and exact facet. |
+| `relevance_vector_record_versions` | Immutable version ID determines stable record ID and exact content object; foreign keys reference the stable brane and version/body pair in `structured_content_references`. |
+| `relevance_record_vectors` | Job/version/facet determines the original vector; composite membership and version foreign keys retain descriptor/source integrity in the same DB. |
+| `relevance_record_lexical_terms` | Job/version/facet/token determines the bounded count; its parent is the exact vector row. |
+
+Descriptors, source facts and facet facts are retained once. These are
+rebuildable projections of the existing record graph, declaration and indexing
+Job. Before retaining a version, the adapter checks the active current record,
+source plugin, version and structured body reference in one bounded query. This
+current-record pairing is a transactional adapter check, not an additional
+native composite constraint. Reads join the exact current pairing. Replacement
+or tombstoning excludes old versions while retaining history. Releasing the
+source's structured-content reference cascades through version, vectors and
+lexical terms. Physical artifact bytes remain in the file store.
+
+The writer requires the active Core-local record Job, its exact facet set and
+vector space. Each call admits at most 32 distinct version/facet pairs. Wrong
+records, bodies, facets, plugins, widths, normalization and conflicting bytes
+or counts fail. One savepoint covers descriptors, memberships, sources, vectors
+and terms, including caught late failures. Original bytes survive reopening;
+identical publication is idempotent. Reads require a coherent snapshot and
+return at most 32 ordered vectors. These are storage reads, not record ANN or
+query authorization.
+
+Oracle uses native `VECTOR(*,FLOAT32)` with native dimension checks. Other
+adapters retain their exact-byte representation and width guards. This addition
+does not claim record ANN eligibility. Existing Oracle message-vector online
+provisioning and indexed search retain their separate, tested boundary.
+
+### Focused verification and findings
+
+The shared contract covers multi-facet publication, 3- and 5-dimensional spaces,
+pagination, idempotency, conflicts, injected late-write failure, native foreign
+keys, width guards, immutable updates, source deletion, replacement, tombstones,
+foreign plugins, identifiers longer than 4,000 characters and transaction/read
+participant custody. SQL Server implements
+the same port and schema; native SQL Server execution was not run here.
+
+Oracle testing corrected native CLOB comparison in the new ownership joins and
+the batch parameter representation required by its driver. It also exposed an
+existing record defect: direct text fetching represented empty CLOB summaries as
+`None`. Reads now retain native CLOB lengths and reconstruct only proven empty
+values; actual `NULL` still fails validation. The Oracle regression covers
+creation, point read, listing and semantic snapshots with empty summary and
+semantic text. Final contract review also removed an accidental 255-character
+limit from the new identifier fields; the existing declarations allow longer
+identifiers. CLOB/LONGTEXT/NVARCHAR(MAX) preserve the full contract on Oracle,
+MySQL and SQL Server respectively. Initial failures and content-free diagnostics are retained in
+`/private/tmp/brane-record-vector-oracle-final.log`,
+`/private/tmp/brane-record-vector-oracle-corrected.log`,
+`/private/tmp/brane-record-vector-oracle-diagnostic.log`, and
+`/private/tmp/brane-record-vector-oracle-bind-diagnostic.log`.
+
+From this isolated Core checkout, the final focused commands were:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.SQLiteRecordVectorTests \
+  tests.integration.relevance.storage.test_message_vectors.SQLiteMessageVectorTests.test_models_and_dimensions_coexist_without_cross_space_reuse \
+  tests.architecture.governance.test_policy_storage_composition.MessageVectorStorageCompositionTests \
+  tests.architecture.governance.test_policy_storage_composition.RecordVectorStorageCompositionTests
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.PostgreSQLRecordVectorTests
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_mysql_content.py \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.MySQLRecordVectorTests
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-record-vectors.py \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.OracleRecordVectorTests
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-record-vectors.py \
+  tests.integration.relevance.storage.test_message_vectors.OracleMessageVectorTests.test_models_and_dimensions_coexist_without_cross_space_reuse
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces
+```
+
+The long-identifier checks were added after the initial SQLite/PostgreSQL runs:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.SQLiteRecordVectorTests.test_long_source_and_facet_identities_are_not_truncated
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py \
+  tests.integration.relevance.runtime.test_selected_record_retrieval.PostgreSQLRecordVectorTests.test_long_source_and_facet_identities_are_not_truncated
+```
+
+SQLite's seven record cases, message-space regression and two port checks passed
+**10 tests in 4.530 seconds**. Its added long-identifier check passed in
+**0.526 seconds** (`/private/tmp/brane-record-vector-long-id-sqlite.log`).
+PostgreSQL's seven record cases passed in **8.867 seconds**; its added long-ID
+case passed in **1.225 seconds**
+(`/private/tmp/brane-record-vector-postgresql-long-id.log`).
+Oracle's complete nine-case contract passed in **15.602 seconds**. MySQL's
+complete eight-case contract passed in **43.513 seconds**.
+
+The wrappers create disposable native fixtures and remove only those fixtures.
+Diagnostics contain static-statement hashes and native error codes, not
+credentials or source bodies. Results are in
+`/private/tmp/brane-record-vector-sqlite-current.log`,
+`/private/tmp/brane-record-vector-postgresql-current.log`,
+`/private/tmp/brane-record-vector-mysql-contract.log`, and
+`/private/tmp/brane-record-vector-oracle-contract.log`.
+The Oracle message-space regression passed **1 test in 7.560 seconds**
+(`/private/tmp/brane-record-vector-oracle-message-regression.log`), and the two
+layer-import checks passed in **1.090 seconds**
+(`/private/tmp/brane-record-vector-import-boundaries.log`).
+
+Final review covered native joins, source/body relationships, rollback,
+replacement, CLOB handling and existing message-space semantics. Ruff
+check/format, AST parsing, affected-directory structure and diff whitespace
+checks passed for 28 changed/new Python files and 28 affected directory scopes
+(`/private/tmp/brane-record-vector-final-structure.json`). It does not change the live development home,
+activate a plugin, grant a permission, call a model, repin a release dependency
+or qualify a distribution.
+
 ## Outstanding before dev cutover
 
 The canonical text-message maintenance and query paths now use selected storage.
 Ordinary plugin activation still needs removal of its private schema records.
-Operator retirement, other facets and record sources must also move to selected
-storage. The [native provisioning checkpoint](native-vector-space-provisioning.md)
+Operator retirement and other facets must also move to selected storage. Record
+vector persistence is implemented as described above; the maintenance worker and
+retrieval path still need to consume it. The [native provisioning checkpoint](native-vector-space-provisioning.md)
 now connects Oracle's admitted operator port, inert capability discovery, the
 provider's distinct native-IVF recipe, the actual worker, and scoped nomination
 and exact hydration through HTTP retrieval. The regular Conversations source is

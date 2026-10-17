@@ -95,12 +95,12 @@ class OracleMessageVectorStore:
 
     def _retain_generation(self, job_id, vector_space):
         existing = self._row(
-            "SELECT * FROM relevance_text_vector_spaces WHERE space_digest=:1",
+            "SELECT * FROM relevance_vector_spaces WHERE space_digest=:1",
             (vector_space.digest,),
         )
         if existing is None:
             self._execute(
-                "INSERT INTO relevance_text_vector_spaces (space_digest,"
+                "INSERT INTO relevance_vector_spaces (space_digest,"
                 + ",".join(SPACE_COLUMNS)
                 + ") VALUES (:1,:2,:3,:4,:5,:6,:7,:8,:9,:10,:11)",
                 space_values(vector_space),
@@ -108,12 +108,12 @@ class OracleMessageVectorStore:
         elif space_from_row(existing) != vector_space:
             raise MessageVectorStorageError("Stored vector space conflicts.")
         existing = self._row(
-            "SELECT space_digest FROM relevance_message_vector_generations WHERE job_id=:1",
+            "SELECT space_digest FROM relevance_vector_generations WHERE job_id=:1",
             (job_id,),
         )
         if existing is None:
             self._execute(
-                "INSERT INTO relevance_message_vector_generations(job_id,space_digest) VALUES (:1,:2)",
+                "INSERT INTO relevance_vector_generations(job_id,space_digest) VALUES (:1,:2)",
                 (job_id, vector_space.digest),
             )
         elif existing["space_digest"] != vector_space.digest:
@@ -184,8 +184,8 @@ class OracleMessageVectorStore:
         if not candidates:
             return ()
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
             (job_id,),
         )
         if descriptor is None or space_from_row(descriptor) != vector_space:
@@ -211,8 +211,8 @@ class OracleMessageVectorStore:
         self._require_readable()
         require_page(job_id, after_message_id, limit)
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
             (job_id,),
         )
         if descriptor is None:
@@ -237,8 +237,8 @@ class OracleMessageVectorStore:
         self._require_readable()
         require_page(job_id, after_message_id, limit)
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
             (job_id,),
         )
         if descriptor is None:

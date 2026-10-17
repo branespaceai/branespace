@@ -63,12 +63,12 @@ class PostgreSQLMessageVectorStore:
 
     def _retain_generation(self, job_id, vector_space):
         existing = self._row(
-            "SELECT * FROM relevance_text_vector_spaces WHERE space_digest=%s",
+            "SELECT * FROM relevance_vector_spaces WHERE space_digest=%s",
             (vector_space.digest,),
         )
         if existing is None:
             self._execute(
-                "INSERT INTO relevance_text_vector_spaces (space_digest,"
+                "INSERT INTO relevance_vector_spaces (space_digest,"
                 + ",".join(SPACE_COLUMNS)
                 + ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 space_values(vector_space),
@@ -76,12 +76,12 @@ class PostgreSQLMessageVectorStore:
         elif space_from_row(existing) != vector_space:
             raise MessageVectorStorageError("Stored vector space conflicts.")
         existing = self._row(
-            "SELECT space_digest FROM relevance_message_vector_generations WHERE job_id=%s",
+            "SELECT space_digest FROM relevance_vector_generations WHERE job_id=%s",
             (job_id,),
         )
         if existing is None:
             self._execute(
-                "INSERT INTO relevance_message_vector_generations(job_id,space_digest) VALUES (%s,%s)",
+                "INSERT INTO relevance_vector_generations(job_id,space_digest) VALUES (%s,%s)",
                 (job_id, vector_space.digest),
             )
         elif existing["space_digest"] != vector_space.digest:
@@ -152,8 +152,8 @@ class PostgreSQLMessageVectorStore:
         if not candidates:
             return ()
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
             (job_id,),
         )
         if descriptor is None or space_from_row(descriptor) != vector_space:
@@ -176,8 +176,8 @@ class PostgreSQLMessageVectorStore:
         self._require_readable()
         require_page(job_id, after_message_id, limit)
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
             (job_id,),
         )
         if descriptor is None:
@@ -200,8 +200,8 @@ class PostgreSQLMessageVectorStore:
         self._require_readable()
         require_page(job_id, after_message_id, limit)
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
             (job_id,),
         )
         if descriptor is None:

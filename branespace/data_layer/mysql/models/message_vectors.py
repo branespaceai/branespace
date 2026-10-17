@@ -62,12 +62,12 @@ class MySQLMessageVectorStore:
 
     def _retain_generation(self, job_id, vector_space):
         existing = self._row(
-            "SELECT * FROM relevance_text_vector_spaces WHERE space_digest=%(1)s",
+            "SELECT * FROM relevance_vector_spaces WHERE space_digest=%(1)s",
             (vector_space.digest,),
         )
         if existing is None:
             self._execute(
-                "INSERT INTO relevance_text_vector_spaces (space_digest,"
+                "INSERT INTO relevance_vector_spaces (space_digest,"
                 + ",".join(SPACE_COLUMNS)
                 + ") VALUES (%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s,%(9)s,%(10)s,%(11)s)",
                 space_values(vector_space),
@@ -75,12 +75,12 @@ class MySQLMessageVectorStore:
         elif space_from_row(existing) != vector_space:
             raise MessageVectorStorageError("Stored vector space conflicts.")
         existing = self._row(
-            "SELECT space_digest FROM relevance_message_vector_generations WHERE job_id=%(1)s",
+            "SELECT space_digest FROM relevance_vector_generations WHERE job_id=%(1)s",
             (job_id,),
         )
         if existing is None:
             self._execute(
-                "INSERT INTO relevance_message_vector_generations(job_id,space_digest) VALUES (%(1)s,%(2)s)",
+                "INSERT INTO relevance_vector_generations(job_id,space_digest) VALUES (%(1)s,%(2)s)",
                 (job_id, vector_space.digest),
             )
         elif existing["space_digest"] != vector_space.digest:
@@ -152,8 +152,8 @@ class MySQLMessageVectorStore:
         if not candidates:
             return ()
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%(1)s",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%(1)s",
             (job_id,),
         )
         if descriptor is None or space_from_row(descriptor) != vector_space:
@@ -176,8 +176,8 @@ class MySQLMessageVectorStore:
         self._require_readable()
         require_page(job_id, after_message_id, limit)
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%(1)s",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%(1)s",
             (job_id,),
         )
         if descriptor is None:
@@ -200,8 +200,8 @@ class MySQLMessageVectorStore:
         self._require_readable()
         require_page(job_id, after_message_id, limit)
         descriptor = self._row(
-            "SELECT s.* FROM relevance_text_vector_spaces s "
-            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%(1)s",
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%(1)s",
             (job_id,),
         )
         if descriptor is None:

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from branespace.kernel.domain.substrate.events import Event
 
+CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID = "kernel.domain_records/core_local"
 DOMAIN_RECORD_EVENT_SOURCE = "kernel.domain_records"
 MAX_RELEVANCE_DOMAIN_RECORD_CHANGES = 256
 

@@ -124,6 +124,7 @@ from branespace.data_layer.sqlserver.models.projection_generations import (
 from branespace.data_layer.sqlserver.models.projection_journal import (
     SQLServerRelevanceProjectionJournalStore,
 )
+from branespace.data_layer.sqlserver.models.record_vectors import SQLServerRecordVectorStore
 from branespace.data_layer.sqlserver.operational_failures.store import (
     SQLServerOperationalFailureStore,
 )
@@ -446,6 +447,7 @@ class SQLServerConversationSession:
             coordination=self.relevance_projections,
             require_readable=self.require_coherent_read,
         )
+        self.record_vectors = SQLServerRecordVectorStore(self.message_vectors)
         self.spatial_candidates = SQLServerSpatialCandidateReader(
             connection, ownership=self.ownership
         )
@@ -580,6 +582,7 @@ class SQLServerConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.record_vectors,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -686,6 +689,7 @@ class SQLServerConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.record_vectors,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,

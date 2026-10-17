@@ -286,7 +286,7 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
             self.assertIsNone(
                 row(
                     session._connection,
-                    "SELECT 1 FROM relevance_message_vector_generations WHERE job_id=:id",
+                    "SELECT 1 FROM relevance_vector_generations WHERE job_id=:id",
                     {"id": request.job_id},
                 )
             )
@@ -382,7 +382,7 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
             self.assertIsNone(
                 row(
                     session._connection,
-                    "SELECT 1 FROM relevance_message_vector_generations WHERE job_id=:id",
+                    "SELECT 1 FROM relevance_vector_generations WHERE job_id=:id",
                     {"id": request.job_id},
                 )
             )

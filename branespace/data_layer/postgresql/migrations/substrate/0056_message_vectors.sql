@@ -1,7 +1,7 @@
 ALTER TABLE conversation_relevance_messages ADD CONSTRAINT relevance_message_content_key UNIQUE(message_id,content_object_id);
 
 -- Text-vector custody: exact bytes, normalized descriptors, and same-database references.
-CREATE TABLE relevance_text_vector_spaces (
+CREATE TABLE relevance_vector_spaces (
     space_digest TEXT COLLATE "C" PRIMARY KEY NOT NULL,
     provider_id TEXT COLLATE "C" NOT NULL,
     provider_plugin_id TEXT COLLATE "C" NOT NULL,
@@ -18,11 +18,11 @@ CREATE TABLE relevance_text_vector_spaces (
     CHECK (normalization IN ('none','unit_l2'))
 );
 
-CREATE TABLE relevance_message_vector_generations (
+CREATE TABLE relevance_vector_generations (
     job_id TEXT COLLATE "C" PRIMARY KEY NOT NULL,
     space_digest TEXT COLLATE "C" NOT NULL,
     FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
-    FOREIGN KEY (space_digest) REFERENCES relevance_text_vector_spaces(space_digest)
+    FOREIGN KEY (space_digest) REFERENCES relevance_vector_spaces(space_digest)
 );
 
 CREATE TABLE relevance_vector_message_versions (
@@ -37,7 +37,7 @@ CREATE TABLE relevance_message_vectors (
     message_id TEXT COLLATE "C" NOT NULL,
     vector_data BYTEA NOT NULL,
     PRIMARY KEY (job_id,message_id),
-    FOREIGN KEY (job_id) REFERENCES relevance_message_vector_generations(job_id),
+    FOREIGN KEY (job_id) REFERENCES relevance_vector_generations(job_id),
     FOREIGN KEY (message_id) REFERENCES relevance_vector_message_versions(message_id) ON DELETE CASCADE
 );
 
@@ -45,16 +45,16 @@ CREATE INDEX relevance_message_vector_source ON relevance_message_vectors(messag
 
 CREATE FUNCTION relevance_vector_no_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Vector projection facts are immutable'; END; $$;
 
-CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_text_vector_spaces FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
+CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_vector_spaces FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
 
-CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_message_vector_generations FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
+CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_vector_generations FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
 
 CREATE TRIGGER relevance_vector_immutable_2 BEFORE UPDATE ON relevance_vector_message_versions FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
 
 CREATE TRIGGER relevance_vector_immutable_3 BEFORE UPDATE ON relevance_message_vectors FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
 
 CREATE FUNCTION relevance_vector_dimensions() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM relevance_message_vector_generations g JOIN relevance_text_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=NEW.job_id AND octet_length(NEW.vector_data)=s.dimensions*4) THEN
+    IF NOT EXISTS (SELECT 1 FROM relevance_vector_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=NEW.job_id AND octet_length(NEW.vector_data)=s.dimensions*4) THEN
         RAISE EXCEPTION 'Vector dimensions differ';
     END IF; RETURN NEW; END; $$;
 
@@ -155,3 +155,64 @@ BEGIN
 END; $$;
 CREATE TRIGGER relevance_generation_guard BEFORE UPDATE OR DELETE ON relevance_projection_generations
 FOR EACH ROW EXECUTE FUNCTION relevance_generation_guard();
+
+-- Rebuildable record/facet vectors; original source graphs remain canonical.
+CREATE TABLE relevance_vector_facets (
+    facet_digest TEXT COLLATE "C" PRIMARY KEY NOT NULL,
+    source_plugin_id TEXT COLLATE "C" NOT NULL,
+    facet_id TEXT COLLATE "C" NOT NULL,
+    CHECK(facet_digest ~ '^sha256:[0-9a-f]{64}$')
+);
+
+CREATE TABLE relevance_vector_generation_facets (
+    job_id TEXT COLLATE "C" NOT NULL,
+    facet_digest TEXT COLLATE "C" NOT NULL,
+    PRIMARY KEY(job_id,facet_digest),
+    FOREIGN KEY(job_id) REFERENCES relevance_vector_generations(job_id),
+    FOREIGN KEY(facet_digest) REFERENCES relevance_vector_facets(facet_digest)
+);
+
+CREATE TABLE relevance_vector_record_versions (
+    version_id TEXT COLLATE "C" PRIMARY KEY NOT NULL,
+    record_id TEXT COLLATE "C" NOT NULL,
+    content_object_id TEXT COLLATE "C" NOT NULL,
+    FOREIGN KEY(record_id) REFERENCES branes(id),
+    FOREIGN KEY(version_id,content_object_id) REFERENCES structured_content_references(brane_id,object_id) ON DELETE CASCADE,
+    CHECK(version_id<>record_id)
+);
+
+CREATE TABLE relevance_record_vectors (
+    job_id TEXT COLLATE "C" NOT NULL,
+    version_id TEXT COLLATE "C" NOT NULL,
+    facet_digest TEXT COLLATE "C" NOT NULL,
+    vector_data BYTEA NOT NULL,
+    PRIMARY KEY(job_id,version_id,facet_digest),
+    FOREIGN KEY(job_id,facet_digest) REFERENCES relevance_vector_generation_facets(job_id,facet_digest),
+    FOREIGN KEY(version_id) REFERENCES relevance_vector_record_versions(version_id) ON DELETE CASCADE
+);
+
+CREATE TABLE relevance_record_lexical_terms (
+    job_id TEXT COLLATE "C" NOT NULL,
+    version_id TEXT COLLATE "C" NOT NULL,
+    facet_digest TEXT COLLATE "C" NOT NULL,
+    token TEXT COLLATE "C" NOT NULL,
+    term_count INTEGER NOT NULL,
+    PRIMARY KEY(job_id,version_id,facet_digest,token),
+    FOREIGN KEY(job_id,version_id,facet_digest) REFERENCES relevance_record_vectors(job_id,version_id,facet_digest) ON DELETE CASCADE,
+    CHECK(length(token)=26 AND token ~ '^[ub]:[0-9a-f]{24}$'),
+    CHECK(term_count BETWEEN 1 AND 32768)
+);
+
+CREATE INDEX relevance_record_vector_source ON relevance_record_vectors(version_id);
+
+CREATE TRIGGER relevance_record_immutable_0 BEFORE UPDATE ON relevance_vector_facets FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
+
+CREATE TRIGGER relevance_record_immutable_1 BEFORE UPDATE ON relevance_vector_generation_facets FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
+
+CREATE TRIGGER relevance_record_immutable_2 BEFORE UPDATE ON relevance_vector_record_versions FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
+
+CREATE TRIGGER relevance_record_immutable_3 BEFORE UPDATE ON relevance_record_vectors FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
+
+CREATE TRIGGER relevance_record_immutable_4 BEFORE UPDATE ON relevance_record_lexical_terms FOR EACH ROW EXECUTE FUNCTION relevance_vector_no_update();
+
+CREATE TRIGGER relevance_record_dimensions BEFORE INSERT ON relevance_record_vectors FOR EACH ROW EXECUTE FUNCTION relevance_vector_dimensions();

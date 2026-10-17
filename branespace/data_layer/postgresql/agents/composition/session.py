@@ -125,6 +125,7 @@ from branespace.data_layer.postgresql.models.projection_generations import (
 from branespace.data_layer.postgresql.models.projection_journal import (
     PostgreSQLRelevanceProjectionJournalStore,
 )
+from branespace.data_layer.postgresql.models.record_vectors import PostgreSQLRecordVectorStore
 from branespace.data_layer.postgresql.operational_failures.store import (
     PostgreSQLOperationalFailureStore,
 )
@@ -461,6 +462,7 @@ class PostgreSQLConversationSession:
             coordination=self.relevance_projections,
             require_readable=self.require_coherent_read,
         )
+        self.record_vectors = PostgreSQLRecordVectorStore(self.message_vectors)
         self.spatial_candidates = PostgreSQLSpatialCandidateReader(
             connection, ownership=self.ownership
         )
@@ -600,6 +602,7 @@ class PostgreSQLConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.record_vectors,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -708,6 +711,7 @@ class PostgreSQLConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.record_vectors,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,

@@ -1,7 +1,7 @@
 ALTER TABLE conversation_relevance_messages ADD CONSTRAINT relevance_message_content_key UNIQUE(message_id,content_object_id)
 /
 -- Text-vector custody: exact bytes, normalized descriptors, and same-database references.
-CREATE TABLE relevance_text_vector_spaces (
+CREATE TABLE relevance_vector_spaces (
     space_digest VARCHAR(71) PRIMARY KEY NOT NULL,
     provider_id VARCHAR(255) NOT NULL,
     provider_plugin_id VARCHAR(255) NOT NULL,
@@ -18,11 +18,11 @@ CREATE TABLE relevance_text_vector_spaces (
     CHECK (normalization IN ('none','unit_l2'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
 /
-CREATE TABLE relevance_message_vector_generations (
+CREATE TABLE relevance_vector_generations (
     job_id VARCHAR(36) PRIMARY KEY NOT NULL,
     space_digest VARCHAR(71) NOT NULL,
     FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
-    FOREIGN KEY (space_digest) REFERENCES relevance_text_vector_spaces(space_digest)
+    FOREIGN KEY (space_digest) REFERENCES relevance_vector_spaces(space_digest)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
 /
 CREATE TABLE relevance_vector_message_versions (
@@ -37,15 +37,15 @@ CREATE TABLE relevance_message_vectors (
     message_id VARCHAR(36) NOT NULL,
     vector_data BLOB NOT NULL,
     PRIMARY KEY (job_id,message_id),
-    FOREIGN KEY (job_id) REFERENCES relevance_message_vector_generations(job_id),
+    FOREIGN KEY (job_id) REFERENCES relevance_vector_generations(job_id),
     FOREIGN KEY (message_id) REFERENCES relevance_vector_message_versions(message_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
 /
 CREATE INDEX relevance_message_vector_source ON relevance_message_vectors(message_id)
 /
-CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_text_vector_spaces FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Vector projection facts are immutable'; END
+CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_vector_spaces FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Vector projection facts are immutable'; END
 /
-CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_message_vector_generations FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Vector projection facts are immutable'; END
+CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_vector_generations FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Vector projection facts are immutable'; END
 /
 CREATE TRIGGER relevance_vector_immutable_2 BEFORE UPDATE ON relevance_vector_message_versions FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Vector projection facts are immutable'; END
 /
@@ -53,7 +53,7 @@ CREATE TRIGGER relevance_vector_immutable_3 BEFORE UPDATE ON relevance_message_v
 /
 CREATE TRIGGER relevance_vector_dimensions BEFORE INSERT ON relevance_message_vectors FOR EACH ROW
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM relevance_message_vector_generations g JOIN relevance_text_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=NEW.job_id AND OCTET_LENGTH(NEW.vector_data)=s.dimensions*4) THEN
+    IF NOT EXISTS (SELECT 1 FROM relevance_vector_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=NEW.job_id AND OCTET_LENGTH(NEW.vector_data)=s.dimensions*4) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Vector dimensions differ';
     END IF;
 END
@@ -156,4 +156,66 @@ END
 /
 CREATE TRIGGER relevance_generation_delete_guard BEFORE DELETE ON relevance_projection_generations
 FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20026,MESSAGE_TEXT='Projection generation history is retained'; END
+/
+
+-- Rebuildable record/facet vectors; original source graphs remain canonical.
+CREATE TABLE relevance_vector_facets (
+    facet_digest VARCHAR(71) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin PRIMARY KEY NOT NULL,
+    source_plugin_id LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    facet_id LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    CHECK(CHAR_LENGTH(facet_digest)=71 AND REGEXP_LIKE(facet_digest,'^sha256:[0-9a-f]{64}$','c'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE TABLE relevance_vector_generation_facets (
+    job_id VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    facet_digest VARCHAR(71) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    PRIMARY KEY(job_id,facet_digest),
+    FOREIGN KEY(job_id) REFERENCES relevance_vector_generations(job_id),
+    FOREIGN KEY(facet_digest) REFERENCES relevance_vector_facets(facet_digest)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE TABLE relevance_vector_record_versions (
+    version_id VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin PRIMARY KEY NOT NULL,
+    record_id VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    content_object_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    FOREIGN KEY(record_id) REFERENCES branes(id),
+    FOREIGN KEY(version_id,content_object_id) REFERENCES structured_content_references(brane_id,object_id) ON DELETE CASCADE,
+    CHECK(version_id<>record_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE TABLE relevance_record_vectors (
+    job_id VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    version_id VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    facet_digest VARCHAR(71) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    vector_data LONGBLOB NOT NULL,
+    PRIMARY KEY(job_id,version_id,facet_digest),
+    FOREIGN KEY(job_id,facet_digest) REFERENCES relevance_vector_generation_facets(job_id,facet_digest),
+    FOREIGN KEY(version_id) REFERENCES relevance_vector_record_versions(version_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE TABLE relevance_record_lexical_terms (
+    job_id VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    version_id VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    facet_digest VARCHAR(71) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    token VARCHAR(26) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    term_count BIGINT NOT NULL,
+    PRIMARY KEY(job_id,version_id,facet_digest,token),
+    FOREIGN KEY(job_id,version_id,facet_digest) REFERENCES relevance_record_vectors(job_id,version_id,facet_digest) ON DELETE CASCADE,
+    CHECK(CHAR_LENGTH(token)=26 AND REGEXP_LIKE(token,'^[ub]:[0-9a-f]{24}$','c')),
+    CHECK(term_count BETWEEN 1 AND 32768)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
+/
+CREATE INDEX relevance_record_vector_source ON relevance_record_vectors(version_id)
+/
+CREATE TRIGGER relevance_record_immutable_0 BEFORE UPDATE ON relevance_vector_facets FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Record vector facts are immutable'; END
+/
+CREATE TRIGGER relevance_record_immutable_1 BEFORE UPDATE ON relevance_vector_generation_facets FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Record vector facts are immutable'; END
+/
+CREATE TRIGGER relevance_record_immutable_2 BEFORE UPDATE ON relevance_vector_record_versions FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Record vector facts are immutable'; END
+/
+CREATE TRIGGER relevance_record_immutable_3 BEFORE UPDATE ON relevance_record_vectors FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Record vector facts are immutable'; END
+/
+CREATE TRIGGER relevance_record_immutable_4 BEFORE UPDATE ON relevance_record_lexical_terms FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Record vector facts are immutable'; END
+/
+CREATE TRIGGER relevance_record_dimensions BEFORE INSERT ON relevance_record_vectors FOR EACH ROW BEGIN IF NOT EXISTS (SELECT 1 FROM relevance_vector_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=NEW.job_id AND OCTET_LENGTH(NEW.vector_data)=s.dimensions*4) THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=20024,MESSAGE_TEXT='Vector dimensions differ'; END IF; END
 /

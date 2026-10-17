@@ -100,6 +100,7 @@ from branespace.kernel.ports.relevance.projection_generations import (
     RelevanceProjectionGenerationStore,
 )
 from branespace.kernel.ports.relevance.projection_journal import RelevanceProjectionJournalStore
+from branespace.kernel.ports.relevance.record_vectors import RecordVectorStore
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationStore,
 )
@@ -283,6 +284,7 @@ class ConversationStorageSession(Protocol):
     domain_records: DomainRecordProjectionStore
     structured_content: StructuredContentStore
     message_vectors: MessageVectorStore
+    record_vectors: RecordVectorStore
     relevance_journal: RelevanceProjectionJournalStore
     relevance_generations: RelevanceProjectionGenerationStore
     managed_input_content: ManagedInputContentStore

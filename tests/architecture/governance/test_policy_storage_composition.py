@@ -133,6 +133,11 @@ class MessageVectorStorageCompositionTests(unittest.TestCase):
         calls = {
             "publish": {"job_id": None, "vector_space": None, "vectors": (), "scope": None},
             "read_page": {"job_id": None, "after_message_id": None, "limit": 32},
+            "native_index_capabilities": {},
+            "search_native": {"request": None},
+            "count": {"job_id": None},
+            "read_candidates": {"job_id": None, "vector_space": None, "candidates": ()},
+            "read_lexical_page": {"job_id": None, "after_message_id": None, "limit": 32},
         }
         self.assertEqual(
             {name for name in MessageVectorStore.__dict__ if not name.startswith("_")},
@@ -542,3 +547,35 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
         self.assertIn("Existing implementations require explicit correction", spine)
         self.assertIn("no new number or normative companion is introduced", spine)
         self.assertNotIn("Normative companion:", markdown_section(self.records["175"], "Status"))
+
+
+class RecordVectorStorageCompositionTests(unittest.TestCase):
+    def test_selected_adapters_implement_the_bounded_record_vector_port(self):
+        from importlib import import_module
+
+        from branespace.kernel.ports.relevance.record_vectors import RecordVectorStore
+
+        calls = {
+            "publish": {"job_id": None, "vector_space": None, "vectors": (), "scope": None},
+            "count": {"job_id": None},
+            "read_page": {"job_id": None, "after": None, "limit": 32},
+        }
+        self.assertEqual(
+            {name for name in RecordVectorStore.__dict__ if not name.startswith("_")}, set(calls)
+        )
+        for engine, prefix in (
+            ("sqlite", "SQLite"),
+            ("postgresql", "PostgreSQL"),
+            ("oracle", "Oracle"),
+            ("mysql", "MySQL"),
+            ("sqlserver", "SQLServer"),
+        ):
+            module = "relevance.vectors.records" if engine == "sqlite" else "models.record_vectors"
+            adapter = getattr(
+                import_module(f"branespace.data_layer.{engine}.{module}"),
+                prefix + "RecordVectorStore",
+            )
+            for operation, arguments in calls.items():
+                with self.subTest(engine=engine, operation=operation):
+                    signature(getattr(RecordVectorStore, operation)).bind(None, **arguments)
+                    signature(getattr(adapter, operation)).bind(None, **arguments)

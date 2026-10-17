@@ -133,10 +133,15 @@ _STRUCTURED_CONTENT_TABLES = frozenset(
 )
 _MESSAGE_VECTOR_TABLES = frozenset(
     (
-        "relevance_text_vector_spaces",
-        "relevance_message_vector_generations",
+        "relevance_vector_spaces",
+        "relevance_vector_generations",
         "relevance_vector_message_versions",
         "relevance_message_vectors",
+        "relevance_vector_facets",
+        "relevance_vector_generation_facets",
+        "relevance_vector_record_versions",
+        "relevance_record_vectors",
+        "relevance_record_lexical_terms",
         "relevance_message_lexical_terms",
         "relevance_projection_operation_journal",
         "relevance_projection_generations",

@@ -12,7 +12,10 @@ from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.domain_records.changes import DOMAIN_RECORD_EVENT_SOURCE
+from branespace.kernel.domain.domain_records.changes import (
+    CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID,
+    DOMAIN_RECORD_EVENT_SOURCE,
+)
 from branespace.kernel.domain.domain_records.projections import (
     DomainRecordProjectionConflict,
 )
@@ -36,7 +39,6 @@ from .routes import ActivatedRelevanceSource, SealedRelevanceRoute
 RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID = (
     "relevance.projection.host_local.source_coordinate.v1"
 )
-CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID = "kernel.domain_records/core_local"
 CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID = DOMAIN_RECORD_EVENT_SOURCE
 
 RELEVANCE_AUTHORITY_BINDING_DIGEST_PROTOCOL = (

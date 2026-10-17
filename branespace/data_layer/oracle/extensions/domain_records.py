@@ -27,6 +27,13 @@ from branespace.kernel.domain.extensions.domain_records import MAX_ACTIVATED_DOM
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
+# Direct CLOB-to-text fetches can return None for a zero-length CLOB.
+# Retain native lengths so an actual NULL still fails row validation.
+_RECORD_COLUMNS = (
+    "plugin_domain_record_current.*,DBMS_LOB.GETLENGTH(summary) AS summary_chars,"
+    "DBMS_LOB.GETLENGTH(semantic_text) AS semantic_text_chars"
+)
+
 
 def _key(*values):
     return sha256(encode(list(values)).encode("utf-8")).digest()
@@ -268,7 +275,7 @@ class OracleDomainRecordProjectionStore:
         values = _identity_values(declaring_plugin_id, record_type_id, record_id)
         stored = native_row(
             self._connection,
-            "SELECT * FROM plugin_domain_record_current WHERE storage_key=:key"
+            f"SELECT {_RECORD_COLUMNS} FROM plugin_domain_record_current WHERE storage_key=:key"
             + self._private_clause(),
             {"key": _key(*values)} | self._private_values(),
         )
@@ -316,7 +323,7 @@ class OracleDomainRecordProjectionStore:
         records = native_rows(
             self._connection,
             (
-                "SELECT * FROM plugin_domain_record_current WHERE "
+                f"SELECT {_RECORD_COLUMNS} FROM plugin_domain_record_current WHERE "
                 "DBMS_LOB.COMPARE(declaring_plugin_id,:plugin)=0 AND "
                 "DBMS_LOB.COMPARE(record_type_id,:record_type)=0 AND declaration_digest=:digest AND "
                 "lifecycle_state='active'"
@@ -548,7 +555,7 @@ class OracleDomainRecordProjectionStore:
             for key in selected:
                 record = native_row(
                     self._connection,
-                    "SELECT * FROM plugin_domain_record_current WHERE storage_key=:key",
+                    f"SELECT {_RECORD_COLUMNS} FROM plugin_domain_record_current WHERE storage_key=:key",
                     {"key": key["storage_key"]},
                 )
                 if record is None:
@@ -570,8 +577,12 @@ def _row_from_oracle(row: dict) -> DomainRecordCurrentRow:
         content_object_id=row["content_object_id"],
         lifecycle_state=DomainRecordLifecycleState(row["lifecycle_state"]),
         label=row["label"],
-        summary=row["summary"],
-        semantic_text=row["semantic_text"],
+        summary="" if row["summary"] is None and row["summary_chars"] == 0 else row["summary"],
+        semantic_text=(
+            ""
+            if row["semantic_text"] is None and row["semantic_text_chars"] == 0
+            else row["semantic_text"]
+        ),
         created_event_id=row["created_event_id"],
         created_event_sequence=row["created_event_sequence"],
         created_event_at=row["created_event_at"],

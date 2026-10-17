@@ -1,7 +1,7 @@
 CREATE UNIQUE INDEX relevance_message_content_key ON conversation_relevance_messages(message_id,content_object_id);
 
 -- Text-vector custody: exact bytes, normalized descriptors, and same-database references.
-CREATE TABLE relevance_text_vector_spaces (
+CREATE TABLE relevance_vector_spaces (
     space_digest TEXT PRIMARY KEY NOT NULL,
     provider_id TEXT NOT NULL,
     provider_plugin_id TEXT NOT NULL,
@@ -18,11 +18,11 @@ CREATE TABLE relevance_text_vector_spaces (
     CHECK (normalization IN ('none','unit_l2'))
 );
 
-CREATE TABLE relevance_message_vector_generations (
+CREATE TABLE relevance_vector_generations (
     job_id TEXT PRIMARY KEY NOT NULL,
     space_digest TEXT NOT NULL,
     FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
-    FOREIGN KEY (space_digest) REFERENCES relevance_text_vector_spaces(space_digest)
+    FOREIGN KEY (space_digest) REFERENCES relevance_vector_spaces(space_digest)
 );
 
 CREATE TABLE relevance_vector_message_versions (
@@ -37,7 +37,7 @@ CREATE TABLE relevance_message_vectors (
     message_id TEXT NOT NULL,
     vector_data BLOB NOT NULL,
     PRIMARY KEY (job_id,message_id),
-    FOREIGN KEY (job_id) REFERENCES relevance_message_vector_generations(job_id),
+    FOREIGN KEY (job_id) REFERENCES relevance_vector_generations(job_id),
     FOREIGN KEY (message_id) REFERENCES relevance_vector_message_versions(message_id) ON DELETE CASCADE
 );
 
@@ -56,16 +56,16 @@ CREATE TABLE relevance_message_lexical_terms (
 
 CREATE TRIGGER relevance_lexical_immutable BEFORE UPDATE ON relevance_message_lexical_terms BEGIN SELECT RAISE(ABORT,'Lexical projection facts are immutable'); END;
 
-CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_text_vector_spaces BEGIN SELECT RAISE(ABORT,'Vector projection facts are immutable'); END;
+CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_vector_spaces BEGIN SELECT RAISE(ABORT,'Vector projection facts are immutable'); END;
 
-CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_message_vector_generations BEGIN SELECT RAISE(ABORT,'Vector projection facts are immutable'); END;
+CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_vector_generations BEGIN SELECT RAISE(ABORT,'Vector projection facts are immutable'); END;
 
 CREATE TRIGGER relevance_vector_immutable_2 BEFORE UPDATE ON relevance_vector_message_versions BEGIN SELECT RAISE(ABORT,'Vector projection facts are immutable'); END;
 
 CREATE TRIGGER relevance_vector_immutable_3 BEFORE UPDATE ON relevance_message_vectors BEGIN SELECT RAISE(ABORT,'Vector projection facts are immutable'); END;
 
 CREATE TRIGGER relevance_vector_dimensions BEFORE INSERT ON relevance_message_vectors
-WHEN typeof(NEW.vector_data)<>'blob' OR NOT EXISTS (SELECT 1 FROM relevance_message_vector_generations g JOIN relevance_text_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=NEW.job_id AND length(NEW.vector_data)=s.dimensions*4)
+WHEN typeof(NEW.vector_data)<>'blob' OR NOT EXISTS (SELECT 1 FROM relevance_vector_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=NEW.job_id AND length(NEW.vector_data)=s.dimensions*4)
 BEGIN SELECT RAISE(ABORT,'Vector dimensions differ'); END;
 
 -- Exact owner journal in selected storage; target/base descriptors belong to the parent Job.
@@ -148,3 +148,64 @@ BEGIN SELECT RAISE(ABORT,'Projection generation transition conflicts'); END;
 
 CREATE TRIGGER relevance_generation_delete_guard BEFORE DELETE ON relevance_projection_generations
 BEGIN SELECT RAISE(ABORT,'Projection generation history is retained'); END;
+
+-- Rebuildable record/facet vectors; original source graphs remain canonical.
+CREATE TABLE relevance_vector_facets (
+    facet_digest TEXT PRIMARY KEY NOT NULL,
+    source_plugin_id TEXT NOT NULL,
+    facet_id TEXT NOT NULL,
+    CHECK(length(facet_digest)=71 AND substr(facet_digest,1,7)='sha256:' AND substr(facet_digest,8) NOT GLOB '*[^0-9a-f]*')
+) STRICT;
+
+CREATE TABLE relevance_vector_generation_facets (
+    job_id TEXT NOT NULL,
+    facet_digest TEXT NOT NULL,
+    PRIMARY KEY(job_id,facet_digest),
+    FOREIGN KEY(job_id) REFERENCES relevance_vector_generations(job_id),
+    FOREIGN KEY(facet_digest) REFERENCES relevance_vector_facets(facet_digest)
+) STRICT;
+
+CREATE TABLE relevance_vector_record_versions (
+    version_id TEXT PRIMARY KEY NOT NULL,
+    record_id TEXT NOT NULL,
+    content_object_id TEXT NOT NULL,
+    FOREIGN KEY(record_id) REFERENCES branes(id),
+    FOREIGN KEY(version_id,content_object_id) REFERENCES structured_content_references(brane_id,object_id) ON DELETE CASCADE,
+    CHECK(version_id<>record_id)
+) STRICT;
+
+CREATE TABLE relevance_record_vectors (
+    job_id TEXT NOT NULL,
+    version_id TEXT NOT NULL,
+    facet_digest TEXT NOT NULL,
+    vector_data BLOB NOT NULL,
+    PRIMARY KEY(job_id,version_id,facet_digest),
+    FOREIGN KEY(job_id,facet_digest) REFERENCES relevance_vector_generation_facets(job_id,facet_digest),
+    FOREIGN KEY(version_id) REFERENCES relevance_vector_record_versions(version_id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE relevance_record_lexical_terms (
+    job_id TEXT NOT NULL,
+    version_id TEXT NOT NULL,
+    facet_digest TEXT NOT NULL,
+    token TEXT NOT NULL,
+    term_count INTEGER NOT NULL,
+    PRIMARY KEY(job_id,version_id,facet_digest,token),
+    FOREIGN KEY(job_id,version_id,facet_digest) REFERENCES relevance_record_vectors(job_id,version_id,facet_digest) ON DELETE CASCADE,
+    CHECK(typeof(token)='text' AND length(token)=26 AND substr(token,1,2) IN ('u:','b:') AND substr(token,3) NOT GLOB '*[^0-9a-f]*'),
+    CHECK(term_count BETWEEN 1 AND 32768)
+) STRICT;
+
+CREATE INDEX relevance_record_vector_source ON relevance_record_vectors(version_id);
+
+CREATE TRIGGER relevance_record_immutable_0 BEFORE UPDATE ON relevance_vector_facets BEGIN SELECT RAISE(ABORT,'Record vector facts are immutable'); END;
+
+CREATE TRIGGER relevance_record_immutable_1 BEFORE UPDATE ON relevance_vector_generation_facets BEGIN SELECT RAISE(ABORT,'Record vector facts are immutable'); END;
+
+CREATE TRIGGER relevance_record_immutable_2 BEFORE UPDATE ON relevance_vector_record_versions BEGIN SELECT RAISE(ABORT,'Record vector facts are immutable'); END;
+
+CREATE TRIGGER relevance_record_immutable_3 BEFORE UPDATE ON relevance_record_vectors BEGIN SELECT RAISE(ABORT,'Record vector facts are immutable'); END;
+
+CREATE TRIGGER relevance_record_immutable_4 BEFORE UPDATE ON relevance_record_lexical_terms BEGIN SELECT RAISE(ABORT,'Record vector facts are immutable'); END;
+
+CREATE TRIGGER relevance_record_dimensions BEFORE INSERT ON relevance_record_vectors WHEN typeof(NEW.vector_data)<>'blob' OR NOT EXISTS (SELECT 1 FROM relevance_vector_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=NEW.job_id AND length(NEW.vector_data)=s.dimensions*4) BEGIN SELECT RAISE(ABORT,'Vector dimensions differ'); END;

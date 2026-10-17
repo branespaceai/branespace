@@ -4,15 +4,18 @@ import asyncio
 import json
 import os
 import shutil
+import struct
 import tempfile
 import unittest
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.services.agents.conversations.messages.storage import registry_for
 from branespace.app.services.extensions.domain_records import authority
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
@@ -32,13 +35,45 @@ from branespace.app.services.relevance.runtime.production import (
     create_production_relevance_composition,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.kernel.domain.domain_records.projections import DomainRecordCurrentRow
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    RelevanceHostProjectionFacetDeclaration,
+    RelevanceHostProjectionFacetSet,
+    RelevanceHostProjectionGeneration,
+    RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionJobMetadata,
+    derive_relevance_host_projection_maintenance_route_digest,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.relevance.message_vectors import (
+    MessageLexicalTerm,
+    MessageVectorStorageError,
+)
+from branespace.kernel.ports.relevance.record_vectors import RecordVector, RecordVectorReference
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.domain_records import test_selected_records as records
 from tests.integration.relevance.federation.test_http import AUTHORIZATION
+from tests.integration.relevance.maintenance._fixtures import NOW, metadata
 from tests.integration.relevance.runtime import test_selected_planner as planner
 from tests.integration.relevance.runtime import test_selected_retrieval as retrieval
 from tests.integration.relevance.runtime import test_selected_worker as worker
+from tests.integration.relevance.storage.fixture import (
+    MySQLVectorFixture,
+    OracleVectorFixture,
+    PostgreSQLVectorFixture,
+    SQLiteVectorFixture,
+    SQLServerVectorFixture,
+)
+from tests.integration.relevance.storage.test_message_vectors import (
+    MessageVectorContract,
+    vector_space,
+)
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.support.models import embedding_provider as embedding
+from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED
 
 
 class SelectedRecordRetrievalContract:
@@ -410,3 +445,467 @@ class PostgreSQLSelectedRecordRetrievalTests(
             self.history = session.history.current()
         self.storage = self.provider(self.history)
         self.addCleanup(lambda: self.assertFalse(database_path(self.home).exists()))
+
+
+class RecordVectorContract:
+    _native_statement = MessageVectorContract._native_statement
+    retire_fixture_job = MessageVectorContract.retire_fixture_job
+
+    def vectors_fixture(self, *, dimensions=3, long_identities=False):
+        space = vector_space(dimensions)
+        suffix = ".long_" + "a" * 5000 if long_identities else ""
+        plugin = "test.records.a" + uuid4().hex + suffix
+        original = metadata(1, source_plugin_id=plugin, provider_id="test.vector.a" + uuid4().hex)
+        descriptor = replace(
+            original.ranking_descriptor, vector_space_digest=space.digest, dimensions=dimensions
+        )
+        facets = RelevanceHostProjectionFacetSet.from_declarations(
+            source_plugin_id=plugin,
+            declarations=tuple(
+                RelevanceHostProjectionFacetDeclaration(
+                    "record." + name + suffix,
+                    "sha256:" + sha256((plugin + name).encode()).hexdigest(),
+                )
+                for name in ("title", "note")
+            ),
+        )
+        payload = dict(original.payload)
+        route = derive_relevance_host_projection_maintenance_route_digest(
+            **{
+                key: (facets if key == "facet_set" else payload[key])
+                for key in (
+                    "operation_route_digest",
+                    "source_authority_id",
+                    "source_corpus_id",
+                    "privacy_scope_digest",
+                    "tenant_scope_digest",
+                    "source_plugin_id",
+                    "facet_set",
+                    "provider_id",
+                    "provider_plugin_id",
+                    "provider_runtime_artifact_digest",
+                    "maintenance_authority_scope_digest",
+                )
+            }
+        )
+        target = RelevanceHostProjectionGeneration(
+            1, route, descriptor.projection_space_digest, None
+        )
+        payload.update(
+            maintenance_route_digest=route,
+            facet_set=facets.payload,
+            ranking_descriptor=descriptor.payload,
+            target_generation=target.payload,
+        )
+        selected = RelevanceHostProjectionJobMetadata.from_payload(payload)
+        with self.provider.session() as session, session.transaction() as scope:
+            registry = registry_for(session)
+            vectors, source_rows = [], []
+            for number in range(2):
+                stable = registry.create_brane_in_current_transaction(
+                    scope=scope, brane_type="test.record", actor_id=None
+                )
+                version = registry.create_brane_in_current_transaction(
+                    scope=scope, brane_type="test.record.version", actor_id=None
+                )
+                content = session.structured_content.publish(
+                    brane_id=version.id,
+                    schema_id="test.record.v1",
+                    content=json.dumps({"title": f"Synthetic {number}"}).encode(),
+                    scope=scope,
+                )
+                event = session.events.append(
+                    event_type="test.record.created",
+                    source="test.record.fixture",
+                    actor_id=None,
+                    payload={"record_id": stable.id, "version_id": version.id},
+                )
+                row = session.domain_records.create(
+                    DomainRecordCurrentRow(
+                        declaring_plugin_id=plugin,
+                        record_type_id="test.record.v1",
+                        record_id=stable.id,
+                        declaration_digest="sha256:" + "9" * 64,
+                        stable_brane_type="test.record",
+                        version_brane_type="test.record.version",
+                        revision=1,
+                        current_version_brane_id=version.id,
+                        content_object_id=content.object_id.value,
+                        lifecycle_state="active",
+                        label="Synthetic",
+                        summary="",
+                        semantic_text="" if number == 0 else "Synthetic",
+                        created_event_id=event.id,
+                        created_event_sequence=event.sequence,
+                        created_event_at=event.created_at,
+                        changed_event_id=event.id,
+                        changed_event_sequence=event.sequence,
+                        changed_event_at=event.created_at,
+                    )
+                )
+                self.assertEqual(row.summary, "")
+                self.assertEqual(row.semantic_text, "" if number == 0 else "Synthetic")
+                source_rows.append(row)
+                for facet in facets.declarations:
+                    source = RecordVectorReference(
+                        stable.id,
+                        version.id,
+                        content.object_id,
+                        facet.facet_id,
+                        facet.facet_declaration_digest,
+                    )
+                    raw = struct.pack("<" + str(dimensions) + "f", 1.0, *([0.0] * (dimensions - 1)))
+                    vectors.append(
+                        RecordVector(
+                            source,
+                            raw,
+                            (MessageLexicalTerm("u:" + format(number, "024x"), number + 1),),
+                        )
+                    )
+            job = session.runtime.create_job(
+                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=selected.payload
+            )
+            session.relevance_projections.create(
+                scope=scope,
+                authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
+                    job_id=job.id, metadata=selected
+                ),
+                target_corpus_revision=2,
+                now=NOW,
+            )
+        self.addCleanup(self.retire_fixture_job, job.id)
+        return job.id, space, tuple(sorted(vectors, key=lambda v: v.source.key)), source_rows
+
+    def publish_records(self, job, space, vectors):
+        with self.provider.session() as session, session.transaction() as scope:
+            session.record_vectors.publish(
+                job_id=job, vector_space=space, vectors=vectors, scope=scope
+            )
+
+    def read_records(self, job, **values):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return session.record_vectors.read_page(job_id=job, **values)
+
+    def test_record_facets_preserve_bytes_pagination_and_current_versions(self):
+        job, space, vectors, rows = self.vectors_fixture()
+        self.publish_records(job, space, vectors)
+        self.publish_records(job, space, vectors)
+        self.assertEqual(self.read_records(job), vectors)
+        first = self.read_records(job, limit=1)
+        self.assertEqual(first, vectors[:1])
+        self.assertEqual(self.read_records(job, after=first[0].source.key), vectors[1:])
+        with self.provider.session(readonly=True) as session:
+            with self.assertRaises(TransactionScopeError):
+                session.record_vectors.count(job_id=job)
+            with session.read_snapshot():
+                self.assertEqual(session.record_vectors.count(job_id=job), 4)
+        row = rows[0]
+        with self.provider.session() as session, session.transaction():
+            event = session.events.append(
+                event_type="test.record.tombstoned",
+                source="test.record.fixture",
+                actor_id=None,
+                payload={"record_id": row.record_id},
+            )
+            session.domain_records.tombstone(
+                declaring_plugin_id=row.declaring_plugin_id,
+                record_type_id=row.record_type_id,
+                record_id=row.record_id,
+                declaration_digest=row.declaration_digest,
+                expected_revision=1,
+                changed_event_id=event.id,
+                changed_event_sequence=event.sequence,
+                changed_event_at=event.created_at,
+            )
+        self.assertEqual(
+            self.read_records(job), tuple(v for v in vectors if v.source.record_id != row.record_id)
+        )
+        with self.assertRaises(MessageVectorStorageError):
+            self.publish_records(job, space, vectors)
+        second_job, second_space, second_vectors, _ = self.vectors_fixture(dimensions=5)
+        self.publish_records(second_job, second_space, second_vectors)
+        self.assertEqual(self.read_records(second_job), second_vectors)
+
+    def test_long_source_and_facet_identities_are_not_truncated(self):
+        job, space, vectors, _ = self.vectors_fixture(long_identities=True)
+        self.assertGreater(len(vectors[0].source.facet_id), 4000)
+        self.publish_records(job, space, vectors)
+        self.assertEqual(self.read_records(job), vectors)
+
+    def test_wrong_record_content_facet_space_and_conflict_publish_nothing(self):
+        job, space, vectors, _ = self.vectors_fixture()
+        for source in (
+            replace(vectors[1].source, record_id=str(uuid4())),
+            replace(vectors[1].source, version_id=str(uuid4())),
+            replace(vectors[1].source, content_object_id=ObjectId("0" * 64)),
+            replace(vectors[1].source, facet_id="other"),
+            replace(vectors[1].source, facet_declaration_digest="sha256:" + "0" * 64),
+        ):
+            with self.provider.session() as session, session.transaction() as scope:
+                with self.assertRaises(MessageVectorStorageError):
+                    session.record_vectors.publish(
+                        job_id=job,
+                        vector_space=space,
+                        vectors=(vectors[0], replace(vectors[1], source=source)),
+                        scope=scope,
+                    )
+                self.assertEqual(session.record_vectors.count(job_id=job), 0)
+                with self.assertRaises(MessageVectorStorageError):
+                    session.record_vectors.read_page(job_id=job)
+        with self.assertRaises(MessageVectorStorageError):
+            self.publish_records(job, vector_space(5), vectors)
+        self.publish_records(job, space, vectors[:1])
+        for bad in (
+            replace(vectors[0], lexical_terms=()),
+            replace(vectors[0], vector_f32le=struct.pack("<3f", 0, 1, 0)),
+        ):
+            with self.provider.session() as session, session.transaction() as scope:
+                with self.assertRaises(MessageVectorStorageError):
+                    session.record_vectors.publish(
+                        job_id=job, vector_space=space, vectors=(bad, vectors[1]), scope=scope
+                    )
+                self.assertEqual(session.record_vectors.read_page(job_id=job), vectors[:1])
+
+    def test_native_record_vector_constraints_and_source_cascade(self):
+        job, space, vectors, _ = self.vectors_fixture()
+        self.publish_records(job, space, vectors[:1])
+        source = vectors[0].source
+        raw = vectors[0].vector_f32le
+        tests = (
+            (
+                (
+                    "INSERT INTO relevance_vector_record_versions(version_id,record_id,content_object_id) "
+                    "VALUES (?,?,?)"
+                ),
+                (str(uuid4()), source.record_id, source.content_object_id.value),
+            ),
+            (
+                (
+                    "INSERT INTO relevance_record_vectors(job_id,version_id,facet_digest,vector_data) VALUES "
+                    "(?,?,?,?)"
+                ),
+                (job, source.version_id, "sha256:" + "0" * 64, raw),
+            ),
+            (
+                (
+                    "INSERT INTO "
+                    "relevance_record_lexical_terms(job_id,version_id,facet_digest,token,term_count) VALUES "
+                    "(?,?,?,?,?)"
+                ),
+                (job, source.version_id, source.facet_declaration_digest, "u:" + "f" * 24, 0),
+            ),
+            (
+                "UPDATE relevance_record_vectors SET version_id=? WHERE job_id=?",
+                (str(uuid4()), job),
+            ),
+        )
+        for statement, values in tests:
+            with self.provider.session() as session, session.transaction():
+                if self.engine == "oracle" and "vector_data" in statement:
+                    values = (*values[:-1], session.record_vectors._encode(values[-1]))
+                with self.assertRaises(self.native_error), session.message_vectors._atomic():
+                    self._native_statement(session, statement, values)
+        with self.provider.session() as session, session.transaction() as scope:
+            # The source owner releases its body reference; vectors and lexical
+            # terms must disappear with it without a provider-specific cleanup.
+            session.structured_content.remove_references(brane_id=source.version_id, scope=scope)
+            self.assertEqual(session.record_vectors.count(job_id=job), 0)
+        self.assertEqual(self.read_records(job), ())
+
+    def test_record_batch_fault_rolls_back_shared_descriptors_and_all_rows(self):
+        job, space, vectors, _ = self.vectors_fixture()
+        with self.provider.session() as session, session.transaction() as scope:
+            store = session.message_vectors
+            execute_many = store._execute_many
+
+            def fail_terms(statement, values):
+                if "INSERT INTO relevance_record_lexical_terms" in statement:
+                    raise RuntimeError("Synthetic failure before lexical insert")
+                return execute_many(statement, values)
+
+            with patch.object(store, "_execute_many", fail_terms), self.assertRaises(RuntimeError):
+                session.record_vectors.publish(
+                    job_id=job, vector_space=space, vectors=vectors, scope=scope
+                )
+            self.assertEqual(session.record_vectors.count(job_id=job), 0)
+            with self.assertRaises(MessageVectorStorageError):
+                session.record_vectors.read_page(job_id=job)
+        self.publish_records(job, space, vectors)
+        self.assertEqual(self.read_records(job), vectors)
+
+    def test_replacement_and_another_plugin_cannot_reuse_old_vectors(self):
+        job, space, vectors, rows = self.vectors_fixture()
+        other_job, _, other_vectors, _ = self.vectors_fixture()
+        foreign = replace(
+            other_vectors[0].source,
+            facet_id=vectors[0].source.facet_id,
+            facet_declaration_digest=vectors[0].source.facet_declaration_digest,
+        )
+        with self.assertRaises(MessageVectorStorageError):
+            self.publish_records(job, space, (replace(vectors[0], source=foreign),))
+        self.publish_records(job, space, vectors)
+        row = rows[0]
+        with self.provider.session() as session, session.transaction() as scope:
+            registry = registry_for(session)
+            version = registry.create_brane_in_current_transaction(
+                scope=scope, brane_type="test.record.version", actor_id=None
+            )
+            body = session.structured_content.publish(
+                brane_id=version.id,
+                schema_id="test.record.v1",
+                content=b'{"title":"Replacement"}',
+                scope=scope,
+            )
+            event = session.events.append(
+                event_type="test.record.replaced",
+                source="test.record.fixture",
+                actor_id=None,
+                payload={"record_id": row.record_id, "version_id": version.id},
+            )
+            session.domain_records.replace(
+                declaring_plugin_id=row.declaring_plugin_id,
+                record_type_id=row.record_type_id,
+                record_id=row.record_id,
+                declaration_digest=row.declaration_digest,
+                expected_revision=1,
+                current_version_brane_id=version.id,
+                content_object_id=body.object_id.value,
+                label="Replacement",
+                summary="",
+                semantic_text="",
+                changed_event_id=event.id,
+                changed_event_sequence=event.sequence,
+                changed_event_at=event.created_at,
+            )
+        retained = tuple(item for item in vectors if item.source.record_id != row.record_id)
+        self.assertEqual(self.read_records(job), retained)
+        with self.assertRaises(MessageVectorStorageError):
+            self.publish_records(job, space, vectors)
+        changed = tuple(
+            replace(
+                item,
+                source=replace(
+                    item.source, version_id=version.id, content_object_id=body.object_id
+                ),
+            )
+            for item in vectors
+            if item.source.record_id == row.record_id
+        )
+        self.publish_records(job, space, changed)
+        self.assertEqual(
+            self.read_records(job),
+            tuple(sorted((*retained, *changed), key=lambda item: item.source.key)),
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.record_vectors.count(job_id=other_job), 0)
+
+    def test_native_record_dimensions_fail_without_weakening_other_references(self):
+        job, space, vectors, _ = self.vectors_fixture()
+        self.publish_records(job, space, vectors[:1])
+        source = vectors[0].source
+        with self.provider.session() as session, session.transaction():
+            with self.assertRaises(self.native_error), session.message_vectors._atomic():
+                self._native_statement(
+                    session,
+                    "DELETE FROM relevance_record_vectors WHERE job_id=? AND version_id=? AND facet_digest=?",
+                    (job, *source.key),
+                )
+                short = session.record_vectors._encode(struct.pack("<2f", 1, 0))
+                self._native_statement(
+                    session,
+                    "INSERT INTO relevance_record_vectors(job_id,version_id,facet_digest,vector_data) VALUES (?,?,?,?)",
+                    (job, *source.key, short),
+                )
+            self.assertEqual(session.record_vectors.read_page(job_id=job), vectors[:1])
+
+    def test_foreign_record_participant_and_invalid_page_are_rejected(self):
+        job, space, vectors, _ = self.vectors_fixture()
+        self.publish_records(job, space, vectors)
+        for options in (
+            {"limit": 0},
+            {"limit": 33},
+            {"limit": True},
+            {"after": ["bad"]},
+            {"after": (str(uuid4()), "bad")},
+        ):
+            with self.assertRaises(MessageVectorStorageError):
+                self.read_records(job, **options)
+        with self.provider.session() as first, self.provider.session() as second:
+            first.record_vectors = second.record_vectors
+            with self.assertRaises(TransactionScopeError), first.read_snapshot():
+                self.fail("Foreign record-vector participant entered selected snapshot")
+        with (
+            self.provider.session() as first,
+            self.provider.session() as second,
+            first.transaction() as scope,
+            self.assertRaises(TransactionScopeError),
+        ):
+            second.record_vectors.publish(
+                job_id=job, vector_space=space, vectors=vectors, scope=scope
+            )
+
+
+class SQLiteRecordVectorTests(RecordVectorContract, SQLiteVectorFixture, unittest.TestCase):
+    engine = "sqlite"
+
+
+class PostgreSQLRecordVectorTests(RecordVectorContract, PostgreSQLVectorFixture):
+    engine = "postgresql"
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleRecordVectorTests(RecordVectorContract, OracleVectorFixture, unittest.TestCase):
+    engine = "oracle"
+
+    def test_empty_record_clobs_round_trip_without_accepting_nulls(self):
+        from branespace.data_layer.oracle.database.statements import row as native_row
+        from branespace.data_layer.oracle.extensions.domain_records import (
+            _RECORD_COLUMNS,
+            _row_from_oracle,
+        )
+
+        _, _, _, records = self.vectors_fixture()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            stored = native_row(
+                session._connection,
+                f"SELECT {_RECORD_COLUMNS} FROM plugin_domain_record_current WHERE record_id=:1",
+                (records[0].record_id,),
+            )
+            self.assertEqual(stored["summary_chars"], 0)
+            self.assertEqual(stored["semantic_text_chars"], 0)
+            self.assertEqual(_row_from_oracle(stored), records[0])
+            expected = tuple(
+                sorted(records, key=lambda item: (-item.changed_event_sequence, item.record_id))
+            )
+            self.assertEqual(
+                session.domain_records.list_page(
+                    declaring_plugin_id=records[0].declaring_plugin_id,
+                    record_type_id=records[0].record_type_id,
+                    declaration_digest=records[0].declaration_digest,
+                    limit=5,
+                ),
+                expected,
+            )
+            self.assertEqual(
+                session.domain_records.list_semantic_snapshot_for_plugin(
+                    declaring_plugin_id=records[0].declaring_plugin_id,
+                    declaration_identities=(
+                        (records[0].record_type_id, records[0].declaration_digest),
+                    ),
+                    limit=5,
+                ),
+                expected,
+            )
+            for field in ("summary", "semantic_text"):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    _row_from_oracle(stored | {field: None, field + "_chars": None})
+
+
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
+class MySQLRecordVectorTests(RecordVectorContract, MySQLVectorFixture, unittest.TestCase):
+    engine = "mysql"
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
+class SQLServerRecordVectorTests(RecordVectorContract, SQLServerVectorFixture, unittest.TestCase):
+    engine = "sqlserver"

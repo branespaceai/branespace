@@ -32,7 +32,7 @@ FROM relevance_native_vector_steps
 WHERE step='index' AND completion_event_id IS NOT NULL
 WITH READ ONLY
 /
-CREATE TABLE relevance_text_vector_spaces (
+CREATE TABLE relevance_vector_spaces (
     space_digest VARCHAR2(71 CHAR) PRIMARY KEY NOT NULL,
     provider_id VARCHAR2(255 CHAR) NOT NULL,
     provider_plugin_id VARCHAR2(255 CHAR) NOT NULL,
@@ -49,11 +49,11 @@ CREATE TABLE relevance_text_vector_spaces (
     CHECK (normalization IN ('none','unit_l2'))
 )
 /
-CREATE TABLE relevance_message_vector_generations (
+CREATE TABLE relevance_vector_generations (
     job_id VARCHAR2(36 CHAR) PRIMARY KEY NOT NULL,
     space_digest VARCHAR2(71 CHAR) NOT NULL,
     FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
-    FOREIGN KEY (space_digest) REFERENCES relevance_text_vector_spaces(space_digest)
+    FOREIGN KEY (space_digest) REFERENCES relevance_vector_spaces(space_digest)
 )
 /
 CREATE TABLE relevance_vector_message_versions (
@@ -68,15 +68,15 @@ CREATE TABLE relevance_message_vectors (
     message_id VARCHAR2(36 CHAR) NOT NULL,
     vector_data VECTOR(*, FLOAT32) NOT NULL,
     PRIMARY KEY (job_id,message_id),
-    FOREIGN KEY (job_id) REFERENCES relevance_message_vector_generations(job_id),
+    FOREIGN KEY (job_id) REFERENCES relevance_vector_generations(job_id),
     FOREIGN KEY (message_id) REFERENCES relevance_vector_message_versions(message_id) ON DELETE CASCADE
 )
 /
 CREATE INDEX relevance_message_vector_source ON relevance_message_vectors(message_id)
 /
-CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_text_vector_spaces BEGIN RAISE_APPLICATION_ERROR(-20024,'Vector projection facts are immutable'); END;
+CREATE TRIGGER relevance_vector_immutable_0 BEFORE UPDATE ON relevance_vector_spaces BEGIN RAISE_APPLICATION_ERROR(-20024,'Vector projection facts are immutable'); END;
 /
-CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_message_vector_generations BEGIN RAISE_APPLICATION_ERROR(-20024,'Vector projection facts are immutable'); END;
+CREATE TRIGGER relevance_vector_immutable_1 BEFORE UPDATE ON relevance_vector_generations BEGIN RAISE_APPLICATION_ERROR(-20024,'Vector projection facts are immutable'); END;
 /
 CREATE TRIGGER relevance_vector_immutable_2 BEFORE UPDATE ON relevance_vector_message_versions BEGIN RAISE_APPLICATION_ERROR(-20024,'Vector projection facts are immutable'); END;
 /
@@ -84,7 +84,7 @@ CREATE TRIGGER relevance_vector_immutable_3 BEFORE UPDATE ON relevance_message_v
 /
 CREATE TRIGGER relevance_vector_dimensions BEFORE INSERT ON relevance_message_vectors FOR EACH ROW
 DECLARE matches NUMBER; BEGIN
-    SELECT COUNT(*) INTO matches FROM relevance_message_vector_generations g JOIN relevance_text_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=:NEW.job_id AND VECTOR_DIMENSION_COUNT(:NEW.vector_data)=s.dimensions;
+    SELECT COUNT(*) INTO matches FROM relevance_vector_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=:NEW.job_id AND VECTOR_DIMENSION_COUNT(:NEW.vector_data)=s.dimensions;
     IF matches<>1 THEN RAISE_APPLICATION_ERROR(-20024,'Vector dimensions differ'); END IF;
 END;
 /
@@ -182,4 +182,66 @@ FOR EACH ROW BEGIN
     OR :NEW.indexed_through_revision<:OLD.indexed_through_revision
     OR :NEW.inherited_state_materialized<:OLD.inherited_state_materialized) THEN RAISE_APPLICATION_ERROR(-20026,'Projection generation transition conflicts'); END IF;
 END;
+/
+
+-- Rebuildable record/facet vectors; original source graphs remain canonical.
+CREATE TABLE relevance_vector_facets (
+    facet_digest VARCHAR2(71 CHAR) PRIMARY KEY NOT NULL,
+    source_plugin_id CLOB NOT NULL,
+    facet_id CLOB NOT NULL,
+    CHECK(REGEXP_LIKE(facet_digest,'^sha256:[0-9a-f]{64}$','c'))
+)
+/
+CREATE TABLE relevance_vector_generation_facets (
+    job_id VARCHAR2(36 CHAR) NOT NULL,
+    facet_digest VARCHAR2(71 CHAR) NOT NULL,
+    PRIMARY KEY(job_id,facet_digest),
+    FOREIGN KEY(job_id) REFERENCES relevance_vector_generations(job_id),
+    FOREIGN KEY(facet_digest) REFERENCES relevance_vector_facets(facet_digest)
+)
+/
+CREATE TABLE relevance_vector_record_versions (
+    version_id VARCHAR2(36 CHAR) PRIMARY KEY NOT NULL,
+    record_id VARCHAR2(36 CHAR) NOT NULL,
+    content_object_id VARCHAR2(64 CHAR) NOT NULL,
+    FOREIGN KEY(record_id) REFERENCES branes(id),
+    FOREIGN KEY(version_id,content_object_id) REFERENCES structured_content_references(brane_id,object_id) ON DELETE CASCADE,
+    CHECK(version_id<>record_id)
+)
+/
+CREATE TABLE relevance_record_vectors (
+    job_id VARCHAR2(36 CHAR) NOT NULL,
+    version_id VARCHAR2(36 CHAR) NOT NULL,
+    facet_digest VARCHAR2(71 CHAR) NOT NULL,
+    vector_data VECTOR(*, FLOAT32) NOT NULL,
+    PRIMARY KEY(job_id,version_id,facet_digest),
+    FOREIGN KEY(job_id,facet_digest) REFERENCES relevance_vector_generation_facets(job_id,facet_digest),
+    FOREIGN KEY(version_id) REFERENCES relevance_vector_record_versions(version_id) ON DELETE CASCADE
+)
+/
+CREATE TABLE relevance_record_lexical_terms (
+    job_id VARCHAR2(36 CHAR) NOT NULL,
+    version_id VARCHAR2(36 CHAR) NOT NULL,
+    facet_digest VARCHAR2(71 CHAR) NOT NULL,
+    token VARCHAR2(26 CHAR) NOT NULL,
+    term_count NUMBER(10) NOT NULL,
+    PRIMARY KEY(job_id,version_id,facet_digest,token),
+    FOREIGN KEY(job_id,version_id,facet_digest) REFERENCES relevance_record_vectors(job_id,version_id,facet_digest) ON DELETE CASCADE,
+    CHECK(LENGTH(token)=26 AND REGEXP_LIKE(token,'^[ub]:[0-9a-f]{24}$','c')),
+    CHECK(term_count BETWEEN 1 AND 32768)
+)
+/
+CREATE INDEX relevance_record_vector_source ON relevance_record_vectors(version_id)
+/
+CREATE TRIGGER relevance_record_immutable_0 BEFORE UPDATE ON relevance_vector_facets BEGIN RAISE_APPLICATION_ERROR(-20024,'Record vector facts are immutable'); END;
+/
+CREATE TRIGGER relevance_record_immutable_1 BEFORE UPDATE ON relevance_vector_generation_facets BEGIN RAISE_APPLICATION_ERROR(-20024,'Record vector facts are immutable'); END;
+/
+CREATE TRIGGER relevance_record_immutable_2 BEFORE UPDATE ON relevance_vector_record_versions BEGIN RAISE_APPLICATION_ERROR(-20024,'Record vector facts are immutable'); END;
+/
+CREATE TRIGGER relevance_record_immutable_3 BEFORE UPDATE ON relevance_record_vectors BEGIN RAISE_APPLICATION_ERROR(-20024,'Record vector facts are immutable'); END;
+/
+CREATE TRIGGER relevance_record_immutable_4 BEFORE UPDATE ON relevance_record_lexical_terms BEGIN RAISE_APPLICATION_ERROR(-20024,'Record vector facts are immutable'); END;
+/
+CREATE TRIGGER relevance_record_dimensions BEFORE INSERT ON relevance_record_vectors FOR EACH ROW DECLARE matches NUMBER; BEGIN SELECT COUNT(*) INTO matches FROM relevance_vector_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=:NEW.job_id AND VECTOR_DIMENSION_COUNT(:NEW.vector_data)=s.dimensions; IF matches<>1 THEN RAISE_APPLICATION_ERROR(-20024,'Vector dimensions differ'); END IF; END;
 /

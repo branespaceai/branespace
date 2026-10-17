@@ -96,6 +96,7 @@ from branespace.data_layer.mysql.models.projection_generations import (
 from branespace.data_layer.mysql.models.projection_journal import (
     MySQLRelevanceProjectionJournalStore,
 )
+from branespace.data_layer.mysql.models.record_vectors import MySQLRecordVectorStore
 from branespace.data_layer.mysql.operational_failures.store import MySQLOperationalFailureStore
 from branespace.data_layer.mysql.relevance.domain_record_changes import (
     MySQLDomainRecordRelevanceChangeStore,
@@ -394,6 +395,7 @@ class MySQLConversationSession:
             coordination=self.relevance_projections,
             require_readable=self.require_coherent_read,
         )
+        self.record_vectors = MySQLRecordVectorStore(self.message_vectors)
         self.spatial_candidates = MySQLSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = MySQLDomainRecordRelevanceChangeStore(connection)
         self.feedback = MySQLFeedbackStore(connection, self.transactions)
@@ -526,6 +528,7 @@ class MySQLConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.record_vectors,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -632,6 +635,7 @@ class MySQLConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.record_vectors,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,

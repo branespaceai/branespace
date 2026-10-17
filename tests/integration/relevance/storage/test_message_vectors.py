@@ -394,7 +394,7 @@ class MessageVectorContract:
             )
         failures = (
             (
-                "INSERT INTO relevance_message_vector_generations(job_id,space_digest) VALUES (?,?)",
+                "INSERT INTO relevance_vector_generations(job_id,space_digest) VALUES (?,?)",
                 (str(uuid4()), space.digest),
             ),
             (
@@ -435,11 +435,11 @@ class MessageVectorContract:
         self.publish(job, space, vectors)
         for sql, args in (
             (
-                "UPDATE relevance_text_vector_spaces SET dimensions=dimensions WHERE space_digest=?",
+                "UPDATE relevance_vector_spaces SET dimensions=dimensions WHERE space_digest=?",
                 (space.digest,),
             ),
             (
-                "UPDATE relevance_message_vector_generations SET space_digest=space_digest WHERE job_id=?",
+                "UPDATE relevance_vector_generations SET space_digest=space_digest WHERE job_id=?",
                 (job,),
             ),
             (

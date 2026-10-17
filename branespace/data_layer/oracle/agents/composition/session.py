@@ -97,6 +97,7 @@ from branespace.data_layer.oracle.models.projection_generations import (
 from branespace.data_layer.oracle.models.projection_journal import (
     OracleRelevanceProjectionJournalStore,
 )
+from branespace.data_layer.oracle.models.record_vectors import OracleRecordVectorStore
 from branespace.data_layer.oracle.operational_failures.store import OracleOperationalFailureStore
 from branespace.data_layer.oracle.relevance.domain_record_changes import (
     OracleDomainRecordRelevanceChangeStore,
@@ -404,6 +405,7 @@ class OracleConversationSession:
             generations=self.relevance_generations,
             require_readable=self.require_coherent_read,
         )
+        self.record_vectors = OracleRecordVectorStore(self.message_vectors)
         self.spatial_candidates = OracleSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = OracleDomainRecordRelevanceChangeStore(connection)
         self.feedback = OracleFeedbackStore(connection, self.transactions)
@@ -536,6 +538,7 @@ class OracleConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.record_vectors,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,
@@ -642,6 +645,7 @@ class OracleConversationSession:
             self.domain_records,
             self.structured_content,
             self.message_vectors,
+            self.record_vectors,
             self.relevance_journal,
             self.relevance_generations,
             self.managed_input_content,

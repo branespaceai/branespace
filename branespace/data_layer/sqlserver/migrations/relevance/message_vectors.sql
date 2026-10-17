@@ -1,7 +1,7 @@
 ALTER TABLE conversation_relevance_messages ADD CONSTRAINT relevance_message_content_key UNIQUE(message_id,content_object_id)
 /
 -- Text-vector custody: exact bytes, normalized descriptors, and same-database references.
-CREATE TABLE relevance_text_vector_spaces (
+CREATE TABLE relevance_vector_spaces (
     space_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL,
     provider_id NVARCHAR(510) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     provider_plugin_id NVARCHAR(510) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
@@ -18,11 +18,11 @@ CREATE TABLE relevance_text_vector_spaces (
     CHECK (normalization IN ('none','unit_l2'))
 )
 /
-CREATE TABLE relevance_message_vector_generations (
+CREATE TABLE relevance_vector_generations (
     job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL,
     space_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
-    FOREIGN KEY (space_digest) REFERENCES relevance_text_vector_spaces(space_digest)
+    FOREIGN KEY (space_digest) REFERENCES relevance_vector_spaces(space_digest)
 )
 /
 CREATE TABLE relevance_vector_message_versions (
@@ -37,15 +37,15 @@ CREATE TABLE relevance_message_vectors (
     message_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     vector_data VARBINARY(MAX) NOT NULL,
     PRIMARY KEY NONCLUSTERED (job_id,message_id),
-    FOREIGN KEY (job_id) REFERENCES relevance_message_vector_generations(job_id),
+    FOREIGN KEY (job_id) REFERENCES relevance_vector_generations(job_id),
     FOREIGN KEY (message_id) REFERENCES relevance_vector_message_versions(message_id) ON DELETE CASCADE
 )
 /
 CREATE INDEX relevance_message_vector_source ON relevance_message_vectors(message_id)
 /
-CREATE TRIGGER relevance_vector_immutable_0 ON relevance_text_vector_spaces AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Vector projection facts are immutable',1; END
+CREATE TRIGGER relevance_vector_immutable_0 ON relevance_vector_spaces AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Vector projection facts are immutable',1; END
 /
-CREATE TRIGGER relevance_vector_immutable_1 ON relevance_message_vector_generations AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Vector projection facts are immutable',1; END
+CREATE TRIGGER relevance_vector_immutable_1 ON relevance_vector_generations AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Vector projection facts are immutable',1; END
 /
 CREATE TRIGGER relevance_vector_immutable_2 ON relevance_vector_message_versions AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Vector projection facts are immutable',1; END
 /
@@ -53,7 +53,7 @@ CREATE TRIGGER relevance_vector_immutable_3 ON relevance_message_vectors AFTER U
 /
 CREATE TRIGGER relevance_vector_dimensions ON relevance_message_vectors AFTER INSERT
 AS BEGIN SET XACT_ABORT OFF;
-    IF EXISTS (SELECT 1 FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM relevance_message_vector_generations g JOIN relevance_text_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=i.job_id AND DATALENGTH(i.vector_data)=s.dimensions*4))
+    IF EXISTS (SELECT 1 FROM inserted i WHERE NOT EXISTS (SELECT 1 FROM relevance_vector_generations g JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE g.job_id=i.job_id AND DATALENGTH(i.vector_data)=s.dimensions*4))
         THROW 50024,'Vector dimensions differ',1;
 END
 /
@@ -158,4 +158,66 @@ END
 /
 CREATE TRIGGER relevance_generation_delete_guard ON relevance_projection_generations AFTER DELETE AS
 BEGIN SET XACT_ABORT OFF; THROW 50026,'Projection generation history is retained',1; END
+/
+
+-- Rebuildable record/facet vectors; original source graphs remain canonical.
+CREATE TABLE relevance_vector_facets (
+    facet_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL,
+    source_plugin_id NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    facet_id NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    CHECK(DATALENGTH(facet_digest)=142 AND LEFT(facet_digest,7)='sha256:' AND SUBSTRING(facet_digest,8,64) NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2_UTF8)
+)
+/
+CREATE TABLE relevance_vector_generation_facets (
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    facet_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    PRIMARY KEY NONCLUSTERED(job_id,facet_digest),
+    FOREIGN KEY(job_id) REFERENCES relevance_vector_generations(job_id),
+    FOREIGN KEY(facet_digest) REFERENCES relevance_vector_facets(facet_digest)
+)
+/
+CREATE TABLE relevance_vector_record_versions (
+    version_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL,
+    record_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    content_object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    FOREIGN KEY(record_id) REFERENCES branes(id),
+    FOREIGN KEY(version_id,content_object_id) REFERENCES structured_content_references(brane_id,object_id) ON DELETE CASCADE,
+    CHECK(version_id<>record_id)
+)
+/
+CREATE TABLE relevance_record_vectors (
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    version_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    facet_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    vector_data VARBINARY(MAX) NOT NULL,
+    PRIMARY KEY NONCLUSTERED(job_id,version_id,facet_digest),
+    FOREIGN KEY(job_id,facet_digest) REFERENCES relevance_vector_generation_facets(job_id,facet_digest),
+    FOREIGN KEY(version_id) REFERENCES relevance_vector_record_versions(version_id) ON DELETE CASCADE
+)
+/
+CREATE TABLE relevance_record_lexical_terms (
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    version_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    facet_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    token NVARCHAR(26) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    term_count BIGINT NOT NULL,
+    PRIMARY KEY NONCLUSTERED(job_id,version_id,facet_digest,token),
+    FOREIGN KEY(job_id,version_id,facet_digest) REFERENCES relevance_record_vectors(job_id,version_id,facet_digest) ON DELETE CASCADE,
+    CHECK(LEN(token)=26 AND LEFT(token,2) IN ('u:','b:') AND SUBSTRING(token,3,24) NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2_UTF8),
+    CHECK(term_count BETWEEN 1 AND 32768)
+)
+/
+CREATE INDEX relevance_record_vector_source ON relevance_record_vectors(version_id)
+/
+CREATE TRIGGER relevance_record_immutable_0 ON relevance_vector_facets AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Record vector facts are immutable',1; END
+/
+CREATE TRIGGER relevance_record_immutable_1 ON relevance_vector_generation_facets AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Record vector facts are immutable',1; END
+/
+CREATE TRIGGER relevance_record_immutable_2 ON relevance_vector_record_versions AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Record vector facts are immutable',1; END
+/
+CREATE TRIGGER relevance_record_immutable_3 ON relevance_record_vectors AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Record vector facts are immutable',1; END
+/
+CREATE TRIGGER relevance_record_immutable_4 ON relevance_record_lexical_terms AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; THROW 50024,'Record vector facts are immutable',1; END
+/
+CREATE TRIGGER relevance_record_dimensions ON relevance_record_vectors AFTER INSERT AS BEGIN SET XACT_ABORT OFF; IF EXISTS (SELECT 1 FROM inserted i LEFT JOIN relevance_vector_generations g ON g.job_id=i.job_id LEFT JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE s.space_digest IS NULL OR DATALENGTH(i.vector_data)<>s.dimensions*4) THROW 50024,'Vector dimensions differ',1; END
 /
