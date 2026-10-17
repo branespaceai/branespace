@@ -552,15 +552,99 @@ default structure checker passed for all nine affected directories; the report
 is `/private/tmp/brane-vector-candidate-structure.json`. No schema, dependency,
 runtime artifact, live home or canonical recovery profile changed in this slice.
 
+## Scoped provider publication — 2026-10-17
+
+`projection_storage_v1` now defines a typed provider-facing transaction view for
+one captured maintenance Job and operation. Its host controller uses only the
+selected `ConversationStorageProvider`; native SQL, connection objects, schema
+authority and other Jobs are not part of this API. The provider can retain its
+operation journal, generation progress and exact admitted message-vector batch
+in one selected-database transaction. Checkpoint advance, promotion, ranking,
+model calls and receipt validation remain with their existing owners.
+
+The host supplies the exact history, coordination record, request digest, vector
+space and admitted message/content references. Current owner authority is a
+required callback inside that same snapshot or writer, before and after work.
+This avoids opening a second database transaction merely to validate the first.
+The callback still has to be connected to the actual worker's grants and source
+authority; the contract tests use explicitly synthetic authority.
+
+The controller rejects stale acquisition, wrong operation/request identity,
+foreign message references, writes through snapshots, nested transactions,
+cross-thread access and reuse of a callback view. Caught participant failures
+abort the whole writer. A native uncertain outcome fences the controller and
+remains uncertain even if provider code catches it or raises a different error.
+Recovery can retain an abort/unresolved receipt without vector or model access.
+An outside-transaction hook is available for the host's model/provisioning entry;
+this checkpoint does not yet connect that hook to the real worker.
+
+Seven shared contract cases passed on SQLite, PostgreSQL, Oracle and MySQL.
+SQLite additionally passed a lost-commit-acknowledgement check and a caught
+participant-uncertainty check. Oracle also passed an integrated scenario using
+16 synthetic 768-dimensional vectors: prepare the native layout, reserve and
+record dispatch, atomically publish vectors/receipt/progress through the new
+facade, settle through the coordination owner, build the native index outside
+the writer, finalize and promote, then run native ANN and hydrate its exact
+candidates. No model was called, and the fixture owner settled only synthetic
+receipts. These are 31 distinct focused persistence cases, not live plugin or
+release qualification.
+
+Commands from the isolated worktree:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.storage.test_provider_state.SQLiteProviderStateTests \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage -v
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-query.py \
+  tests.integration.relevance.storage.test_provider_state.OracleProviderStateTests
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-query.py \
+  tests.integration.relevance.storage.test_provider_state.OracleNativeProviderPublicationTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py \
+  tests.integration.relevance.storage.test_provider_state.PostgreSQLProviderStateTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/run_mysql_generations_2gb.py \
+  tests.integration.relevance.storage.test_provider_state.MySQLProviderStateTests
+```
+
+The nine SQLite cases and three import-boundary checks passed together in
+8.467 seconds. PostgreSQL passed seven in 9.163 seconds; Oracle's seven isolated
+cases took 60.400 seconds; MySQL passed seven in 39.499 seconds. The first native
+Oracle integrated run passed in 12.056 seconds. Logs are
+`/private/tmp/brane-provider-state-{sqlite-boundaries,postgresql,oracle-isolated,mysql,oracle-native}.log`.
+After the uncertainty correction, the native Oracle integrated scenario passed
+again in 9.378 seconds; its log is
+`/private/tmp/brane-provider-state-oracle-native-final.log`.
+SQL Server execution remains unrun because the local ODBC driver is unavailable.
+
+Initial Oracle failures exposed shared fixture state: one deliberately retained
+in-flight operation prevented the next canonical-source build. Each case now
+uses its own disposable schema, and cleanup removes that schema without inventing
+a recovery outcome. The original failure log is
+`/private/tmp/brane-provider-state-oracle.log`. The challenge review found the
+caught-uncertainty gap; its regression covers both a normal callback return and
+a replacement exception. Ruff, AST parsing and the default structure checks
+passed for the three affected code directories; the structure report is
+`/private/tmp/brane-provider-state-structure.json`.
+
 ## Outstanding before dev cutover
 
 The existing relevance plugin still uses its old private database path. This
 checkpoint does not claim to fix live Semantic Space or remove that split yet.
-The next integration must give its maintenance/query workflow owner-scoped typed
-operations, retain receipts/checkpoints/promotion/deletion/recovery semantics,
-and remove the raw private-SQL facade. It must cover other facets and record
-sources, not silently route them to SQLite. Native similarity-search support must
-be exercised through the chosen adapter with explicit supported versions.
+The next integration must wire the typed maintenance transaction into the actual
+worker, add the scoped query operations, retain receipt/checkpoint/promotion/
+deletion/recovery semantics, and remove the raw private-SQL facade. It must cover
+other facets and record sources, not silently route them to SQLite. Native
+similarity-search support must be exercised through the chosen adapter with
+explicit supported versions.
 
 Memory's proposition/version/vector/forget state, ordinary plugin activation
 records, skill operation ledgers and the remaining relational normalization in

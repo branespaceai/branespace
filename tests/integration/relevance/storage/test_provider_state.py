@@ -1,0 +1,559 @@
+"""Scoped provider publication in one real selected-database transaction."""
+
+import hashlib
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from uuid import uuid4
+
+from branespace.app.services.relevance.persistence.provider_state import (
+    SelectedProjectionStateController,
+)
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionCoverageState as Coverage,
+)
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionOperationKind as Kind,
+)
+from branespace.kernel.ports.relevance.message_vectors import (
+    MessageVectorCandidate,
+    MessageVectorSearch,
+    MessageVectorStorageError,
+)
+from branespace.kernel.ports.relevance.projection_generations import (
+    ProjectionGenerationRecord,
+)
+from branespace.kernel.ports.relevance.projection_generations import (
+    ProjectionPublicationState as Generation,
+)
+from branespace.kernel.ports.relevance.projection_journal import (
+    ProjectionOperationRecord,
+)
+from branespace.kernel.ports.relevance.projection_journal import (
+    ProjectionOperationState as Operation,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    ProjectionStorageUnavailable,
+)
+from tests.integration.relevance.maintenance._fixtures import NOW
+from tests.integration.relevance.storage.fixture import (
+    MySQLVectorFixture,
+    OracleVectorFixture,
+    PostgreSQLVectorFixture,
+    SQLiteVectorFixture,
+    SQLServerVectorFixture,
+)
+from tests.integration.relevance.storage.native_oracle_fixture import NativeOracleVectorFixture
+from tests.integration.relevance.storage.test_projection_journal import (
+    EXECUTE_DIGEST,
+    RECOVERY_DIGEST,
+    RESPONSE,
+    ProjectionJournalContract,
+)
+from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED
+
+
+class ProviderStateContract:
+    fixture = ProjectionJournalContract.fixture
+    open_operation = ProjectionJournalContract.open_operation
+    # Keep the in-flight synthetic receipts until the disposable database is
+    # removed; cleanup must not fabricate a recovery outcome to invalidate them.
+    retire_fixture_job = ProjectionJournalContract.retire_fixture_job
+
+    def arrange(self):
+        self.reserved, self.space, self.vectors = self.fixture(with_vectors=True)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.parent = session.relevance_projections.get(self.reserved.job_id)
+            self.history = session.history.require_current(None)
+        self.authorized = True
+        self.controller = self.bind()
+        self.building = ProjectionGenerationRecord(
+            self.reserved.job_id,
+            None,
+            self.reserved.operation.operation_id,
+            self.reserved.operation.operation_id,
+            Generation.BUILDING,
+            0,
+            False,
+            0,
+        )
+
+    def bind(self, *, recovery=False, provider=None):
+        def require_current(session):
+            if not self.authorized:
+                raise ProjectionStorageUnavailable("Synthetic authority revoked.")
+            self.assertEqual(session.history.require_current(self.history), self.history)
+
+        return SelectedProjectionStateController(
+            provider=self.provider if provider is None else provider,
+            history=self.history,
+            record=self.parent,
+            request_digest=RECOVERY_DIGEST if recovery else EXECUTE_DIGEST,
+            phase="recover_receipt" if recovery else "execute",
+            require_current=require_current,
+            vector_space=None if recovery else self.space,
+            allowed_vectors=()
+            if recovery
+            else tuple(
+                MessageVectorCandidate(item.message_id, item.content_object_id)
+                for item in self.vectors
+            ),
+        )
+
+    def reserve(self):
+        def work(state):
+            state.save_operation(self.reserved, previous=None)
+            state.save_generation(self.building, previous=None)
+
+        self.controller.with_transaction(work)
+
+    def dispatch(self):
+        self.dispatched = replace(
+            self.reserved,
+            state=Operation.EMBEDDING_DISPATCHED,
+            embedding_was_dispatched=True,
+            revision=1,
+        )
+        self.controller.with_transaction(
+            lambda state: state.save_operation(self.dispatched, previous=self.reserved)
+        )
+
+    def finish(self, state):
+        state.publish_vectors(self.vectors)
+        completed = replace(
+            self.dispatched, state=Operation.COMPLETED, response_utf8=RESPONSE, revision=2
+        )
+        progressed = replace(self.building, indexed_through_revision=2, revision=1)
+        state.save_operation(completed, previous=self.dispatched)
+        state.save_generation(progressed, previous=self.building)
+        return completed, progressed
+
+    def assert_not_published(self):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.relevance_journal.get(
+                    job_id=self.reserved.job_id, operation_id=self.reserved.operation.operation_id
+                ),
+                self.dispatched,
+            )
+            self.assertEqual(
+                session.relevance_generations.get(job_id=self.reserved.job_id), self.building
+            )
+            with self.assertRaises(MessageVectorStorageError):
+                session.message_vectors.read_page(job_id=self.reserved.job_id)
+
+    def test_vector_receipt_and_generation_publication_share_one_commit(self):
+        self.arrange()
+        self.reserve()
+        self.dispatch()
+        completed, progressed = self.controller.with_transaction(self.finish)
+        reopened = self.bind()
+        self.assertEqual(
+            reopened.with_snapshot(lambda state: (state.operation(), state.generation())),
+            (completed, progressed),
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.message_vectors.read_page(job_id=self.reserved.job_id), self.vectors
+            )
+            self.assertEqual(session.relevance_projections.get(self.reserved.job_id), self.parent)
+        self.assertFalse((self.home / "data" / "plugins").exists())
+
+    def test_caught_foreign_vector_failure_rolls_back_earlier_publication(self):
+        self.arrange()
+        self.reserve()
+        self.dispatch()
+
+        def work(state):
+            state.publish_vectors((self.vectors[0],))
+            with self.assertRaises(ProjectionStorageUnavailable):
+                state.publish_vectors((replace(self.vectors[1], message_id=str(uuid4())),))
+
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_transaction(work)
+        self.assert_not_published()
+
+    def test_late_authority_revocation_rolls_back_vectors_receipt_and_progress(self):
+        self.arrange()
+        self.reserve()
+        self.dispatch()
+
+        def work(state):
+            self.finish(state)
+            self.authorized = False
+
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_transaction(work)
+        self.assert_not_published()
+
+    def test_changed_acquisition_fences_all_provider_calls(self):
+        self.arrange()
+        self.reserve()
+        with self.provider.session() as session, session.transaction():
+            session.relevance_projections.acquire(
+                job_id=self.parent.job_id,
+                authorization_digest=self.parent.authorization_digest,
+                expected_lifecycle_state=self.parent.lifecycle_state,
+                expected_acquisition_generation=self.parent.acquisition_generation,
+                now=NOW,
+            )
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_snapshot(lambda state: state.operation())
+
+    def test_scope_readonly_lifetime_thread_and_nested_transactions_are_fenced(self):
+        self.arrange()
+        captured = self.controller.with_snapshot(lambda state: state)
+        with self.assertRaises(ProjectionStorageUnavailable):
+            captured.operation()
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_snapshot(
+                lambda state: state.save_operation(self.reserved, previous=None)
+            )
+        for changed in (
+            replace(self.reserved, job_id=str(uuid4())),
+            replace(self.reserved, execute_request_digest=RECOVERY_DIGEST),
+            replace(
+                self.reserved, operation=replace(self.reserved.operation, operation_id=str(uuid4()))
+            ),
+        ):
+            with self.assertRaises(ProjectionStorageUnavailable):
+                self.controller.with_transaction(
+                    lambda state, changed=changed: state.save_operation(changed, previous=None)
+                )
+        with (
+            ThreadPoolExecutor(max_workers=1) as executor,
+            self.assertRaises(ProjectionStorageUnavailable),
+        ):
+            executor.submit(self.controller.with_snapshot, lambda state: state.operation()).result()
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_transaction(
+                lambda state: self.controller.with_snapshot(lambda other: None)
+            )
+        self.controller.require_outside_transaction()
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_transaction(
+                lambda state: self.controller.require_outside_transaction()
+            )
+        self.controller.revoke()
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_snapshot(lambda state: state.operation())
+
+    def test_dispatch_transition_cannot_be_repeated_or_skipped(self):
+        self.arrange()
+        self.reserve()
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_transaction(lambda state: state.publish_vectors(self.vectors))
+        self.dispatch()
+        with self.assertRaises(ProjectionStorageUnavailable):
+            self.controller.with_transaction(
+                lambda state: state.save_operation(self.dispatched, previous=self.reserved)
+            )
+        self.controller.with_transaction(self.finish)
+
+    def test_recovery_can_retain_uncertainty_without_model_or_vector_access(self):
+        self.arrange()
+        self.reserve()
+        self.dispatch()
+        recovery = self.bind(recovery=True)
+        unresolved = replace(
+            self.dispatched,
+            state=Operation.EFFECT_UNRESOLVED,
+            response_utf8=RESPONSE,
+            recovery_request_digest=RECOVERY_DIGEST,
+            revision=2,
+        )
+        with self.assertRaises(ProjectionStorageUnavailable):
+            recovery.with_transaction(lambda state: state.publish_vectors(self.vectors))
+        recovery.with_transaction(
+            lambda state: state.save_operation(unresolved, previous=self.dispatched)
+        )
+        self.assertEqual(recovery.with_snapshot(lambda state: state.operation()), unresolved)
+        self.assertEqual(
+            recovery.with_snapshot(lambda state: state.operation_page()), (unresolved,)
+        )
+
+
+class SQLiteProviderStateTests(ProviderStateContract, SQLiteVectorFixture, unittest.TestCase):
+    def test_caught_participant_uncertainty_cannot_be_masked_or_reused(self):
+        self.arrange()
+        native = self.provider
+
+        class UncertainJournal:
+            def __init__(self, journal):
+                self.journal = journal
+
+            def save(self, **kwargs):
+                self.journal.save(**kwargs)
+                raise TransactionCommitOutcomeUnknownError("Synthetic participant uncertainty")
+
+        class UncertainSession:
+            def __init__(self, session):
+                self.session = session
+                self.relevance_journal = UncertainJournal(session.relevance_journal)
+
+            def __getattr__(self, name):
+                return getattr(self.session, name)
+
+        class UncertainProvider:
+            @contextmanager
+            def session(self, *, readonly=False):
+                with native.session(readonly=readonly) as session:
+                    yield UncertainSession(session)
+
+        for mask_with_error in (False, True):
+            with self.subTest(mask_with_error=mask_with_error):
+                controller = self.bind(provider=UncertainProvider())
+
+                def work(state, *, mask=mask_with_error):
+                    with self.assertRaises(TransactionCommitOutcomeUnknownError):
+                        state.save_operation(self.reserved, previous=None)
+                    if mask:
+                        raise ValueError("Synthetic provider error after uncertainty")
+
+                with self.assertRaises(TransactionCommitOutcomeUnknownError):
+                    controller.with_transaction(work)
+                self.assertTrue(controller.outcome_unknown)
+                with self.assertRaises(ProjectionStorageUnavailable):
+                    controller.with_snapshot(lambda state: state.operation())
+                self.assertIsNone(self.bind().with_snapshot(lambda state: state.operation()))
+
+    def test_uncertain_commit_is_retained_and_never_retried_by_controller(self):
+        self.arrange()
+        native = self.provider
+
+        class UncertainSession:
+            def __init__(self, session):
+                self.session = session
+
+            def __getattr__(self, name):
+                return getattr(self.session, name)
+
+            @contextmanager
+            def transaction(self):
+                with self.session.transaction() as scope:
+                    yield scope
+                raise TransactionCommitOutcomeUnknownError("Synthetic lost commit acknowledgement")
+
+        class UncertainProvider:
+            @contextmanager
+            def session(self, *, readonly=False):
+                with native.session(readonly=readonly) as session:
+                    yield UncertainSession(session)
+
+        controller = self.bind(provider=UncertainProvider())
+        with self.assertRaises(TransactionCommitOutcomeUnknownError):
+            controller.with_transaction(
+                lambda state: state.save_operation(self.reserved, previous=None)
+            )
+        self.assertTrue(controller.outcome_unknown)
+        with self.assertRaises(ProjectionStorageUnavailable):
+            controller.with_snapshot(lambda state: state.operation())
+        self.assertEqual(self.bind().with_snapshot(lambda state: state.operation()), self.reserved)
+
+
+class PostgreSQLProviderStateTests(ProviderStateContract, PostgreSQLVectorFixture):
+    pass
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleProviderStateTests(ProviderStateContract, OracleVectorFixture, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Each case intentionally retains an in-flight operation. Isolate the
+        # canonical message source by schema, rather than erasing its evidence.
+        pass
+
+    def setUp(self):
+        test_case = self
+
+        class Database(OracleVectorFixture):
+            @classmethod
+            def addClassCleanup(cls, function, *args, **kwargs):
+                test_case.addCleanup(function, *args, **kwargs)
+
+        Database.setUpClass()
+        self.runtime = Database.runtime
+        self.initialization_identity = Database.initialization_identity
+        super().setUp()
+
+
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
+class MySQLProviderStateTests(ProviderStateContract, MySQLVectorFixture, unittest.TestCase):
+    pass
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
+class SQLServerProviderStateTests(ProviderStateContract, SQLServerVectorFixture, unittest.TestCase):
+    pass
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleNativeProviderPublicationTests(NativeOracleVectorFixture, unittest.TestCase):
+    retire_fixture_job = ProjectionJournalContract.retire_fixture_job
+
+    def open_provider_operation(self, request, kind, vectors=()):
+        with self.provider.session() as session, session.transaction():
+            store = session.relevance_projections
+            parent = store.get(request.job_id)
+            parent = store.begin_operation(
+                job_id=parent.job_id,
+                authorization_digest=parent.authorization_digest,
+                expected_acquisition_generation=parent.acquisition_generation,
+                expected_checkpoint_revision=parent.checkpoint.revision,
+                expected_target_revision=parent.checkpoint.target_revision,
+                operation_id=str(uuid4()),
+                operation_kind=kind,
+                from_revision=1 if kind is Kind.APPLY else 16,
+                through_revision=16,
+                batch_digest=EXECUTE_DIGEST if kind is Kind.APPLY else None,
+                now=NOW,
+            )
+            history = session.history.require_current(None)
+
+        def require_current(selected):
+            # Synthetic test authority only; actual worker grants are not wired
+            # by this integrated persistence/index check.
+            selected.history.require_current(history)
+
+        controller = SelectedProjectionStateController(
+            provider=self.provider,
+            history=history,
+            record=parent,
+            request_digest=EXECUTE_DIGEST,
+            phase="execute",
+            require_current=require_current,
+            vector_space=request.vector_space,
+            allowed_vectors=tuple(
+                MessageVectorCandidate(item.message_id, item.content_object_id) for item in vectors
+            ),
+        )
+        reserved = ProjectionOperationRecord(
+            request.job_id,
+            parent.inflight_operation,
+            EXECUTE_DIGEST,
+            None,
+            Operation.RESERVED,
+            False,
+            0,
+            None,
+        )
+        return controller, reserved
+
+    def settle(self, completed):
+        # Only the test owner settles these explicitly synthetic receipts.
+        with self.provider.session() as session, session.transaction():
+            store = session.relevance_projections
+            parent = store.get(completed.job_id)
+            store.advance_checkpoint(
+                job_id=parent.job_id,
+                authorization_digest=parent.authorization_digest,
+                expected_acquisition_generation=parent.acquisition_generation,
+                expected_checkpoint_revision=parent.checkpoint.revision,
+                expected_target_revision=parent.checkpoint.target_revision,
+                operation_id=completed.operation.operation_id,
+                operation_kind=completed.operation.operation_kind,
+                batch_digest=completed.operation.batch_digest,
+                indexed_through_revision=16,
+                coverage=Coverage.COMPLETE,
+                ranking_descriptor=parent.ranking_descriptor,
+                provider_receipt_digest="sha256:" + hashlib.sha256(RESPONSE).hexdigest(),
+                now=NOW,
+            )
+
+    def test_scoped_publication_feeds_native_index_and_exact_candidate_reads(self):
+        request, vectors, _ = self.prepared_request(count=16)
+        self.provisioner.prepare_message_layout(request)
+        controller, reserved = self.open_provider_operation(request, Kind.APPLY, vectors)
+        building = ProjectionGenerationRecord(
+            request.job_id,
+            None,
+            reserved.operation.operation_id,
+            reserved.operation.operation_id,
+            Generation.BUILDING,
+            0,
+            False,
+            0,
+        )
+
+        def reserve(state):
+            state.save_operation(reserved, previous=None)
+            state.save_generation(building, previous=None)
+
+        controller.with_transaction(reserve)
+        dispatched = replace(
+            reserved,
+            state=Operation.EMBEDDING_DISPATCHED,
+            embedding_was_dispatched=True,
+            revision=1,
+        )
+        controller.with_transaction(
+            lambda state: state.save_operation(dispatched, previous=reserved)
+        )
+        completed = replace(
+            dispatched, state=Operation.COMPLETED, response_utf8=RESPONSE, revision=2
+        )
+        progressed = replace(building, indexed_through_revision=16, revision=1)
+
+        def publish(state):
+            state.publish_vectors(vectors)
+            state.save_operation(completed, previous=dispatched)
+            state.save_generation(progressed, previous=building)
+
+        controller.with_transaction(publish)
+        self.settle(completed)
+        controller.revoke()
+        controller, reserved = self.open_provider_operation(request, Kind.FINALIZE)
+        controller.with_transaction(lambda state: state.save_operation(reserved, previous=None))
+        controller.require_outside_transaction()
+        self.provisioner.build_message_index(request)
+        completed = replace(reserved, state=Operation.COMPLETED, response_utf8=RESPONSE, revision=1)
+        ready = replace(
+            progressed,
+            last_operation_id=reserved.operation.operation_id,
+            state=Generation.READY,
+            revision=2,
+        )
+
+        def finalize(state):
+            state.save_operation(completed, previous=reserved)
+            state.save_generation(ready, previous=progressed)
+
+        controller.with_transaction(finalize)
+        self.settle(completed)
+        controller.revoke()
+        with self.provider.session() as session, session.transaction():
+            parent = session.relevance_projections.get(request.job_id)
+            for method in (
+                session.relevance_projections.reserve_promotion,
+                session.relevance_projections.promote,
+            ):
+                parent = method(
+                    job_id=parent.job_id,
+                    authorization_digest=parent.authorization_digest,
+                    expected_acquisition_generation=parent.acquisition_generation,
+                    expected_checkpoint_revision=parent.checkpoint.revision,
+                    expected_target_revision=parent.checkpoint.target_revision,
+                    now=NOW,
+                )
+        query = MessageVectorSearch(
+            parent.as_promoted_base_generation(),
+            parent.authorization_digest,
+            request.vector_space,
+            vectors[0].vector_f32le,
+            5,
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            nominated = session.message_vectors.search_native(query)
+            hydrated = session.message_vectors.read_candidates(
+                job_id=request.job_id, vector_space=request.vector_space, candidates=nominated
+            )
+            self.assertEqual(session.relevance_generations.get(job_id=request.job_id), ready)
+        expected = {item.message_id: item for item in vectors}
+        self.assertEqual(len(nominated), 5)
+        self.assertEqual(hydrated, tuple(expected[item.message_id] for item in nominated))
+        self.assertIn(vectors[0], hydrated)
+        self.assertFalse((self.home / "data" / "plugins").exists())
