@@ -58,7 +58,11 @@ from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_CORPUS_ID,
     MESSAGE_SOURCE_PLUGIN_ID,
 )
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorIndexCapability
+from branespace.kernel.ports.relevance.native_vector_layouts import (
+    NativeVectorIndexCapability,
+    NativeVectorLayoutProvisioner,
+    supports_message_text_layout,
+)
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -199,6 +203,7 @@ class _ProductionRelevanceResolver:
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
         vault: SecretVault | None,
+        native_vector_layouts: NativeVectorLayoutProvisioner | None = None,
     ) -> None:
         self._app_home = resolve_home(app_home)
         self._plugin_source_roots = tuple(
@@ -215,6 +220,7 @@ class _ProductionRelevanceResolver:
         self._mounted_runtime = mounted_runtime
         self._storage = RelevanceProjectionStorage(self._app_home, mounted_runtime=mounted_runtime)
         self._vault = vault
+        self._native_vector_layouts = native_vector_layouts
         self._embedding_bindings = ProjectionEmbeddingPlanBindings()
 
     def resolve_embedding_preplan(
@@ -576,11 +582,11 @@ class _ProductionRelevanceResolver:
         # the pure provider planner. The request digest binds these observations.
         capabilities = ()
         if (
-            source_coordinate.source_authority_id == MESSAGE_SOURCE_AUTHORITY_ID
+            self._native_vector_layouts is not None
+            and source_coordinate.source_authority_id == MESSAGE_SOURCE_AUTHORITY_ID
             and source_coordinate.source_corpus_id == MESSAGE_SOURCE_CORPUS_ID
             and source_coordinate.facet_set.source_plugin_id == MESSAGE_SOURCE_PLUGIN_ID
-            and tuple(item.facet_id for item in source_coordinate.facet_set.declarations)
-            == ("message.text",)
+            and supports_message_text_layout(source_coordinate.facet_set)
         ):
             with self._storage.open(readonly=True) as storage, storage.snapshot():
                 capabilities = storage.source.session.message_vectors.native_index_capabilities()
@@ -846,6 +852,7 @@ def create_production_relevance_composition(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     vault: SecretVault | None = None,
+    native_vector_layouts: NativeVectorLayoutProvisioner | None = None,
     poll_interval_seconds: float = 5.0,
     max_attempts_per_cycle: int = 4,
 ) -> ProductionRelevanceComposition:
@@ -858,6 +865,7 @@ def create_production_relevance_composition(
         plugin_source_roots=roots,
         mounted_runtime=mounted_runtime,
         vault=vault,
+        native_vector_layouts=native_vector_layouts,
     )
     maintenance = create_relevance_host_projection_maintenance_runtime(
         app_home=home,
@@ -866,6 +874,7 @@ def create_production_relevance_composition(
         resolve_embedding_preplan=resolver.resolve_embedding_preplan,
         complete_provider_plan=resolver.complete_provider_plan,
         vault=vault,
+        native_vector_layouts=native_vector_layouts,
         poll_interval_seconds=poll_interval_seconds,
         max_attempts_per_cycle=max_attempts_per_cycle,
         provider_planning_scope=resolver._embedding_bindings.scope,

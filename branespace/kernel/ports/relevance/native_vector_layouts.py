@@ -12,11 +12,30 @@ from typing import Protocol
 from uuid import UUID
 
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionFacetSet,
+)
+from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
 class NativeVectorLayoutUnavailable(CoreStorageUnavailable):
     """The exact layout requires inspection or is unsupported; never fall back."""
+
+
+def supports_message_text_layout(facets: RelevanceHostProjectionFacetSet) -> bool:
+    """Text spaces select text even when the source also declares image facets.
+
+    Known image declarations produce tombstones in text-only maintenance.
+    This predicate does not admit image vectors or unknown source declarations.
+    """
+    return (
+        type(facets) is RelevanceHostProjectionFacetSet
+        and facets.source_plugin_id == MESSAGE_SOURCE_PLUGIN_ID
+        and "message.text" in {item.facet_id for item in facets.declarations}
+        and {item.facet_id for item in facets.declarations}
+        <= {"message.text", *(f"message.generated_image_{position}" for position in range(1, 5))}
+    )
 
 
 @dataclass(frozen=True, slots=True)

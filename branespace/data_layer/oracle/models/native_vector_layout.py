@@ -15,6 +15,7 @@ from branespace.kernel.domain.substrate.storage import storage_payload_digest
 from branespace.kernel.ports.relevance.native_vector_layouts import (
     NativeVectorIndexCapability,
     NativeVectorLayoutUnavailable,
+    supports_message_text_layout,
 )
 
 INDEX_KIND = "oracle.ivf.float32.cosine.v1"
@@ -70,8 +71,7 @@ def require_job(request, record, *, allow_finalize=False):
         or facts["source_authority_id"] != MESSAGE_SOURCE_AUTHORITY_ID
         or facts["source_corpus_id"] != MESSAGE_SOURCE_CORPUS_ID
         or facts["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID
-        or len(record.facet_set.declarations) != 1
-        or record.facet_set.declarations[0].facet_id != "message.text"
+        or not supports_message_text_layout(record.facet_set)
         or descriptor.index_kind_id != INDEX_KIND
         or descriptor.index_kind_digest != INDEX_DIGEST
         or descriptor.vector_space_digest != space.digest

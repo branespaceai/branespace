@@ -310,6 +310,7 @@ def create_server_app(
     secret_vault = default_secret_vault_registry()
     production_relevance = (
         create_production_relevance_composition(
+            native_vector_layouts=selected_storage.native_vector_layouts(),
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,

@@ -52,6 +52,9 @@ def compose_core_storage(context):
     from branespace.data_layer.oracle.governance.identity.browser_bindings import (
         OracleLocalShellBrowserBindingStore,
     )
+    from branespace.data_layer.oracle.models.native_vector_provisioning import (
+        OracleNativeVectorLayoutProvisioner,
+    )
     from branespace.data_layer.oracle.runtime.personal import OraclePersonalCoreStorageBootstrap
     from branespace.data_layer.oracle.runtime.privileges import probe_initialization_credentials
     from branespace.data_layer.oracle.substrate.statistics import OracleNativeStatsRepository
@@ -86,6 +89,7 @@ def compose_core_storage(context):
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
+        native_vector_layouts=OracleNativeVectorLayoutProvisioner(operator, runtime, revision),
         location=f"{target.host}:{target.port}/{target.service_name or 'sid=' + target.sid}/{target.namespace}",
     )
 

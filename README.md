@@ -56,10 +56,13 @@ qualification does not cover today's source. See the current
   established by the current R&D evidence.
 
 Implemented adapters and managed access do not constitute release qualification.
-The current source still separates Memory/relevance databases and structured
-message/record payloads from selected Core storage. The
-[storage ownership audit](docs/design/storage/ownership-audit.md) records these
-gaps and the required correction. Physical artifact files intentionally remain
+The unified-storage R&D branch now keeps canonical text-message relevance state
+and vectors in selected Core storage, including a bounded Oracle native-index
+workflow. The whole-instance correction is unfinished: Memory, other relevance
+sources and remaining structured-data ownership and normalization gaps still need
+work. The [storage ownership audit](docs/design/storage/ownership-audit.md) and
+[current text-vector checkpoint](docs/design/storage/message-vector-storage-rd.md)
+record the scope and remaining work. Physical artifact files intentionally remain
 outside relational storage.
 Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
 [cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)

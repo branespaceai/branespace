@@ -119,7 +119,7 @@ class OracleCapabilityPlannerTests(unittest.TestCase):
     complete = SelectedPlannerContract.complete
     require_maintenance = SelectedPlannerContract.require_maintenance
 
-    def test_mixed_message_planner_receives_no_native_profile(self):
+    def test_composition_without_operator_port_receives_no_native_profile(self):
         SelectedPlannerContract.test_ranking_construction_and_revalidation_receive_selected_storage_capabilities(
             self
         )
@@ -127,11 +127,24 @@ class OracleCapabilityPlannerTests(unittest.TestCase):
             all(not request.storage_index_capabilities for request in self.planner_requests)
         )
 
-    def test_text_only_message_planner_receives_selected_facts(self):
-        # Exercise a fresh text-only source manifest, without changing the
-        # ordinary mixed-facet Conversations source tested above.
+    def test_standard_text_model_planner_receives_selected_facts_without_ddl(self):
+        from branespace.data_layer.oracle.models.native_vector_provisioning import (
+            OracleNativeVectorLayoutProvisioner,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+
+        # The regular source keeps all five declarations; model modality selects
+        # text. Constructing/capturing the operator port itself performs no DDL.
+        revision = CoreStorageRevision(
+            self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest
+        )
+        provisioner = OracleNativeVectorLayoutProvisioner(self.owner, self.runtime, revision)
         prepare = self.prepare
-        with patch.object(self, "prepare", lambda: prepare(text_only_source=True)):
+        with (
+            patch.object(self, "prepare", lambda: prepare(native_vector_layouts=provisioner)),
+            patch.object(provisioner, "prepare_message_layout", side_effect=AssertionError("DDL")),
+            patch.object(provisioner, "build_message_index", side_effect=AssertionError("DDL")),
+        ):
             SelectedPlannerContract.test_ranking_construction_and_revalidation_receive_selected_storage_capabilities(
                 self
             )

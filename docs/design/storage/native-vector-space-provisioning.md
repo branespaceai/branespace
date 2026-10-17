@@ -672,3 +672,119 @@ Logs: `/private/tmp/brane-native-query-context-boundaries.log` and
 `/private/tmp/brane-native-query-context-port-boundary.log`. PostgreSQL, MySQL and
 SQL Server native execution, whole-product suites and release qualification were
 not run for this query-view slice.
+
+## R&D checkpoint: automatic Oracle native workflow (2026-10-17)
+
+The approved native path is now composed through the real personal indexing and
+HTTP query workflow. `CoreStorageServices` may capture the selected adapter's
+`NativeVectorLayoutProvisioner`; the personal Oracle adapter supplies it and the
+server passes that port to relevance maintenance. Construction is inert. Other
+adapters and compositions without this port retain their existing exact profile.
+No plugin receives operator credentials, SQL, a native connection or a DDL callback.
+
+The planner sees supported index facts only when that captured port exists.
+The standard Conversations source declares text and four generated-image facets.
+Under the existing model-modality selection, its text-only model may prepare a
+text layout; image declarations produce tombstones, not native image vectors.
+The host and Oracle adapter share the same closed source/facet predicate. Unknown
+facets, an image-only set or a different source do not acquire this admission.
+
+Local Vector selects a distinct `relevance.local_vector.hybrid_native_ivf.v1`
+recipe that captures the exact advertised index identity. Its original float32
+vectors, hybrid score, corpus-wide lexical frequencies and norms remain the same.
+Native dense nomination uses the scoped selected-database view and hydrates exact
+candidates in batches of 32. Independent lexical candidates join the dense set.
+Missing or changed native capability cannot revalidate as the exact recipe; a
+missing native index during query neither runs DDL nor switches search methods.
+
+Maintenance prepares the exact per-Job layout before any embedding dispatch or
+incremental seed. After catch-up, it builds the admitted native index before
+entering the provider's finalization operation. The host checks current authority
+around these calls; the adapter retains its exact history/Job/space/currentness,
+canonical intent, catalog reconciliation and per-Job exclusion rules. Physical
+receipts do not promote generations. DDL failure occurs before provider-operation
+admission, preserving the distinction between uncertain schema work and uncertain
+model work. A lost acknowledgement reconciles the retained catalog intent on the
+next attempt without repeating the completed DDL or model dispatch.
+
+Eight disposable Oracle cases passed with synthetic messages and a deterministic
+embedding provider. They use real plugin installation, activation, settings,
+grants, maintenance, selected-store native DDL and HTTP retrieval. The model does
+not contact an external service. Their common invocation was:
+
+```sh
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-read-reuse-observed.py <test selectors below>
+```
+
+Selectors under
+`tests.integration.relevance.runtime.test_selected_retrieval.OracleNativeSelectedRetrievalTests`:
+
+- `test_configured_model_automatically_prepares_publishes_and_queries_native_index`
+  passed in **39.755 seconds**. The HTTP query called the native adapter for the
+  exact promoted Job; table/grant/index completion records existed, and ordinary
+  runtime DDL privileges remained absent. Evidence:
+  `/private/tmp/brane-native-flow-first.log`.
+- `test_lost_layout_reply_reconciles_without_duplicate_ddl_or_embedding`,
+  `test_lost_index_reply_reconciles_without_repeating_embedding` and
+  `test_incremental_generation_seeds_native_vectors_and_promotes_replacement`
+  passed together in **136.048 seconds**. Lost replies were injected after the
+  real CREATE succeeded. The replacement generation seeded existing vectors and
+  embedded only the new message. Evidence:
+  `/private/tmp/brane-native-flow-transitions-first.log`.
+- `test_published_generation_remains_queryable_during_native_rebuild_preparation`
+  passed in **59.533 seconds**. An explicit HTTP reindex request created a new
+  generation. After its layout preparation, while the replacement remained
+  unfinished, HTTP still returned the previous published generation. This is a
+  lifecycle availability check, not a concurrent DDL load guarantee. Evidence:
+  `/private/tmp/brane-native-flow-availability-first.log`.
+- `test_missing_promoted_index_does_not_trigger_ddl_embedding_or_exact_fallback`
+  passed alongside the two
+  `tests.integration.relevance.storage.test_native_capabilities.OracleCapabilityPlannerTests`
+  in **63.491 seconds**. Removing only the fixture's native index produced HTTP
+  503 without results, provisioning or another document-embedding dispatch.
+  The planner cases prove that no captured operator port means no native facts,
+  and the standard five-facet source can receive facts without performing DDL.
+  Evidence: `/private/tmp/brane-native-flow-refusal.log`.
+
+The protocol unit module plus two SQLite exact-path checks passed **17 tests in
+6.713 seconds**. Their exact selectors were:
+
+```sh
+BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.services.relevance.test_host_projection_planner_protocol \
+  tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests.test_real_query_returns_indexed_private_target \
+  tests.integration.relevance.runtime.test_selected_planner.SQLiteSelectedPlannerTests.test_ranking_construction_and_revalidation_receive_selected_storage_capabilities
+```
+
+Evidence: `/private/tmp/brane-native-flow-core-first.log`. After adding the closed
+source/facet regression, that unit module and the same three import/port
+architecture checks named in the preceding checkpoint passed **19 tests in
+3.996 seconds**, recorded in `/private/tmp/brane-native-flow-boundaries.log`.
+Plugin planner tests passed **14 in 0.008 seconds** and conversation ranking
+passed **6 in 0.027 seconds**; logs are
+`/private/tmp/brane-native-flow-plugin-planner.log` and
+`/private/tmp/brane-native-flow-ranking.log`. These were selected with unittest
+discovery for `test_planner.py` and `test_conversation_ranking.py`, with the
+isolated Core, plugin directory and plugin test directory on `PYTHONPATH`.
+
+Ruff check, format check and AST parsing passed for all 15 changed Core Python
+files and seven plugin Python files. All eleven affected Core directory scopes
+and the plugin runtime scope pass the default structural checker. The unchanged
+2,180-line `test_projection_lifecycle.py` still fails the 1,000-line test-directory
+limit; no exclusion or exception was added. Reports:
+`/private/tmp/brane-native-flow-static.log`,
+`/private/tmp/brane-native-flow-core-structure.json` and
+`/private/tmp/brane-native-flow-plugin-structure.json`.
+
+The sealed source-item bound remains 4,096, conservatively counting declared
+facets. Queries still read that bounded corpus for global lexical statistics;
+this is not a large-corpus performance result. Managed native provisioning,
+other database native profiles, record/image projections, native retirement and
+backup/restore, remaining Memory/relational ownership, and complete fresh-instance
+integration remain open. Legacy private-SQL plugin fixtures and the full verifier
+still need porting. No live-home reset, migration, restart or activation occurred.
+No release pins, plugin version, compatibility lock or qualification artifacts
+were changed. Whole-product suites and release qualification were not run.

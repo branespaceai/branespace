@@ -227,6 +227,42 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
         with self.assertRaises(RelevanceHostProjectionPlannerValidationError):
             replace(_select_request(), storage_index_capabilities=(cap,))
 
+    def test_native_text_layout_keeps_source_and_facet_boundaries(self):
+        from branespace.kernel.domain.relevance.host_projection_jobs import (
+            RelevanceHostProjectionFacetDeclaration,
+            RelevanceHostProjectionFacetSet,
+        )
+        from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
+        from branespace.kernel.ports.relevance.native_vector_layouts import (
+            supports_message_text_layout,
+        )
+
+        def facets(*names, plugin=MESSAGE_SOURCE_PLUGIN_ID):
+            return RelevanceHostProjectionFacetSet.from_declarations(
+                source_plugin_id=plugin,
+                declarations=tuple(
+                    RelevanceHostProjectionFacetDeclaration(name, _digest("a")) for name in names
+                ),
+            )
+
+        self.assertTrue(supports_message_text_layout(facets("message.text")))
+        self.assertTrue(
+            supports_message_text_layout(
+                facets(
+                    "message.text", *(f"message.generated_image_{index}" for index in range(1, 5))
+                )
+            )
+        )
+        for value in (
+            facets("message.generated_image_1"),
+            facets("message.text", "message.generated_image_5"),
+            facets("message.text", "message.unknown"),
+            facets("message.text", plugin="another.source"),
+            {"declarations": ["message.text"]},
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(supports_message_text_layout(value))
+
     def test_message_index_facts_are_not_offered_to_another_source_or_facet(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -242,7 +278,9 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
 
         storage = Mock()
         storage.open.side_effect = AssertionError("wrong source accessed message storage")
-        resolver = SimpleNamespace(_storage=storage, _base_request=lambda **values: values)
+        resolver = SimpleNamespace(
+            _storage=storage, _native_vector_layouts=object(), _base_request=lambda **values: values
+        )
         selected = SimpleNamespace(
             facts=None,
             selection_digest=_digest("1"),

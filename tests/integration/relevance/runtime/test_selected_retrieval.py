@@ -487,3 +487,225 @@ class OracleSelectedRetrievalTests(SelectedRetrievalContract, unittest.TestCase)
 @unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
 class SQLServerSelectedRetrievalTests(SelectedRetrievalContract, unittest.TestCase):
     setUp = worker.SQLServerSelectedWorkerTests.setUp
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleNativeSelectedRetrievalTests(unittest.TestCase):
+    """Actual source activation, grants, worker, native DDL and HTTP retrieval."""
+
+    arrange = SelectedRetrievalContract.arrange
+    message = SelectedRetrievalContract.message
+    route = SelectedRetrievalContract.route
+    authorize = SelectedRetrievalContract.authorize
+    finish = SelectedRetrievalContract.finish
+    conversation = SelectedRetrievalContract.conversation
+    prepare_index = SelectedRetrievalContract.prepare_index
+    bind_client = SelectedRetrievalContract.bind_client
+    authorize_query = SelectedRetrievalContract.authorize_query
+    query = SelectedRetrievalContract.query
+    query_facts = SelectedRetrievalContract.query_facts
+
+    def setUp(self):
+        worker.OracleSelectedWorkerTests.setUp(self)
+        from branespace.data_layer.oracle.models.native_vector_provisioning import (
+            OracleNativeVectorLayoutProvisioner,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+
+        revision = CoreStorageRevision(
+            self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest
+        )
+        self.provisioner = OracleNativeVectorLayoutProvisioner(self.owner, self.runtime, revision)
+
+    def prepare(self):
+        planner.SelectedPlannerContract.prepare(self, native_vector_layouts=self.provisioner)
+
+    def reconcile_after_lost_ddl_acknowledgement(self, kind):
+        from branespace.data_layer.oracle.models import native_vector_provisioning as native
+
+        self.prepare()
+        authorization = self.authorize()
+        service = self.composition.maintenance_runtime.service
+        self.assertEqual(service.reconcile().created, 1)
+        execute = native.execute
+        entered = []
+
+        def lose_reply(connection, statement, *args, **kwargs):
+            result = execute(connection, statement, *args, **kwargs)
+            prefix = 'CREATE TABLE "BNV_' if kind == "table" else "CREATE VECTOR INDEX "
+            if statement.startswith(prefix):
+                entered.append(kind)
+                raise RuntimeError("Synthetic lost DDL acknowledgement")
+            return result
+
+        with patch.object(native, "execute", lose_reply):
+            for _ in range(6):
+                outcome = service.run_once()
+                if entered:
+                    break
+            else:
+                self.fail("native DDL was not reached")
+        self.assertEqual(entered, [kind])
+        self.assertEqual(str(outcome.state), "retry", outcome)
+        if kind == "table":
+            self.assertFalse(self.call_log.exists())
+        else:
+            self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            current = session.relevance_projections.get(outcome.job_id)
+            self.assertIsNone(current.inflight_operation)
+        repeated = []
+
+        def observe(connection, statement, *args, **kwargs):
+            if statement.startswith('CREATE TABLE "BNV_') or statement.startswith(
+                "CREATE VECTOR INDEX "
+            ):
+                repeated.append(statement.split()[1])
+            return execute(connection, statement, *args, **kwargs)
+
+        with patch.object(native, "execute", observe):
+            self.finish(service, authorization)
+        self.assertNotIn("TABLE" if kind == "table" else "VECTOR", repeated)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_lost_layout_reply_reconciles_without_duplicate_ddl_or_embedding(self):
+        self.reconcile_after_lost_ddl_acknowledgement("table")
+
+    def test_lost_index_reply_reconciles_without_repeating_embedding(self):
+        self.reconcile_after_lost_ddl_acknowledgement("index")
+
+    def test_incremental_generation_seeds_native_vectors_and_promotes_replacement(self):
+        self.prepare_index()
+        self.authorize_query()
+        response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        service = self.composition.maintenance_runtime.service
+        route = self.maintenance_authorization.source_coordinate.maintenance_route_digest(
+            self.maintenance_authorization.sealed_route
+        )
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            prior = session.relevance_projections.get_promoted_for_route(route)
+        new_message, _ = self.message(
+            self.target_conversation, text="Synthetic new related material"
+        )
+        result = service.reconcile()
+        self.assertEqual(result.created, 1, result)
+        self.finish(service, self.maintenance_authorization, calls=2)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            current = session.relevance_projections.get_promoted_for_route(route)
+            self.assertNotEqual(current.job_id, prior.job_id)
+            self.assertEqual(current.base_generation.job_id, prior.job_id)
+            self.assertEqual(session.message_vectors.count(job_id=current.job_id), 3)
+        self.authorize_query()
+        response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(new_message, response.text)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called", "called"])
+
+    def test_published_generation_remains_queryable_during_native_rebuild_preparation(self):
+        self.prepare_index()
+        self.authorize_query()
+        before = reindex.SelectedReindexContract.inspect(self, self.client)
+        response = reindex.SelectedReindexContract.confirm(self, self.client, before)
+        self.assertEqual(response.status_code, 200, response.text)
+        prepare_layout = self.provisioner.prepare_message_layout
+        observed = []
+
+        def prepare_and_query(request):
+            receipt = prepare_layout(request)
+            response = self.query()
+            observed.append(response.status_code)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn(self.target, response.text)
+            with self.storage.session(readonly=True) as session, session.read_snapshot():
+                route = self.maintenance_authorization.source_coordinate.maintenance_route_digest(
+                    self.maintenance_authorization.sealed_route
+                )
+                old = session.relevance_projections.get_promoted_for_route(route)
+                self.assertEqual(old.job_id, before["job_id"])
+                self.assertNotEqual(old.job_id, request.job_id)
+            return receipt
+
+        with patch.object(self.provisioner, "prepare_message_layout", prepare_and_query):
+            self.finish(
+                self.composition.maintenance_runtime.service,
+                self.maintenance_authorization,
+                calls=2,
+            )
+        self.assertEqual(observed, [200])
+        after = reindex.SelectedReindexContract.inspect(self, self.client)
+        self.assertNotEqual(after["job_id"], before["job_id"])
+
+    def test_missing_promoted_index_does_not_trigger_ddl_embedding_or_exact_fallback(self):
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import execute
+        from branespace.data_layer.oracle.models.native_vector_indexes import index_name
+
+        self.prepare_index()
+        self.authorize_query()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            parent = session.relevance_projections.get_promoted_for_route(
+                self.maintenance_authorization.source_coordinate.maintenance_route_digest(
+                    self.maintenance_authorization.sealed_route
+                )
+            )
+        with open_connection(self.owner) as connection:
+            execute(connection, f'DROP INDEX "{index_name(parent.job_id)}"')
+        with (
+            patch.object(
+                self.provisioner, "prepare_message_layout", side_effect=AssertionError("DDL")
+            ),
+            patch.object(
+                self.provisioner, "build_message_index", side_effect=AssertionError("DDL")
+            ),
+        ):
+            response = self.query()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("results", response.json())
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_configured_model_automatically_prepares_publishes_and_queries_native_index(self):
+        self.prepare_index()
+        self.authorize_query()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            route = self.maintenance_authorization.source_coordinate.maintenance_route_digest(
+                self.maintenance_authorization.sealed_route
+            )
+            parent = session.relevance_projections.get_promoted_for_route(route)
+            self.assertEqual(
+                parent.ranking_descriptor.index_kind_id, "oracle.ivf.float32.cosine.v1"
+            )
+            self.assertEqual(
+                parent.ranking_descriptor.algorithm_id,
+                "relevance.local_vector.hybrid_native_ivf.v1",
+            )
+            self.assertEqual(session.message_vectors.count(job_id=parent.job_id), 2)
+            store_type = type(session.message_vectors)
+        calls = []
+        native_search = store_type.search_native
+
+        def observe(store, request):
+            calls.append(request)
+            return native_search(store, request)
+
+        with patch.object(store_type, "search_native", observe):
+            response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(self.target, response.text)
+        self.assertTrue(calls, "HTTP relevance did not use native nomination")
+        self.assertTrue(all(item.generation.job_id == parent.job_id for item in calls))
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import rows
+        from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
+
+        with open_connection(self.owner) as connection:
+            steps = rows(
+                connection,
+                "SELECT step,completion_event_id FROM relevance_native_vector_steps WHERE job_id=:job",
+                {"job": parent.job_id},
+            )
+        self.assertEqual({item["step"] for item in steps}, {"table", "grant", "index"})
+        self.assertTrue(all(item["completion_event_id"] for item in steps))
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            require_runtime_privileges(session._connection, self.runtime)

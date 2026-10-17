@@ -951,13 +951,19 @@ credential disclosure, feature SQL access or release coordinates.
 The canonical text-message maintenance and query paths now use selected storage.
 Ordinary plugin activation still needs removal of its private schema records.
 Operator retirement, other facets and record sources must also move to selected
-storage. Native capability discovery now reaches the pure planner (see the
-[native provisioning checkpoint](native-vector-space-provisioning.md)). Native
-candidate nomination and exact hydration now also pass through the scoped plugin
-query view. Recipe selection and provisioning still need composition with the
-actual worker and ranking handler; adapter-level and scoped-view ANN evidence
-alone are insufficient. PostgreSQL/MySQL evidence above covers bounded exact
-text retrieval, not their native ANN profiles.
+storage. The [native provisioning checkpoint](native-vector-space-provisioning.md)
+now connects Oracle's admitted operator port, inert capability discovery, the
+provider's distinct native-IVF recipe, the actual worker, and scoped nomination
+and exact hydration through HTTP retrieval. The regular Conversations source is
+accepted for a text-only model. Disposable checks cover lost DDL acknowledgement,
+incremental vector reuse, an existing published generation during replacement
+preparation, and refusal of a missing native index.
+
+The lexical path still reads the bounded corpus for global document frequencies
+and norms. The sealed 4,096-source-item admission limit remains, conservatively
+counting declared source facets; no large-corpus performance claim is established.
+PostgreSQL/MySQL evidence above covers bounded exact text retrieval, not their
+native ANN profiles. Managed native provisioning is not connected.
 
 Memory's proposition/version/vector/forget state, skill operation ledgers and
 remaining relational normalization in the audit are unfinished. SQL Server native

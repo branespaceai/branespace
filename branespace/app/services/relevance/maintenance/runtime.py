@@ -14,6 +14,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionLifecycleState,
 )
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -180,6 +181,7 @@ def create_relevance_host_projection_maintenance_runtime(
     resolve_embedding_preplan: RelevanceHostProjectionEmbeddingPreplanResolver,
     complete_provider_plan: RelevanceHostProjectionProviderPlanCompleter,
     vault: SecretVault | None = None,
+    native_vector_layouts: NativeVectorLayoutProvisioner | None = None,
     poll_interval_seconds: float = 5.0,
     max_attempts_per_cycle: int = 4,
     provider_planning_scope: Callable[[], AbstractContextManager] | None = None,
@@ -193,6 +195,7 @@ def create_relevance_host_projection_maintenance_runtime(
         resolve_embedding_preplan=resolve_embedding_preplan,
         complete_provider_plan=complete_provider_plan,
         vault=vault,
+        native_vector_layouts=native_vector_layouts,
         provider_planning_scope=provider_planning_scope,
     )
 

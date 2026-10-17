@@ -27,12 +27,14 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
+from ..runtime.native_indexes import prepare_native_projection
 from ..sources.canonical import is_message_source
 from .authorization import (
     active_relevance_host_projection_maintenance_scope_for_digest,
@@ -110,6 +112,7 @@ class RelevanceHostProjectionMaintenanceService:
         resolve_embedding_preplan: RelevanceHostProjectionEmbeddingPreplanResolver,
         complete_provider_plan: RelevanceHostProjectionProviderPlanCompleter,
         vault: SecretVault | None = None,
+        native_vector_layouts: NativeVectorLayoutProvisioner | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_operation_id: Callable[[], str] = lambda: str(uuid.uuid4()),
         provider_planning_scope: Callable[[], AbstractContextManager] | None = None,
@@ -167,6 +170,7 @@ class RelevanceHostProjectionMaintenanceService:
             mounted_runtime=mounted_runtime,
         )
         self._vault = vault
+        self._native_vector_layouts = native_vector_layouts
         self._clock = clock
         self._new_operation_id = new_operation_id
         self._provider_planning_scope = provider_planning_scope
@@ -429,6 +433,8 @@ class RelevanceHostProjectionMaintenanceService:
                 coalesced,
             )
         self._planner.require_supported_facets(prepared)
+        if record.checkpoint.revision == 0:
+            prepare_native_projection(self, record, prepared)
         if record.base_generation is not None and record.checkpoint.revision == 0:
             base = record.base_generation
             self._require_authorization(prepared.maintenance_authority_scope)
@@ -493,6 +499,7 @@ class RelevanceHostProjectionMaintenanceService:
                 reserved,
             )
         self._require_authorization(prepared.maintenance_authority_scope)
+        prepare_native_projection(self, record, prepared, build=True)
         return execute_after_operation_admission(
             self,
             storage=storage,

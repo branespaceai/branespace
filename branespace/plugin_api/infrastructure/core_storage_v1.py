@@ -16,6 +16,7 @@ from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.kernel.ports.governance.browser_bindings import LocalShellBrowserBindingStore
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.storage import CoreStorageBootstrap
 
@@ -55,6 +56,7 @@ class CoreStorageServices:
     require_maintenance_target: Callable[[], None]
     maintain: Callable[[CoreStorageRevision, CoreStorageRevision, str], int]
     location: str
+    native_vector_layouts: NativeVectorLayoutProvisioner | None = None
 
 
 CoreStorageFactory = Callable[[CoreStorageContext], CoreStorageServices]

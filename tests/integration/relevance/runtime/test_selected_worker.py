@@ -419,6 +419,7 @@ class OracleSelectedWorkerTests(SelectedWorkerContract, unittest.TestCase):
 
         Database.setUpClass()
         self.runtime = Database.runtime
+        self.owner = Database.owner
         self.initialization_identity = Database.initialization_identity
         OracleVectorFixture.setUp(self)
         self.storage = self.provider

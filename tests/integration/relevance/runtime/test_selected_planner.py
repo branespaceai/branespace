@@ -64,7 +64,7 @@ class SelectedPlannerContract:
     arrange = SelectedSourcesContract.arrange
     message = SelectedSourcesContract.message
 
-    def prepare(self, *, text_only_source=False):
+    def prepare(self, *, text_only_source=False, native_vector_layouts=None):
         plugin_root = os.environ.get("BRANESPACE_RELEVANCE_PLUGIN_ROOT")
         if not plugin_root:
             self.skipTest("requires explicit real relevance.local_vector source")
@@ -136,7 +136,10 @@ class SelectedPlannerContract:
         )
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         self.composition = create_production_relevance_composition(
-            app_home=self.home, plugin_source_roots=(self.catalog,), mounted_runtime=self.mounted
+            app_home=self.home,
+            plugin_source_roots=(self.catalog,),
+            mounted_runtime=self.mounted,
+            native_vector_layouts=native_vector_layouts,
         )
         self.addCleanup(self.composition.query_service._settlement_recovery.stop)
         self.planner = self.composition.maintenance_authorization_ceremony._planner
@@ -251,12 +254,7 @@ class SelectedPlannerContract:
             )
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             supported = session.message_vectors.native_index_capabilities()
-        # The ordinary Conversations source also declares image facets. Its
-        # complete mixed-facet Job must not inherit a text-only native profile.
-        facets = tuple(
-            item.facet_id for item in authorization.source_coordinate.facet_set.declarations
-        )
-        if facets != ("message.text",):
+        if self.resolver._native_vector_layouts is None:
             supported = ()
         ranked = [
             request for request in requests if request.phase.value != "select_embedding_target"
