@@ -24,7 +24,7 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     _observe_contract_identity,
     _recall_contract_identity,
 )
-from branespace.app.services.memory.provider_databases import binding_evidence, queries
+from branespace.app.services.memory.provider_databases import queries
 from branespace.app.services.memory.provider_databases.commands import (
     _open_memory_profile_provider_database,
 )
@@ -184,6 +184,49 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         )
         return fixture, provider, mounted, prepared
 
+    def test_database_preparation_rejects_private_migrations_without_reading_sql(self):
+        fixture, provider, mounted, prepared = self._database_preparation("retired_sql")
+        relative = "migrations/001_retired.sql"
+        sql_file = provider.plugin_dir / relative
+        sql_file.parent.mkdir()
+        sql_file.write_text("CREATE TABLE retired_fixture (value TEXT);\n")
+        activated_manifests = queries.currently_activated_plugin_manifests
+        read_text = Path.read_text
+        reads = []
+
+        def with_retired_declaration(**kwargs):
+            return tuple(
+                replace(record, manifest=replace(record.manifest, migrations=(relative,)))
+                if record.plugin_id == provider.plugin_id
+                else record
+                for record in activated_manifests(**kwargs)
+            )
+
+        def observe_read(path, *args, **kwargs):
+            if path == sql_file:
+                reads.append(path)
+            return read_text(path, *args, **kwargs)
+
+        with (
+            patch.object(queries, "currently_activated_plugin_manifests", with_retired_declaration),
+            patch.object(Path, "read_text", observe_read),
+        ):
+            for role in ("ordinary", "profile"):
+                with self.subTest(role=role):
+                    with self.assertRaises(queries.MemoryProviderDatabaseFacetUnavailable):
+                        if role == "ordinary":
+                            fixture.prepare(mounted, provider)
+                        else:
+                            queries._prepare_memory_profile_provider_database(
+                                home=fixture.app_home,
+                                plugin_source_roots=fixture.source_roots,
+                                mounted_runtime=mounted,
+                                provider_currentness=prepared._provider_currentness,
+                                operation_binding_digest=prepared._operation_binding_digest,
+                            )
+                    self.assertEqual(reads, [])
+        self.assertFalse(provider.marker_path.exists())
+
     def test_prepared_database_reuses_release_with_fresh_route_and_empty_migration_set(self):
         fixture, provider, _, prepared = self._database_preparation()
         with ExitStack() as stack:
@@ -201,17 +244,9 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                     wraps=queries._inspect_memory_provider_runtime_currentness_for_host,
                 )
             )
-            migrations = stack.enter_context(
-                patch.object(
-                    binding_evidence,
-                    "load_plugin_migrations",
-                    wraps=binding_evidence.load_plugin_migrations,
-                )
-            )
             for _ in range(5):
                 queries._revalidate_prepared_memory_profile_provider_database(prepared)
             self.assertEqual(live.call_count, 5)
-            self.assertEqual(migrations.call_count, 5)
             _drift_memory_contract_package(fixture)
             (provider.plugin_dir / "runtime.py").write_text("unloaded source edit")
             with _open_memory_profile_provider_database(
@@ -314,7 +349,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         for changes in (
             {"evidence": replace(release.evidence, activation_event_id="other")},
             {"evidence": replace(release.evidence, plugin_version="99.0.0")},
-            {"migration_root": Path("/unselected")},
+            {"publication": object()},
         ):
             with self.assertRaises(TypeError):
                 replace(release, **changes)
@@ -322,7 +357,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
             with self.assertRaises(TypeError):
                 copying(release)
         # Exposed evidence is detached; changing it cannot coordinate a forged
-        # release and binding or redirect the retained migration source.
+        # release and binding.
         exposed = release.evidence
         object.__setattr__(exposed, "activation_event_id", "other")
         self.assertEqual(release.evidence.activation_event_id, prepared.binding.activation_event_id)

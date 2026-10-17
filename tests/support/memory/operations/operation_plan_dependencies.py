@@ -8,7 +8,6 @@ from branespace.app.services.extensions.management.settings import replace_plugi
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     handler_ready_active_capabilities,
-    load_plugin_runtime_providers,
 )
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
@@ -124,14 +123,32 @@ def _build_dependency_fixture(
         raise ValueError("fixture Observe retention requires exact settings")
     provider_database_enabled = with_memory_provider_database or bool(memory_recall_items)
 
-    def configure_source(source_root: Path) -> None:
+    model_call_log = root / "memory-dependency-model-calls.log"
+
+    def configure_fixture(app_home: Path, source_root: Path) -> None:
         _copy_contract_steward(source_root)
+        _write_provider_plugin(
+            source_root,
+            provider_call_log_path=model_call_log,
+            behavior="valid",
+        )
+        _write_model_provider(
+            source_root,
+            model_call_log=model_call_log,
+            behavior=model_behavior,
+            fixed_output_text=model_output_text,
+            fixed_output_texts=model_output_texts,
+            contextual=model_contextual,
+            request_rejected=model_request_rejected,
+        )
         _add_model_requirements_to_memory_provider(
             source_root,
             with_retention_settings=with_retention_settings,
         )
         if memory_observe_calls_retention:
             _make_memory_observe_call_retention(source_root)
+        for plugin_id in (MODEL_EMBED_PROVIDER_PLUGIN_ID, MODEL_PROVIDER_PLUGIN_ID):
+            install_enable_activate_plugin(app_home, plugin_id, source_root)
 
     fixture = _build_fixture(
         root,
@@ -139,43 +156,10 @@ def _build_dependency_fixture(
         recall_items=memory_recall_items,
         synchronous_handlers=synchronous_memory_handlers,
         observe_commits=provider_database_enabled,
-        configure_source_before_activation=configure_source,
-    )
-    model_call_log = root / "memory-dependency-model-calls.log"
-    _write_provider_plugin(
-        fixture.source_root,
-        provider_call_log_path=model_call_log,
-        behavior="valid",
-    )
-    _write_model_provider(
-        fixture.source_root,
-        model_call_log=model_call_log,
-        behavior=model_behavior,
-        fixed_output_text=model_output_text,
-        fixed_output_texts=model_output_texts,
-        contextual=model_contextual,
-        request_rejected=model_request_rejected,
+        configure_fixture_before_activation=configure_fixture,
     )
 
-    install_enable_activate_plugin(
-        fixture.app_home,
-        MODEL_EMBED_PROVIDER_PLUGIN_ID,
-        fixture.source_root,
-    )
-    install_enable_activate_plugin(
-        fixture.app_home,
-        MODEL_PROVIDER_PLUGIN_ID,
-        fixture.source_root,
-    )
-    install_enable_activate_plugin(
-        fixture.app_home,
-        PROVIDER_ONE_PLUGIN_ID,
-        fixture.source_root,
-    )
-    runtime = load_plugin_runtime_providers(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.source_root,),
-    )
+    runtime = fixture.runtime
     if with_retention_settings:
         replace_plugin_settings(
             storage_provider=sqlite_storage_provider(fixture.app_home),

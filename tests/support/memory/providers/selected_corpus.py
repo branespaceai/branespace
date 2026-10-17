@@ -95,13 +95,44 @@ def handle_recall(request, context):
 
 
 def build_fixture(test, root):
-    original = pins._memory_runtime_source
+    def write_provider(source_root, *, handler_log):
+        plugin_dir = source_root / "memory_pin_materialization"
+        plugin_dir.mkdir()
+        manifest = pins._base_manifest(
+            plugin_id=pins.MEMORY_PLUGIN_ID,
+            plugin_type="provider",
+            entrypoints={"python": "runtime:register"},
+            runtime_artifacts=["runtime.py"],
+            capabilities={
+                "provides": [
+                    pins._memory_provision(pins.MEMORY_OBSERVE_CAPABILITY_NAME),
+                    pins._memory_provision(pins.MEMORY_RECALL_CAPABILITY_NAME),
+                ],
+                "requires": [pins.MODEL_EMBED_CAPABILITY_NAME],
+                "contract_requirements": [
+                    {
+                        "name": pins.MODEL_EMBED_CAPABILITY_NAME,
+                        "accepts": [pins.embedding_fixtures._contract_reference()],
+                    }
+                ],
+            },
+            settings_schema={
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "embedding_target": pins.model_selector_schema(pins.MODEL_EMBED_CAPABILITY_NAME)
+                },
+                "required": ["embedding_target"],
+            },
+        )
+        pins.embedding_fixtures._write_json(plugin_dir / "plugin.json", manifest)
+        registration = pins._memory_runtime_source(handler_log).split("def register(context):", 1)[
+            1
+        ]
+        (plugin_dir / "runtime.py").write_text(RUNTIME + "\ndef register(context):" + registration)
 
-    def source(handler_log):
-        registration = original(handler_log).split("def register(context):", 1)[1]
-        return RUNTIME + "\ndef register(context):" + registration
-
-    with patch.object(pins, "_memory_runtime_source", side_effect=source):
+    with patch.object(pins, "_write_memory_provider", side_effect=write_provider):
         fixture = pins._build_fixture(root)
     test.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+    test.assertFalse((fixture.app_home / "data" / "plugins").exists())
     return fixture

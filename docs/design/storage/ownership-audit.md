@@ -1029,3 +1029,81 @@ restore, other database engines, packages or releases. Remaining legacy Core
 facets/fixtures, standalone plugin ledgers and plugin business-field ownership
 still need completion. The live dev home was not reset, restarted or migrated;
 main and paired plugin checkouts, release pins and artifacts were unchanged.
+
+## Retired Memory migration evidence — 2026-10-17
+
+Ordinary Memory database preparation still loaded private migration SQL, and
+prepared profile revalidation retained paths and called that loader at every
+boundary even for an empty migration set. A focused adversarial reproduction
+confirmed that ordinary preparation accepted injected nonempty private migration
+evidence. The saved failing check is
+`/private/tmp/brane-memory-migration-hooks-rejection-before.log`.
+
+Both preparation paths now reject feature-owned migrations before reading SQL.
+Prepared profile reuse retains only the exact provider/publication identity;
+schema custody remains with the selected adapter. Each reuse still checks the
+live route, activation, publication and sealed binding. The native-storage import
+guard no longer exempts the private migration module, and no production consumer
+imports that module. This implements the accepted ADR-175 boundary without a new
+storage contract or old-layout compatibility path.
+
+The selected-corpus fixture now starts with a migration-free manifest and proves
+that no private database is created; it no longer deletes a legacy fixture DB.
+The shared dependency fixture now installs its model providers before activating
+Memory through the normal lifecycle. Its exact activation assertion remains in
+place. Merely writing the dependency source before activation did not satisfy
+the enabled-provider preflight; that intermediate failure is preserved in
+`/private/tmp/brane-memory-migration-hooks-reuse.log`.
+
+The initial focused command exercised these two modules:
+
+```bash
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.provider_database.test_selected_runtime \
+  tests.integration.memory.provider_database.test_memory_source_discovery_reuse
+```
+
+All three mounted-runtime scenarios and six reuse cases passed; five reuse cases
+exposed the stale dependency fixture. After correcting its activation order, the
+complete reuse module and profile transaction cases passed **15 tests** in
+36.495 seconds:
+
+```bash
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.provider_database.test_memory_source_discovery_reuse \
+  tests.integration.memory.provider_database.test_selected_profile
+```
+
+The actual installed first-party plugin and architecture boundary passed **four
+more tests** in 9.503 seconds:
+
+```bash
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.memory.provider_database.test_selected_actual_plugin.SelectedActualPluginTests \
+  tests.integration.memory.revectorization_execution.test_selected_actual_rebuild.SelectedActualRebuildTests.test_actual_plugin_rebuild_promotes_and_reconciles_without_private_database \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage
+```
+
+That is **22 distinct passing checks**. Evidence is in
+`/private/tmp/brane-memory-migration-hooks-focused.log`,
+`/private/tmp/brane-memory-migration-hooks-host.log` and
+`/private/tmp/brane-memory-migration-hooks-plugin.log`. Retention, recall,
+forgetting after remount and vector rebuild use the selected SQLite database.
+Negative cases cover private SQL declarations without SQL reads, revoked
+permissions, substituted bindings, changed or unreadable publications and lost
+commit acknowledgements without automatic replay.
+
+Python parsing, Ruff lint/format and diff whitespace pass. The five affected
+Python directories pass the unchanged structure checker; the report is
+`/private/tmp/brane-memory-migration-hooks-structure.json`. No test module was
+added or retired, and global test-count/digest reconciliation was not run. The
+challenge pass checked that removing SQL checks did not remove live authority
+checks or make a foreign prepared release reusable.
+
+This remains focused R&D evidence, not native multi-engine or release
+qualification. The now-unreferenced production migration loader still exists
+because older test fixtures import it; that fixture/backend retirement remains
+open. The sealed empty migration field is also unchanged. Standalone plugin
+ledgers and business-record ownership remain separate outstanding work. The live
+dev home, main/plugin checkouts, release pins and artifacts were unchanged.

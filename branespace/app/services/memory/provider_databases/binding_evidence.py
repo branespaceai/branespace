@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any
 
-from branespace.data_layer.sqlite.extensions.plugins.migrations import load_plugin_migrations
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractPackage,
     CapabilityContractReference,
@@ -37,7 +35,7 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
 
 @dataclass(frozen=True, slots=True, repr=False)
 class _CurrentMemoryProviderDatabaseEvidence:
-    """Current provider, contract, artifact, activation, and migration identity."""
+    """Current provider, contract, artifact and activation identity."""
 
     provider_id: str
     provider_plugin_id: str
@@ -65,13 +63,9 @@ class _MemoryProfileDatabaseRelease:
         "currentness",
         "publication",
         "_identity_values",
-        "migration_root",
-        "migration_paths",
     )
 
-    def __init__(
-        self, currentness, publication, evidence, migration_root, migration_paths, *, _guard
-    ):
+    def __init__(self, currentness, publication, evidence, *, _guard):
         if _guard is not _PROFILE_DATABASE_RELEASE_GUARD:
             raise TypeError("Memory database release is host-issued.")
         object.__setattr__(self, "currentness", currentness)
@@ -92,8 +86,6 @@ class _MemoryProfileDatabaseRelease:
                 evidence.activation_event_id,
             ),
         )
-        object.__setattr__(self, "migration_root", migration_root)
-        object.__setattr__(self, "migration_paths", migration_paths)
 
     @property
     def evidence(self):
@@ -132,15 +124,16 @@ def _retain_memory_profile_database_release(
     if len(records) != 1 or type(records[0]) is not SourcePluginRecord:
         raise ValueError
     record = records[0]
-    paths = tuple(item.migration_path for item in evidence.migrations)
-    if type(record.manifest) is not PluginManifest or record.manifest.migrations != paths:
+    if (
+        type(record.manifest) is not PluginManifest
+        or record.manifest.migrations
+        or evidence.migrations
+    ):
         raise ValueError
     return _MemoryProfileDatabaseRelease(
         currentness,
         currentness._published,
         evidence,
-        Path(record.manifest_path).parent,
-        paths,
         _guard=_PROFILE_DATABASE_RELEASE_GUARD,
     )
 
@@ -177,18 +170,9 @@ def _current_memory_profile_database_release_evidence(
         identity.runtime_artifact_revision,
     ):
         raise ValueError
-    # Migration SQL is not part of runtime publication. Keep its existing fresh
-    # checksum observation; SQLite separately verifies the live ordered ledger.
-    migrations = load_plugin_migrations(
-        plugin_root=release.migration_root, migration_paths=release.migration_paths
-    )
-    return replace(
-        evidence,
-        migrations=tuple(
-            MemoryProviderDatabaseMigration(item.migration_path, item.checksum)
-            for item in migrations
-        ),
-    )
+    # Schema custody belongs to the selected storage adapter. This exact
+    # publication retained only a provider with no feature-owned migrations.
+    return evidence
 
 
 def _seal_memory_active_generation_pin_database_binding_from_current_evidence(

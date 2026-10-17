@@ -5,7 +5,7 @@ from enum import StrEnum
 
 
 class MemoryProviderDatabaseSessionMode(StrEnum):
-    """Closed application mode for one private-database transaction."""
+    """Closed application mode for one selected-corpus transaction."""
 
     READ = "read"
     WRITE = "write"
@@ -13,7 +13,7 @@ class MemoryProviderDatabaseSessionMode(StrEnum):
 
 
 class MemoryProviderDatabaseSessionOutcome(StrEnum):
-    """Closed application truth for one private-database transaction."""
+    """Closed application truth for one selected-corpus transaction."""
 
     KNOWN_READ = "known_read"
     KNOWN_COMMITTED = "known_committed"

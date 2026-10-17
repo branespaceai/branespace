@@ -28,7 +28,6 @@ from branespace.app.services.memory.operation_coordination.plans.currentness imp
     _MemoryProviderRuntimeCurrentness,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.extensions.plugins.migrations import load_plugin_migrations
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_active_generation_pins import (
     MemoryActiveGenerationPinDatabaseBinding,
@@ -38,7 +37,6 @@ from branespace.kernel.domain.memory.memory_active_generation_pins import (
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
     MemoryProviderDatabaseBinding,
-    MemoryProviderDatabaseMigration,
     memory_provider_database_mode_for_contract,
     seal_memory_provider_database_binding,
 )
@@ -805,10 +803,8 @@ def _resolve_current_memory_provider_database_evidence(
     ):
         raise ValueError
 
-    migrations = load_plugin_migrations(
-        plugin_root=Path(activated.manifest_path).parent,
-        migration_paths=activated.manifest.migrations,
-    )
+    if activated.manifest.migrations:
+        raise ValueError("Memory storage schema belongs to the selected adapter.")
     return _CurrentMemoryProviderDatabaseEvidence(
         provider_id=provider.provider_id,
         provider_plugin_id=provider.provider_plugin_id,
@@ -820,13 +816,7 @@ def _resolve_current_memory_provider_database_evidence(
         activated_manifest_digest=activated.manifest_digest,
         runtime_artifact_revision=runtime_artifact_revision,
         activation_event_id=status.event_id,
-        migrations=tuple(
-            MemoryProviderDatabaseMigration(
-                migration_path=migration.migration_path,
-                checksum=migration.checksum,
-            )
-            for migration in migrations
-        ),
+        migrations=(),
     )
 
 
@@ -943,10 +933,8 @@ def _resolve_current_memory_profile_provider_database_evidence(
     ):
         raise ValueError
 
-    migrations = load_plugin_migrations(
-        plugin_root=Path(activated.manifest_path).parent,
-        migration_paths=activated.manifest.migrations,
-    )
+    if activated.manifest.migrations:
+        raise ValueError("Memory storage schema belongs to the selected adapter.")
     return _CurrentMemoryProviderDatabaseEvidence(
         provider_id=identity.provider_id,
         provider_plugin_id=identity.provider_owner_plugin_id,
@@ -958,10 +946,7 @@ def _resolve_current_memory_profile_provider_database_evidence(
         activated_manifest_digest=activated.manifest_digest,
         runtime_artifact_revision=runtime_artifact_revision,
         activation_event_id=status.event_id,
-        migrations=tuple(
-            MemoryProviderDatabaseMigration(migration.migration_path, migration.checksum)
-            for migration in migrations
-        ),
+        migrations=(),
     )
 
 

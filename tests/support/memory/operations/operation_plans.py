@@ -98,7 +98,7 @@ def _build_fixture(
     recall_items: tuple[str, ...] = (),
     synchronous_handlers: bool = False,
     observe_commits: bool = False,
-    configure_source_before_activation: Callable[[Path], None] | None = None,
+    configure_fixture_before_activation: Callable[[Path, Path], None] | None = None,
 ) -> _Fixture:
     if type(recall_items) is not tuple or any(
         type(item) is not str or not item for item in recall_items
@@ -110,10 +110,10 @@ def _build_fixture(
         raise TypeError("fixture Observe-commit flag is invalid")
     if observe_commits and not with_provider_databases:
         raise ValueError("fixture Observe commits require provider databases")
-    if configure_source_before_activation is not None and not callable(
-        configure_source_before_activation
+    if configure_fixture_before_activation is not None and not callable(
+        configure_fixture_before_activation
     ):
-        raise TypeError("fixture source configurator is invalid")
+        raise TypeError("fixture activation configurator is invalid")
     app_home = initialized_home(root)
     source_root = root / "plugins"
     steward_dir = source_root / "core.memory"
@@ -139,8 +139,8 @@ def _build_fixture(
             observe_commits=observe_commits,
         ),
     )
-    if configure_source_before_activation is not None:
-        configure_source_before_activation(source_root)
+    if configure_fixture_before_activation is not None:
+        configure_fixture_before_activation(app_home, source_root)
     for plugin_id in (PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID):
         install_enable_activate_plugin(app_home, plugin_id, source_root)
     runtime = load_plugin_runtime_providers(

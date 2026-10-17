@@ -31,7 +31,6 @@ from branespace.app.services.memory.operation_invocations.recall_execution impor
 from branespace.app.services.models.embedding.authority_commands import (
     grant_model_embedding_authority,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 from tests.support.memory.providers import plugin as pins
@@ -44,12 +43,10 @@ class SelectedMemoryRuntimeTests(unittest.TestCase):
         self.fixture = build_fixture(self, root)
         self.provider = select_core_storage(self.fixture.app_home).conversation_storage()
         self.owner = MemoryCorpusOwner(pins.MEMORY_PLUGIN_ID, pins.EMPTY_SCOPE_ID)
-        self.private_path = plugin_database_path(
-            self.fixture.app_home, plugin_id=pins.MEMORY_PLUGIN_ID
+        self.private_path = (
+            self.fixture.app_home / "data" / "plugins" / pins.MEMORY_PLUGIN_ID / "plugin.sqlite3"
         )
-        # This old fixture still stages an inert SQL migration. Removing its
-        # disposable file proves admission/handlers no longer depend on it.
-        self.private_path.unlink()
+        self.assertFalse(self.private_path.exists())
 
     def materialize(self, kind):
         selection = getattr(pins, "_" + kind + "_selection")(pins.EMPTY_SCOPE_ID)
