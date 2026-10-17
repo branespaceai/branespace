@@ -1,8 +1,9 @@
 # Plugin-declared relational record storage
 
-Status: proposed for owner review, 2026-10-17. This is a bounded design under the
-owner's one-database and 3NF correction, not architecture authority or release
-qualification.
+Status: owner approved on 2026-10-17, including optional plugin-owned external
+databases. ADR-150/175 and coordinated ADR-013/154 metadata record the accepted
+boundary. This design remains non-authoritative implementation material, not
+release qualification.
 
 ## Concrete remaining gap
 
@@ -32,7 +33,7 @@ The two real consumers justify shared schema handling. Copying their field names
 into Core would break ADR-150's plugin ownership; using a generic EAV or JSON
 value table would not implement the required relational model.
 
-## Proposed durable boundary
+## Approved durable boundary
 
 The trusted selected storage adapter materializes the admitted inert record
 schema into native relational tables. The plugin continues to define domain
@@ -41,6 +42,14 @@ existing record identity, immutable revision lifecycle, ownership, events and
 idempotency. Native SQL, type mapping, identifiers, constraints and transactions
 remain behind data-layer interfaces for SQLite, PostgreSQL, Oracle, MySQL and
 SQL Server.
+
+Plugins may also choose an external database for their separately owned data.
+That remains optional; the selected instance database governs Branespace-managed
+state. External ownership and data location are explicit through the applicable
+connection and capability contracts, with secrets and effects governed normally.
+ADR-154 remains the record authority boundary: selecting an external dataset does
+not create a local mirror or fall back to Core when unavailable. This work grants
+no external schema authority and does not turn independent data into Core state.
 
 Introduce one typed, host-only record-fields port on the selected storage session.
 It reads or publishes a complete version against an exact prepared declaration;
@@ -171,11 +180,10 @@ this design alone.
 
 ## Authority review and alternatives
 
-ADR-150 currently states that activation creates no table and that the only
-current projection has no domain columns. ADR-175 requires normalized selected
-storage but has not specified preparation of arbitrary feature-owned record
-shapes. This proposal requires bounded in-place amendments to ADR-150 and ADR-175,
-coordinated with ADR-013's activation ordering. The nested exact historical
+The approved amendments replace ADR-150's former no-table activation rule and
+extend ADR-175's normalized selected storage to native plugin-declared record
+shapes, coordinated with ADR-013's activation ordering. The generic current
+display projection still has no domain columns. The nested exact historical
 reference extends ADR-150's top-level active-target reference grammar; existing
 reference meanings are not reinterpreted. ADR-159's service remains the execution
 boundary and receives no storage writer.
@@ -186,8 +194,25 @@ sacrifice independent schema ownership. Retaining generic JSON/EAV storage would
 leave the required relational correction unfinished. The existing owners cover
 the decision, so no new ADR identity or normative companion is warranted.
 
-After owner approval, record reciprocal amendment metadata, the Current Decision
-Spine and executable boundary checks before implementing the new preparation or
-reference contract. This proposal is separate from the pending conversion of
+Reciprocal amendment metadata, the Current Decision Spine and executable boundary
+checks accompany the approval before implementation of preparation or references.
+This design is separate from the pending conversion of
 standalone integration operation ledgers in
 [plugin-operation-storage.md](../storage/plugin-operation-storage.md).
+
+
+## Approval checkpoint — 2026-10-17
+
+The owner approved this boundary and clarified that independently owned external
+plugin databases must remain optional. ADR-150/175, coordinated ADR-013/154
+metadata and the Current Decision Spine now record both choices. No ADR identity
+retired and no companion was introduced. ADR-158's pre-existing 306-line metadata
+was compacted without a semantic change to meet its unchanged 300-line check;
+ADR-175 also retains its existing size limit.
+
+The focused record/storage ADR tests and eleven corpus structural checks passed
+**27 checks** in 0.301 seconds. Evidence:
+`/private/tmp/brane-record-storage-adr-final.log`. The initial run exposed only
+those two document-length failures, retained in
+`/private/tmp/brane-record-storage-adr-focused.log`. This records architecture
+approval and structural conformance, not implementation or engine qualification.

@@ -6,6 +6,11 @@ Date: 2026-06-18
 
 Accepted
 
+Amended by ADR-175 on 2026-10-17 with owner approval, coordinated with ADR-150:
+activation orchestrates or verifies exact adapter-owned relational record-schema
+preparation under exclusive maintenance before success. No runtime DDL, arbitrary
+plugin SQL, external schema provisioning or private fallback is admitted.
+
 Amended by ADR-175 on 2026-10-16: instance-owned plugin relational state and its
 migration ledger belong to the selected instance database. This supersedes the
 separate SQLite-file requirement below, not logical isolation or activation
@@ -61,6 +66,18 @@ Migration failure is a migration-phase failure, and activation success is not
 recorded until all declared migrations are current. Activation remains contract
 admission: it does not import runtime code, register providers, choose routes,
 grant permissions, or start operational work.
+
+### Current selected-storage preparation
+
+For ADR-150 business records, validate the exact candidate and declarations, then
+prepare or verify their native schema through the selected trusted adapter under
+ADR-175 maintenance, reconcile its retained catalog intent, and only then record
+activation success. Active work postpones preparation. Ordinary runtime code gains
+no DDL or writer; discovery creates no objects. Historical prepared shapes remain
+available after disablement or uninstall. This replaces the private SQL phase for
+these Branespace-managed records; it does not repoint legacy SQL at shared tables.
+Separately owned external databases remain optional under their declared contracts,
+and their provisioning is not this instance-maintenance operation.
 
 ## Storage Boundary
 

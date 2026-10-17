@@ -264,6 +264,23 @@ This is an engine-independent amendment owned by ADR-175/161, not a new decision
 identity or normative companion. Implementation and engine qualification remain
 separate from this approval.
 
+The owner-approved 2026-10-17 record-storage amendment to ADR-175/150, coordinated
+with ADR-013, admits adapter-owned native field/child tables and foreign keys from
+exact plugin declarations. Exclusive maintenance precedes activation success;
+active work postpones it. No feature SQL, runtime DDL, JSON/EAV fallback or new
+online exception follows. Normalized intent/catalog reconciliation and retained
+historical schemas participate in recovery. Exact nested historical references
+preserve captured versions. Generic display projections remain rebuildable.
+The same approval clarifies optional external plugin databases under ADR-154:
+the one-database rule governs Branespace-managed state, while separately declared
+external ownership, connections and policy remain available without hidden mirrors.
+Concrete record plugins, durable identity/integrity/custody effects, and the
+alternatives of Core-coded domain tables or JSON/EAV storage establish the admission
+review. ADR-150 owns record meaning and ADR-175 owns selected physical persistence;
+the choice applies across engines and releases. No new number, normative companion
+or identity retirement is needed. Their existing scopes remain coherent after
+consolidation review; implementation and qualification remain separate.
+
 The 2026-10-05 admission review found three independent decisions: person/resource
 authority, managed deployment ownership and startup persistence trust. Folding
 these into local transport or SQLite mechanics would hide new authority. Their
@@ -1111,7 +1128,11 @@ deletion, or schema migration authority. Its 2026-08-31 in-place amendment
 admits bounded same-manifest record references: canonical UUID fields create
 immutable version-to-target-stable-brane relations in the same transaction,
 after exact active-target validation, without cross-type result queries,
-field-name inference, runtime writers, or synchronization.
+field-name inference, runtime writers, or synchronization. Its owner-approved
+2026-10-17 amendment with ADR-175 adds normalized native business fields and
+explicit nested historical-version references, while the selected adapter owns
+schema preparation under ADR-013's activation ordering. External database choice
+remains optional under ADR-154; Core-managed records remain in the selected store.
 
 ADR-152 admits one inert `domain_record_presentations` family for host-rendered
 create, read, update, and logical-delete interactions. The trusted Shell owns

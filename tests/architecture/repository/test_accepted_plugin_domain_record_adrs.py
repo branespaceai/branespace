@@ -35,6 +35,57 @@ def _normalized_decision(number: str) -> str:
 
 
 class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
+    def test_native_record_preparation_has_accepted_owners_and_exclusive_custody(self):
+        records = {number: text for number, _, text in adr_records()}
+        storage = " ".join(markdown_section(records["175"], "Decision").split())
+        for number in ("013", "150"):
+            self.assertEqual(adr_status(records[number]), "Accepted")
+            self.assertIn("175", markdown_section(records[number], "Status"))
+            self.assertIn(
+                "Amended by ADR-175 on 2026-10-17", markdown_section(records[number], "Status")
+            )
+            self.assertIn(number, adr_declared_amendment_targets(records["175"]))
+        for clause in (
+            "ordinary record sessions perform DML only",
+            "maintenance apply, not the online vector exception",
+            "Active work postpones preparation",
+            "Partial DDL requires exact native catalog reconciliation before retry",
+            "a broad name prefix is not admission proof",
+            "Historical declarations/tables survive uninstall",
+        ):
+            self.assertIn(clause, storage)
+        local = _normalized_decision("150")
+        for clause in (
+            "executes no plugin-supplied DDL",
+            "one typed record-fields port on the coherent storage session",
+            "schema conversion alone is not proof of 3NF",
+            "Missing native fields fail even when the retained encoding exists",
+            "JSON is not an ordinary read fallback",
+            "It never substitutes the target's current revision",
+            "no cross-authority foreign key or implicit join",
+        ):
+            self.assertIn(clause, local)
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        self.assertIn("owner-approved 2026-10-17 record-storage amendment", register)
+        for number in ("013", "150", "154", "175"):
+            self.assertNotIn("Normative companion:", markdown_section(records[number], "Status"))
+
+    def test_selected_database_does_not_forbid_optional_external_plugin_databases(self):
+        records = {number: text for number, _, text in adr_records()}
+        storage = " ".join(markdown_section(records["175"], "Decision").split())
+        external = _normalized_decision("154")
+        for clause in (
+            "Plugins may optionally use an external database of their choice",
+            "The single-database rule governs Branespace-managed state",
+            "Core selection neither dictates that external engine nor grants access",
+            "Calling managed state external cannot evade selected custody",
+        ):
+            self.assertIn(clause, storage)
+        self.assertIn("using it remains optional and explicitly selected", external)
+        self.assertIn("It does not persist a remote record document", external)
+        self.assertIn("credentials remain secret references", external)
+        self.assertIn("2026-10-17", markdown_section(records["154"], "Status"))
+
     def test_tool_host_services_require_composed_storage_without_adapter_imports(self):
         for operation in (
             tool_services.prepare_tool_services,

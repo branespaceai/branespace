@@ -6,6 +6,13 @@ Date: 2026-08-29
 
 Accepted
 
+Amended by ADR-175 on 2026-10-17 with owner approval, coordinated with ADR-013:
+the selected adapter prepares native relational fields and references from exact
+plugin-owned declarations under exclusive maintenance before activation succeeds.
+This replaces the no-table rule, not inert discovery or the no-runtime-writer rule.
+The same approval extends references to explicitly declared nested exact historical
+versions. Optional external database ownership remains governed by ADR-154.
+
 Amended by ADR-175 on 2026-10-16: structured instance-owned record payloads reside
 in the selected database, retaining their exact content/version identities.
 Physical attachments remain in a file store. Record schema ownership, canonical
@@ -157,8 +164,8 @@ normalized declaration digest. Across active declarations, no stable or
 version brane type, lifecycle event type, or relation type may be reused by a
 different `record_type_id` or in a different role.
 
-Each declaration may contain at most sixteen `record_references`. A reference
-names one top-level bounded-string field in that declaration, one
+Each declaration may contain at most sixteen `record_references`. The stable-target
+form shown above names one top-level bounded-string field in that declaration, one
 `record_type_id` declared by the same exact manifest, and one otherwise-unused
 relation type also present in the manifest's `relation_types`. Reference fields
 contain canonical host record UUIDs, may be required or optional according to
@@ -166,6 +173,19 @@ the record schema, and cannot be display or semantic selectors. A reference may
 target its own type. Reference relation identities are unique across the whole
 manifest and cannot reuse lifecycle graph roles. Activation resolves the
 complete same-manifest type graph; it never infers a target from a field name.
+
+An explicitly declared historical-version reference may instead name bounded
+schema paths to a record UUID and positive revision in the same closed object,
+including an ordered array member. It also declares the same-manifest target type
+and its distinct relation role. Paths are inert schema coordinates, never queries
+or executable expressions. The host resolves the exact retained target version,
+validates its type, owner and selected authority, and persists native foreign keys
+to that version. It never substitutes the target's current revision. Array order
+and repeated captures remain explicit source-child identities. Tombstoning the
+target preserves retained versions and their inbound historical references;
+ordinary stable-target references keep their existing active-target requirement.
+A new meaning requires a new immutable record type; old references are not
+reinterpreted. This admits no cross-authority foreign key or implicit join.
 
 `record_schema` uses a closed, bounded, host-supported JSON-object-schema
 subset. External references, recursive schemas, custom formats, executable
@@ -187,14 +207,49 @@ mutation.
 
 The whole declaration is inert during discovery. Activation validates its
 shape, references, schema closure, selector targets, ownership, uniqueness, and
-digest. It creates no record, table, route, provider, handler, permission, or
-UI. Changing any identity, schema meaning, selector, or lifecycle rule requires
-a new `record_type_id`; a plugin release cannot reinterpret an existing
+digest. Before activation succeeds, the selected trusted adapter must prepare or
+verify the exact native record schema under ADR-175's exclusive maintenance.
+Activation creates no record, route, provider, handler, permission, or UI, and
+executes no plugin-supplied DDL. Changing any identity, schema meaning, selector,
+or lifecycle rule requires a new `record_type_id`; a plugin release cannot reinterpret an existing
 identity by changing its digest.
 
 This is the first admitted specialized family under ADR-064. It is not a
 generic `extension_contracts` field and cannot carry callables, SQL, URLs,
 component bytes, arbitrary operation names, or private dispatch payloads.
+
+### Native Relational Fields
+
+Plugin declarations own field meaning; the selected storage adapter owns native
+tables, type mappings, identifiers, constraints and maintenance. The host receives
+one typed record-fields port on the coherent storage session. Feature code uses
+existing CRUD or ADR-159's same-plugin service, with no raw connection, SQL, DDL,
+caller-selected table or shared storage writer.
+
+Scalar fields use typed columns specific to the admitted shape. Closed nested
+objects and bounded arrays use owned child relations with explicit keys and order.
+The bounded initial shapes are strings/enums, exact integers, booleans, objects
+and arrays of those values. Required, absent, null and empty values preserve their
+declared meaning across engines. Unsupported shapes fail before activation; no
+serialized or generic EAV fallback is permitted. Candidate keys, functional
+dependencies and relationships require owner review: schema conversion alone is
+not proof of 3NF and field names do not imply business uniqueness.
+
+Native version rows have exact keys to record/version branes, canonical lifecycle
+events and the retained content encoding. Typed fields and child rows reference
+their immutable version; declared record references use database-enforced foreign
+keys with the correct target type and owner. Integrity does not replace permission,
+selected authority, active-target or declaration checks. New versions do not
+rewrite old fields or references.
+
+Create/replace commit content encoding, native fields and children, graph, event,
+current projection and idempotency in one selected transaction. Complete ordinary
+reads reconstruct fields through the typed port and verify the exact canonical
+version and encoding digest. Missing native fields fail even when the retained
+encoding exists; JSON is not an ordinary read fallback. Explicit reconstruction
+uses exact canonical versions and the retained prepared declaration. Generic
+display/semantic projections remain separately rebuildable and have no domain
+columns. Historical schema custody survives disablement and uninstall.
 
 ### Canonical Record Graph
 
@@ -215,8 +270,10 @@ The has-version relation always uses `record` at position one and `version` at
 position two. The version-content relation always uses `version` at position
 one and `content` at position two. A declaration selects only their relation
 types; it cannot redefine participant roles, positions, or target kinds.
-Every present reference uses the source `version` brane at position one and the
-target `target_record` stable brane at position two. The relation belongs to the
+Every present stable-target reference uses the source `version` brane at position
+one and the target `target_record` stable brane at position two. The historical
+form targets the exact retained version brane and preserves its captured revision
+and source-child position. The relation belongs to the
 immutable source version, so a later replacement can change a reference without
 rewriting historical graph truth.
 
@@ -244,16 +301,15 @@ actor, relation role, object identity, revision, or owner. Lifecycle event
 payloads contain bounded identity and revision metadata only, never record,
 display, or semantic text.
 
-The object write is content-addressed and inspectable before the database
-transaction. One database transaction appends the lifecycle and substrate
-facts, creates the graph rows, records idempotency outcome, advances the
-domain-record corpus revision, and updates the current projection. An unused
-content object after a failed database transaction is an unreferenced local
-object, not a fabricated record.
+The content-addressed encoding resides in the selected database. One transaction
+stores that encoding and the native fields, appends lifecycle and substrate facts,
+creates graph rows, records idempotency outcome, advances the domain-record corpus
+revision, and updates the current projection. A failed transaction publishes none
+of that mutation; physical attachment bytes retain their separate file custody.
 
-Before create or replace commits, every present reference must resolve to one
-active current row of the declared target type under the same activated plugin
-release. The target stable brane, current declaration digest, and lifecycle
+Before create or replace commits, every present stable-target reference must
+resolve to one active current row of the declared target type under the same
+activated plugin release. The target stable brane, current declaration digest, and lifecycle
 must match. Failure rejects the mutation and rolls back its idempotency
 reservation and graph writes. Tombstoning a target does not rewrite or erase
 historical inbound relations; subsequent mutations cannot create a new current

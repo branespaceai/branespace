@@ -6,6 +6,12 @@ Date: 2026-08-31
 
 Accepted
 
+Clarified in place on 2026-10-17 with owner approval, coordinated with ADR-175:
+plugins may optionally integrate with separately owned external databases of their
+choice. One selected instance database governs Branespace-managed state, not an
+explicitly selected external record authority. Connection, policy, no-mirror and
+uncertain-effect semantics remain unchanged; no generic database facade is added.
+
 Amended in place on 2026-10-04 with owner approval, coordinated with
 ADR-150/153/159: core-local settings revisions do not identify a dataset.
 External authority coordinates and provider-contract bytes remain unchanged.
@@ -87,7 +93,10 @@ exact same-plugin high-risk capability provider and makes that provider's
 system the only canonical record store for the selected release.
 
 Core remains the contract, policy, validation, routing, and trusted-surface
-host. It does not persist a remote record document, display or semantic text,
+host. The external system may use a different engine from Core's selected database;
+using it remains optional and explicitly selected. Its declared owner and connection
+make data location inspectable, while its credentials remain secret references.
+It does not persist a remote record document, display or semantic text,
 record lifecycle fact, stable or version brane, content object, current row, or
 cursor as local record truth. Metadata-only authority, grant, settings,
 connection, action, and sanitized outcome evidence is not a record mirror.

@@ -23,22 +23,20 @@ Owner-directed 2026-10-16 amendment: one selected database, at least 3NF, holds 
 instance relational data including plugin content/vectors; physical files remain
 separate and logical ownership is unchanged. Fresh databases and a dev reset
 replace backward compatibility/import work; JSON columns alone are insufficient.
-Amended in place on 2026-10-17 with owner approval, coordinated with ADR-161:
-bounded online provisioning of adapter-owned native vector objects uses separate
-operator authority; ordinary runtime DDL and general online migrations remain forbidden.
+Owner-approved 2026-10-17 amendments: ADR-161 native vector preparation may run online
+under separate operator authority; ADR-013/150 native record preparation retains exclusive
+maintenance, historical references and schema custody. Ordinary runtime DDL remains forbidden.
+Optional external plugin databases retain ADR-154 authority selection, not hidden fallback.
 Owner authorized implementation on 2026-10-05. Acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162
 Builds on ADR-003, ADR-173 and ADR-174.
 
 ## Admission Gate
 
-- **Concrete pressure:** personal SQLite and enterprise server databases must
-  implement the same Core behavior without hard-coding SQLite composition.
-- **Durability:** choosing Core persistence establishes startup trust, namespace
-  identity, atomicity, migration ownership and provider replacement authority.
-- **Alternatives:** distribution-fixed adapters block independent replacement;
-  ordinary DB-backed plugin activation creates a bootstrap cycle; retaining a
-  second local Core registry splits authority; deferral leaves no selection.
+- **Concrete pressure:** personal SQLite and server engines need equivalent Core behavior.
+- **Durability:** startup trust, namespace, atomicity, migration and replacement authority.
+- **Alternatives:** fixed adapters prevent replacement; ordinary activation creates a boot
+  cycle; a second local registry splits authority; deferral leaves no selection.
 - **Novelty:** ADR-001 owns SQLite migration mechanics and ADR-013 owns ordinary
   plugin-private migrations. Neither can authorize code needed before Core opens.
 - **Stability:** the choice applies independently of engine, driver and onboarding
@@ -215,6 +213,25 @@ This narrow exception avoids shutdown per model while retaining separate DDL aut
 the cost is adapter catalog reconciliation and custody. It admits no extension,
 preview feature, engine profile or release by itself.
 
+### Controlled preparation of plugin-declared record schemas
+
+The selected adapter prepares exact ADR-150 native fields, children and keys before
+activation succeeds. ADR-013 orchestrates or verifies preparation without plugin SQL,
+binding instance/history, artifact, declaration and compiler. Discovery stays inert;
+ordinary record sessions perform DML only. Separate operator authority and exclusive
+maintenance apply, not the online vector exception. Active work postpones preparation;
+a managed operator may prepare the same schema before activation.
+
+Normalized intent, expected catalog objects and outcome reside in the selected DB.
+Partial DDL requires exact native catalog reconciliation before retry; object existence
+or expired leases alone prove neither completion nor replay authority. Failed preparation
+never creates a private fallback database. Historical declarations/tables survive
+uninstall. Recovery inventory and mutation guards include exact prepared objects and
+unresolved intent; a broad name prefix is not admission proof. Native fields and keys
+commit with canonical content, graph, events, current projection and idempotency.
+Per-declaration schema custody and deferred activation replace implicit runtime DDL;
+no generic shared JSON/EAV writer or engine/package qualification follows.
+
 ### Same-deployment restoration
 
 Restore initially targets the same managed deployment with a new current history;
@@ -254,96 +271,79 @@ application boundary, without cross-owner SQL joins, foreign keys or transaction
 
 ### One instance database and a separate file store
 
-One selected database holds all instance-owned relational data. This includes
-message bodies, structured business documents, Memory propositions and revisions,
-embedding vectors, index generations, tombstones, operation receipts, checkpoints
-and plugin migration records. SQLite selection uses one instance database too.
+One selected database holds all instance-owned relational data: message bodies, structured
+business documents, Memory propositions/revisions, embedding vectors, index generations,
+tombstones, operation receipts, checkpoints and migration records.
+SQLite selection uses one instance database too.
 Plugin-private means logical ownership and scoped access, not a second database.
-This replaces the former separate-database allowance in ADR-013/121/156/158/161
-and the filesystem-only placement of structured content under ADR-150.
+This replaces separate-database custody in ADR-013/121/156/158/161 and filesystem
+structured-content placement in ADR-150. The selected adapter owns native schema,
+constraints, transactions and vector persistence/search through bounded owner contracts;
+plugins retain field meaning, retention, ranking and behavior.
+Physical co-location grants no raw Core SQL, cross-plugin read or generic shared writer.
+Legacy private-SQL facets must not be retargeted at Core. Native source/version, space,
+history and generation integrity is required; current authorization, deletion and
+projection freshness checks remain necessary. Co-location neither merges transactions
+nor changes model-dispatch, receipt, promotion or uncertain-outcome state machines.
 
-The selected storage adapter owns native schema, constraints, transactions and
-vector persistence/search implementation through bounded owner contracts. Feature
-plugins retain their schemas' meaning, retention, ranking and business behavior.
-Physical co-location grants no raw Core SQL, cross-plugin read or generic shared
-writer. Legacy private-SQL facets must not simply be retargeted at the Core DB.
-Same-database source/version, space, history and generation references require
-enforced integrity; current authorization, deletion and projection freshness
-checks remain necessary. Co-location alone neither merges transactions nor changes
-the existing model-dispatch, receipt, promotion or uncertain-outcome state machines.
-
-PDFs, images, videos, uploads and generated file bytes remain in a dedicated file
-store, with identities, metadata, relationships and lifecycle in the database.
-Local directories are the current implementation; a separately selected remote
-file store may implement the same boundary later. File publication/deletion and
-DB commits still need explicit reconciliation. No large-file BLOB requirement or
-cloud file-store implementation follows from this amendment.
+PDFs, images, videos, uploads and generated file bytes remain in a dedicated file store,
+with identities, metadata, relationships and lifecycle in the database. Current local
+directories may later have a separately selected remote implementation. File/DB effects
+still require reconciliation; no large-file BLOB or cloud implementation follows.
 
 Instance-owned relational models use at least third normal form (3NF), with
-explicit candidate keys, typed relationships, foreign keys, uniqueness and
-domain constraints. Repeated entities and independently meaningful relationships
-must not be hidden in a serialized document or a generic key/value substitute.
-Native adapters enforce equivalent integrity across all five supported engines.
-Owner contracts still govern authorization and effects; SQL custody does not
-move feature behavior or policy into Core.
+explicit candidate keys, typed relationships, foreign keys, uniqueness and domain
+constraints, equivalently enforced across the five engines. Independent entities and
+relationships cannot hide in serialized documents or generic key/value substitutes.
+Owner contracts still govern authority/effects; SQL custody moves no feature behavior.
+Immutable event envelopes, exact encodings and genuinely opaque values may retain their
+contracted representation. Such encodings do not replace relational entities or
+referential integrity. Durable events remain canonical and normalized projections remain
+rebuildable. Every deliberate denormalization names canonical inputs and rebuild semantics;
+JSON columns alone prove no correction. Each owner's fields, keys and relationships need review.
 
-Immutable event envelopes, exact content encodings and genuinely opaque values
-may retain their representation inside the selected database when required by
-their contract. Such encodings do not replace relational entities or referential
-integrity. Durable events remain canonical and normalized projections remain
-rebuildable; a projection is not a competing source of truth. Any deliberate
-denormalized projection must name its canonical inputs and rebuild semantics.
-Storing JSON bytes in a column is not evidence that the relational modeling
-requirement is finished. The correction includes a field/key/relationship review
-of each owner.
+Bootstrap bindings, vaults, device keys, executables, locks and rebuildable caches retain
+separate infrastructure custody, with no hidden application record or effect ledger.
+Plugins may optionally use an external database of their choice for separately owned data.
+The single-database rule governs Branespace-managed state, not every plugin integration.
+External owner, connection and data location must be explicit under the applicable
+capability/connection contract; secrets remain references and effects require policy.
+Core selection neither dictates that external engine nor grants access, selects its
+business authority, mirrors data or authorizes additional model disclosure. ADR-154
+keeps record-authority switching separate, without hidden mirrors, fallback or cross-owner
+transactions. Calling managed state external cannot evade selected custody. External
+schema management remains its owner's responsibility; no external DDL or generic DB
+facade is granted here.
 
-Bootstrap bindings, credentials/vaults, native device keys, executables, locks and
-rebuildable caches remain explicit separate infrastructure custody. They must not
-hide an application record or effect ledger. An explicitly selected external
-business authority or integration keeps its own data; ordinary database selection
-does not select one, mirror it or authorize additional model disclosure.
-
-Each adapter must establish its version and required feature eligibility. Missing
-vector support or an unavailable selected database never permits a hidden SQLite
-fallback. The current pre-release correction targets fresh databases; the owner
-has authorized resetting the existing development environment when its replacement
-is ready. Legacy split-store import, compatibility shims and preservation of the
-old development data are not requirements of this correction. Do not infer that
-this reset authorizes wiping any other deployment. Current-version backup/restore
-preserves identities, exact vectors, tombstones and uncertain effects and does not
-replay or re-embed work.
-Backup/restore identifies database, physical files and independent trust custody;
-recognized restored history remains fenced. This decision authorizes correction,
-not a claim that existing split-store installations already conform.
+Each adapter proves its version/features; unavailable storage or vector support never
+permits a hidden SQLite fallback. Fresh databases and a dev reset when ready are approved.
+Legacy split-store import, compatibility shims and preservation of the old development
+data are not requirements; no other deployment may be wiped. Current-version backup/restore
+preserves identities, exact vectors, tombstones and uncertainty and does not replay or
+re-embed work. Backup identifies database, files and independent trust custody; recognized
+restored history stays fenced. Approval does not claim existing split stores conform.
 
 ### Package boundary and precedence
 
-The kernel contains engine-neutral primitives, ports and rules. Application
-composition selects providers. Concrete DB code stays in `branespace.data_layer`
-for bundled adapters or in an explicitly admitted infrastructure provider's own
-storage implementation. It does not move into kernel, inbound surfaces or
-bootstrap. Bootstrap contains only narrow setup/binding/credential mechanisms;
-it does not become the home of provider-specific integrations.
+The kernel owns engine-neutral primitives, ports and rules; application composition
+selects providers. Native DB code stays in `branespace.data_layer` or an explicitly
+admitted infrastructure provider, never kernel, surfaces or bootstrap. Bootstrap
+contains only narrow setup/binding/credential mechanisms, not provider integrations.
 
-- ADR-001's plain SQL, `BEGIN IMMEDIATE`, forward-only atomic migration rules
-  remain the SQLite implementation contract. Other adapters provide their own
-  checksummed forward migration/recovery mechanics, never assumed DDL rollback.
-- ADR-002's canonical append-only events are storage-independent; SQLite's
-  triggers remain valid concrete enforcement. Other providers must enforce the
-  same append-only and committed-prefix semantics within their trust model.
-- ADR-010 explicit grants are canonical Core policy persisted by the selected
-  admitted adapter. Its local authority, exact tuple and lifecycle, CLI-only
-  generic mutation, registered risk source and fixed recovery remain unchanged.
+- ADR-001's plain SQL, `BEGIN IMMEDIATE` and atomic forward migrations remain SQLite
+  mechanics; other adapters own checksummed forward migration/recovery, without assumed DDL rollback.
+- ADR-002's canonical append-only events are storage-independent. SQLite triggers
+  remain valid; other adapters enforce equivalent append-only and committed-prefix semantics.
+- ADR-010 grants persist through the selected adapter. Local authority, exact tuple,
+  lifecycle, CLI-only generic mutation, registered risk and fixed recovery remain unchanged.
 - ADR-013 confines ordinary plugin changes to their logically owned data through
-  admitted storage contracts. Infrastructure migrations own native DB changes;
-  ordinary plugin SQL gains no access to shared Core or other-plugin tables.
-- ADR-016's normal DB-backed activation/loading lifecycle remains unchanged for
-  feature plugins. Exact host-admitted startup storage code uses the separate
-  pre-Core lifecycle above and cannot be disabled through ordinary activation.
+  admitted storage contracts. Infrastructure owns native migrations; plugin SQL gains
+  no access to shared Core or other-plugin tables.
+- ADR-016 retains normal feature activation/loading. Exact admitted startup storage
+  uses its separate pre-Core lifecycle and cannot be disabled through feature activation.
 - ADR-143 known deletion exclusions survive recognized restoration; old-history
   cleanup requires separate current-history admission by its existing owner.
 
 ## Consequences
 
-One selected Core store remains canonical. Replaceable engines require conformance,
-recoverable startup and privileged admission; no universal SQL framework follows.
+One canonical Core store needs conformant engines, recoverable startup and privileged admission; no universal SQL.

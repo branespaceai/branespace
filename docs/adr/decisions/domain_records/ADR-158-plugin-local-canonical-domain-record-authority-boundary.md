@@ -6,32 +6,27 @@ Date: 2026-09-04
 
 Accepted
 
-Amended by ADR-175 on 2026-10-16: an instance-owned plugin-local dataset uses the
-selected instance database with logical plugin isolation, including its vectors
-and work records. Separate private SQLite custody is no longer a placement rule.
-Selecting remote Core infrastructure does not select an external business-data
-authority. Existing record lifecycle, grants and external-mode semantics remain.
+Amended by ADR-175 on 2026-10-16: plugin-local data, vectors and work records use
+the selected instance database with logical isolation, not separate SQLite custody.
+Core storage selection chooses no external business authority; record lifecycle,
+grants and external-mode semantics remain.
 
-Accepted on 2026-09-04 after the owner required an application plugin to offer
-an internal local or connection-backed remote database without misclassifying
-the local database as Core-owned or granting it remote authority.
+Accepted on 2026-09-04: local or connection-backed remote plugin storage must
+not misclassify local logical ownership as Core-owned or grant remote authority.
 
-Amended by ADR-161 on 2026-09-04. Its persistent authority-local relevance
-deferral is replaced by an exact provider-owned durable-work path with a bounded
-host-lent plugin-local worker and database-maintenance context.
+Amended by ADR-161 on 2026-09-04: authority-local relevance uses exact provider-owned
+durable work and bounded host-lent worker/database-maintenance contexts, replacing deferral.
 
 Amends: ADR-004, ADR-013, ADR-064, ADR-150, ADR-154, ADR-156
 
-Builds on ADR-005, ADR-007, ADR-008, ADR-010, ADR-012, ADR-016, ADR-023, ADR-040,
-ADR-065, ADR-074, ADR-079, ADR-117, ADR-118, ADR-121, ADR-151, ADR-152, ADR-153,
-ADR-155, and ADR-157.
+Builds on ADR-005, ADR-007, ADR-008, ADR-010, ADR-012, ADR-016, ADR-023, ADR-040, ADR-065,
+ADR-074, ADR-079, ADR-117, ADR-118, ADR-121, ADR-151, ADR-152, ADR-153, ADR-155, and ADR-157.
 
 ## Context
 
-ADR-150 makes Core's event, brane, object, relation, and projection store
-authoritative for `core_local` records. ADR-154 adds an `external_provider`
-whose connection-backed system is canonical truth. ADR-013 permits private
-local SQLite but, except for Memory, makes its tables implementation state.
+ADR-150 makes Core's substrate authoritative for `core_local` records. ADR-154 adds
+an `external_provider` with canonical connection-backed truth. ADR-013 then permitted
+private local SQLite but, except for Memory, made its tables implementation state.
 
 No authority coordinate then describes an application whose own local database
 implements canonical records. `core_local` would falsely claim Core ownership;
@@ -39,10 +34,9 @@ implements canonical records. `core_local` would falsely claim Core ownership;
 egress. ADR-156 names this relevance placement without a representable mode or
 connectionless route grammar.
 
-The admission gate is met: one plugin has local and optional remote deployments,
-its records participate in generic views, and ADR-156 requires relevance. This
-changes truth, persistence, public contract, manifest, permission, failure, and
-placement; Core storage, mediation, misclassification, and deferral differ.
+One plugin's local/remote deployments, generic views and ADR-156 relevance meet the
+admission gate: truth, persistence, contract, manifest, permission, failure and placement
+change. Core storage, mediation, misclassification and deferral are distinct alternatives.
 
 ## Decision
 
