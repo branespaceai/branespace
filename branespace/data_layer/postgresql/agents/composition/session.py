@@ -65,6 +65,7 @@ from branespace.data_layer.postgresql.extensions.agent_activity import (
     PostgreSQLPluginLifecycleActivityReader,
 )
 from branespace.data_layer.postgresql.extensions.domain_records import (
+    PostgreSQLDomainRecordFieldStore,
     PostgreSQLDomainRecordProjectionStore,
 )
 from branespace.data_layer.postgresql.extensions.plugin_registry_sources import (
@@ -256,6 +257,9 @@ class PostgreSQLConversationSession:
         self.idempotency = PostgreSQLCommandIdempotencyRegistry(connection, self.transactions)
         self.ownership = PostgreSQLResourceOwnershipStore(connection, self.transactions)
         self.domain_records = PostgreSQLDomainRecordProjectionStore(
+            connection, transactions=self.transactions, ownership=self.ownership
+        )
+        self.record_fields = PostgreSQLDomainRecordFieldStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
         self.local_identity = PostgreSQLLocalIdentityStore(
@@ -610,6 +614,7 @@ class PostgreSQLConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
@@ -720,6 +725,7 @@ class PostgreSQLConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,

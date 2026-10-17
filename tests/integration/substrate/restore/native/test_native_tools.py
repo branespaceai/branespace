@@ -58,7 +58,10 @@ class PostgreSQLNativeToolsTests(fixture.PostgreSQLRestoreFixture):
         history, namespace, departed, path, tools = self.prepare()
         artifact = self.export(history, namespace, departed, path, tools)
         with path.open("rb") as source, tempfile.TemporaryFile(buffering=0) as archive:
-            self.assertEqual(unpack(source, archive, time.monotonic() + 10), [])
+            self.assertEqual(
+                unpack(source, archive, time.monotonic() + 10),
+                {"native_vectors": [], "record_fields": []},
+            )
             raw = tools._run(
                 "pg_restore", ["--list"], source=archive, deadline=time.monotonic() + 10
             )

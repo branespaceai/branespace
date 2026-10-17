@@ -28,6 +28,8 @@ from branespace.kernel.services.runtime.namespace_lifecycle import (
     require_transition,
 )
 
+from .privileges import CORE_PROTECTED_TABLES
+
 
 class _RuntimeNamespace:
     def __init__(
@@ -316,7 +318,9 @@ class PostgreSQLManagedNamespace(_RuntimeNamespace):
                     )
                 require_transition(phase, "migrating")
                 self._append(connection, stamp, "migrating")
-            session = PostgreSQLMaintenanceSession(connection)
+            session = PostgreSQLMaintenanceSession(
+                connection, self._runtime, lambda: self._require_current_core(connection)
+            )
             try:
                 yield session
                 session.require_settled()
@@ -579,21 +583,7 @@ class PostgreSQLManagedNamespace(_RuntimeNamespace):
         )
 
 
-_PROTECTED_TABLES = (
-    "core_storage_identity",
-    "core_schema_migrations",
-    "core_storage_history_receipts",
-    "core_history_deletion_exclusions",
-    "relevance_native_vector_layouts",
-    "relevance_native_vector_steps",
-    "memory_native_vector_layouts",
-    "memory_native_vector_steps",
-    "memory_initial_vector_origins",
-    "memory_initial_vector_layouts",
-    "memory_initial_vector_steps",
-    "managed_namespace_history",
-    "managed_migration_steps",
-)
+_PROTECTED_TABLES = (*CORE_PROTECTED_TABLES, "managed_namespace_history", "managed_migration_steps")
 
 
 def _grant_runtime_access(connection, runtime):
@@ -725,8 +715,22 @@ class PostgreSQLManagedService:
 
 
 class PostgreSQLMaintenanceSession:
-    def __init__(self, connection):
-        self._connection = connection
+    def __init__(self, connection, runtime, require_current):
+        self._connection, self._runtime, self._require_current = (
+            connection,
+            runtime,
+            require_current,
+        )
+
+    def prepare_record_schema(self, request):
+        from branespace.data_layer.postgresql.extensions.record_preparation import (
+            prepare_under_custody,
+        )
+
+        self.require_settled()
+        return prepare_under_custody(
+            self._connection, self._runtime, request, self._require_current
+        )
 
     def grant_runtime_access(self, runtime):
         _grant_runtime_access(self._connection, runtime)

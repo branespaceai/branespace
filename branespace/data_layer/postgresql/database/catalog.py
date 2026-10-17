@@ -12,6 +12,13 @@ from branespace.data_layer.postgresql.database.native_catalog import (
     fixed_catalog,
     read_native_objects,
 )
+from branespace.data_layer.postgresql.extensions.record_recovery import (
+    fixed_catalog as fixed_record_catalog,
+)
+from branespace.data_layer.postgresql.extensions.record_recovery import (
+    read_record_objects,
+)
+from branespace.data_layer.postgresql.runtime.history import history_snapshot
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
@@ -38,8 +45,13 @@ def supported_value_type(name):
     )
 
 
-def read_catalog(connection):
-    """Return inspectable normalized native definitions, never data or credentials."""
+def read_catalog(connection, *, verify_record_fields=True):
+    """Inspect normalized native definitions within one coherent observation."""
+    with history_snapshot(connection):
+        return _read_catalog(connection, verify_record_fields=verify_record_fields)
+
+
+def _read_catalog(connection, *, verify_record_fields):
     namespace = connection.execute("SELECT current_schema() AS name").fetchone()["name"]
     version = connection.execute("SHOW server_version_num").fetchone()["server_version_num"]
     if int(version) // 10000 != 17:
@@ -87,10 +99,10 @@ def read_catalog(connection):
         (namespace,),
     ).fetchall()
     indexes = connection.execute(
-        "SELECT c.relname AS name, i.indisvalid AS valid, i.indisready AS ready, "
+        "SELECT c.relname AS name, t.relname AS table_name, i.indisvalid AS valid, i.indisready AS ready, "
         "i.indisunique AS unique_index, i.indisprimary AS primary_index, "
         "pg_get_indexdef(c.oid,0,false) AS definition "
-        "FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid "
+        "FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid "
         "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s "
         'ORDER BY c.relname COLLATE "C"',
         (namespace,),
@@ -172,12 +184,16 @@ def read_catalog(connection):
     result = json.loads(raw.replace(namespace + ".", "<core>."))
     if native:
         result["native_vectors"] = native
+    if verify_record_fields:
+        records = read_record_objects(connection, result)
+        if records:
+            result["record_fields"] = records
     return result
 
 
 def catalog_profile(catalog):
     """Used only by the explicit disposable regeneration test/tooling."""
-    catalog = fixed_catalog(catalog)
+    catalog = fixed_record_catalog(fixed_catalog(catalog))
     return {
         "schema_version": 1,
         "postgres_major": 17,

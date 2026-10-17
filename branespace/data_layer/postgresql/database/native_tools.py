@@ -26,6 +26,12 @@ from branespace.data_layer.postgresql.database.native_catalog import (
     require_archive_environment,
     validate_manifest,
 )
+from branespace.data_layer.postgresql.extensions.record_recovery import (
+    archive_entries as record_archive_entries,
+)
+from branespace.data_layer.postgresql.extensions.record_recovery import (
+    validate_manifest as validate_record_manifest,
+)
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageFingerprint,
@@ -263,13 +269,13 @@ def normalized_archive_roster(raw, namespace):
     return ordered
 
 
-def _require_roster(tools, stream, namespace, deadline, objects):
+def _require_roster(tools, stream, namespace, deadline, objects, records):
     stream.seek(0)
     raw = tools._run("pg_restore", ["--list"], source=stream, deadline=deadline)
     roster = normalized_archive_roster(raw, namespace)
-    additions = archive_entries(objects)
+    additions = archive_entries(objects) + record_archive_entries(records)
     if any(row not in roster for row in additions):
-        raise CoreStorageUnavailable("Native vector archive objects are missing.")
+        raise CoreStorageUnavailable("Native archive objects are missing.")
     roster = [row for row in roster if row not in additions]
     try:
         expected = json.loads(
@@ -294,7 +300,8 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
     deadline = min(_deadline(timeout), snapshot._deadline)
     tools.qualify(deadline=deadline)
     fingerprint = snapshot.fingerprint()
-    objects = require_catalog(snapshot._connection).get("native_vectors", [])
+    catalog = require_catalog(snapshot._connection)
+    objects, records = catalog.get("native_vectors", []), catalog.get("record_fields", [])
     with (
         _archive(archive_path, create=True) as archive,
         tempfile.TemporaryFile(buffering=0) as native,
@@ -313,8 +320,8 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
             output=native,
             deadline=deadline,
         )
-        _require_roster(tools, native, destination.namespace, deadline, objects)
-        pack(native, archive, objects, deadline)
+        _require_roster(tools, native, destination.namespace, deadline, objects, records)
+        pack(native, archive, objects, deadline, records=records)
         archive.flush()
         os.fsync(archive.fileno())
         digest, size = _hash(archive, deadline)
@@ -338,11 +345,14 @@ class PreparedNativeReplacement:
         deadline,
         objects,
         current_objects,
+        records,
+        current_records,
     ):
         self._lease, self._tools, self._destination = lease, tools, destination
         self._archive, self._environment = archive, environment
         self._fingerprint, self._deadline = fingerprint, deadline
         self._objects, self._current_objects = objects, current_objects
+        self._records, self._current_records = records, current_records
         self._closed = self._entered = False
 
     def replace(self):
@@ -361,12 +371,24 @@ class PreparedNativeReplacement:
             # inspected derived tables, with RESTRICT, while the namespace stays closed.
             # A failure here or later stays outcome-unknown; it never authorizes replay.
             tables = [obj["table"] for obj in self._current_objects if obj["present"]]
+            tables += [name for obj in self._current_records for name in obj["tables"]]
             if tables:
                 with self._lease._connection.transaction():
                     self._bound_statement()
                     self._lease._connection.execute(
                         sql.SQL("DROP TABLE {}").format(
                             sql.SQL(",").join(sql.Identifier(table) for table in tables)
+                        )
+                    )
+            functions = [name for obj in self._current_records for name in obj["functions"]]
+            if functions:
+                with self._lease._connection.transaction():
+                    self._bound_statement()
+                    self._lease._connection.execute(
+                        sql.SQL("DROP FUNCTION {}").format(
+                            sql.SQL(",").join(
+                                sql.SQL("{}()").format(sql.Identifier(name)) for name in functions
+                            )
                         )
                     )
             self._tools._run(
@@ -396,6 +418,14 @@ class PreparedNativeReplacement:
                                 sql.Identifier(obj["table"]), sql.Identifier(obj["runtime_user"])
                             )
                         )
+                for obj in self._records:
+                    self._bound_statement()
+                    self._lease._connection.execute(
+                        sql.SQL("GRANT SELECT,INSERT ON {} TO {}").format(
+                            sql.SQL(",").join(map(sql.Identifier, obj["tables"])),
+                            sql.Identifier(obj["runtime_user"]),
+                        )
+                    )
             remaining = int(self._deadline - time.monotonic())
             if remaining < 1:
                 raise CoreStorageUnavailable("Replacement inspection deadline elapsed.")
@@ -455,16 +485,24 @@ def prepare_replacement(
         digest, _size = _hash(envelope, deadline)
         if type(expected_archive_digest) is not str or digest != expected_archive_digest:
             raise CoreStorageUnavailable("Native archive differs from retained provenance.")
-        objects = unpack(envelope, archive, deadline)
+        metadata = unpack(envelope, archive, deadline)
+        objects, records = metadata["native_vectors"], metadata["record_fields"]
         validate_manifest(
             objects,
             table_names=[name for name, _count in expected_fingerprint.table_counts],
             runtime_user=lease._namespace._runtime.user,
         )
-        _require_roster(tools, archive, destination.namespace, deadline, objects)
+        validate_record_manifest(
+            records,
+            table_names=[name for name, _count in expected_fingerprint.table_counts],
+            runtime_user=lease._namespace._runtime.user,
+        )
+        _require_roster(tools, archive, destination.namespace, deadline, objects, records)
         lease._require_open()
         with postgresql_read_snapshot(lease._connection):
-            current_objects = require_catalog(lease._connection).get("native_vectors", [])
+            current_catalog = require_catalog(lease._connection)
+            current_objects = current_catalog.get("native_vectors", [])
+            current_records = current_catalog.get("record_fields", [])
             require_archive_environment(lease._connection, objects)
         with _environment(destination) as environment:
             prepared = PreparedNativeReplacement(
@@ -477,6 +515,8 @@ def prepare_replacement(
                 deadline,
                 objects,
                 current_objects,
+                records,
+                current_records,
             )
             try:
                 yield prepared

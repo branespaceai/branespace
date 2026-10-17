@@ -1,4 +1,25 @@
-# PostgreSQL storage proof
+# PostgreSQL adapter R&D notes
+
+## Current fresh-schema storage boundary — 2026-10-18
+
+Branespace-managed relational state belongs to the selected PostgreSQL database,
+including commands, structured content, vectors and native plugin record fields.
+Physical uploads and generated artifacts remain in file storage. An explicitly
+selected, separately owned external plugin database remains optional. Neither
+that option nor failed PostgreSQL admission permits a hidden SQLite fallback.
+
+Native record preparation now uses separate operator maintenance authority;
+runtime sessions expose typed DML only. Exact prepared schemas are checked before
+activation/restart and included in native backup/restore. Personal factory and
+managed maintenance paths have focused disposable evidence. Running-service
+coordination, remaining provider implementations and full release qualification
+are unfinished. See the [current record-storage checkpoint](../../../../docs/design/plugins/local-record-storage.md#postgresql-rd-checkpoint--2026-10-18).
+
+The sections below retain earlier R&D checkpoints. Their older private-SQLite
+implementations were superseded by the owner-approved unified-instance storage
+correction. They are historical evidence, not permission to split managed data.
+
+## Earlier runtime proof checkpoints
 
 This is an R&D adapter for the admitted `managed-core.model-only.v1` service
 profile, not an eligible complete personal Core backend. SQLite remains bundled
@@ -71,8 +92,9 @@ busy selection custody or failed persistence omits the observation without
 failing or replaying the model call.
 
 The separate runtime session now supports actual activation and registration,
-including plugin-private SQLite migrations. Lifecycle checks and metadata receipts
-use the selected Core session; private SQL and its canonical migration ledger
+which at this earlier checkpoint included plugin-private SQLite migrations.
+That split is superseded by the current boundary above. Lifecycle checks and metadata receipts
+used the selected Core session; private SQL and its canonical migration ledger
 remain in the exact plugin's local database. Explicit retry reconciles a missing
 Core receipt without reapplying committed private SQL. Unknown acknowledgement
 does not trigger an automatic retry. Lifecycle and runtime-artifact history are
@@ -358,7 +380,8 @@ exact grants and message cardinality through its mounted runtime's selected
 storage/history/private owner. Real HTTP model and maintenance consent precede
 ranking preparation. Stale settings, revoked model grants, disabled providers and
 changed history reject retained plans; inspection/planning invokes no embedding.
-Private Local Vector migrations run unchanged. Fresh and incremental message-source
+This earlier checkpoint still ran private Local Vector migrations; the current
+unified-storage implementation supersedes that arrangement. Fresh and incremental message-source
 worker execution now uses the selected Core session as well: bounded canonical
 grant enumeration, Job selection, source changes, exact-operation coordination,
 model-child grants, mandatory embedding facts and optional traces. Coordination
@@ -401,7 +424,8 @@ and Jobs but reuse the completed base without a model call. Changed preprocessin
 requires explicit unseeded rebuilding; missing historical artifacts leave the
 operation unavailable. Historical provenance authorizes neither execution nor
 disclosure. These checks use real Local Vector code and selected Core participants;
-its private SQLite vector store remains the plugin's implementation detail.
+its former private SQLite vector store was superseded by the selected database
+vector ports.
 The personal federation query now also reads readiness, exact promotion and
 maintenance permission through captured selected participants. An actual indexed
 message query returns private targets and settles its canonical query receipt
@@ -454,7 +478,8 @@ contiguous canonical change feed is a separate read participant; private record
 counts, canonical materialization and final claims use the captured history and
 principal. Replacement indexes the current version, tombstones remove targets,
 and a fresh worker recovers a lost completed receipt without another embedding.
-The provider's private SQLite index remains its own implementation detail.
+The former private SQLite index was superseded by selected-database vector
+storage; it is not an allowed current data split.
 
 Resource ownership is checked before materialization, worker disclosure and
 model dispatch. Losing ownership after preparation or before result release
@@ -828,8 +853,8 @@ Migration 0041 admits only the exact optional-context v2 turn and presenter
 profiles. Existing tool-operation and proposal-rejection migrations now live in
 the `tools` resource group; their version, name, order and checksum are unchanged.
 Selection is verified at application composition and by selected-store readback.
-Adapters have no knowledge of another engine, and plugin-private SQLite remains
-valid. General Core eligibility and the final integrated development rehearsal
+Adapters have no knowledge of another engine. The private SQLite arrangement
+used at this checkpoint has since been superseded for Branespace-managed data. General Core eligibility and the final integrated development rehearsal
 remain unfinished. Exact selections and evidence are recorded in
 `docs/design/platforms/core-storage-execution.md`.
 
@@ -885,8 +910,8 @@ publication. The existing preparation-change query accepts an explicit writer
 scope so this final check shares the output transaction; each adapter validates
 its own scope and connection. The old snapshot-only call remains unchanged.
 No new migration, engine policy, operator protocol or cross-adapter import is
-introduced. Plugin-private SQLite storage remains valid alongside selected Core
-PostgreSQL.
+introduced. This earlier checkpoint's plugin-private SQLite storage was later
+superseded by the selected PostgreSQL store for Branespace-managed state.
 
 The new construction module has 52 passing paired checks across text v1, optional
 context v2, instruction v3 and unified v4. It covers real workers, the selected

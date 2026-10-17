@@ -1,0 +1,263 @@
+"""Operator-only record DDL, excluded by personal or managed maintenance custody."""
+
+from psycopg import Error, sql
+
+from branespace.data_layer.domain_record_fields.layout import COMPILER_ID
+from branespace.data_layer.domain_record_fields.preparation import (
+    EVENT_SOURCE,
+    LAYOUT_BRANE_TYPE,
+    PREPARATION_BRANE_TYPE,
+    digest,
+    layout_facts,
+    object_facts,
+)
+from branespace.data_layer.postgresql.database.catalog import read_catalog
+from branespace.data_layer.postgresql.database.connection import (
+    PostgreSQLDestination,
+    open_connection,
+)
+from branespace.data_layer.postgresql.database.schema import _initialization_lock
+from branespace.data_layer.postgresql.runtime.personal import _require_personal_namespace
+from branespace.data_layer.postgresql.runtime.provider_selection import require_selected_revision
+from branespace.data_layer.postgresql.substrate.graph import (
+    PostgreSQLBraneStore,
+    PostgreSQLRelationStore,
+)
+from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+from branespace.kernel.services.branes.service import BraneRegistryService
+
+from .record_recovery import SchemaCatalog, record_catalog, require, require_grants
+from .record_schema import schema_plan
+
+
+class SchemaJournal(SchemaCatalog):
+    def __init__(self, connection, transactions, runtime):
+        super().__init__(connection, transactions)
+        self.runtime = runtime
+        self.registry = BraneRegistryService(
+            branes=PostgreSQLBraneStore(connection, transactions),
+            relations=PostgreSQLRelationStore(connection, transactions),
+            events=self.events,
+            transactions=transactions,
+        )
+
+    def append(self, phase, brane_id, facts):
+        return self.events.append(
+            event_type=f"{EVENT_SOURCE}.{phase}.v1",
+            source=EVENT_SOURCE,
+            actor_id="local.node.operator",
+            payload={"brane_id": brane_id, **facts},
+        )
+
+    def enter(self, plan, scope):
+        current = self.preparation(plan)
+        if current is not None:
+            require(current["runtime_user"] == self.runtime.user)
+            return
+        catalog = read_catalog(self._connection)
+        names = {
+            row["name"] for key in ("relations", "functions", "triggers") for row in catalog[key]
+        }
+        for layout, objects in zip(plan.layouts, plan.objects, strict=True):
+            state = self.layout(layout, objects)
+            if state is not None:
+                require(state["runtime_user"] == self.runtime.user)
+                continue
+            require(not names.intersection(obj.name for obj in objects))
+            require(
+                self._connection.execute(
+                    "SELECT 1 FROM plugin_record_field_layouts WHERE declaring_plugin_id=%s "
+                    "AND record_type_id=%s",
+                    (layout.plugin_id, layout.declaration.record_type_id),
+                ).fetchone()
+                is None
+            )
+        for layout, objects in zip(plan.layouts, plan.objects, strict=True):
+            if self.layout(layout, objects) is not None:
+                continue
+            brane = self.registry.create_brane_in_current_transaction(
+                scope=scope, brane_type=LAYOUT_BRANE_TYPE, actor_id="local.node.operator"
+            )
+            facts = {**layout_facts(layout, objects), "runtime_user": self.runtime.user}
+            event = self.append("layout_entered", brane.id, facts)
+            self._connection.execute(
+                "INSERT INTO plugin_record_field_layouts(layout_digest,declaring_plugin_id,record_type_id,"
+                "declaration_digest,compiler_id,root_table,runtime_user,layout_brane_id,intent_event_id) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (
+                    layout.layout_digest,
+                    layout.plugin_id,
+                    layout.declaration.record_type_id,
+                    layout.declaration_digest,
+                    COMPILER_ID,
+                    layout.root.name,
+                    self.runtime.user,
+                    brane.id,
+                    event.id,
+                ),
+            )
+            with self._connection.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO plugin_record_field_objects(layout_digest,ordinal,object_name,object_kind,"
+                    "definition_digest) VALUES (%s,%s,%s,%s,%s)",
+                    [
+                        (
+                            layout.layout_digest,
+                            index,
+                            obj["name"],
+                            obj["kind"],
+                            obj["definition_digest"],
+                        )
+                        for index, obj in enumerate(object_facts(objects))
+                    ],
+                )
+        brane = self.registry.create_brane_in_current_transaction(
+            scope=scope, brane_type=PREPARATION_BRANE_TYPE, actor_id="local.node.operator"
+        )
+        event = self.append(
+            "preparation_entered", brane.id, {**plan.facts, "runtime_user": self.runtime.user}
+        )
+        request = plan.request
+        self._connection.execute(
+            "INSERT INTO plugin_record_schema_preparations(request_digest,declaring_plugin_id,plugin_version,"
+            "manifest_digest,runtime_artifact_revision,runtime_user,preparation_brane_id,intent_event_id) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                plan.digest,
+                request.plugin_id,
+                request.plugin_version,
+                request.manifest_digest,
+                request.runtime_artifact_revision,
+                self.runtime.user,
+                brane.id,
+                event.id,
+            ),
+        )
+        with self._connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO plugin_record_preparation_layouts(request_digest,layout_digest,ordinal) "
+                "VALUES (%s,%s,%s)",
+                [
+                    (plan.digest, layout.layout_digest, index)
+                    for index, layout in enumerate(plan.layouts)
+                ],
+            )
+
+    def materialize(self, plan):
+        # PostgreSQL DDL is transactional. A pending intent must have no objects:
+        # present objects without completion cannot be adopted or retried blindly.
+        read_catalog(self._connection)
+        pending = []
+        for layout, objects in zip(plan.layouts, plan.objects, strict=True):
+            row = self.layout(layout, objects)
+            require(row is not None and row["runtime_user"] == self.runtime.user)
+            if row["completion_event_id"] is None:
+                pending.append((layout, objects, row))
+        identities = {layout.root.name + "_id" for layout, _, _ in pending}
+        objects = [obj for _, objects, _ in pending for obj in objects]
+        ordered = [obj for obj in objects if obj.name in identities]
+        ordered += [obj for obj in objects if obj.name not in identities]
+        for obj in ordered:
+            self._connection.execute(obj.sql)
+        for _, objects, _ in pending:
+            tables = [obj.name for obj in objects if obj.kind == "table"]
+            self._connection.execute(
+                sql.SQL("GRANT SELECT,INSERT ON {} TO {}").format(
+                    sql.SQL(",").join(map(sql.Identifier, tables)),
+                    sql.Identifier(self.runtime.user),
+                )
+            )
+        catalog = read_catalog(self._connection, verify_record_fields=False)
+        for layout, objects, row in pending:
+            observed = record_catalog(catalog, object_facts(objects))
+            require_grants(
+                self._connection,
+                [obj.name for obj in objects if obj.kind == "table"],
+                self.runtime.user,
+            )
+            catalog_digest = digest(observed)
+            event = self.append(
+                "layout_settled",
+                row["layout_brane_id"],
+                {
+                    **layout_facts(layout, objects),
+                    "runtime_user": self.runtime.user,
+                    "catalog_digest": catalog_digest,
+                },
+            )
+            self._connection.execute(
+                "UPDATE plugin_record_field_layouts SET catalog_digest=%s,completion_event_id=%s "
+                "WHERE layout_digest=%s AND completion_event_id IS NULL",
+                (catalog_digest, event.id, layout.layout_digest),
+            )
+        current = self.preparation(plan)
+        require(current is not None)
+        if current["completion_event_id"] is None:
+            event = self.append(
+                "preparation_settled",
+                current["preparation_brane_id"],
+                {**plan.facts, "runtime_user": self.runtime.user},
+            )
+            self._connection.execute(
+                "UPDATE plugin_record_schema_preparations SET completion_event_id=%s "
+                "WHERE request_digest=%s AND completion_event_id IS NULL",
+                (event.id, plan.digest),
+            )
+        return self.require_prepared(plan.request)
+
+
+def prepare_under_custody(connection, runtime, request, require_current):
+    """Internal adapter entry; its caller retains native maintenance exclusion."""
+    plan = schema_plan(request)
+    transactions = PostgreSQLUnitOfWork(connection)
+    journal = SchemaJournal(connection, transactions, runtime)
+    try:
+        with transactions.transaction() as scope:
+            require_current()
+            journal.enter(plan, scope)
+        with transactions.transaction():
+            require_current()
+            receipt = journal.materialize(plan)
+        return receipt
+    except Error as exc:
+        raise RecordSchemaUnavailable("Native record preparation is unavailable.") from exc
+
+
+class PostgreSQLRecordSchemaMaintenance:
+    def __init__(self, operator, runtime, revision):
+        require(
+            type(operator) is PostgreSQLDestination
+            and type(runtime) is PostgreSQLDestination
+            and type(revision) is CoreStorageRevision
+            and operator.user != runtime.user
+        )
+        require(
+            all(
+                getattr(operator, name) == getattr(runtime, name)
+                for name in (
+                    "host",
+                    "port",
+                    "database",
+                    "namespace",
+                    "local_tcp",
+                    "tls_ca_certificate",
+                    "tls_root_certificate",
+                    "tls_root_sha256",
+                )
+            )
+        )
+        self.operator, self.runtime, self.revision = operator, runtime, revision
+
+    def prepare(self, request):
+        with (
+            open_connection(self.operator) as connection,
+            _initialization_lock(connection, self.operator.namespace),
+        ):
+
+            def require_current():
+                _require_personal_namespace(connection)
+                require_selected_revision(connection, self.revision)
+
+            return prepare_under_custody(connection, self.runtime, request, require_current)

@@ -1,85 +1,26 @@
 """Exact native catalog plans and canonical preparation receipt readback."""
 
-import hashlib
-from dataclasses import dataclass
-
-from branespace.data_layer.domain_record_fields.layout import COMPILER_ID, compile_record_layout
+from branespace.data_layer.domain_record_fields.layout import COMPILER_ID
+from branespace.data_layer.domain_record_fields.preparation import (
+    EVENT_SOURCE,
+    LAYOUT_BRANE_TYPE,
+    PREPARATION_BRANE_TYPE,
+    build_schema_plan,
+    layout_facts,
+    object_facts,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.storage import (
     RecordSchemaReceipt,
-    RecordSchemaRequest,
     RecordSchemaUnavailable,
 )
 
 from .field_schema import record_schema_objects
 
-EVENT_SOURCE = "kernel.storage.plugin_record_schema"
-LAYOUT_BRANE_TYPE = "kernel.plugin.record_schema_layout"
-PREPARATION_BRANE_TYPE = "kernel.plugin.record_schema_preparation"
-
-
-def digest(value):
-    return "sha256:" + hashlib.sha256(canonical_json_bytes(value)).hexdigest()
-
-
-def object_facts(objects):
-    return [
-        {
-            "name": item.name,
-            "kind": item.kind,
-            "definition_digest": "sha256:" + hashlib.sha256(item.sql.encode()).hexdigest(),
-        }
-        for item in objects
-    ]
-
-
-def layout_facts(layout, objects):
-    return {
-        "plugin_id": layout.plugin_id,
-        "record_type_id": layout.declaration.record_type_id,
-        "declaration_digest": layout.declaration_digest,
-        "compiler_id": COMPILER_ID,
-        "layout_digest": layout.layout_digest,
-        "root_table": layout.root.name,
-        "objects": object_facts(objects),
-    }
-
-
-@dataclass(frozen=True, slots=True)
-class SchemaPlan:
-    request: RecordSchemaRequest
-    layouts: tuple
-    objects: tuple
-
-    @property
-    def facts(self):
-        return {
-            **self.request.facts,
-            "compiler_id": COMPILER_ID,
-            "layouts": [
-                {
-                    "layout_digest": layout.layout_digest,
-                    "definition_digest": digest(layout_facts(layout, objects)),
-                }
-                for layout, objects in zip(self.layouts, self.objects, strict=True)
-            ],
-        }
-
-    @property
-    def digest(self):
-        return digest(self.facts)
-
 
 def schema_plan(request):
-    if type(request) is not RecordSchemaRequest:
-        raise RecordSchemaUnavailable("An exact native record request is required.")
-    layouts = tuple(compile_record_layout(request.plugin_id, item) for item in request.declarations)
-    return SchemaPlan(
-        request,
-        layouts,
-        tuple(record_schema_objects(layout, declarations=layouts) for layout in layouts),
-    )
+    return build_schema_plan(request, record_schema_objects)
 
 
 def inspect_objects(connection, objects, *, allow_missing=False):

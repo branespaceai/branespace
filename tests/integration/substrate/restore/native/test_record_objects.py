@@ -21,6 +21,7 @@ from tests.integration.substrate.restore.native.fixture import PostgreSQLRestore
 
 class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
     arrange = records.SelectedRecordContract.arrange
+    prepare_record_schema = records.PostgreSQLSelectedRecordTests.prepare_record_schema
     prepare = records.SelectedRecordContract.prepare
     create = records.SelectedRecordContract.create
     send = records.SelectedRecordContract.send
@@ -130,13 +131,22 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
         with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
             capture_object_roster(snapshot)
 
-    def test_missing_private_owner_blocks_historical_content_capture(self):
+    def test_foreign_key_protects_historical_private_owner(self):
+        from psycopg.errors import ForeignKeyViolation
+
+        from branespace.data_layer.postgresql.database.connection import open_connection
+
         first, _ = self.record_versions()
-        self.edit_projection(
-            "DELETE FROM resource_ownerships WHERE resource_id=?", (first.record_id,)
-        )
-        with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
-            capture_object_roster(snapshot)
+        with (
+            open_connection(self.operator) as connection,
+            self.assertRaises(ForeignKeyViolation),
+            connection.transaction(),
+        ):
+            connection.execute(
+                "DELETE FROM resource_ownerships WHERE resource_id=%s", (first.record_id,)
+            )
+        with self.snapshot() as snapshot:
+            self.assertEqual(capture_object_roster(snapshot), ())
 
     def test_tampered_content_relation_is_not_canonical_provenance(self):
         first, _ = self.record_versions()
@@ -151,17 +161,24 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
         ):
             capture_object_roster(snapshot)
 
-    def test_missing_historical_database_body_prevents_successful_archive_publication(self):
+    def test_foreign_key_protects_historical_content_from_removal(self):
+        from psycopg.errors import ForeignKeyViolation
+
+        from branespace.data_layer.postgresql.database.connection import open_connection
+
         first, _ = self.record_versions()
-        with self.storage.session() as session, session.transaction() as scope:
-            session.structured_content.remove_references(
-                brane_id=first.current_version_brane_id, scope=scope
+        with (
+            open_connection(self.operator) as connection,
+            self.assertRaises(ForeignKeyViolation),
+            connection.transaction(),
+        ):
+            connection.execute(
+                "DELETE FROM structured_content_references WHERE brane_id=%s",
+                (first.current_version_brane_id,),
             )
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "archive"
-        directory.mkdir(mode=0o700)
-        with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
-            capture_objects(self.home, directory, capture_object_roster(snapshot))
-        self.assertFalse((directory / "objects-000000.json").exists())
+        self.assertIsNotNone(self.database_document(first))
+        with self.snapshot() as snapshot:
+            self.assertEqual(capture_object_roster(snapshot), ())
 
     def test_native_restore_preserves_private_records_and_rejects_the_old_history_reader(self):
         from branespace.app.services.extensions.domain_records.authority import (
@@ -222,15 +239,11 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
             self.provider(history, operator=True).session() as session,
             session.transaction() as scope,
         ):
-            # Deliberately damage only this disposable pre-restore projection
-            # before removing its retained documents; the native FK is enforced.
+            # Remove only the mutable projection. Native historical fields and
+            # their encoding references remain protected by foreign keys.
             session._connection.execute(
                 "DELETE FROM plugin_domain_record_current WHERE record_id=%s", (current.record_id,)
             )
-            for row in (first, current):
-                session.structured_content.remove_references(
-                    brane_id=row.current_version_brane_id, scope=scope
-                )
         with namespace.restoration(expected_history=history, departed=departed) as lease:
             restore_objects(self.home, directory, objects, excluded_resources=())
             with prepare_replacement(
@@ -681,6 +694,210 @@ class PostgreSQLRouterProfileRestoreTests(PostgreSQLRestoreFixture):
             self.assertEqual(session.routing_profiles.get(current.profile_id), current)
         self.assertFalse(database_path(home).exists())
         self.assertFalse(any(path.is_file() for path in (home / "objects").rglob("*")))
+
+
+class PostgreSQLNativeFieldTests(PostgreSQLRestoreFixture):
+    def setUp(self):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.data_layer.postgresql.extensions.record_schema import schema_plan
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+        from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
+
+        super().setUp()
+        self.request = RecordSchemaRequest(
+            PLUGIN,
+            "1.0.0",
+            "sha256:" + "a" * 64,
+            None,
+            (record_declaration(reference=True), record_declaration("target")),
+        )
+        self.plan = schema_plan(self.request)
+        self.layout, self.target = self.plan.layouts
+        self.namespace.drain()
+        with self.namespace.maintenance() as custody:
+            custody.prepare_record_schema(self.request)
+        self.storage = self.provider()
+        with self.storage.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+            self.principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+
+    def publish(self, document, *, layout=None, principal=None, fail_child=False):
+        from unittest.mock import patch
+
+        from psycopg import IntegrityError
+
+        from branespace.data_layer.domain_record_fields.rows import (
+            content_identity,
+            decompose_record,
+        )
+        from branespace.data_layer.postgresql.extensions import domain_records as native
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.domain_records.storage import RecordVersion
+        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
+        from branespace.kernel.services.branes.service import BraneRegistryService
+
+        layout, principal = layout or self.layout, principal or self.principal
+        with self.storage.session() as session, session.transaction() as scope:
+            registry = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            record = registry.create_brane_in_current_transaction(
+                scope=scope,
+                brane_type=layout.declaration.stable_brane_type,
+                actor_id=principal.principal_id,
+            )
+            record_resource_ownership(
+                registry=registry,
+                ownership=session.ownership,
+                transaction_scope=scope,
+                principal_scope=principal,
+                resource_id=record.id,
+                actor_id=principal.principal_id,
+            )
+            version = registry.create_brane_in_current_transaction(
+                scope=scope,
+                brane_type=layout.declaration.version_brane_type,
+                actor_id=principal.principal_id,
+            )
+            session.structured_content.publish(
+                brane_id=version.id,
+                schema_id=layout.declaration.record_schema_id,
+                scope=scope,
+                content=canonical_json_bytes(
+                    {"record_schema_id": layout.declaration.record_schema_id, "value": document}
+                ),
+            )
+            event = session.events.append(
+                event_type=layout.declaration.created_event_type,
+                actor_id=principal.principal_id,
+                source="fixture.native",
+                payload={"record_id": record.id},
+            )
+            key = RecordVersion(
+                record.id, 1, version.id, content_identity(layout, document), event.id
+            )
+            store = session.record_fields.for_private_scope(principal)
+            kwargs = dict(
+                request=self.request,
+                record_type_id=layout.declaration.record_type_id,
+                version=key,
+                document=document,
+                scope=scope,
+            )
+            try:
+                if fail_child:
+                    rows = decompose_record(layout, document)
+                    corrupt = replace(
+                        rows, rows=(*rows.rows[:-1], replace(rows.rows[-1], values=("x" * 90,)))
+                    )
+                    with patch.object(native, "decompose_record", return_value=corrupt):
+                        store.publish(**kwargs)
+                else:
+                    store.publish(**kwargs)
+            except IntegrityError:
+                self.native_integrity_failure = True
+                raise
+        return key
+
+    @contextmanager
+    def native_failure(self):
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        self.native_integrity_failure = False
+        with self.assertRaises(ConversationStorageError):
+            yield
+        self.assertTrue(self.native_integrity_failure)
+
+    def read(self, version, *, layout=None):
+        from unittest.mock import patch
+
+        from branespace.data_layer.postgresql.substrate.content import (
+            PostgreSQLStructuredContentStore,
+        )
+
+        with (
+            self.storage.session(readonly=True) as session,
+            session.read_snapshot(),
+            patch.object(
+                PostgreSQLStructuredContentStore,
+                "read",
+                side_effect=AssertionError("document fallback"),
+            ),
+        ):
+            return session.record_fields.for_private_scope(self.principal).read(
+                request=self.request,
+                record_type_id=(layout or self.layout).declaration.record_type_id,
+                version=version.key,
+            )
+
+    def test_native_fields_preserve_null_unicode_order_and_exact_integer_values(self):
+        from tests.unit.extensions.test_native_record_fields import sample_document
+
+        document = sample_document()
+        version = self.publish(document)
+        self.assertEqual(dict(self.read(version)), document)
+        empty = {"label": "Empty", "text": "", "detail": {}, "tags": []}
+        self.assertEqual(dict(self.read(self.publish(empty))), empty)
+
+    def test_foreign_keys_reject_missing_wrong_type_and_foreign_owner(self):
+        from types import SimpleNamespace
+
+        from branespace.kernel.domain.domain_records.storage import RecordFieldsIntegrityError
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            ConversationStorageContract,
+        )
+
+        target = self.publish({"label": "Correct"}, layout=self.target)
+        wrong = self.publish({"label": "Wrong type"})
+        self.assertEqual(
+            self.read(self.publish({"label": "Linked", "target": target.record_id}))["target"],
+            target.record_id,
+        )
+        foreign = ConversationStorageContract.provision_scope(
+            SimpleNamespace(provider=self.storage)
+        )
+        other = self.publish({"label": "Foreign"}, layout=self.target, principal=foreign)
+        for record_id in (str(uuid4()), wrong.record_id, other.record_id):
+            with self.native_failure():
+                self.publish({"label": "Invalid", "target": record_id})
+        with self.assertRaises(RecordFieldsIntegrityError):
+            self.read(other, layout=self.target)
+
+    def test_child_failure_rolls_back_graph_encoding_and_native_rows(self):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            before = len(session.events.list_events())
+        with self.native_failure():
+            self.publish({"label": "Rollback", "tags": ["ok"]}, fail_child=True)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(len(session.events.list_events()), before)
+            for table in self.layout.tables:
+                self.assertEqual(
+                    session._connection.execute(
+                        f'SELECT count(*) AS n FROM "{table.name}"'
+                    ).fetchone()["n"],
+                    0,
+                )
+
+    def test_missing_child_is_an_integrity_failure_even_with_retained_encoding(self):
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.kernel.domain.domain_records.storage import RecordFieldsIntegrityError
+
+        version = self.publish({"label": "Child", "tags": ["a", "b"]})
+        array = next(field.child for field in self.layout.root.fields if field.name == "tags")
+        items = array.fields[0].child.name
+        with open_connection(self.operator) as connection, connection.transaction():
+            connection.execute(f'ALTER TABLE "{items}" DISABLE TRIGGER "{items}_m"')
+            connection.execute(
+                f'DELETE FROM "{items}" WHERE version_id=%s AND i0=1', (version.version_id,)
+            )
+        with self.assertRaises(RecordFieldsIntegrityError):
+            self.read(version)
 
 
 if __name__ == "__main__":

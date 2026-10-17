@@ -16,6 +16,10 @@ CORE_PROTECTED_TABLES = (
     "memory_initial_vector_origins",
     "memory_initial_vector_layouts",
     "memory_initial_vector_steps",
+    "plugin_record_field_layouts",
+    "plugin_record_field_objects",
+    "plugin_record_schema_preparations",
+    "plugin_record_preparation_layouts",
 )
 
 
@@ -29,10 +33,17 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         "WHERE n.nspname=%s AND c.relkind IN ('r','p','v','m','f') ORDER BY c.relname",
         (runtime.namespace,),
     ).fetchall()
+    record_tables = {
+        row["object_name"]
+        for row in connection.execute(
+            "SELECT object_name FROM plugin_record_field_objects WHERE object_kind='table'"
+        ).fetchall()
+    }
     names = [
         sql.Identifier(item["relname"])
         for item in tables
         if not item["relname"].startswith(("bnv_", "bmv_", "bmo_"))
+        and item["relname"] not in record_tables
     ]
     if names:
         connection.execute(

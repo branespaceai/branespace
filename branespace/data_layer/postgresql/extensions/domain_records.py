@@ -1,7 +1,23 @@
 from __future__ import annotations
 
 from psycopg import Connection
+from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.domain_record_fields.rows import (
+    MAX_FIELD_ROWS,
+    FieldRow,
+    RecordFieldRows,
+    content_identity,
+    decompose_record,
+    reconstruct_record,
+)
+from branespace.data_layer.postgresql.extensions.record_schema import (
+    decode_text,
+    encode_text,
+    identifier,
+    schema_plan,
+    text_columns,
+)
 from branespace.kernel.domain.domain_records.projections import (
     _SHA256_DIGEST_PATTERN,
     DomainRecordCorpusAdvanced,
@@ -12,8 +28,19 @@ from branespace.kernel.domain.domain_records.projections import (
     _next_revision,
     _require_unpadded,
 )
-from branespace.kernel.domain.extensions.domain_records import MAX_ACTIVATED_DOMAIN_RECORD_TYPES
-from branespace.kernel.domain.governance.identity import ResourceAuthorityError
+from branespace.kernel.domain.domain_records.storage import (
+    RecordFieldsIntegrityError,
+    RecordSchemaUnavailable,
+    RecordVersion,
+    RecordVersionKey,
+)
+from branespace.kernel.domain.extensions.domain_records import (
+    MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
+    validate_domain_record_document,
+)
+from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
+
+from .record_recovery import SchemaCatalog
 
 
 class PostgreSQLDomainRecordProjectionStore:
@@ -592,3 +619,158 @@ def _row_from_postgresql(row: dict) -> DomainRecordCurrentRow:
         changed_event_sequence=row["changed_event_sequence"],
         changed_event_at=row["changed_event_at"],
     )
+
+
+class PostgreSQLRecordFields:
+    def __init__(self, connection, *, layout, principal: PrincipalScope):
+        if type(principal) is not PrincipalScope:
+            raise RecordFieldsIntegrityError("Native record private scope is required.")
+        self.connection, self.layout, self.principal = connection, layout, principal
+
+    def _require_transaction(self):
+        if self.connection.info.transaction_status != TransactionStatus.INTRANS:
+            raise RecordFieldsIntegrityError("Native record fields require a coherent transaction.")
+
+    def _require_owner(self, record_id):
+        if (
+            self.connection.execute(
+                "SELECT 1 FROM resource_ownerships WHERE resource_id=%s AND principal_id=%s AND private_space_id=%s",
+                (record_id, self.principal.principal_id, self.principal.private_space_id),
+            ).fetchone()
+            is None
+        ):
+            raise RecordFieldsIntegrityError("Native record owner is unavailable.")
+
+    def publish(self, version: RecordVersion, document):
+        self._require_transaction()
+        if type(version) is not RecordVersion:
+            raise RecordFieldsIntegrityError("Native record version is required.")
+        self._require_owner(version.record_id)
+        # One immutable snapshot binds the row values and the canonical digest.
+        document = validate_domain_record_document(self.layout.declaration, document)
+        fields = decompose_record(self.layout, document)
+        if content_identity(self.layout, document) != version.content_object_id:
+            raise RecordFieldsIntegrityError("Native record content identity differs.")
+        if version.revision == 1:
+            self.connection.execute(
+                f"INSERT INTO {identifier(self.layout.root.name + '_id')}(record_id) VALUES (%s)",
+                (version.record_id,),
+            )
+        tables = {table.name: table for table in self.layout.tables}
+        for row in fields.rows:
+            table = tables[row.table]
+            columns = (*table.keys, *table.value_columns)
+            encoded = tuple(
+                encode_text(value) if column in text_columns(table) and value is not None else value
+                for column, value in zip(table.value_columns, row.values, strict=True)
+            )
+            values = (version.version_id, *row.positions, *encoded)
+            if table is self.layout.root:
+                columns += ("record_id", "revision", "content_object_id", "lifecycle_event_id")
+                values += (
+                    version.record_id,
+                    version.revision,
+                    version.content_object_id,
+                    version.lifecycle_event_id,
+                )
+            self.connection.execute(
+                f"INSERT INTO {identifier(table.name)}({','.join(map(identifier, columns))}) "
+                f"VALUES ({','.join('%s' for _ in values)})",
+                values,
+            )
+
+    def read(self, version: RecordVersionKey):
+        self._require_transaction()
+        if type(version) is not RecordVersionKey:
+            raise RecordFieldsIntegrityError("Native record version is required.")
+        self._require_owner(version.record_id)
+        root = self.connection.execute(
+            f"SELECT record_id,revision,content_object_id,lifecycle_event_id FROM {identifier(self.layout.root.name)} "
+            "WHERE version_id=%s",
+            (version.version_id,),
+        ).fetchone()
+        if root is None or tuple(
+            root[name] for name in ("record_id", "revision", "content_object_id")
+        ) != (
+            version.record_id,
+            version.revision,
+            version.content_object_id,
+        ):
+            raise RecordFieldsIntegrityError("Native record version coordinate differs.")
+        rows = []
+        for table in self.layout.tables:
+            columns = (*table.keys[1:], *table.value_columns)
+            # Empty object rows still carry their exact version key.
+            select = ",".join(map(identifier, columns)) if columns else "version_id"
+            native = self.connection.execute(
+                f"SELECT {select} FROM {identifier(table.name)} WHERE version_id=%s LIMIT %s",
+                (version.version_id, MAX_FIELD_ROWS + 1 - len(rows)),
+            ).fetchall()
+            for row in native:
+                positions = tuple(row[key] for key in table.keys[1:])
+                values = tuple(
+                    decode_text(row[name])
+                    if name in text_columns(table) and row[name] is not None
+                    else row[name]
+                    for name in table.value_columns
+                )
+                rows.append(FieldRow(table.name, positions, values))
+            if len(rows) > MAX_FIELD_ROWS:
+                raise RecordFieldsIntegrityError("Native record row budget exceeded.")
+        return reconstruct_record(
+            self.layout,
+            RecordFieldRows(self.layout.layout_digest, tuple(rows)),
+            expected_content_identity=version.content_object_id,
+        )
+
+
+class PostgreSQLDomainRecordFieldStore:
+    def __init__(self, connection, *, transactions, ownership, principal=None):
+        self._connection = connection
+        self._transactions, self._ownership, self._principal = transactions, ownership, principal
+        self._compiled = None
+
+    def for_private_scope(self, principal):
+        self._ownership.require_private_scope(principal)
+        return type(self)(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=principal,
+        )
+
+    def require_prepared(self, request):
+        return SchemaCatalog(self._connection).require_prepared(request)
+
+    def _fields(self, request, record_type_id):
+        if self._principal is None:
+            raise RecordSchemaUnavailable("Native record access requires a private owner.")
+        self._ownership.require_private_scope(self._principal)
+        # Only pure immutable layout compilation is reused within this session.
+        # Receipt, owner and selected-history checks still run for each operation.
+        if self._compiled is None or self._compiled.request != request:
+            self._compiled = schema_plan(request)
+        plan = self._compiled
+        catalog = SchemaCatalog(self._connection)
+        prepared = catalog.preparation(plan)
+        if prepared is None or prepared["completion_event_id"] is None:
+            raise RecordSchemaUnavailable("Native record preparation is unsettled.")
+        matches = tuple(
+            (layout, objects)
+            for layout, objects in zip(plan.layouts, plan.objects, strict=True)
+            if layout.declaration.record_type_id == record_type_id
+        )
+        if len(matches) != 1:
+            raise RecordSchemaUnavailable("Native record declaration is unavailable.")
+        layout, objects = matches[0]
+        retained = catalog.layout(layout, objects)
+        if retained is None or retained["completion_event_id"] is None:
+            raise RecordSchemaUnavailable("Native record layout is unsettled.")
+        return PostgreSQLRecordFields(self._connection, layout=layout, principal=self._principal)
+
+    def publish(self, *, request, record_type_id, version, document, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._fields(request, record_type_id).publish(version, document)
+
+    def read(self, *, request, record_type_id, version):
+        return self._fields(request, record_type_id).read(version)

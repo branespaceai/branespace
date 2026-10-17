@@ -7,12 +7,12 @@ release qualification.
 
 ## Concrete remaining gap
 
-SQLite's ordinary record writes and reads now use prepared native fields through
-a typed selected-session port. Create/replace publish fields atomically with the
-canonical graph and retained encoding; reads no longer decode that encoding.
-The other four adapters still need this native-field implementation and currently
-refuse record preparation rather than use a serialized fallback. The existing
-`DomainRecordProjectionStore` remains an identity, lifecycle and derived display
+SQLite and PostgreSQL ordinary record writes and reads now use prepared native
+fields through a typed selected-session port. Create/replace publish fields
+atomically with the canonical graph and retained encoding; reads no longer decode that encoding.
+Oracle, MySQL and SQL Server still need this native-field implementation and
+currently refuse record preparation rather than use a serialized fallback. The
+existing `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
 projection, separate from complete native business fields. Running-service
 maintenance orchestration and the report/reference correction below also remain.
 
@@ -394,3 +394,92 @@ running Core is not stopped implicitly. The revised CRM historical report gramma
 exact historical references, owner-level normalization review and cross-engine
 integrated rehearsal remain. No live home was reset, migrated, restarted or
 activated, and no package artifact, compatibility lock or public release was made.
+
+
+## PostgreSQL R&D checkpoint — 2026-10-18
+
+The same selected-session field contract now has an independently native
+PostgreSQL implementation. Pure declaration/layout and plan facts are shared;
+PostgreSQL DDL, drivers, grants, catalog inspection and transactions remain in its
+adapter. Ordinary create/replace/read/tombstone requests use native scalar and
+child tables in their existing writer or snapshot. Fields do not read the
+retained document as a fallback. Foreign keys tie versions to their exact content
+reference, canonical event, stable record type and private owner; triggers retain
+immutable versions and enforce child membership and same-owner references.
+
+PostgreSQL TEXT cannot contain a zero octet. Its adapter therefore uses a
+reversible scalar escape for NUL and backslash, with native checks over logical
+character length. This is a scalar TEXT column, not a JSON document or EAV value
+store. Empty, absent and null values, Unicode, order and exact 64-bit integers
+survive real native round trips. See PostgreSQL's
+[binary and character data distinction](https://www.postgresql.org/docs/current/datatype-binary.html).
+
+Personal preparation is exposed through the admitted factory's maintenance port
+and verifies the captured database revision under the existing initialization
+lock and host maintenance custody. Managed preparation is available only inside
+an explicitly drained native maintenance session. A real admitted service reader
+prevents that session from entering. Neither path implicitly stops active work.
+Ordinary runtime roles have SELECT/INSERT on native field tables, no record DDL,
+and no mutation rights over schema journals. General grant maintenance preserves
+those narrower rights.
+
+Canonical intent commits before preparation. PostgreSQL then commits the generated
+DDL, exact native-catalog digest, grants and completion together. Transaction
+failure leaves intent with no partial objects; explicit reconciliation can retry
+that known absence. Already completed exact layouts are reused across plugin
+releases, while changed meaning under an existing record type is refused.
+Unexplained pre-existing objects and altered native guards cannot acquire a receipt.
+The hot field path checks its current preparation and relevant layout; it does
+not repeatedly inspect unrelated layouts or scan the native catalog.
+
+Native recovery verifies retained schemas against canonical events and normalized
+journals without requiring plugin source files. The version-2 archive envelope
+carries separate closed native-vector and record-field manifests. Restore drops
+only inspected native tables/functions under existing exclusion, uses the exact
+native archive roster, restores the narrow grants and confirms the fingerprint.
+Unknown native-replacement outcomes remain unknown and are never replayed. No
+legacy archive converter was added. Fresh-schema fingerprint and archive-roster
+fixtures were refreshed for the cumulative R&D schema; no distribution bundle,
+compatibility lock or canonical release evidence was rebuilt.
+
+Focused evidence used Python 3.14 with `-B` and `PYTHONPATH=.` in the isolated
+checkout. Actual database checks used new bounded local containers, separate
+operator/runtime roles, random private credentials and synthetic data. The
+initial backup probe rejected the Debian packaging suffix in the tool banner;
+record recovery then used the cached Alpine 17.11 tools matching the existing
+contract. Vector recovery used its existing exact Debian-tool R&D fixture.
+
+```sh
+python -B -m unittest -v \
+  tests.integration.domain_records.test_plugin_record_activation.PostgreSQLRecordPreparationTests \
+  tests.integration.domain_records.test_plugin_record_activation.PostgreSQLPersonalRecordPreparationTests \
+  tests.integration.domain_records.test_selected_records.PostgreSQLSelectedRecordTests \
+  tests.integration.substrate.restore.native.test_record_objects.PostgreSQLRecordObjectBackupTests \
+  tests.integration.substrate.restore.native.test_record_objects.PostgreSQLNativeFieldTests
+
+python -B -m unittest -v \
+  tests.integration.substrate.restore.native.test_native_tools.PostgreSQLNativeToolsTests.test_actual_archive_reproduces_packaged_object_roster \
+  tests.integration.substrate.restore.native.test_fingerprint.PostgreSQLFingerprintTests.test_actual_initializer_reproduces_packaged_catalog_contract \
+  tests.integration.substrate.restore.native_vectors.test_postgresql.PostgreSQLVectorRecoveryTests.test_native_memory_values_receipts_and_catalog_survive_actual_replacement \
+  tests.integration.substrate.restore.native_vectors.test_postgresql.PostgreSQLVectorRecoveryTests.test_failure_after_native_removal_stays_unknown_and_never_replays
+
+python -B -m unittest -v \
+  tests.integration.substrate.restore.native_vectors.test_manifest \
+  tests.unit.extensions.test_native_record_fields \
+  tests.integration.substrate.restore.custody.test_personal_snapshot_inventory.NativeRecordSnapshotTests \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage
+```
+
+These targets and the eighteen shared SQLite activation cases passed **94 distinct
+focused checks**, exercised in cohorts with only failed or changed scenarios
+repeated. Old corruption fixtures were corrected to assert that new
+foreign keys prevent removal of referenced owners/content. Actual restore
+preserved native values and rejected old-history readers. Shared SQLite plan and
+recovery checks also passed. Ruff and eleven affected structure scopes passed;
+this is focused R&D conformance, not complete product or release qualification.
+
+The remaining work is native fields on Oracle/MySQL/SQL Server, automatic
+running-service maintenance coordination, and the saved-report/historical-reference
+and domain-normalization work above. The live development instance, primary
+checkout and plugin checkout were not changed by this checkpoint.

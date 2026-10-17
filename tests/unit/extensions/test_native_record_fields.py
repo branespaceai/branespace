@@ -212,3 +212,24 @@ class NativeRecordFieldLayoutTests(unittest.TestCase):
         for obj in objects:
             self.assertNotIn(malicious, obj.sql)
             self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_[gud])?$")
+
+
+class PostgreSQLScalarEncodingTests(unittest.TestCase):
+    def test_reversible_scalar_encoding_preserves_every_escape_and_unicode(self):
+        from branespace.data_layer.postgresql.extensions.record_schema import (
+            decode_text,
+            encode_text,
+        )
+
+        for value in ("", "\x00", "\\0", "\\", "a\x00😀ž\\0", "quote'and\"semicolon;"):
+            with self.subTest(value=repr(value)):
+                encoded = encode_text(value)
+                self.assertNotIn("\x00", encoded)
+                self.assertEqual(decode_text(encoded), value)
+
+    def test_noncanonical_scalar_escapes_are_not_silently_reinterpreted(self):
+        from branespace.data_layer.postgresql.extensions.record_schema import decode_text
+
+        for value in ("\\", "bad\\x", "bad\\9"):
+            with self.subTest(value=value), self.assertRaises(RecordLayoutUnsupported):
+                decode_text(value)

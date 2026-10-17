@@ -14,6 +14,9 @@ from branespace.data_layer.postgresql.database.probe import probe_initialization
 from branespace.data_layer.postgresql.extensions.composition import (
     PostgreSQLPluginConfigurationProofProvider,
 )
+from branespace.data_layer.postgresql.extensions.record_preparation import (
+    PostgreSQLRecordSchemaMaintenance,
+)
 from branespace.data_layer.postgresql.governance.identity.browser_bindings import (
     PostgreSQLLocalShellBrowserBindingStore,
 )
@@ -64,6 +67,7 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
+        record_schemas=PostgreSQLRecordSchemaMaintenance(operator, runtime, revision),
         native_vector_layouts=PostgreSQLNativeVectorLayoutProvisioner(operator, runtime, revision),
         memory_native_vector_layouts=PostgreSQLMemoryNativeVectorLayoutProvisioner(
             operator, runtime, revision

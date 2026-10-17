@@ -652,6 +652,36 @@ class SQLiteSelectedRecordTests(SelectedRecordContract, unittest.TestCase):
 
 
 class PostgreSQLSelectedRecordTests(SelectedRecordContract, PostgreSQLRestoreFixture):
+    def prepare_record_schema(self):
+        from branespace.app.runtime.plugins.sources import (
+            discover_activation_manifest_candidates,
+            discover_source_plugins,
+        )
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            activation_runtime_artifact_phase_result,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.services.extensions.plugins.activation import (
+            activation_candidate_for,
+            manifest_contract_digest,
+        )
+
+        candidates = discover_activation_manifest_candidates(discover_source_plugins((self.root,)))
+        manifest = activation_candidate_for(fixture.PLUGIN_ID, candidates).manifest
+        phase = activation_runtime_artifact_phase_result(
+            app_home=self.home, plugin_id=manifest.id, activation_candidates=candidates
+        )
+        request = RecordSchemaRequest(
+            manifest.id,
+            manifest.version,
+            manifest_contract_digest(manifest),
+            phase.runtime_artifact_revision,
+            manifest.domain_record_types,
+        )
+        self.namespace.drain()
+        with self.namespace.maintenance() as custody:
+            custody.prepare_record_schema(request)
+
     def setUp(self):
         super().setUp()
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
@@ -678,8 +708,10 @@ class PostgreSQLSelectedRecordTests(SelectedRecordContract, PostgreSQLRestoreFix
             namespace.capture(expected_history=history, departed=departed) as lease,
             lease.snapshot() as snapshot,
         ):
-            self.assertEqual(
-                capture_object_roster(snapshot), ((record.record_id, record.content_object_id),)
+            self.assertEqual(capture_object_roster(snapshot), ())
+            self.assertTrue(record.content_object_id)
+            self.assertTrue(
+                any(name.startswith("dr_") for name, _ in snapshot.fingerprint().table_counts)
             )
 
 

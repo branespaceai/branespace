@@ -132,7 +132,7 @@ class NativeRecoveryFixture(PostgreSQLMemoryFixture):
 
     def manifest(self):
         with self.archive_path.open("rb") as source, tempfile.TemporaryFile(buffering=0) as raw:
-            return unpack(source, raw, time.monotonic() + 10)
+            return unpack(source, raw, time.monotonic() + 10)["native_vectors"]
 
     def restore(self, artifact):
         identity = self.initialization_identity
