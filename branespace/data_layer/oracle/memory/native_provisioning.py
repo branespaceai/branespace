@@ -44,6 +44,11 @@ class OracleMemoryNativeVectorLayoutProvisioner:
         require_separate_targets(operator, runtime, revision)
         self._operator, self._runtime, self._revision = operator, runtime, revision
 
+    def prepare_initial_layout(self, request):
+        from branespace.data_layer.oracle.memory.initial_provisioning import prepare_initial_layout
+
+        return prepare_initial_layout(self, request)
+
     def prepare_rebuild_layout(self, request):
         with self._custody(request) as (connection, transactions, journal, current, key, rebuild):
             _step(

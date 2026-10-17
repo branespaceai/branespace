@@ -184,12 +184,52 @@ CREATE TABLE memory_native_vector_steps (
 )
 /
 
+CREATE TABLE memory_initial_vector_origins (
+    operation_id VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+    intent_event_id VARCHAR2(36 CHAR) NOT NULL UNIQUE,
+    scope_key VARCHAR2(64 CHAR) NOT NULL,
+    observation_id VARCHAR2(255 CHAR) NOT NULL,
+    generation_pin VARCHAR2(255 CHAR) NOT NULL,
+    space_digest VARCHAR2(71 CHAR) NOT NULL,
+    desired_settings_revision VARCHAR2(255 CHAR) NOT NULL,
+    UNIQUE(scope_key,observation_id),
+    UNIQUE(scope_key,generation_pin),
+    FOREIGN KEY(intent_event_id) REFERENCES events(id),
+    FOREIGN KEY(scope_key,observation_id) REFERENCES memory_corpus_observations(scope_key,observation_id),
+    FOREIGN KEY(space_digest) REFERENCES relevance_vector_spaces(space_digest)
+)
+/
+CREATE TABLE memory_initial_vector_layouts (
+    operation_id VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+    request_digest VARCHAR2(71 CHAR) NOT NULL,
+    FOREIGN KEY(operation_id) REFERENCES memory_initial_vector_origins(operation_id),
+    CHECK(REGEXP_LIKE(request_digest,'^sha256:[0-9a-f]{64}$','c'))
+)
+/
+CREATE TABLE memory_initial_vector_steps (
+    operation_id VARCHAR2(36 CHAR) NOT NULL,
+    step VARCHAR2(8 CHAR) NOT NULL CHECK(step IN ('table','grant','index')),
+    intent_event_id VARCHAR2(36 CHAR) NOT NULL UNIQUE,
+    completion_event_id VARCHAR2(36 CHAR) UNIQUE,
+    PRIMARY KEY(operation_id,step),
+    FOREIGN KEY(operation_id) REFERENCES memory_initial_vector_layouts(operation_id),
+    FOREIGN KEY(intent_event_id) REFERENCES events(id),
+    FOREIGN KEY(completion_event_id) REFERENCES events(id),
+    CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
+)
+/
+
 -- Expose exact completed Memory index definitions without catalog-wide privileges.
 CREATE VIEW memory_vector_index_metadata BEQUEATH DEFINER AS
-SELECT job_id,
+SELECT layout_id,origin_kind,
     DBMS_METADATA.GET_DDL('VECTOR_INDEX',
-        'BMV_' || SUBSTR(RAWTOHEX(STANDARD_HASH(job_id,'SHA256')),1,24) || '_A') AS definition
-FROM memory_native_vector_steps
-WHERE step='index' AND completion_event_id IS NOT NULL
+        table_prefix || SUBSTR(RAWTOHEX(STANDARD_HASH(layout_id,'SHA256')),1,24) || '_A') AS definition
+FROM (
+    SELECT job_id AS layout_id,'rebuild' AS origin_kind,'BMV_' AS table_prefix
+    FROM memory_native_vector_steps WHERE step='index' AND completion_event_id IS NOT NULL
+    UNION ALL
+    SELECT operation_id AS layout_id,'initial' AS origin_kind,'BMO_' AS table_prefix
+    FROM memory_initial_vector_steps WHERE step='index' AND completion_event_id IS NOT NULL
+)
 WITH READ ONLY
 /

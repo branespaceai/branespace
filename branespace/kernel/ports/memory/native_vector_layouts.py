@@ -1,17 +1,23 @@
-"""Host-only preparation of a Memory rebuild's selected-database vector layout.
+"""Host-only preparation of selected-database Memory vector layouts.
 
-The existing acquired Job authorizes the exact target. This port accepts no SQL,
+A live Observe intent or acquired rebuild Job binds the exact target. This port accepts no SQL,
 credential, source path or ranking policy, and grants no authority to a plugin.
 Preparing a table is not index readiness, vector publication or promotion.
 """
 
 import re
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.memory.corpus import require_identifier
+
+if TYPE_CHECKING:
+    from .native_initial_layouts import (
+        MemoryInitialVectorLayoutReceipt,
+        MemoryInitialVectorLayoutRequest,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +60,16 @@ class MemoryNativeVectorIndexReceipt:
 
 
 class MemoryNativeVectorLayoutProvisioner(Protocol):
+    def prepare_initial_layout(
+        self, request: MemoryInitialVectorLayoutRequest
+    ) -> MemoryInitialVectorLayoutReceipt:
+        """Prepare native storage before the first atomic retained publication.
+
+        Host composition supplies the live Observe intent and exact successful
+        embedding space. This neither invokes a model nor publishes Memory data.
+        """
+        ...
+
     def prepare_rebuild_layout(
         self, request: MemoryNativeVectorLayoutRequest
     ) -> MemoryNativeVectorLayoutReceipt:

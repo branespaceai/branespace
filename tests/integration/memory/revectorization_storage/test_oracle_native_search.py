@@ -194,7 +194,7 @@ class OracleNativeMemorySearchTests(OracleVectorFixture, unittest.TestCase):
             with self.assertRaises(self.native_error):
                 execute(
                     connection,
-                    "DELETE FROM memory_vector_index_metadata WHERE job_id=:job",
+                    "DELETE FROM memory_vector_index_metadata WHERE layout_id=:job",
                     {"job": request.job_id},
                 )
             connection.rollback()

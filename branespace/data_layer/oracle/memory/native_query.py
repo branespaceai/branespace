@@ -9,7 +9,6 @@ from branespace.data_layer.oracle.memory.native_indexes import (
     INDEX_RECIPE,
     index_name,
 )
-from branespace.data_layer.oracle.memory.native_layout import layout_name
 from branespace.data_layer.oracle.memory.native_publication import prepared_layout
 from branespace.data_layer.oracle.models.native_vector_indexes import require_ivf_recipe
 from branespace.data_layer.oracle.models.native_vector_values import to_native
@@ -29,11 +28,10 @@ def _prepared(store, owner, pin):
     )
     if prepared is None:
         return None
-    job_id, journal = prepared
-    completed = journal.read("index")
+    completed = prepared.journal.read("index")
     if completed is None or completed["completion_event_id"] is None:
         raise MemoryCorpusStorageError("Memory native index has not settled.")
-    return job_id
+    return prepared
 
 
 def search_profile(store, *, owner, pin):
@@ -66,18 +64,20 @@ def search_candidates(
     key = store._key(owner)
     generation = store._expect(key, generation_pin)
     require_vector_bytes(query_f32le, generation.vector_space)
-    job_id = _prepared(store, owner, generation_pin)
-    if job_id is None:
+    prepared = _prepared(store, owner, generation_pin)
+    if prepared is None:
         raise MemoryCorpusStorageError("Memory native index is unavailable.")
     connection = store._connection
     namespace = row(connection, "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS name FROM dual")[
         "name"
     ]
-    with session_lock(connection, namespace, "memory-vector:" + job_id, shared=True) as custody:
-        require_query_index(store, namespace, owner, job_id)
+    with session_lock(
+        connection, namespace, "memory-vector:" + prepared.identity, shared=True
+    ) as custody:
+        require_query_index(store, namespace, owner, prepared)
         found = rows(
             connection,
-            candidate_sql(job_id),
+            candidate_sql(prepared.table),
             {
                 "owner_key": key,
                 "pin": generation_pin,
@@ -105,9 +105,9 @@ def search_candidates(
     return tuple(result)
 
 
-def require_query_index(store, namespace, owner, job_id):
+def require_query_index(store, namespace, owner, prepared):
     connection = store._connection
-    table, index = layout_name(job_id), index_name(layout_name(job_id))
+    table, index = prepared.table, index_name(prepared.table)
     actual = row(
         connection,
         "SELECT table_owner,table_name,index_type,index_subtype,status,visibility,uniqueness,degree "
@@ -131,24 +131,28 @@ def require_query_index(store, namespace, owner, job_id):
         raise MemoryCorpusStorageError("Exact Memory native index is unavailable.")
     metadata = row(
         connection,
-        "SELECT definition FROM memory_vector_index_metadata WHERE job_id=:job",
-        {"job": job_id},
+        "SELECT definition FROM memory_vector_index_metadata WHERE layout_id=:id AND origin_kind=:origin",
+        {"id": prepared.identity, "origin": prepared.origin},
     )
-    rebuild = store.read_rebuild(owner=owner, job_id=job_id)
-    if metadata is None or rebuild is None or rebuild.state != "promoted":
-        raise MemoryCorpusStorageError("Memory native index promotion is unavailable.")
+    empty = True
+    if prepared.origin == "rebuild":
+        rebuild = store.read_rebuild(owner=owner, job_id=prepared.identity)
+        if rebuild is None or rebuild.state != "promoted":
+            raise MemoryCorpusStorageError("Memory native index promotion is unavailable.")
+        empty = rebuild.checkpoint_sequence == 0
+    if metadata is None:
+        raise MemoryCorpusStorageError("Memory native index definition is unavailable.")
     require_ivf_recipe(
         metadata["definition"],
         namespace,
         table=table,
         index=index,
         recipe=INDEX_RECIPE,
-        empty=rebuild.checkpoint_sequence == 0,
+        empty=empty,
     )
 
 
-def candidate_sql(job_id):
-    table = layout_name(job_id)
+def candidate_sql(table):
     index = index_name(table)
     # Eligibility precedes native top-k. The explicit minimum enables iterative
     # IVF nomination when many near neighbours are excluded by relational facts.

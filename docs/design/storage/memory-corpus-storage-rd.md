@@ -1264,3 +1264,127 @@ Memory generation; managed composition and the other native adapters remain
 outstanding. The complete fresh-instance/installed workflow, backup/restore and
 release qualification are not claimed. The live dev home was not reset,
 restarted, migrated or activated, and no release artifact or dependent pin changed.
+
+## Initial Memory native storage adapter (R&D, 2026-10-17)
+
+The Oracle adapter can now prepare the first Memory generation through a closed
+host-only request anchored to an existing canonical Observe intent and its exact
+reserved observation. This implements the accepted ADR-175 online-provisioning
+boundary; it does not introduce an empty active generation or a synthetic rebuild
+Job. The host must supply the verified successful embedding space, captured owner,
+settings revision and intended generation. Ordinary plugin contexts have not yet
+been connected to this initial preparation port.
+
+The separate operator connection verifies the selected namespace/history,
+unended Observe intent, plugin/binding/causal identity and reserved observation.
+It holds the existing shared general-maintenance barrier and exact-layout owner
+lock. Adapter-derived table names and the typed space determine native fixed-width
+FLOAT32 columns. No caller-supplied SQL, name, credential or DDL callback is added.
+The shared Journal now supports an operator-owned operation identifier as well as
+the existing rebuild Job identifier; message and rebuild behavior is unchanged.
+
+Three normalized operator-owned tables retain initial origin, request digest and
+step references in the selected database. Canonical events retain entered and
+settled facts. The space has its existing normalized descriptor; native rows keep
+a foreign key to the corresponding corpus vector revision. Runtime credentials
+can read preparation evidence but cannot mutate it or perform DDL. A second
+Observe operation cannot take over an earlier observation's unresolved preparation.
+Ended observations and unadmitted storage revisions cannot continue preparation.
+Lost acknowledgements are reconciled against exact native definitions; an absent
+object after entered DDL remains unresolved and is not recreated automatically.
+
+Preparation creates an empty native table and the explicitly admitted IVF index;
+it does not retain propositions or activate a generation. The existing first
+retention transaction then inserts the generation, text, vectors, native mirror
+and receipt together. Its savepoint rolls all of them back if the native copy
+fails. Once preparation intent exists for an observation, changing its generation,
+model or settings cannot bypass that intent and select the scan path. Publication
+requires settled table, grants and index receipts. Native recall uses the same
+scoped port and filtering as a rebuilt corpus. The metadata view covers both
+origins without giving the runtime broad catalog privileges.
+
+The executed first-retention query used `VECTOR INDEX / IVF ITERATOR`. An index
+built empty uses Oracle's admitted one-partition normalization, sealed by the
+existing recipe; this is not evidence of scalable search performance for a large
+growing corpus. Training/rebuilding for larger corpora needs its own empirical
+work. No claim of optimal recall, latency or general engine qualification follows
+from these bounded tests.
+
+### Focused verification
+
+All Oracle runs used fresh disposable test namespaces in the local Oracle Free
+23.26.3 container. No live dev home or model service was used. Their command prefix
+from the isolated Core worktree was:
+
+```sh
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/private/tmp/branespace-unified-plugin-storage-20261017/memory \
+PYTHONPATH="$PWD:/private/tmp/branespace-unified-plugin-storage-20261017/memory" \
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+/private/tmp/brane-run-oracle-record-vectors.py
+```
+
+The plugin environment was needed only for the actual-plugin recall regression.
+The initial adapter runs used `PYTHONPATH="$PWD"` without that extra environment.
+Exact selectors and outcomes:
+
+- `tests.integration.memory.revectorization_storage.test_oracle_initial_native.OracleInitialMemoryNativeTests.test_prepares_exact_dimensions_without_activating_or_retaining`:
+  **one check passed in 14.374 seconds**, covering 768 and 1,536 dimensions and
+  reinspection without DDL. Log: `brane-memory-initial-preparation-first.log`.
+- The same class's `test_first_retention_is_atomic_and_native_recall_uses_index`
+  and `test_failed_native_copy_rolls_back_generation_items_and_receipt`, plus
+  `tests.integration.memory.revectorization_storage.test_oracle_native_search.OracleNativeMemorySearchTests.test_empty_index_remains_searchable_after_retention`:
+  **three checks passed in 21.011 seconds**.
+  Log: `brane-memory-initial-publication-first.log`.
+- The original nine-case `test_oracle_initial_native` module run passed seven
+  cases and exposed two fixture assumptions. A dimension of 8,193 is rejected
+  by the public embedding descriptor before the adapter; that case now checks
+  an unadmitted engine profile. Oracle's runtime DELETE rejection is 41900,
+  rather than the assumed older 1031. The corrected class selectors
+  `test_wrong_intent_owner_binding_and_engine_cannot_enter_ddl` and
+  `test_prepared_generation_cannot_be_substituted_and_runtime_cannot_mutate_intent`
+  both passed in **10.838 seconds**. Logs:
+  `brane-memory-initial-adversarial.log` and
+  `brane-memory-initial-adversarial-corrected.log`.
+- The regression command ran the seven-case `test_oracle_native_search` module;
+  `OracleMemoryNativeProvisioningTests` methods
+  `test_index_requires_complete_shadow_and_settled_receipt_before_promotion`,
+  `test_native_publication_rollback_and_subsequent_retention_remain_atomic` and
+  `test_reacquisition_reconciles_same_intent_but_refuses_the_stale_attempt` in
+  `tests.integration.memory.revectorization_storage.test_oracle_native_provisioning`;
+  and `OracleVectorProvisioningTests` methods
+  `test_exact_layout_is_reinspectable_and_runtime_has_no_ddl_or_journal_authority`,
+  `test_lost_table_acknowledgement_reconciles_catalog_without_repeating_create`
+  and `test_absent_object_after_entered_step_is_unresolved_and_never_replayed`
+  in `tests.integration.relevance.storage.test_oracle_vector_provisioning`.
+  All **13 existing regressions passed**, including actual-plugin recall.
+  The same invocation passed the new initial case
+  `test_another_valid_observe_cannot_take_over_unresolved_preparation`.
+  Its remaining fixture initially changed only revision-one's raw artifact field,
+  which is not a new database admission receipt. The corrected selector
+  `OracleInitialMemoryNativeTests.test_unadmitted_storage_revision_stops_before_ddl`
+  tests an unadmitted revision two and passed in **7.885 seconds**. The original
+  15-case invocation took **56.407 seconds**; its failed fixture is not counted
+  as a successful check. Logs: `brane-memory-initial-regressions.log` and
+  `brane-memory-initial-revision-corrected.log`.
+- `-B -m unittest` with the three
+  `tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests`
+  selectors `test_sqlite_code_lives_only_in_data_layer`,
+  `test_kernel_does_not_import_concrete_layers` and
+  `test_data_layer_does_not_import_app_bootstrap_or_surfaces` passed in
+  **7.483 seconds**. Log: `brane-memory-initial-boundaries.log`.
+
+There are **27 distinct passing focused checks** across those runs: eleven
+initial-adapter cases, thirteen existing regressions and three architecture
+checks. The named logs are in `/private/tmp`. Ruff, formatting and diff checks
+passed. Seven affected strict directory scopes passed; see
+`/private/tmp/brane-memory-initial-structure.json`. All 26 exact temporary Oracle
+principals were verified absent in `/private/tmp/brane-memory-initial-cleanup-check.txt`.
+
+Next is host composition and the actual first-retention plugin workflow: capture
+this maintenance port independently of ordinary runtime DML, bind it to the live
+Observe context and its validated embedding result, and complete preparation
+outside the content transaction. No initial setup UI or automatic invocation is
+claimed here. Managed composition, other native adapters, large-corpus index
+training, full fresh-instance rehearsal and backup/restore of this new initial
+origin remain outstanding. This is R&D evidence, not release qualification; no
+release artifacts or dependent pins changed.

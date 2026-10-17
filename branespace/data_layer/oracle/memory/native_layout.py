@@ -125,24 +125,25 @@ def _literal(value):
 
 
 def definition(request, key, rebuild):
+    return generation_definition(layout_name(request.job_id), key, rebuild.target)
+
+
+def generation_definition(table, key, generation):
     columns = (
         ("SCOPE_KEY", "VARCHAR2", 64),
         ("GENERATION_PIN", "VARCHAR2", 255),
         ("MEMORY_ID", "VARCHAR2", 255),
         ("REVISION", "NUMBER", 19),
-        ("VECTOR_DATA", "VECTOR", rebuild.target.vector_space.dimensions),
+        ("VECTOR_DATA", "VECTOR", generation.vector_space.dimensions),
     )
     checks = {
         suffix: name + " IS NOT NULL" for suffix, (name, _, _) in zip("SGMRV", columns, strict=True)
     }
     checks["O"] = (
-        "SCOPE_KEY="
-        + _literal(key)
-        + " AND GENERATION_PIN="
-        + _literal(rebuild.target.generation_pin)
+        "SCOPE_KEY=" + _literal(key) + " AND GENERATION_PIN=" + _literal(generation.generation_pin)
     )
     return dict(
-        table=layout_name(request.job_id),
+        table=table,
         columns=columns,
         checks=checks,
         key_columns=tuple(name for name, _, _ in columns[:-1]),
@@ -163,7 +164,10 @@ def inspect_layout(connection, request, key, rebuild, *, allow_index=False):
 
 
 def create_layout_sql(request, key, rebuild):
-    spec = definition(request, key, rebuild)
+    return create_generation_sql(definition(request, key, rebuild))
+
+
+def create_generation_sql(spec):
     table = spec["table"]
     declarations = []
     for suffix, (name, kind, size) in zip("SGMRV", spec["columns"], strict=True):

@@ -1,5 +1,6 @@
 """Atomic native mirror of selected Memory vectors; never DDL or model work."""
 
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
@@ -10,6 +11,14 @@ from branespace.data_layer.oracle.models.native_vector_values import from_native
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.relevance_vectors.records import space_from_row
 from branespace.kernel.ports.memory.corpus import MemoryCorpusStorageError
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedMemoryLayout:
+    identity: str
+    table: str
+    origin: str
+    journal: object
 
 
 def publish_layout(connection, transactions, *, key, pin, vectors):
@@ -23,8 +32,7 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
     prepared = prepared_layout(connection, transactions, key=key, pin=pin)
     if prepared is None:
         return
-    job_id, _journal = prepared
-    table = layout_name(job_id)
+    table = prepared.table
     for memory_id, revision, raw in vectors:
         bindings = {"key": key, "pin": pin, "memory": memory_id, "revision": revision}
         predicate = (
@@ -47,8 +55,7 @@ def require_promotable_index(connection, transactions, *, key, pin):
     prepared = prepared_layout(connection, transactions, key=key, pin=pin)
     if prepared is None:
         return
-    _job_id, journal = prepared
-    completed = journal.read("index")
+    completed = prepared.journal.read("index")
     if completed is None or completed["completion_event_id"] is None:
         raise MemoryCorpusStorageError("Native Memory index has not settled.")
 
@@ -64,7 +71,9 @@ def prepared_layout(connection, transactions, *, key, pin):
         {"key": key, "pin": pin},
     )
     if parent is None:
-        return
+        from branespace.data_layer.oracle.memory.initial_publication import prepared_initial_layout
+
+        return prepared_initial_layout(connection, transactions, key=key, pin=pin)
     retained = row(
         connection,
         "SELECT intent_event_id FROM memory_native_vector_steps WHERE job_id=:job AND step='table'",
@@ -102,4 +111,4 @@ def prepared_layout(connection, transactions, *, key, pin):
         for step in (journal.read("table"), journal.read("grant"))
     ):
         raise MemoryCorpusStorageError("Native Memory preparation has not settled.")
-    return parent["job_id"], journal
+    return PreparedMemoryLayout(parent["job_id"], layout_name(parent["job_id"]), "rebuild", journal)
