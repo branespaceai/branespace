@@ -1,54 +1,13 @@
 """An exact local queue handoff, confined to trusted application composition."""
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
-    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
 )
-from branespace.kernel.domain.substrate.objects import ObjectId
-
-
-def selected_text_command(command):
-    """Whether this captured intent belongs to the selected ordinary-text owner."""
-    submission = command.get("submission", {})
-    return (
-        command.get("family") == "ordinary"
-        and isinstance(submission, dict)
-        and submission.get("sequential_preset_id") is None
-        and submission.get("sequential_preset_revision") is None
-        and submission.get("run_defaults") is None
-        and not submission.get("attachments")
-        and not submission.get("attachment_egress_confirmed", False)
-    )
-
-
-def read_command(content, record):
-    raw = content.read(
-        brane_id=record.input_id,
-        schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-        object_id=ObjectId(record.command_object_id),
-        max_bytes=2_000_000,
-    )
-    if raw is None:
-        raise PendingInputConflict("Pending input content is unavailable.")
-    invalid = False
-    try:
-        value = json.loads(raw)
-        invalid = (
-            not isinstance(value, dict)
-            or not {"family", "submission"} <= set(value) <= {"family", "submission", "surface"}
-            or not isinstance(value["submission"], dict)
-            or not isinstance(value.get("surface", {}), dict)
-        )
-    except ValueError, RecursionError, UnicodeError:
-        invalid = True
-    if invalid:
-        raise PendingInputConflict("Pending input content is invalid.")
-    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +48,7 @@ class PersonalPendingInputAdmission:
         verified = self.require_presenter()
         store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
         record = store.require_claim(self.record)
-        command = read_command(context.session.structured_content, record)
+        command = store.command(record)
         captured = command["submission"]
         if (
             not selected_text_command(command)

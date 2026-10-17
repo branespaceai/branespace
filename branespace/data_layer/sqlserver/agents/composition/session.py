@@ -481,6 +481,7 @@ class SQLServerConversationSession:
             deletions=self.deletions,
             managed_inputs=self.pending_inputs,
             content=self.structured_content,
+            models=self.managed_input_content,
             require_readable=self.require_coherent_read,
             expected_history=expected_history,
         )

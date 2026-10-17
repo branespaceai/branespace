@@ -10,6 +10,7 @@ from branespace.kernel.domain.substrate.objects import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.agents.inputs.ordinary import OrdinaryCommandContract
 from tests.support.agents.scheduling.definitions import ScheduleDefinitionContract
 
 
@@ -57,7 +58,7 @@ def create_managed_command(session, scope, *, text="Synthetic queued command"):
     return ManagedInputCommand(profile.preset_id, profile.revision, (text,))
 
 
-class StructuredContentContract(ScheduleDefinitionContract):
+class StructuredContentContract(ScheduleDefinitionContract, OrdinaryCommandContract):
     def publish_steering(self, command, *, parent=None):
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
@@ -208,6 +209,7 @@ class StructuredContentContract(ScheduleDefinitionContract):
         from branespace.kernel.domain.governance.identity import PrincipalScope
 
         with self.provider.session() as session, session.transaction() as scope:
+            model = create_managed_command(session, scope)
             principal = initialize_local_identity_in_session(session, scope=scope)
             conversation, _ = create_private_conversation_in_transaction(
                 session=session,
@@ -222,8 +224,8 @@ class StructuredContentContract(ScheduleDefinitionContract):
         command = {
             "family": "ordinary",
             "submission": {
-                "preset_id": "preset_" + "a" * 32,
-                "preset_revision": "rev_" + "b" * 32,
+                "preset_id": model.preset_id,
+                "preset_revision": model.preset_revision,
                 "goal": [{"type": "text", "text": "Original native command"}],
             },
         }

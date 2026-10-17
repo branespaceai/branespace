@@ -309,3 +309,44 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
             self.assertRaises(CoreStorageUnavailable),
         ):
             self.capture()
+
+    def test_local_actor_label_cannot_take_managed_private_content(self):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.kernel.domain.agents.sessions.pending_inputs import (
+            INPUT_BRANE,
+            INPUT_EVENT,
+            INPUT_SOURCE,
+        )
+
+        # Append a forged local input graph under another private conversation.
+        # Existing canonical events are immutable and must not be rewritten even
+        # by this adversarial fixture.
+        forged = replace(self.input, input_id=str(uuid4()))
+        with self.writer() as (session, scope):
+            initialize_local_identity_in_session(session, scope=scope)
+            event = session.events.append(
+                event_type=INPUT_EVENT,
+                source=INPUT_SOURCE,
+                actor_id="local.node.operator",
+                payload=forged.payload(),
+            )
+            session.branes.create_brane(
+                brane_id=forged.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
+            )
+            for role, target, kind, suffix in (
+                ("conversation", forged.session_id, RelationTargetType.BRANE, "conversation"),
+                ("content", forged.command_object_id, RelationTargetType.OBJECT, "content:1"),
+            ):
+                session.relations.create_relation(
+                    relation_id=input_relation_id(forged.input_id, suffix),
+                    relation_type="core.conversation.pending_input." + role,
+                    source_event_id=event.id,
+                    participants=(
+                        RelationParticipant("input", RelationTargetType.BRANE, forged.input_id, 1),
+                        RelationParticipant(role, kind, target, 2),
+                    ),
+                )
+        with self.assertRaisesRegex(CoreStorageUnavailable, "differs from the local owner"):
+            self.capture()

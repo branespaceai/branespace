@@ -385,5 +385,162 @@ class PostgreSQLScheduledHistoryRestoreTests(PostgreSQLRestoreFixture):
         self.assertEqual(reopened.claim_due(), [])
 
 
+class PostgreSQLOrdinaryCommandRestoreTests(PostgreSQLRestoreFixture):
+    def setUp(self):
+        super().setUp()
+        from datetime import UTC, datetime
+
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.lifecycle.private_storage import (
+            create_private_conversation_in_transaction,
+        )
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.bootstrap.home.paths import ensure_home
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+        from tests.support.substrate.structured_content import create_managed_command
+
+        home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())) / "home")
+        history = self.enroll()
+        provider = self.provider(history)
+        with provider.session() as session, session.transaction() as scope:
+            profile = create_managed_command(session, scope)
+            principal = initialize_local_identity_in_session(session, scope=scope)
+            conversation, _ = create_private_conversation_in_transaction(
+                session=session,
+                transaction_scope=scope,
+                principal_scope=PrincipalScope(principal.principal_id, principal.private_space_id),
+                clock=lambda: datetime(2026, 10, 17, tzinfo=UTC),
+                authority_scope="test:command-restore",
+                idempotency_key=str(uuid4()),
+            )
+        queue = PendingInputs(home, execution=PersonalExecutionStorage(provider))
+        original = {
+            "family": "ordinary",
+            "submission": {
+                "preset_id": profile.preset_id,
+                "preset_revision": profile.preset_revision,
+                "goal": [{"type": "text", "text": "Original captured intent"}],
+            },
+        }
+        first = queue.enqueue(
+            session_id=conversation.conversation_id,
+            input_id=str(uuid4()),
+            mode="queue",
+            command=original,
+        )
+        edited = queue.edit(
+            session_id=conversation.conversation_id,
+            input_id=first.input_id,
+            revision=first.revision,
+            action="edit",
+            text="Edited before backup 🧠",
+        )
+        expected = queue.command(edited)
+        self.home, self.history, self.queue = home, history, queue
+        self.original, self.first, self.edited, self.expected = original, first, edited, expected
+
+    def capture_commands(self):
+        namespace = self.bound_namespace(self.history)
+        departed = namespace.drain()
+        with (
+            namespace.capture(expected_history=self.history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            return capture_object_roster(snapshot)
+
+    def test_missing_local_binding_denies_capture(self):
+        with self.provider(self.history).session() as session, session.transaction():
+            session._connection.execute("DELETE FROM local_identity_bindings")
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture_commands()
+
+    def test_managed_lineage_cannot_be_reinterpreted_as_local_input(self):
+        from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
+        from branespace.kernel.domain.agents.sessions.pending_inputs import INPUT_SOURCE
+
+        with self.provider(self.history).session() as session, session.transaction():
+            session.events.append(
+                event_type=CAPTURE_EVENT,
+                source=INPUT_SOURCE,
+                actor_id="local.node.operator",
+                payload={"input_id": self.first.input_id},
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture_commands()
+
+    def test_native_restore_keeps_commands_relational_without_reopening_old_queue(self):
+        from unittest.mock import patch
+
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.data_layer.postgresql.database.native_tools import (
+            export_core,
+            prepare_replacement,
+        )
+        from tests.integration.substrate.restore.native.native_tools_fixture import (
+            DockerPostgreSQLTools,
+        )
+
+        home, history, queue = self.home, self.history, self.queue
+        original, first, edited, expected = self.original, self.first, self.edited, self.expected
+        namespace = self.bound_namespace(history)
+        departed = namespace.drain()
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = directory / "commands.dump"
+        tools = DockerPostgreSQLTools(self.operator)
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            self.assertEqual(capture_object_roster(snapshot), ())
+            artifact = export_core(snapshot, tools, self.operator, path)
+        transition = replace(
+            self.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+        )
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with prepare_replacement(
+                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
+            ) as prepared:
+                self.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_session, scope):
+                restored = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, restored)
+        with self.assertRaises(CoreStorageUnavailable):
+            queue.command(edited)
+        reopened = PendingInputs(home, execution=PersonalExecutionStorage(self.provider(restored)))
+        # Native restoration retains bytes but does not authorize personal
+        # execution in a replacement history. The existing runtime fence stays.
+        from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
+
+        with self.assertRaises(PendingInputConflict):
+            reopened.command(edited)
+        with self.provider(restored).session(readonly=True) as session, session.read_snapshot():
+            with patch.object(
+                session.structured_content, "read", side_effect=AssertionError("JSON read")
+            ):
+                for record, command in ((first, original), (edited, expected)):
+                    self.assertEqual(
+                        session.personal_inputs._commands.read(
+                            brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
+                        ),
+                        command,
+                    )
+            row = session._connection.execute(
+                "SELECT revision,state FROM conversation_pending_inputs WHERE input_id=%s",
+                (first.input_id,),
+            ).fetchone()
+            self.assertEqual((row["revision"], row["state"]), (edited.revision, "pending"))
+        self.assertFalse(database_path(home).exists())
+
+
 if __name__ == "__main__":
     unittest.main()

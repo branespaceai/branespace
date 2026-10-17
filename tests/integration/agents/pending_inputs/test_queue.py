@@ -412,12 +412,23 @@ class PendingInputTests(unittest.TestCase):
         item = self.enqueue()
         raw = canonical_json_bytes(self.inputs.command(item))
         LocalObjectStore(root=self.sessions.app_home / "objects").put(raw)
-        with self.inputs.content_transaction() as (context, _store):
+        with (
+            self.assertRaises(ConversationStorageError),
+            self.inputs.content_transaction() as (context, _store),
+        ):
             context.session.structured_content.remove_references(
                 brane_id=item.input_id,
                 scope=context.scope,
             )
-        with self.assertRaises(ConversationStorageError):
+        self.assertEqual(self.inputs.command(item), json.loads(raw))
+        # Intact JSON and a legacy file cannot conceal missing normalized fields.
+        with self.inputs.content_transaction() as (context, _store):
+            context.session._connection.execute(
+                "DELETE FROM personal_text_commands WHERE object_id=?", (item.command_object_id,)
+            )
+        from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
+
+        with self.assertRaises(ObjectStoreIntegrityError):
             self.inputs.command(item)
 
     def test_resume_before_a_running_turn_ends_does_not_acknowledge_future_failure(self):
@@ -458,8 +469,6 @@ class PendingInputTests(unittest.TestCase):
 
 
 class PersonalPendingContract:
-    input_content = b'{"text":"Synthetic pending input"}'
-
     def fixture_execute(self, session, statement, values=()):
         return session._connection.execute(statement, values)
 
@@ -480,6 +489,22 @@ class PersonalPendingContract:
         ).session.session_id
 
     def record(self, session_id=None):
+        if "input_content" not in self.__dict__:
+            from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+            from tests.support.substrate.structured_content import create_managed_command
+
+            with self.storage.session() as session, session.transaction() as scope:
+                command = create_managed_command(session, scope)
+            self.input_content = canonical_json_bytes(
+                dict(
+                    family="ordinary",
+                    submission=dict(
+                        preset_id=command.preset_id,
+                        preset_revision=command.preset_revision,
+                        goal=[dict(type="text", text="Synthetic pending input")],
+                    ),
+                )
+            )
         return PendingInput(
             str(uuid4()),
             session_id or self.conversation(),

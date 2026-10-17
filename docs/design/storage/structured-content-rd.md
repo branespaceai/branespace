@@ -646,6 +646,116 @@ this is not execution evidence. Fresh full-instance rehearsal and release
 qualification are still outstanding. No live dev reset/restart, legacy migration,
 plugin activation, release build or compatibility repin occurred.
 
+## Normalized ordinary queued commands checkpoint — 2026-10-17
+
+Ordinary text commands now read their captured profile revision, ordered text
+blocks, model override and presenter context from native relational rows through
+`PersonalPendingInputReader.command`. All five adapters implement this port in
+the same selected database and snapshot as the queue. The exact command encoding
+remains in that database for canonical digest comparison and rebuilding; it is
+not the ordinary read path. Missing or altered normalized fields cannot silently
+fall back to JSON or an old command file. Explicit field-presence flags preserve
+omitted values versus null/default/empty values exactly.
+
+Fresh schemas add `personal_command_kinds`, `personal_text_commands` and
+`personal_command_text_blocks`. Candidate keys and foreign keys connect commands
+to their retained content, exact captured model-profile revision and ordered
+text children. The captured profile projection is checked against its canonical
+creation/replacement event, including historical revisions selected before a
+profile edit. This is historical identity, not permission to execute: the current
+profile, presenter and grants are still reviewed at admission. Application read paths
+contain no provider-specific SQL; native routines stay in the data-layer adapters.
+
+`BoundPersonalPendingInputs.rebuild_commands` reconstructs every retained revision
+for one owned input in its existing writer/savepoint. Injecting a failure after
+the second revision is repaired rolls back both repairs, even when the caller
+catches the error and commits. Rebuilding neither submits nor replays work.
+Managed queued commands reuse the strengthened exact-profile proof.
+
+The initial closest-interface probe failed when a structured JSON read was
+forbidden. The same enqueue/read probe now succeeds. Focused commands use
+`PYTHONPATH=.` and the main checkout's Python 3.14 with `-B -m unittest`:
+
+- `tests.integration.substrate.objects.test_object_store.<Engine>StructuredContentTests`
+  cases `test_ordinary_command_preserves_presence_and_unicode_without_json_reads`,
+  `test_ordinary_command_corruption_missing_rows_and_rebuild_preserve_revisions`,
+  `test_ordinary_command_native_constraints_and_exact_profile_fact`,
+  `test_ordinary_capture_after_profile_edit_retains_exact_historical_selection`,
+  `test_ordinary_rebuild_failure_rolls_back_every_revision`,
+  `test_caught_personal_publication_failure_rolls_back_content_and_input`,
+  `test_managed_commands_retain_exact_profile_revision_after_profile_edit`, and
+  `test_managed_commands_read_ordered_relations_without_json_or_files` pass on
+  SQLite, PostgreSQL, Oracle and MySQL. Native fixtures use
+  `/private/tmp/brane-run-native-postgresql.py`, `/private/tmp/brane-run-schedule-oracle.py`
+  and `/private/tmp/brane-run-mysql-retirement-observed.py` with those exact selectors.
+  Logs: `/private/tmp/brane-ordinary-native-{postgresql,oracle,mysql}.log` and
+  `/private/tmp/brane-ordinary-rebuild-{oracle,mysql}.log`; SQLite fixture corrections
+  are in `/private/tmp/brane-ordinary-sqlite-followup.log` and the final boundary log.
+- `test_queue.PendingInputTests` passes its 14 focused queue scenarios. Its old
+  missing-reference fixture attempted a deletion now correctly rejected by a
+  foreign key. It now verifies that rejection and rejection of missing typed
+  fields despite intact JSON and a legacy file. Final exact-case log:
+  `/private/tmp/brane-ordinary-worker-sqlite.log`.
+- `test_selected_queue.<Engine>SelectedQueueTests` cases
+  `test_http_edits_order_actual_worker_and_reloaded_receipts`,
+  `test_restart_pauses_until_authenticated_resume_retaining_captured_profile`, and
+  `test_revoked_model_grant_prevents_queued_prompt_egress` pass on SQLite and
+  PostgreSQL through the deterministic local HTTP/Engine fixture, with
+  `BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017`.
+  Logs: `/private/tmp/brane-ordinary-worker-{sqlite,postgresql}.log`.
+- `tests.unit.agents.sessions.test_ordinary_content` passes four shape, encoding,
+  Unicode/byte-bound and family-separation checks. The three selected queue-reader
+  checks `test_reader_has_no_write_authority_and_expires_with_its_context`,
+  `test_reader_rejects_foreign_principal_participants_and_thread`, and
+  `test_input_graph_event_and_projection_are_atomic` pass on SQLite and PostgreSQL.
+  Logs: `/private/tmp/brane-ordinary-final-boundaries.log` and
+  `/private/tmp/brane-ordinary-recovery-boundaries-postgresql.log`.
+
+The native backup rehearsal exposed a real pre-existing restriction: PostgreSQL's
+object-roster reader treated every queued input as managed-user intent. It now
+recognizes the bounded local ordinary-text contract only after validating the
+canonical local binding, private conversation owner and absence of managed-origin
+facts. It retains every content-changing revision and never includes database
+command bodies in the physical-file archive. `PostgreSQLObjectRosterTests` passes
+18 custody/negative checks, including a forged local actor label under another
+private owner. The corrected adversarial fixture appends a forged graph; it does
+not rewrite immutable events. Its final log is
+`/private/tmp/brane-ordinary-actor-boundary-final.log`.
+
+`PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py
+/private/tmp/brane-ordinary-restore-profile-rehearsal.py` passes all three
+`PostgreSQLOrdinaryCommandRestoreTests`: native archive replacement retains both
+edited command revisions and their relational reads, missing local binding denies
+capture, and managed lineage cannot be reinterpreted as local. Exact expected
+profiles come from an independent disposable fresh schema; release profiles are
+unchanged. Log: `/private/tmp/brane-ordinary-native-restore-final.log`.
+**The existing personal-queue restriction to initial storage history remains.**
+The restored data is inspectable through the native storage contract, while old
+runtime readers and replacement-history personal execution remain fenced. This
+is data-recovery evidence, not a completed desktop restore/resume experience.
+
+The challenge pass covered missing normalized rows, wrong historical profile
+facts, writer failure, immutable event protection, cross-owner capture and native
+restoration. SQL Server has the matching implementation and fresh schema but no
+native execution evidence here. The three `ArchitectureBoundaryTests` in
+`tests.architecture.repository.test_import_and_core_boundaries` pass again after
+the backup correction: `test_sqlite_code_lives_only_in_data_layer`,
+`test_kernel_does_not_import_concrete_layers`, and
+`test_data_layer_does_not_import_app_bootstrap_or_surfaces`. Log:
+`/private/tmp/brane-ordinary-imports-final.log`. Ruff check/format and AST parsing
+pass for all 38 changed Python files, and `git diff --check` is clean. The default
+structure checker passes all 32 affected parent scopes without added exceptions;
+report: `/private/tmp/brane-ordinary-structure-final.json`. Both disposable Oracle
+fixture cleanups were independently verified with zero retained test principals.
+No live dev reset, Core restart, legacy migration, plugin activation, release
+build or qualification occurred.
+
+Ordinary commands with Agent controls/attachments, function-tool and routing
+commands, captured schedule submissions, remaining owner normalization and
+standalone skill ledgers still require work. This checkpoint completes only the
+ordinary text queue slice and does not claim the whole structured-data correction
+or desktop recovery is ready for cutover.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas

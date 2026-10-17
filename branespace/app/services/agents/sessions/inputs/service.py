@@ -4,14 +4,11 @@ import hashlib
 from contextlib import contextmanager
 from uuid import UUID
 
-from branespace.app.services.agents.sessions.inputs.admission import (
-    read_command,
-    selected_text_command,
-)
 from branespace.app.services.agents.sessions.personal.storage import (
     personal_turn_session,
     select_personal_execution_storage,
 )
+from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     MAX_PENDING_INPUTS,
     MAX_STEERING_BYTES,
@@ -76,7 +73,7 @@ class PendingInputs:
             raise PendingInputConflict("Pending input changed before content access.")
         if record.mode == "steer":
             return store.steering_command(record).payload()
-        return read_command(content, record)
+        return store.command(record)
 
     @staticmethod
     def _content(command):

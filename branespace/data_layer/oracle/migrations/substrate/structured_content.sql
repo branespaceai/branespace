@@ -189,3 +189,59 @@ CREATE TABLE scheduled_definition_metadata (
 ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_metadata_fk
     FOREIGN KEY(content_object_id) REFERENCES scheduled_definition_metadata(object_id)
 /
+
+-- Personal execution-command kinds and normalized ordinary text intent.
+CREATE TABLE personal_command_kinds (
+    object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,
+    command_kind VARCHAR2(16 BYTE) NOT NULL CHECK (command_kind IN ('ordinary_text','ordinary','function_tools','routing')),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE
+)
+/
+CREATE TABLE personal_text_commands (
+    object_id VARCHAR2(64 BYTE) PRIMARY KEY NOT NULL,
+    profile_revision VARCHAR2(36 BYTE) NOT NULL,
+    model_id VARCHAR2(1020 BYTE) CHECK (LENGTHB(model_id) BETWEEN 1 AND 1020 AND LENGTH(model_id) BETWEEN 1 AND 255),
+    model_id_present NUMBER(10) NOT NULL CHECK (model_id_present IN (0,1)),
+    attachments_present NUMBER(10) NOT NULL CHECK (attachments_present IN (0,1)),
+    attachment_egress_confirmed_present NUMBER(10) NOT NULL CHECK (attachment_egress_confirmed_present IN (0,1)),
+    sequential_preset_id_present NUMBER(10) NOT NULL CHECK (sequential_preset_id_present IN (0,1)),
+    sequential_preset_revision_present NUMBER(10) NOT NULL CHECK (sequential_preset_revision_present IN (0,1)),
+    run_defaults_present NUMBER(10) NOT NULL CHECK (run_defaults_present IN (0,1)),
+    surface_present NUMBER(10) NOT NULL CHECK (surface_present IN (0,1)),
+    authority_scope VARCHAR2(512 BYTE) CHECK (LENGTHB(authority_scope) BETWEEN 1 AND 512),
+    shell_origin VARCHAR2(2048 BYTE) CHECK (LENGTHB(shell_origin) BETWEEN 1 AND 2048),
+    presenter_session_id VARCHAR2(36 BYTE) CHECK (LENGTHB(presenter_session_id)=36),
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision),
+    CHECK (model_id IS NULL OR model_id_present=1),
+    CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
+)
+/
+CREATE TABLE personal_command_text_blocks (
+    object_id VARCHAR2(64 BYTE) NOT NULL,
+    position NUMBER(10) NOT NULL CHECK (position BETWEEN 1 AND 32),
+    block_text CLOB NOT NULL,
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_text_commands(object_id) ON DELETE CASCADE
+)
+/
+CREATE INDEX personal_text_commands_profile_idx ON personal_text_commands(profile_revision)
+/
+CREATE TRIGGER personal_command_text_bound BEFORE INSERT OR UPDATE ON personal_command_text_blocks
+FOR EACH ROW
+DECLARE
+    text_length PLS_INTEGER;
+    text_bytes PLS_INTEGER := 0;
+BEGIN
+    text_length := DBMS_LOB.GETLENGTH(:NEW.block_text);
+    IF text_length NOT BETWEEN 1 AND 16384 OR DBMS_LOB.INSTR(:NEW.block_text,CHR(0))>0 THEN
+        RAISE_APPLICATION_ERROR(-20025,'Ordinary command text exceeds its bound');
+    END IF;
+    FOR part_index IN 0..TRUNC((text_length-1)/2000) LOOP
+        text_bytes := text_bytes + LENGTHB(DBMS_LOB.SUBSTR(:NEW.block_text,2000,1+part_index*2000));
+    END LOOP;
+    IF text_bytes>16384 THEN
+        RAISE_APPLICATION_ERROR(-20025,'Ordinary command text exceeds its byte bound');
+    END IF;
+END;
+/

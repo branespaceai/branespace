@@ -8,9 +8,9 @@ from threading import Event, Thread
 
 from branespace.app.services.agents.sessions.inputs.admission import (
     PersonalPendingInputAdmission,
-    selected_text_command,
 )
 from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,

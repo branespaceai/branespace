@@ -1,7 +1,10 @@
 """Native normalized managed commands; exact JSON is retained only as an encoding."""
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.substrate.events import OracleEventStore
+from branespace.kernel.domain.agents.presets.captured import model_profile_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import (
+    AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
     AgentRunCompositionPresetStatus,
     require_current_preset,
 )
@@ -17,21 +20,46 @@ class OracleManagedInputContentStore:
         self._connection, self._transactions = connection, transactions
         self._content, self._presets = content, presets
         self._require_readable = require_readable
+        self._events = OracleEventStore(connection, transactions)
 
-    def _profile(self, command):
+    def profile_reference(self, preset_id, revision):
         existing = self._row(
-            "SELECT preset_id FROM captured_model_profile_revisions WHERE revision=:1",
-            (command.preset_revision,),
+            "SELECT * FROM captured_model_profile_revisions WHERE revision=:1",
+            (revision,),
         )
-        if existing is not None:
-            if existing["preset_id"] != command.preset_id:
-                raise ObjectStoreIntegrityError("Captured profile identity conflicts.")
+        if existing is None:
+            return None
+        event = self._events.get_event(existing["source_event_id"])
+        try:
+            record = model_profile_snapshot(event)
+        except ValueError, KeyError, TypeError:
+            raise ObjectStoreIntegrityError("Captured profile fact is invalid.") from None
+        expected = dict(
+            revision=record.revision,
+            preset_id=record.preset_id,
+            source_event_id=event.id,
+            **{
+                name: getattr(record.document, name)
+                for name in record.document.__dataclass_fields__
+            },
+        )
+        if existing != expected or record.preset_id != preset_id or record.revision != revision:
+            raise ObjectStoreIntegrityError("Captured profile identity conflicts.")
+        return record
+
+    def capture_profile(self, preset_id, revision, *, historical=False):
+        if self.profile_reference(preset_id, revision) is not None:
             return
-        event = self._presets.latest_event(command.preset_id)
-        record = require_current_preset(self._presets.get(command.preset_id), event)
+        if historical:
+            event = self._profile_event(preset_id, revision)
+            record = model_profile_snapshot(event)
+        else:
+            event = self._presets.latest_event(preset_id)
+            record = require_current_preset(self._presets.get(preset_id), event)
         if (
             record.status is not AgentRunCompositionPresetStatus.ACTIVE
-            or record.revision != command.preset_revision
+            or record.preset_id != preset_id
+            or record.revision != revision
         ):
             raise ObjectStoreIntegrityError("Exact profile revision is unavailable.")
         self._execute(
@@ -87,7 +115,7 @@ class OracleManagedInputContentStore:
         raw = canonical_json_bytes(command.payload())
         if len(raw) > 131_072:
             raise ValueError("Managed command exceeds the capture bound.")
-        self._profile(command)
+        self.capture_profile(command.preset_id, command.preset_revision)
         for item in command.attachments:
             self._attachment(item)
         stored = self._content.publish(
@@ -141,6 +169,8 @@ class OracleManagedInputContentStore:
         )
         if header is None:
             raise ObjectStoreIntegrityError("Normalized command is unavailable.")
+        if self.profile_reference(header["preset_id"], header["profile_revision"]) is None:
+            raise ObjectStoreIntegrityError("Captured profile reference is unavailable.")
         texts = self._texts(object_id.value)
         if tuple(item["position"] for item in texts) != tuple(range(1, len(texts) + 1)):
             raise ObjectStoreIntegrityError("Captured text ordering is invalid.")
@@ -192,3 +222,14 @@ class OracleManagedInputContentStore:
                 fetch_lobs=True,
             )
             return tuple({"position": p, "block_text": text.read(1, 16384)} for p, text in cursor)
+
+    def _profile_event(self, preset_id, revision):
+        found = self._rows(
+            "SELECT id FROM events WHERE source=:1 AND JSON_VALUE(payload_json,'$.preset_id' "
+            "RETURNING VARCHAR2(64))=:2 AND JSON_VALUE(payload_json,'$.revision' RETURNING "
+            "VARCHAR2(64))=:3 ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
+            (AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, preset_id, revision),
+        )
+        if len(found) != 1:
+            raise ObjectStoreIntegrityError("Exact historical profile revision is unavailable.")
+        return self._events.get_event(found[0]["id"])

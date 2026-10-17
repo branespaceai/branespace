@@ -152,3 +152,38 @@ CREATE TABLE scheduled_definition_metadata (
 );
 ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_metadata_fk
     FOREIGN KEY(content_object_id) REFERENCES scheduled_definition_metadata(object_id);
+
+-- Personal execution-command kinds and normalized ordinary text intent.
+CREATE TABLE personal_command_kinds (
+    object_id TEXT COLLATE "C" PRIMARY KEY NOT NULL,
+    command_kind TEXT COLLATE "C" NOT NULL CHECK (command_kind IN ('ordinary_text','ordinary','function_tools','routing')),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE
+);
+CREATE TABLE personal_text_commands (
+    object_id TEXT COLLATE "C" PRIMARY KEY NOT NULL,
+    profile_revision TEXT COLLATE "C" NOT NULL,
+    model_id TEXT COLLATE "C" CHECK (octet_length(model_id) BETWEEN 1 AND 1020 AND length(model_id) BETWEEN 1 AND 255),
+    model_id_present INTEGER NOT NULL CHECK (model_id_present IN (0,1)),
+    attachments_present INTEGER NOT NULL CHECK (attachments_present IN (0,1)),
+    attachment_egress_confirmed_present INTEGER NOT NULL CHECK (attachment_egress_confirmed_present IN (0,1)),
+    sequential_preset_id_present INTEGER NOT NULL CHECK (sequential_preset_id_present IN (0,1)),
+    sequential_preset_revision_present INTEGER NOT NULL CHECK (sequential_preset_revision_present IN (0,1)),
+    run_defaults_present INTEGER NOT NULL CHECK (run_defaults_present IN (0,1)),
+    surface_present INTEGER NOT NULL CHECK (surface_present IN (0,1)),
+    authority_scope TEXT COLLATE "C" CHECK (octet_length(authority_scope) BETWEEN 1 AND 512),
+    shell_origin TEXT COLLATE "C" CHECK (octet_length(shell_origin) BETWEEN 1 AND 2048),
+    presenter_session_id TEXT COLLATE "C" CHECK (octet_length(presenter_session_id)=36),
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision),
+    CHECK (model_id IS NULL OR model_id_present=1),
+    CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
+);
+CREATE TABLE personal_command_text_blocks (
+    object_id TEXT COLLATE "C" NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    block_text TEXT NOT NULL,
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_text_commands(object_id) ON DELETE CASCADE,
+    CHECK (octet_length(block_text) BETWEEN 1 AND 16384)
+);
+CREATE INDEX personal_text_commands_profile_idx ON personal_text_commands(profile_revision);

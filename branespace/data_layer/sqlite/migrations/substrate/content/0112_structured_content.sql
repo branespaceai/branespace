@@ -143,3 +143,38 @@ CREATE TABLE scheduled_definition_metadata (
     CHECK ((frequency='once' AND once_at IS NOT NULL AND length(once_at)=20 AND once_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')
         OR (frequency<>'once' AND once_at IS NULL))
 );
+
+-- Personal execution-command kinds and normalized ordinary text intent.
+CREATE TABLE personal_command_kinds (
+    object_id TEXT PRIMARY KEY NOT NULL,
+    command_kind TEXT NOT NULL CHECK (command_kind IN ('ordinary_text','ordinary','function_tools','routing')),
+    FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE
+);
+CREATE TABLE personal_text_commands (
+    object_id TEXT PRIMARY KEY NOT NULL,
+    profile_revision TEXT NOT NULL,
+    model_id TEXT CHECK (length(CAST(model_id AS BLOB)) BETWEEN 1 AND 1020 AND length(model_id) BETWEEN 1 AND 255),
+    model_id_present INTEGER NOT NULL CHECK (model_id_present IN (0,1)),
+    attachments_present INTEGER NOT NULL CHECK (attachments_present IN (0,1)),
+    attachment_egress_confirmed_present INTEGER NOT NULL CHECK (attachment_egress_confirmed_present IN (0,1)),
+    sequential_preset_id_present INTEGER NOT NULL CHECK (sequential_preset_id_present IN (0,1)),
+    sequential_preset_revision_present INTEGER NOT NULL CHECK (sequential_preset_revision_present IN (0,1)),
+    run_defaults_present INTEGER NOT NULL CHECK (run_defaults_present IN (0,1)),
+    surface_present INTEGER NOT NULL CHECK (surface_present IN (0,1)),
+    authority_scope TEXT CHECK (length(CAST(authority_scope AS BLOB)) BETWEEN 1 AND 512),
+    shell_origin TEXT CHECK (length(CAST(shell_origin AS BLOB)) BETWEEN 1 AND 2048),
+    presenter_session_id TEXT CHECK (length(CAST(presenter_session_id AS BLOB))=36),
+    FOREIGN KEY (object_id) REFERENCES personal_command_kinds(object_id) ON DELETE CASCADE,
+    FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision),
+    CHECK (model_id IS NULL OR model_id_present=1),
+    CHECK (surface_present=1 OR (authority_scope IS NULL AND shell_origin IS NULL AND presenter_session_id IS NULL))
+);
+CREATE TABLE personal_command_text_blocks (
+    object_id TEXT NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 32),
+    block_text TEXT NOT NULL,
+    PRIMARY KEY (object_id,position),
+    FOREIGN KEY (object_id) REFERENCES personal_text_commands(object_id) ON DELETE CASCADE,
+    CHECK (length(CAST(block_text AS BLOB)) BETWEEN 1 AND 16384)
+);
+CREATE INDEX personal_text_commands_profile_idx ON personal_text_commands(profile_revision);

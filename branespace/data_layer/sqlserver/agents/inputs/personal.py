@@ -48,7 +48,6 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_EVENT,
     INPUT_SOURCE,
     MAX_PENDING_INPUTS,
-    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
     require_pending_input_content,
@@ -122,6 +121,7 @@ class SQLServerPersonalPendingInputStore:
         deletions,
         managed_inputs,
         content,
+        models,
         require_readable,
         expected_history=None,
     ):
@@ -130,10 +130,20 @@ class SQLServerPersonalPendingInputStore:
         self._identities, self._ownership, self._history = (identities, ownership, history)
         self._events, self._branes, self._relations = (events, branes, relations)
         self._intake, self._deletions, self._managed = (intake, deletions, managed_inputs)
+        from branespace.data_layer.sqlserver.agents.inputs.commands import (
+            PersonalCommandContentStore,
+        )
         from branespace.data_layer.sqlserver.agents.inputs.steering import (
             SQLServerSteeringInputContentStore,
         )
 
+        self._commands = PersonalCommandContentStore(
+            connection,
+            transactions,
+            content=content,
+            models=models,
+            require_readable=require_readable,
+        )
         self._content = content
         self._steering = SQLServerSteeringInputContentStore(
             connection, transactions, content=content, require_readable=require_readable
@@ -189,6 +199,7 @@ class SQLServerPersonalPendingInputStore:
             self._managed,
             self._content,
             self._steering,
+            self._commands,
         ):
             if (
                 participant._connection is not self._connection
@@ -585,6 +596,24 @@ class SQLServerPersonalPendingInputStore:
             return self.control(session_id)
 
     @_native_operation
+    def rebuild_commands(self, input_id):
+        record = self.get(input_id)
+        if record is None or record.mode != "queue":
+            raise PendingInputConflict("Captured execution input is unavailable.")
+        with self._atomic():
+            self._commands.rebuild(brane_id=input_id, scope=self._scope)
+
+    @_native_operation
+    def command(self, record):
+        from branespace.kernel.domain.substrate.objects import ObjectId
+
+        if record.mode != "queue" or self.get(record.input_id) != record:
+            raise PendingInputConflict("Captured execution input is unavailable.")
+        return self._commands.read(
+            brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
+        )
+
+    @_native_operation
     def steering_command(self, record):
         from branespace.kernel.domain.substrate.objects import ObjectId
 
@@ -623,12 +652,7 @@ class SQLServerPersonalPendingInputStore:
                 if record.mode == "steer":
                     self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
                 else:
-                    self._content.publish(
-                        brane_id=record.input_id,
-                        schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-                        content=content,
-                        scope=self._scope,
-                    )
+                    self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
             if previous is None or record.command_object_id != previous.command_object_id:
                 self._create_relation(
                     record.input_id,
