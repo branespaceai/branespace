@@ -30,15 +30,19 @@ from branespace.bootstrap.storage.runtime import (
 from branespace.data_layer.oracle.database.connection import open_connection
 from branespace.data_layer.oracle.database.destination import OracleCoreDestination
 from branespace.data_layer.oracle.database.schema import _initialization_lock
-from branespace.data_layer.oracle.database.statements import row
+from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.runtime import archive
 from branespace.data_layer.oracle.runtime import personal as adapter
+from branespace.data_layer.oracle.runtime.objects import capture_object_roster
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionError,
+)
+from tests.integration.substrate.restore.custody.test_personal_backup import (
+    PhysicalArtifactBackupContract,
 )
 from tests.integration.substrate.restore.oracle.test_record_lifecycle import disposable_profile
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
@@ -51,7 +55,12 @@ NATIVE_AVAILABLE = bool(
 
 
 @unittest.skipUnless(NATIVE_AVAILABLE, "requires disposable Oracle and Data Pump directory")
-class OraclePersonalBackupTests(unittest.TestCase):
+class OraclePersonalBackupTests(PhysicalArtifactBackupContract, unittest.TestCase):
+    native_archive = archive
+    native_roster = staticmethod(capture_object_roster)
+    native_execute = staticmethod(execute)
+    artifact_binds = (":1", ":2", ":3")
+
     def setUp(self):
         self.native = initialize_fixture(self, initialize=False)
         self.operator, self.runtime = self.native.owner, self.native.runtime

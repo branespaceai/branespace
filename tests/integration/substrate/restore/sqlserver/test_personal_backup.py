@@ -33,12 +33,16 @@ from branespace.data_layer.sqlserver.database.schema import _initialization_lock
 from branespace.data_layer.sqlserver.database.statements import execute, row
 from branespace.data_layer.sqlserver.runtime import archive
 from branespace.data_layer.sqlserver.runtime import personal as adapter
+from branespace.data_layer.sqlserver.runtime.objects import capture_object_roster
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionError,
+)
+from tests.integration.substrate.restore.custody.test_personal_backup import (
+    PhysicalArtifactBackupContract,
 )
 from tests.integration.substrate.restore.sqlserver.test_native_tools import disposable_profile
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
@@ -48,7 +52,12 @@ NATIVE_AVAILABLE = bool(SQLSERVER_AVAILABLE and shutil.which("bcp"))
 
 
 @unittest.skipUnless(NATIVE_AVAILABLE, "requires disposable TLS SQLServer and native utilities")
-class SQLServerPersonalBackupTests(unittest.TestCase):
+class SQLServerPersonalBackupTests(PhysicalArtifactBackupContract, unittest.TestCase):
+    native_archive = archive
+    native_roster = staticmethod(capture_object_roster)
+    native_execute = staticmethod(execute)
+    artifact_binds = ("%(1)s", "%(2)s", "%(3)s")
+
     def setUp(self):
         self.native = initialize_fixture(self, initialize=False)
         self.operator, self.runtime = self.native.owner, self.native.runtime

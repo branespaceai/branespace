@@ -1,4 +1,4 @@
-"""Closed text-profile object references captured with the native backup snapshot."""
+"""Database content and physical artifact references in one native snapshot."""
 
 import json
 from contextlib import closing
@@ -55,6 +55,8 @@ from branespace.kernel.services.branes.identity_facts import (
 MAX_OBJECT_REFERENCES = 10000
 _MESSAGE_CONTENT = "core.message.has_content_object"
 _INPUT_CONTENT = "core.conversation.pending_input.content"
+_ARTIFACT_VERSION = "core.artifact.has_version"
+_ARTIFACT_CONTENT = "core.artifact.has_content_object"
 
 
 def _participant(role, target, kind, position):
@@ -185,6 +187,117 @@ def _require_input_revisions(snapshot, admitted, owners, schemas):
         raise CoreStorageUnavailable("Backup historical input content graph is incomplete.")
 
 
+def _artifact_related(connection, relations, events, kind, role, identity):
+    rows = native_rows(
+        connection,
+        "SELECT TOP (2) r.id FROM relations r JOIN relation_participants p ON p.relation_id=r.id "
+        "WHERE r.relation_type=%(1)s AND p.role=%(2)s AND p.target_type='brane' AND p.target_id=%(3)s",
+        (kind, role, identity),
+    )
+    if len(rows) != 1:
+        raise CoreStorageUnavailable("Backup artifact graph is missing or ambiguous.")
+    relation = relations.get_relation(rows[0]["id"])
+    if relation is None:
+        raise CoreStorageUnavailable("Backup artifact relation is unavailable.")
+    event = events.get_event(relation.source_event_id)
+    return relation, event
+
+
+def _capture_artifact_object_relations(snapshot, *, branes, events, relations, ownership, limit):
+    """Return content-relation ID -> (independently owned artifact, physical digest).
+
+    An artifact is its own private resource and can outlive a conversation that
+    used it. Conversation deletion does not fabricate artifact deletion authority.
+    No path comes from a plugin or an event payload: object IDs remain SHA-256.
+    """
+    connection = snapshot._connection
+    versions = native_rows(
+        connection,
+        "SELECT id FROM branes WHERE brane_type='core.artifact.version' "
+        "ORDER BY id OFFSET 0 ROWS FETCH NEXT %(1)s ROWS ONLY",
+        (limit + 1,),
+    )
+    if len(versions) > limit:
+        raise CoreStorageUnavailable("Backup artifact inventory exceeds its reference bound.")
+    result, owners, admitted_versions = {}, set(), set()
+    for row in versions:
+        snapshot.require_active()
+        version = branes.get_brane(row["id"])
+        created = None if version is None else events.get_event(version.source_event_id)
+        require_brane_fact(version, created, brane_type="core.artifact.version")
+        parent, parent_event = _artifact_related(
+            connection, relations, events, _ARTIFACT_VERSION, "version", version.id
+        )
+        if len(parent.participants) != 2:
+            raise CoreStorageUnavailable("Backup artifact version parent is invalid.")
+        artifact_id = parent.participants[0].target_id
+        require_relation_fact(
+            parent,
+            parent_event,
+            relation_type=_ARTIFACT_VERSION,
+            participants=(
+                RelationParticipant("artifact", RelationTargetType.BRANE, artifact_id, 1),
+                RelationParticipant("version", RelationTargetType.BRANE, version.id, 2),
+            ),
+        )
+        artifact = branes.get_brane(artifact_id)
+        root_fact = None if artifact is None else events.get_event(artifact.source_event_id)
+        require_brane_fact(artifact, root_fact, brane_type="core.artifact")
+        content, content_event = _artifact_related(
+            connection, relations, events, _ARTIFACT_CONTENT, "version", version.id
+        )
+        if len(content.participants) != 2:
+            raise CoreStorageUnavailable("Backup artifact content is invalid.")
+        object_id = ObjectId(content.participants[1].target_id).value
+        require_relation_fact(
+            content,
+            content_event,
+            relation_type=_ARTIFACT_CONTENT,
+            participants=(
+                RelationParticipant("version", RelationTargetType.BRANE, version.id, 1),
+                RelationParticipant("content", RelationTargetType.OBJECT, object_id, 2),
+            ),
+        )
+        if (
+            max(root_fact.sequence, created.sequence) >= parent_event.sequence
+            or created.sequence >= content_event.sequence
+        ):
+            raise CoreStorageUnavailable(
+                "Backup artifact relations precede their canonical identities."
+            )
+        if artifact_id not in owners:
+            owned = native_row(
+                connection,
+                "SELECT * FROM resource_ownerships WHERE resource_id=%(1)s",
+                (artifact_id,),
+            )
+            if owned is None:
+                raise CoreStorageUnavailable("Backup artifact has no private owner.")
+            owner = ResourceOwnership(**dict(owned))
+            ownership.require_private_scope(
+                PrincipalScope(owner.principal_id, owner.private_space_id)
+            )
+            ownership._require_ownership_fact(owner)
+            owners.add(artifact_id)
+        if content.id in result:
+            raise CoreStorageUnavailable("Backup artifact content graph is ambiguous.")
+        result[content.id] = (artifact_id, object_id)
+        admitted_versions.add((version.id, artifact_id, object_id))
+    # Captured command metadata must not smuggle an unattested physical object.
+    for row in native_rows(
+        connection,
+        "SELECT artifact_version_id,artifact_id,content_object_id FROM captured_artifact_versions",
+    ):
+        snapshot.require_active()
+        if (
+            tuple(row[key] for key in ("artifact_version_id", "artifact_id", "content_object_id"))
+            not in admitted_versions
+        ):
+            raise CoreStorageUnavailable("Backup captured attachment has no canonical artifact.")
+    snapshot.require_active()
+    return result
+
+
 def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
     """Return (private resource, content digest), never a general filesystem inventory.
 
@@ -211,6 +324,14 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         content_store=content_store,
         limit=MAX_OBJECT_REFERENCES,
     )
+    artifact_objects = _capture_artifact_object_relations(
+        snapshot,
+        branes=branes,
+        events=events,
+        relations=relations,
+        ownership=ownership,
+        limit=MAX_OBJECT_REFERENCES,
+    )
     rows = native_rows(
         connection,
         (
@@ -224,9 +345,13 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         raise CoreStorageUnavailable("Backup exceeds its qualified object-reference limit.")
     roster, owners, messages, input_receipts = (set(), {}, set(), set())
     admitted_content, input_schemas = set(), {}
-    seen_record_relations = set()
+    seen_record_relations, seen_artifact_relations = set(), set()
     for row in rows:
         snapshot.require_active()
+        if row["relation_id"] in artifact_objects:
+            seen_artifact_relations.add(row["relation_id"])
+            roster.add(artifact_objects[row["relation_id"]])
+            continue
         if row["relation_id"] in record_objects:
             seen_record_relations.add(row["relation_id"])
             # Exact structured bytes are already part of the database archive.
@@ -432,6 +557,8 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
                     "Backup input database content is unavailable."
                 ) from None
         admitted_content.add((conversation_id, object_id))
+    if seen_artifact_relations != set(artifact_objects):
+        raise CoreStorageUnavailable("Backup artifact content relation is unavailable.")
     if seen_record_relations != set(record_objects):
         raise CoreStorageUnavailable("Backup record content relation is unavailable.")
     live_messages = native_rows(

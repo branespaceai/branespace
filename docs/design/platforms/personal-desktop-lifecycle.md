@@ -8997,3 +8997,69 @@ and normal-update integration remain open. The inherited 10,000-reference,
 256-table and 300-second bounds remain R&D limitations; the streamed physical-file
 archive has no 1 MiB per-file limit. Native restoration was not rerun in this slice,
 except for the SQL Server native utility round trip listed above.
+
+### R&D checkpoint — physical files with native personal backups (2026-10-18)
+
+PostgreSQL, MySQL, Oracle and SQL Server now include physical artifact references
+in their personal native-backup inventories, using the same canonical ownership
+and exact artifact-version checks as SQLite. The native database archive contains
+messages, pending command bodies and plugin business records. Physical bytes go
+to the existing streamed ZIP64 archive; two independently owned artifacts with
+identical content retain two references and one physical copy. No schema, storage
+port or archive format changed.
+
+The closest-interface scenario imports two real synthetic artifacts, saves an
+inert queued message with an attachment through the ordinary pending-input store,
+creates the native database backup plus file archive, reopens the selected storage,
+and restores the physical file into a disposable home. It checks exact bytes and
+that the command remains pending. A separate challenge inserts captured attachment
+metadata naming another version; the adapter must reject it before completing a
+backup. This does not submit or replay a message.
+
+The first PostgreSQL run rejected the artifact graph with an unsupported-reference
+error. After adding the artifact inventory, the queued-attachment scenario exposed
+a separate inherited text-only command restriction. PostgreSQL and MySQL now use
+the same existing personal command parsers and transition validators as the other
+adapters, including steering target ownership. This permits legitimate attachment
+commands while preserving canonical command and revision validation.
+
+Focused evidence, with real native database tools and disposable fixtures only:
+
+- `/private/tmp/brane-run-native-postgresql.py tests.integration.substrate.restore.custody.test_personal_backup.PostgreSQLPersonalBackupTests`:
+  **3 passed in 5.172 seconds**, after reproducing the unsupported-reference and
+  text-only failures in separate initial runs.
+- `/private/tmp/brane-run-mysql-native-tools.py` ran the exact-version challenge,
+  physical-file round trip and edited pending-command cases in
+  `tests.integration.substrate.restore.mysql.test_personal_backup.MySQLPersonalBackupTests`:
+  **3 passed in 23.977 seconds**.
+- `/private/tmp/brane-run-oracle-personal-backup.py` ran
+  `tests.integration.substrate.restore.oracle.test_personal_backup.OraclePersonalBackupTests.test_attachment_metadata_must_match_the_exact_artifact_version`
+  and `tests.integration.substrate.restore.oracle.test_personal_backup.OraclePersonalBackupTests.test_physical_artifacts_are_archived_once_and_restored_exactly`:
+  **2 passed in 173.403 seconds**, using Oracle 23.26.3.0.0.
+- `/private/tmp/brane-run-native-sqlserver-bcp.py` ran the corresponding two cases
+  in `tests.integration.substrate.restore.sqlserver.test_personal_backup.SQLServerPersonalBackupTests`:
+  **2 passed in 40.955 seconds**, using SQL Server 17.0.5005.3 with strict TLS.
+  Two earlier disposable server starts exited before tests began; the second
+  reported exit code 1 and `OOMKilled: false`. The initial diagnostic reader
+  omitted stderr and was corrected. Available disk space and certificate timing
+  were checked; the subsequent start succeeded without changing product code or
+  TLS settings. The prior vendor startup failures remain unexplained and are not
+  recorded as fixed. These are amd64 container checks on this Mac, not native
+  Windows or release qualification.
+- `python -B -m unittest -q tests.integration.substrate.restore.custody.test_personal_backup.PersonalBackupTests tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **18 passed in 0.967 seconds**. Scoped Ruff, formatting, eight affected-directory
+  structure checks, changed-file credential-pattern scan and `git diff --check`
+  passed. The final scope review checked physical-file ownership, exact version
+  references, deduplication, relational command storage and the absence of replay.
+
+The file round trip uses **4 MiB + 256 bytes**, not a new multi-gigabyte scale test.
+The archive streams bytes without a 1 MiB per-file cap; 1 MiB is its copy buffer.
+Artifact ingestion still has its separate 16 MiB bound. The inherited
+10,000-reference, 256-table and 300-second capture bounds remain R&D limitations.
+All five selected adapters now have physical artifact capture, but personal native
+database restoration, the public backup/recovery CLI/UI, normal-update integration,
+Windows archive custody and broad scale treatment remain unfinished. This slice
+restored physical files, not the entire personal database. Each runner removed
+only its owned fixture. The user's `oracle-free`, live dev home and main checkout
+were untouched; no release artifacts, compatibility locks, canonical evidence or
+public deployment were produced.

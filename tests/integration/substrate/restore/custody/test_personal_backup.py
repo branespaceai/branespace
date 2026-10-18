@@ -268,10 +268,153 @@ class PersonalBackupTests(unittest.TestCase):
         self.assertFalse((self.root / "second").exists())
 
 
+class PhysicalArtifactBackupContract:
+    """The same real file workflow against each selected native database adapter."""
+
+    def artifact(self, content=b"Synthetic artifact"):
+        from branespace.app.services.artifacts import import_artifact
+        from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
+
+        return import_artifact(
+            home=self.home,
+            storage_provider=self.selected.conversation_storage(),
+            plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+            content=content,
+            display_name="backup.bin",
+            media_type="application/octet-stream",
+            command_origin="local.cli",
+        )
+
+    def pending_attachment(self, artifact):
+        from branespace.app.services.agents.conversations import create_text_message
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
+        from tests.support.substrate.structured_content import create_managed_command
+
+        provider = self.selected.conversation_storage()
+        conversation = create_text_message(
+            home=self.home,
+            storage_provider=provider,
+            plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+            text="Synthetic conversation with an attachment",
+            command_origin="local.cli",
+        )
+        with provider.session() as session, session.transaction() as scope:
+            profile = create_managed_command(session, scope)
+        command = {
+            "family": "ordinary",
+            "submission": {
+                "preset_id": profile.preset_id,
+                "preset_revision": profile.preset_revision,
+                "goal": [{"type": "text", "text": "Held message with a physical file"}],
+                "attachments": [
+                    {
+                        "position": 1,
+                        "artifact_id": artifact.artifact_id,
+                        "artifact_version_id": artifact.version_id,
+                        "content_object_id": artifact.content_object_id,
+                        "display_name": "backup.bin",
+                        "media_type": "application/octet-stream",
+                        "size_bytes": artifact.content_size_bytes,
+                    }
+                ],
+                "attachment_egress_confirmed": True,
+            },
+        }
+        raw = canonical_json_bytes(command)
+        record = PendingInput(
+            input_id=str(uuid4()),
+            session_id=conversation.conversation_id,
+            mode="queue",
+            revision=1,
+            state="pending",
+            position=1,
+            command_object_id=ObjectId.from_bytes(raw).value,
+            request_digest=ObjectId.from_bytes(raw).value,
+        )
+        queue = PendingInputs(self.home, execution=PersonalExecutionStorage(provider))
+        with queue.transaction() as store:
+            record = store.put(record, content=raw)
+        self.assertEqual(queue.command(record), command)
+        return record, command
+
+    def test_physical_artifacts_are_archived_once_and_restored_exactly(self):
+        from branespace.app.runtime.storage.backup_objects import inspect_object_roster
+
+        content = bytes(range(256)) * 16385
+        first, second = self.artifact(content), self.artifact(content)
+        pending, command = self.pending_attachment(first)
+        manifest = self.create()
+        current = self.verify_completion(manifest)
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+
+        reopened = PendingInputs(
+            self.home, execution=PersonalExecutionStorage(current.conversation_storage())
+        )
+        self.assertEqual(reopened.command(pending), command)
+        with reopened.transaction() as store:
+            self.assertEqual(store.get(pending.input_id).state, "pending")
+        self.assertEqual(manifest.objects.object_count, 1)
+        self.assertEqual(manifest.objects.reference_count, 2)
+        self.assertEqual(manifest.objects.total_bytes, len(content))
+        self.assertEqual(
+            set(inspect_object_roster(self.directory, manifest.objects)),
+            {
+                (first.artifact_id, first.content_object_id),
+                (second.artifact_id, second.content_object_id),
+            },
+        )
+        restored = ensure_home(self.root / "restored-files")
+        restore_objects(restored, self.directory, manifest.objects, excluded_resources=())
+        self.assertEqual(
+            LocalObjectStore(root=restored / "objects").get(ObjectId(first.content_object_id)),
+            content,
+        )
+
+    def test_attachment_metadata_must_match_the_exact_artifact_version(self):
+        first, second = self.artifact(b"First object"), self.artifact(b"Second object")
+        with self.selected.conversation_storage().session() as session, session.transaction():
+            self.native_execute(
+                session._connection,
+                "INSERT INTO captured_file_objects VALUES ("
+                + ",".join(self.artifact_binds[:2])
+                + ")",
+                (first.content_object_id, first.content_size_bytes),
+            )
+            self.native_execute(
+                session._connection,
+                "INSERT INTO captured_artifact_versions VALUES ("
+                + ",".join(self.artifact_binds)
+                + ")",
+                (second.version_id, first.artifact_id, first.content_object_id),
+            )
+        # Exercise the real adapter inventory under its real capture custody,
+        # before a costly native export. A missing rejection cannot become a
+        # successful archive through this hook: no synthetic dump is supplied.
+        with (
+            patch.object(
+                self.native_archive,
+                "export_core",
+                side_effect=lambda snapshot, *args, **kwargs: self.native_roster(snapshot),
+            ),
+            self.assertRaisesRegex(CoreStorageUnavailable, "canonical artifact"),
+        ):
+            self.create()
+        self.assertFalse((self.directory / "manifest.json").exists())
+
+
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "Requires disposable native PostgreSQL fixture."
 )
-class PostgreSQLPersonalBackupTests(unittest.TestCase):
+class PostgreSQLPersonalBackupTests(PhysicalArtifactBackupContract, unittest.TestCase):
     """Real selection/factory/native export; container transport substitutes only tool launch."""
 
     def setUp(self):
@@ -339,8 +482,17 @@ class PostgreSQLPersonalBackupTests(unittest.TestCase):
                 vault=self.vault,
             )
         self.selected = select_core_storage(self.home, vault=self.vault)
-        self.archive = self.root / "archive"
+        self.archive = self.directory = self.root / "archive"
         self.external = self.root / "admission"
+        from branespace.data_layer.postgresql.database import native_tools
+        from branespace.data_layer.postgresql.database.object_manifest import capture_object_roster
+
+        self.native_archive = native_tools
+        self.native_roster = capture_object_roster
+        self.native_execute = lambda connection, statement, values: connection.execute(
+            statement, values
+        )
+        self.artifact_binds = ("%s", "%s", "%s")
 
     def remove_native_fixture(self):
         import psycopg
@@ -356,17 +508,51 @@ class PostgreSQLPersonalBackupTests(unittest.TestCase):
                 sql.SQL("DROP ROLE {}").format(sql.Identifier(self.target.runtime_user))
             )
 
-    def test_native_database_and_boot_configuration_share_exact_retained_completion(self):
+    def create(self):
         from pathlib import Path
 
+        from branespace.data_layer.postgresql.runtime.personal import PostgreSQLPersonalCoreBackup
+        from tests.integration.substrate.restore.native_vectors.fixture import VectorContainerTools
+
+        tools = VectorContainerTools(self.target.operator(self.vault))
+        with patch.object(PostgreSQLPersonalCoreBackup, "_tools", return_value=tools):
+            return personal.create_personal_backup(
+                home=self.home,
+                directory=self.directory,
+                admission_directory=self.external,
+                native_tool_directory=Path("/native/tools"),
+                vault=self.vault,
+            )
+
+    def verify_completion(self, manifest):
+        from branespace.app.runtime.storage.selection import select_core_storage
+
+        self.assertEqual(manifest.revision, self.selected.binding.admitted_revision)
+        captured = verify_configuration(self.archive, manifest.configuration, manifest.revision)
+        self.assertEqual(captured.destination, self.target.to_bytes())
+        self.assertEqual(captured.binding, self.selected.binding)
+        self.assertGreater(dict(manifest.fingerprint.table_counts)["events"], 0)
+        self.assertTrue((self.archive / "core.dump").is_file())
+        binding = history.read_history_binding(self.home, self.selected.binding.identity)
+        with (
+            personal_storage_maintenance(self.home) as custody,
+            history.exclusive_history(self.home, custody=custody, binding=binding) as anchor,
+        ):
+            self.assertEqual(archive.read_retained_manifest(self.archive, anchor), manifest)
+        current = select_core_storage(self.home, vault=self.vault)
+        with (
+            current.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.admitted_history, manifest.fingerprint.history)
+        return current
+
+    def test_native_database_and_boot_configuration_share_exact_retained_completion(self):
         import psycopg
         from psycopg import sql
 
-        from branespace.app.runtime.storage.selection import select_core_storage
         from branespace.app.services.agents.conversations import create_text_message
-        from branespace.data_layer.postgresql.runtime.personal import PostgreSQLPersonalCoreBackup
         from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-        from tests.integration.substrate.restore.native_vectors.fixture import VectorContainerTools
         from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 
         create_text_message(
@@ -376,35 +562,9 @@ class PostgreSQLPersonalBackupTests(unittest.TestCase):
             text="Synthetic native backup message",
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-        tools = VectorContainerTools(self.target.operator(self.vault))
-        with patch.object(PostgreSQLPersonalCoreBackup, "_tools", return_value=tools):
-            manifest = personal.create_personal_backup(
-                home=self.home,
-                directory=self.archive,
-                admission_directory=self.external,
-                native_tool_directory=Path("/native/tools"),
-                vault=self.vault,
-            )
-        self.assertEqual(manifest.revision, self.selected.binding.admitted_revision)
-        captured = verify_configuration(self.archive, manifest.configuration, manifest.revision)
-        self.assertEqual(captured.destination, self.target.to_bytes())
-        self.assertEqual(captured.binding, self.selected.binding)
+        manifest = self.create()
+        self.verify_completion(manifest)
         self.assertEqual(manifest.objects.reference_count, 0)  # Message bodies now live in DB.
-        self.assertGreater(dict(manifest.fingerprint.table_counts)["events"], 0)
-        self.assertTrue((self.archive / "core.dump").is_file())
-        binding = history.read_history_binding(self.home, self.selected.binding.identity)
-        with (
-            personal_storage_maintenance(self.home) as custody,
-            history.exclusive_history(self.home, custody=custody, binding=binding) as anchor,
-        ):
-            self.assertEqual(archive.read_retained_manifest(self.archive, anchor), manifest)
-        # Ordinary admitted operations resume in the same personal history.
-        current = select_core_storage(self.home, vault=self.vault)
-        with (
-            current.conversation_storage().session(readonly=True) as session,
-            session.read_snapshot(),
-        ):
-            self.assertEqual(session.admitted_history, manifest.fingerprint.history)
         with psycopg.connect(**self.admin_values) as connection:
             rows = connection.execute(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema=%s "
@@ -412,8 +572,6 @@ class PostgreSQLPersonalBackupTests(unittest.TestCase):
                 (self.target.namespace,),
             ).fetchall()
             self.assertEqual(rows, [])
-            # Native dump content is exercised by the existing adapter roundtrip suite;
-            # here require the actual enrolled native history to match the host manifest.
             row = connection.execute(
                 sql.SQL("SELECT COUNT(*) FROM {}.events").format(
                     sql.Identifier(self.target.namespace)
