@@ -813,3 +813,39 @@ Ruff checked/formatted the changed Python sources, focused structure checks and
 release coordinate or public deployment changed. SQL Server's revised native
 probe, its typed runtime/preparation/recovery path and automatic idle preparation
 remain unfinished.
+
+## SQL Server native field DML checkpoint — 2026-10-18
+
+R&D only. The SQL Server adapter now has an internal typed field reader/writer
+for generated native record tables. It requires caller-owned transaction custody
+and the exact private owner, verifies the version/content coordinate, binds field
+values through the existing ODBC parameter path, and bounds reconstructed rows.
+Native write errors propagate without a retry. This class is not wired into
+production runtime sessions: exact schema preparation, catalog admission,
+privilege checks and recovery are still required. Activation continues to reject
+record schemas that SQL Server cannot yet prepare.
+
+Python 3.14 focused verification used `PYTHONPATH=.`:
+
+```sh
+python -B -m unittest -q \
+  tests.unit.extensions.test_sqlserver_record_fields \
+  tests.unit.extensions.test_native_record_fields \
+  tests.integration.substrate.restore.sqlserver.test_record_fields
+# 27 collected: 26 passed, 1 native integration test skipped.
+
+python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+# 55 passed.
+```
+
+The registered native integration case exercises real field DML, private owner
+checks, exact reconstructed values, and rollback of both generated tables and
+record data. It has not run: it requires the explicit SQL Server TLS/ODBC fixture.
+Local mocked driver-boundary checks are not native database validation, and the
+Windows SQL compiler probe is separate from this integration case. Ruff,
+formatting, changed-directory structure checks and `git diff --check` passed.
+No development home, running service, release coordinate or public deployment
+changed. The permanent-deletion gap above remains separate from immutable field
+publication.

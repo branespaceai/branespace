@@ -8,11 +8,20 @@ from itertools import groupby
 
 from pyodbc import Connection
 
+from branespace.data_layer.domain_record_fields.rows import (
+    MAX_FIELD_ROWS,
+    FieldRow,
+    RecordFieldRows,
+    content_identity,
+    decompose_record,
+    reconstruct_record,
+)
 from branespace.data_layer.sqlserver.database.snapshots import encode
 from branespace.data_layer.sqlserver.database.statements import execute as native_execute
 from branespace.data_layer.sqlserver.database.statements import iter_rows
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
+from branespace.data_layer.sqlserver.extensions.record_schema import identifier, qualified
 from branespace.kernel.domain.domain_records.projections import (
     _SHA256_DIGEST_PATTERN,
     DomainRecordCorpusAdvanced,
@@ -23,7 +32,15 @@ from branespace.kernel.domain.domain_records.projections import (
     _next_revision,
     _require_unpadded,
 )
-from branespace.kernel.domain.extensions.domain_records import MAX_ACTIVATED_DOMAIN_RECORD_TYPES
+from branespace.kernel.domain.domain_records.storage import (
+    RecordFieldsIntegrityError,
+    RecordVersion,
+    RecordVersionKey,
+)
+from branespace.kernel.domain.extensions.domain_records import (
+    MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
+    validate_domain_record_document,
+)
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -577,3 +594,106 @@ def _row_from_sqlserver(row: dict) -> DomainRecordCurrentRow:
         changed_event_sequence=row["changed_event_sequence"],
         changed_event_at=row["changed_event_at"],
     )
+
+
+class SQLServerRecordFields:
+    """Native field rows only; the caller owns schema admission and the writer."""
+
+    def __init__(self, connection, *, transactions, layout, principal):
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+
+        if type(principal) is not PrincipalScope:
+            raise RecordFieldsIntegrityError("Native record private scope is required.")
+        self.connection, self.transactions = connection, transactions
+        self.layout, self.principal = layout, principal
+
+    def _require_owner(self, record_id):
+        if (
+            native_row(
+                self.connection,
+                "SELECT 1 FROM resource_ownerships WHERE resource_id=%(1)s "
+                "AND principal_id=%(2)s AND private_space_id=%(3)s",
+                (record_id, self.principal.principal_id, self.principal.private_space_id),
+            )
+            is None
+        ):
+            raise RecordFieldsIntegrityError("Native record owner is unavailable.")
+
+    def publish(self, version, document):
+        self.transactions.require_writable(self.connection)
+        if type(version) is not RecordVersion:
+            raise RecordFieldsIntegrityError("Native record version is required.")
+        self._require_owner(version.record_id)
+        document = validate_domain_record_document(self.layout.declaration, document)
+        fields = decompose_record(self.layout, document)
+        if content_identity(self.layout, document) != version.content_object_id:
+            raise RecordFieldsIntegrityError("Native record content identity differs.")
+        if version.revision == 1:
+            native_execute(
+                self.connection,
+                f"INSERT INTO {qualified(self.layout.root.name + '_id')}(record_id) VALUES (%(1)s)",
+                (version.record_id,),
+            )
+        tables = {table.name: table for table in self.layout.tables}
+        for field_row in fields.rows:
+            table = tables[field_row.table]
+            columns = (*table.keys, *table.value_columns)
+            values = (version.version_id, *field_row.positions, *field_row.values)
+            if table is self.layout.root:
+                columns += ("record_id", "revision", "content_object_id", "lifecycle_event_id")
+                values += (
+                    version.record_id,
+                    version.revision,
+                    version.content_object_id,
+                    version.lifecycle_event_id,
+                )
+            native_execute(
+                self.connection,
+                f"INSERT INTO {qualified(table.name)}({','.join(map(identifier, columns))}) "
+                f"VALUES ({','.join(f'%({index})s' for index in range(1, len(values) + 1))})",
+                values,
+            )
+
+    def read(self, version):
+        self.transactions.require_readable(self.connection)
+        if type(version) is not RecordVersionKey:
+            raise RecordFieldsIntegrityError("Native record version is required.")
+        self._require_owner(version.record_id)
+        root = native_row(
+            self.connection,
+            f"SELECT record_id,revision,content_object_id FROM {qualified(self.layout.root.name)} "
+            "WHERE version_id=%(1)s",
+            (version.version_id,),
+        )
+        if root is None or tuple(
+            root[name] for name in ("record_id", "revision", "content_object_id")
+        ) != (
+            version.record_id,
+            version.revision,
+            version.content_object_id,
+        ):
+            raise RecordFieldsIntegrityError("Native record version coordinate differs.")
+        rows = []
+        for table in self.layout.tables:
+            columns = (*table.keys[1:], *table.value_columns)
+            select = ",".join(map(identifier, columns)) if columns else "version_id"
+            native = native_rows(
+                self.connection,
+                f"SELECT TOP (%(2)s) {select} FROM {qualified(table.name)} WHERE version_id=%(1)s",
+                (version.version_id, MAX_FIELD_ROWS + 1 - len(rows)),
+            )
+            for row in native:
+                rows.append(
+                    FieldRow(
+                        table.name,
+                        tuple(row[key] for key in table.keys[1:]),
+                        tuple(row[key] for key in table.value_columns),
+                    )
+                )
+            if len(rows) > MAX_FIELD_ROWS:
+                raise RecordFieldsIntegrityError("Native record row budget exceeded.")
+        return reconstruct_record(
+            self.layout,
+            RecordFieldRows(self.layout.layout_digest, tuple(rows)),
+            expected_content_identity=version.content_object_id,
+        )
