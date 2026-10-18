@@ -44,6 +44,7 @@ from branespace.app.server.application.shell_launch import (
 from branespace.app.server.application.shell_launch import (
     shell_origin_from_launch_url as shell_origin_from_launch_url,
 )
+from branespace.app.server.application.update_preparation import compose_server_update_preparation
 from branespace.app.server.features.extensions.update_setup.endpoint import compose_update_setup
 from branespace.app.server.features.governance.channel_setup.composition import (
     compose_channel_services,
@@ -907,6 +908,18 @@ def create_server_app(
     )
     app = create_asgi_app(services=services)
     app.state.plugin_runtime = mounted_runtime
+    app.state.update_preparation = compose_server_update_preparation(
+        http=app.state.http_update_admission,
+        lifespan=lifespan_service,
+        sessions=session_endpoints,
+        agent_worker=agent_session_worker,
+        channels=channel_host_supervisor,
+        relevance=production_relevance,
+        managed=managed_local,
+        lifecycle=lifecycle_admission,
+        memory=memory_wake_worker,
+        computer=computer_execution_process_gates,
+    )
     app.state.begin_request_drain = lifespan_service.begin_request_drain
     if shell_authority_handoff_url is not None:
         app.state.shell_authority_handoff_launch_url = shell_authority_handoff_url

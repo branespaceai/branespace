@@ -6947,3 +6947,77 @@ conversation, scheduling, channel, Memory, relevance, plugin-lifecycle and effec
 owners, then stop Core and obtain exclusive selected-storage maintenance custody.
 Automatic schema preparation, package replacement and release qualification remain
 unfinished. No live home, public environment or release pin was changed.
+
+## Composed server update preparation — R&D 2026-10-18
+
+The personal server now composes the existing HTTP, pending-input, conversation
+worker, scheduler, channel, managed-client, relevance-query, relevance-maintenance,
+Memory and plugin-lifecycle holds into one loop-owned preparation owner. Computer
+execution custody is checked before and after sealing. This implements the
+preparation boundary already accepted by ADR-162/175; it creates no update
+permission or public HTTP command.
+
+The caller receives an opaque handle before asynchronous preparation begins.
+Partial acquisition never establishes readiness. Preparation allows a one-second
+settlement window for already issued finite work, including an idle worker's
+outstanding database poll; longer activity postpones the attempt. This window is
+not a cancellation deadline for a native database call. The fresh selected-storage
+activity read and Memory discovery remain owned until they actually return.
+Repeated caller cancellation waits for them, records any returned child hold, and
+then restores intake. A failed release retains the remaining handles and leaves
+readiness false; retry does not release successful children twice.
+
+HTTP continuations remain available during preparation. Final sealing closes them
+only after the owners settle. An intervening continuation, Memory notice or
+computer execution prevents readiness. Postponement releases holds in reverse
+order, with HTTP last. Ordinary server shutdown invalidates preparation first and
+awaits any issued preparation probe before tearing down runtime custody; it never
+resumes intake.
+
+The first assembled-server reproduction established the missing composition
+(`/private/tmp/brane-server-update-before-20261018.log`). Its first implementation
+also reproduced the idle-worker poll race
+(`/private/tmp/brane-server-update-idle-diagnostic-20261018.log`), which motivated
+the bounded settlement window. The disposable HTTP rehearsal now creates a real
+conversation through the bundled source contracts and the selected SQLite store.
+While its command is held at a controlled test boundary, preparation refuses a
+new command, postpones, and restores inspection. The original command then commits;
+repeating its idempotency key returns the same conversation. A fresh preparation
+succeeds afterward. The idle scenario also exercises ordinary shutdown while the
+composed hold remains sealed.
+
+Verification:
+
+```sh
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.unit.app.server.test_update_preparation \
+  tests.integration.onboarding.test_server_update_preparation \
+  tests.system.computer.executions.test_server_lifespan_shutdown.ServerLifespanFailClosedShutdownTests
+# 30 passed, 5.940 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.unit.app.server.test_http_shutdown_diagnostics.HttpUpdateAdmissionTests \
+  tests.unit.app.server.test_http_shutdown_diagnostics.HttpUpdateRouteBindingTests
+# 9 passed, 0.143 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries
+# 44 passed, 32.647 seconds.
+```
+
+Logs are `/private/tmp/brane-server-update-focused-final-20261018.log`,
+`/private/tmp/brane-server-update-http-20261018.log` and
+`/private/tmp/brane-server-update-boundaries-20261018.log`. The challenge pass
+covers late continuations/effect custody, native-probe cancellation, partial
+release, foreign/stale handles, concurrent preparation and cancelled lifespan
+shutdown. Ruff, formatting, the three changed source/test directory structure
+checks and `git diff --check` pass. New test modules have explicit tier assignments;
+global test-inventory digest reconciliation remains separate and was not run.
+
+A prepared server is not permission to replace files or perform DDL. The native
+update operation must still invoke this owner on the server event loop, bind it
+to the exact inspected update, complete ordinary request drain and shutdown, and
+obtain exclusive application/selected-storage custody before replacement and
+compatible maintenance. Package-manager coordination, automatic record-schema
+activation, native provider rehearsals and release qualification remain unfinished.
+This checkpoint changes no live home, public environment or release pin.

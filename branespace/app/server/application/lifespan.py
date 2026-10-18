@@ -180,6 +180,8 @@ class AppServerLifespan:
         self._managed_context_closed = managed_context_close is None
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
 
+        self.update_preparation = None
+        self._update_preparation_closed = False
         self._shutdown_started = False
         self._shutdown_completed = False
         self._function_tool_presets_closed = function_tool_presets_close is None
@@ -226,6 +228,8 @@ class AppServerLifespan:
                 await self._memory_wake_worker.start()
             if self._agent_debugger_prune is not None:
                 self._schedule_debugger_expiry()
+            if self.update_preparation is not None:
+                self.update_preparation.start()
         except BaseException:
             await self._rollback_start()
             raise
@@ -260,6 +264,8 @@ class AppServerLifespan:
 
     def _fence_admission(self, *, request_custody_shutdown: bool) -> None:
         admission_fence_error: BaseException | None = None
+        if self.update_preparation is not None:
+            self.update_preparation.begin_shutdown()
         if self._scheduler is not None:
             try:
                 self._scheduler.begin_shutdown()
@@ -341,6 +347,13 @@ class AppServerLifespan:
     async def _stop_to_settlement(self, *, task_context: str) -> None:
         cancellation: asyncio.CancelledError | None = None
         self._fence_admission(request_custody_shutdown=True)
+
+        if self.update_preparation is not None and not self._update_preparation_closed:
+            _, step_cancellation = await _run_async_to_settlement(
+                self.update_preparation.close, task_name=f"update-preparation-{task_context}"
+            )
+            cancellation = _first_cancellation(cancellation, step_cancellation)
+            self._update_preparation_closed = True
 
         if not self._scheduler_stopped:
             try:
