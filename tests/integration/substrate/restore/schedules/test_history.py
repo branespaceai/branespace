@@ -155,4 +155,10 @@ class MySQLScheduleHistoryTests(NativeScheduleHistoryContract, MySQLRestoreFixtu
 
 
 class SQLServerScheduleHistoryTests(NativeScheduleHistoryContract, SQLServerRestoreFixture):
-    pass
+    def setUp(self):
+        from tests.integration.substrate.restore.sqlserver.test_native_tools import (
+            disposable_profile,
+        )
+
+        super().setUp()
+        disposable_profile(self)

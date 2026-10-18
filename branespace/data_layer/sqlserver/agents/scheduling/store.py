@@ -309,7 +309,7 @@ class SQLServerScheduleStore:
             f"{table}"
             f") SELECT "
             f"{key}"
-            f" AS identity,MIN("
+            f" AS [identity],MIN("
             f"{order_key}"
             f") AS ordering FROM candidates WHERE ("
             f"{predicate}"

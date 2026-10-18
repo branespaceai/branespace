@@ -8,6 +8,7 @@ from threading import get_ident
 
 from pyodbc import Connection, DatabaseError
 
+from branespace.data_layer.sqlserver.database.locks import admit_core_write
 from branespace.data_layer.sqlserver.database.statements import execute, native_error_number, row
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
@@ -88,6 +89,7 @@ class SQLServerUnitOfWork:
             )
             if record is None:
                 raise TransactionError("Core write serialization is unavailable.")
+            admit_core_write(self._connection, record["namespace"], defer_unstarted=defer_unstarted)
             entered = True
             self._write_generation += 1
             self._admission_step = self._native_step()
@@ -152,7 +154,7 @@ class SQLServerUnitOfWork:
             # another waiter's intent lock.
             return row(
                 self._connection,
-                "SELECT singleton FROM core_write_serialization "
+                "SELECT singleton,SCHEMA_NAME() AS namespace FROM core_write_serialization "
                 "WITH (TABLOCKX,HOLDLOCK) WHERE singleton=1",
             )
         finally:

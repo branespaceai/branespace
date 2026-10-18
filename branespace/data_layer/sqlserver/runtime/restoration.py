@@ -2,8 +2,12 @@
 
 import time
 from contextlib import contextmanager
+from threading import get_ident
 
+from branespace.data_layer.sqlserver.agents.composition.session import SQLServerConversationSession
+from branespace.data_layer.sqlserver.database.catalog import require_catalog
 from branespace.data_layer.sqlserver.database.connection import open_connection
+from branespace.data_layer.sqlserver.database.schema import _initialization_lock
 from branespace.data_layer.sqlserver.database.snapshot import native_snapshot
 from branespace.data_layer.sqlserver.database.statements import row
 from branespace.data_layer.sqlserver.runtime.exclusions import (
@@ -16,6 +20,9 @@ from branespace.data_layer.sqlserver.runtime.history import (
     inspect_current_history,
 )
 from branespace.data_layer.sqlserver.runtime.namespace import SQLServerManagedNamespace
+from branespace.data_layer.sqlserver.runtime.personal import _require_personal_namespace
+from branespace.data_layer.sqlserver.runtime.privileges import require_maintenance_privileges
+from branespace.data_layer.sqlserver.runtime.provider_selection import require_session_admission
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryTransition,
@@ -57,10 +64,6 @@ class SQLServerRestoreLease:
     """One owned connection; no automatic replacement or READY publication."""
 
     def __init__(self, namespace, connection, candidate_history, departed, *, locks):
-        from branespace.data_layer.sqlserver.agents.composition.session import (
-            SQLServerConversationSession,
-        )
-
         self._namespace, self._connection, self._locks = namespace, connection, locks
         self._candidate_history, self.departed = candidate_history, departed
         self._session = SQLServerConversationSession(
@@ -308,3 +311,209 @@ class SQLServerManagedRestoreLease:
             admission = self._lease.publish_history(transition, scope=scope)
             publish_exclusions(session, scope, transition=transition, retention=retention)
         return admission
+
+
+class SQLServerPersonalCoreRestoration:
+    """Personal native exclusion with independent host-held restore intent."""
+
+    def __init__(self, operator, runtime, revision):
+        self._operator, self._runtime, self._revision = operator, runtime, revision
+
+    def _selection(self, connection, history, transactions):
+        _require_personal_namespace(connection)
+        require_session_admission(
+            connection,
+            expected_store_id=self._revision.identity.store_id,
+            expected_revision=self._revision,
+            expected_history=history,
+            transactions=transactions,
+        )
+
+    def verify_backup(
+        self, *, native_tool_directory, archive_path, archive_digest, fingerprint, tool_version
+    ):
+        from branespace.data_layer.sqlserver.runtime.archive import (
+            TOOL_VERSION,
+            verify_core_archive,
+        )
+
+        if (
+            tool_version != TOOL_VERSION
+            or type(fingerprint) is not CoreStorageFingerprint
+            or fingerprint.history.identity != self._revision.identity
+        ):
+            raise CoreStorageUnavailable("SQLServer backup identity is unsupported.")
+        with open_connection(self._operator, maintenance=True) as connection:
+            transactions = SQLServerUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                current = inspect_current_history(
+                    connection, transactions, expected_store_id=self._revision.identity.store_id
+                )
+                self._selection(connection, current, transactions)
+                catalog = require_catalog(connection)
+        return verify_core_archive(
+            archive_path=archive_path,
+            archive_digest=archive_digest,
+            fingerprint=fingerprint,
+            current_catalog=catalog,
+            native_tool_directory=native_tool_directory,
+        )
+
+    def current_history(self):
+        with open_connection(self._operator, maintenance=True) as connection:
+            transactions = SQLServerUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                current = inspect_current_history(
+                    connection, transactions, expected_store_id=self._revision.identity.store_id
+                )
+                self._selection(connection, current, transactions)
+                return current
+
+    def verify_publication(self, admission, retention):
+        with open_connection(self._operator, maintenance=True) as connection:
+            transactions = SQLServerUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                self._selection(connection, admission, transactions)
+                if current_exclusions(connection, transactions) != retention.exclusions:
+                    raise CoreStorageUnavailable(
+                        "Personal restoration exclusions differ from review."
+                    )
+
+    @contextmanager
+    def restoration(self, *, expected_fingerprint, transition):
+        if type(expected_fingerprint) is not CoreStorageFingerprint:
+            raise CoreStorageUnavailable("Personal restoration requires an exact current snapshot.")
+        expected = expected_fingerprint.history
+        if (
+            type(transition) is not CoreHistoryTransition
+            or transition.identity != self._revision.identity
+            or expected.identity != transition.identity
+            or expected.history_id
+            not in {transition.departed_history_id, transition.backup_history_id}
+            or (expected.anchor_id, expected.anchor_digest)
+            != (transition.anchor_id, transition.anchor_digest)
+            or transition.departed_generation != 0
+        ):
+            raise CoreStorageUnavailable("Personal restoration requires its exact fixed intent.")
+        with (
+            open_connection(self._operator, maintenance=True) as connection,
+            _initialization_lock(connection, self._operator.namespace) as lock,
+        ):
+            transactions = SQLServerUnitOfWork(connection)
+            # The session lock excludes ordinary writers across the separate
+            # native BCP connections and replacement commits. The row gate
+            # still establishes ordinary transaction admission first.
+            with transactions.transaction(defer_unstarted=True):
+                self._selection(connection, expected, transactions)
+                require_maintenance_privileges(connection, self._runtime)
+            lease = SQLServerPersonalRestoreLease(self, connection, lock, expected, transition)
+            try:
+                with lease.snapshot(expected) as snapshot:
+                    if snapshot.fingerprint() != expected_fingerprint:
+                        raise CoreStorageUnavailable(
+                            "Personal database changed after restore preparation."
+                        )
+                yield lease
+                lease._require_open()
+            finally:
+                lease._closed = True
+
+
+class SQLServerPersonalRestoreLease:
+    def __init__(self, owner, connection, lock, history, transition):
+        self._namespace, self._connection, self._lock = owner, connection, lock
+        self._candidate_history, self._transition = history, transition
+        self._thread, self._deadline = get_ident(), time.monotonic() + 300
+        self._closed, self._unknown, self._confirmed = False, False, None
+
+    def _require_open(self):
+        if (
+            self._closed
+            or self._unknown
+            or self._thread != get_ident()
+            or time.monotonic() >= self._deadline
+        ):
+            raise CoreStorageUnavailable("Personal SQLServer restoration custody is unavailable.")
+        self._lock.require_held()
+
+    def snapshot(self, history, *, timeout=300):
+        self._require_open()
+        return native_snapshot(
+            self,
+            self._connection,
+            history,
+            self._namespace._revision,
+            timeout=min(timeout, int(self._deadline - time.monotonic())),
+        )
+
+    def _require_fingerprint(self, expected):
+        if (
+            type(expected) is not CoreStorageFingerprint
+            or expected.digest != self._transition.fingerprint_digest
+            or expected.history.identity != self._transition.identity
+            or expected.history.history_id != self._transition.backup_history_id
+            or (expected.event_id, expected.event_sequence)
+            != (self._transition.backup_event_id, self._transition.backup_event_sequence)
+        ):
+            raise CoreStorageUnavailable(
+                "SQLServer replacement differs from its exact backup intent."
+            )
+
+    def prepare_replacement(
+        self, *, native_tool_directory, archive_path, archive_digest, fingerprint, tool_version
+    ):
+        from branespace.data_layer.sqlserver.runtime.archive import (
+            TOOL_VERSION,
+            prepare_replacement,
+        )
+
+        self._require_open()
+        self._require_fingerprint(fingerprint)
+        if tool_version != TOOL_VERSION or archive_digest != self._transition.backup_digest:
+            raise CoreStorageUnavailable("SQLServer replacement archive identity is unsupported.")
+        return prepare_replacement(
+            self,
+            archive_path=archive_path,
+            expected_archive_digest=archive_digest,
+            expected_fingerprint=fingerprint,
+            timeout=min(300, int(self._deadline - time.monotonic())),
+            native_tool_directory=native_tool_directory,
+        )
+
+    def confirm_replacement(self, expected, *, timeout=300):
+        self._require_open()
+        self._require_fingerprint(expected)
+        with self.snapshot(expected.history, timeout=timeout) as snapshot:
+            actual = snapshot.fingerprint()
+        if actual != expected:
+            raise CoreStorageUnavailable("SQLServer replacement differs from the fixed backup.")
+        self._candidate_history, self._confirmed = expected.history, expected
+        return actual
+
+    def publish_history(self, transition, retention):
+        self._require_open()
+        if transition != self._transition or self._confirmed is None:
+            raise CoreStorageUnavailable(
+                "SQLServer history publication lacks confirmed replacement."
+            )
+        session = SQLServerConversationSession(
+            self._connection,
+            self._namespace._revision.identity.store_id,
+            expected_revision=self._namespace._revision,
+            expected_history=self._candidate_history,
+        )
+        try:
+            with session.transactions.transaction() as scope:
+                session.require_participants(scope)
+                admission = SQLServerHistoryStore(self._connection, session.transactions).publish(
+                    transition, scope=scope
+                )
+                session._expected_history = admission
+                publish_exclusions(session, scope, transition=transition, retention=retention)
+                session.require_participants(scope)
+                self._require_open()
+            self._candidate_history = admission
+            return admission
+        except BaseException:
+            self._unknown = True
+            raise

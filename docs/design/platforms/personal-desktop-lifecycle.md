@@ -9779,3 +9779,118 @@ public deployment or end-to-end Oracle performance benchmark ran.
 The owned Oracle container and its private generated credentials were removed
 after the checks. The main checkout, dev home and user's Oracle instance were
 not changed.
+
+### R&D checkpoint: personal SQL Server native restoration (2026-10-19)
+
+SQL Server now supplies the existing personal restoration port. The selected
+adapter verifies the exact archive, schema, selection, store and history; native
+BCP restores only the admitted Core schema. Physical files and required non-secret
+configuration retain the host's separate archives and independent recovery anchor.
+No managed enrollment, new storage interface, runtime DDL permission or whole-database
+restore privilege is introduced. This implements ADR-175's accepted personal recovery
+boundary; a cohosted ID schema must remain unchanged.
+
+Ordinary writers acquire a transaction-owned shared application lock after their
+existing writer gate. Commit and rollback release that lock. Recovery owns the
+matching exclusive session lock across BCP's separate connections and commits;
+its own publication transaction does not replace that session ownership. This uses
+[SQL Server's native application-lock lifetimes](https://learn.microsoft.com/en-us/sql/relational-databases/system-stored-procedures/sp-getapplock-transact-sql?view=sql-server-ver17).
+An existing writer postpones replacement. Exact fingerprints are checked again
+under exclusion; an intervening write cannot be silently discarded. Publication
+retains known permanent deletions and creates a new history. Entered uncertain
+replacement remains closed and cannot be replayed.
+
+The first real personal round trip reproduced the missing restoration route after
+a successful native backup: **1 error in 23.411 seconds**. After implementation,
+`tests.integration.substrate.restore.sqlserver.test_personal_restore.SQLServerPersonalRestoreTests.test_native_database_and_files_restore_with_new_history_and_fresh_writes`
+passed in **46.259 seconds**. It restores a physical file larger than 1 MiB, removes
+the later message from the restored database, preserves immutable store identity,
+publishes a new history, retains limited runtime privileges and admits fresh writes.
+Repeated reconciliation returns the settled record without replaying restoration.
+
+Real-server commands use
+`/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/brane-run-native-sqlserver-bcp.py`
+followed by fully qualified unittest names. That disposable runner uses SQL Server
+**17.0.5005.3**, Microsoft BCP 18 and the native ODBC driver in Linux amd64 containers
+under emulation. TLS is verified against a freshly generated fixture CA. No ports
+are published and the fixture has no external network. Tests use a disposable
+current-source catalog profile, without repinning canonical release evidence.
+
+The local command
+`/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tests.integration.substrate.restore.sqlserver.test_native_tools.NativeSQLServerProcessTests tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`
+passed **15 tests in 1.532 seconds**: native process/credential/timeout behavior and
+the existing recovery interface and package-boundary checks.
+
+The four-case native batch passed in **143.135 seconds**, using these methods of
+`SQLServerPersonalRestoreTests`: `test_writer_commit_rollback_and_same_owner_maintenance_custody`,
+`test_writer_exclusion_survives_native_table_replacement`,
+`test_preexisting_writer_prevents_replacement_and_releases_cleanly`, and
+`test_lost_native_ack_reconciles_without_replacement_replay`. The first retains the
+writer connection across commit/rollback checks. The second checks exclusion before
+replacement, between actual BCP imports after the writer table is restored, and after
+replacement. The last asserts that real replacement completed before injecting the
+lost acknowledgement, then forbids every native transfer during reconciliation.
+
+The next five-case batch had **four passes and one error in 173.317 seconds**.
+Passing methods were `test_partial_native_import_stays_closed_without_replay`,
+`test_unconfirmed_native_replacement_stays_closed_without_retry`,
+`test_wrong_review_or_damaged_native_archive_cannot_enter_replacement`, and
+`test_intervening_native_write_keeps_replacement_unentered`. Partial replacement
+imports one real table before the injected interruption; both apply and reconcile
+then refuse native replay and admission remains closed.
+
+The permanent-deletion case failed before restoration in an existing scheduling
+inventory query. A sanitized diagnostic rerun reproduced SQL Server error **156**
+at `SQLServerScheduleStore._inventory` in **28.354 seconds**. The query used the
+reserved word `identity` as an unquoted alias. Delimiting that alias fixes the
+same issue in scheduling, authorization inventory and remote-source paging, while
+preserving returned column names and all authorization checks. The corrected
+deletion/restore case passed in the following **58.906-second** diagnostic batch;
+its next scheduling-history case stopped because it used the obsolete canonical
+catalog profile. The SQL Server history fixture now uses the existing disposable
+current-catalog helper; canonical qualification data remains unchanged.
+
+The diagnostic runner is `/private/tmp/brane-run-sqlserver-personal-diagnostic.py`,
+with the same native fixture and named-test interface. It adds exception family,
+numeric native code and repository source locations without SQL values or secret
+output. One subsequent batch stopped during test loading because the minimal native
+client has no optional `authlib` dependency. The new inventory-read regression was
+then placed on the self-contained personal database fixture instead of importing
+unrelated HTTP tests. That loading failure is not product conformance evidence.
+The first invocation of that self-contained check also rejected the synthetic
+digest before querying (**13.723 seconds**); the test now supplies the contract's
+required `sha256:` prefix. No production validation was relaxed.
+
+The final diagnostic native batch passed **8 tests in 178.869 seconds**:
+
+- `tests.integration.substrate.restore.sqlserver.test_personal_restore.SQLServerPersonalRestoreTests.test_absent_binding_and_source_inventory_are_read_only`;
+- all three methods in
+  `tests.integration.substrate.restore.schedules.test_history.SQLServerScheduleHistoryTests`:
+  `test_historical_claim_neither_blocks_manual_nor_authorizes_scheduled_intake`,
+  `test_historical_claims_do_not_consume_current_capacity`, and
+  `test_history_transition_requires_new_intent_and_retains_old_receipts`;
+- `tests.integration.substrate.restore.sqlserver.test_native_tools.SQLServerNativeToolRecoveryTests`
+  methods `test_native_restore_preserves_an_unrelated_schema` and
+  `test_native_plugin_fields_restore_without_plugin_sources`;
+- `tests.integration.substrate.restore.sqlserver.test_personal_backup.SQLServerPersonalBackupTests`
+  methods `test_capture_excludes_writers_and_schema_changes_and_retains_native_archive`
+  and `test_writer_custody_loss_after_capture_cannot_publish_completion`.
+
+The local 15-case process/architecture command above passed again on the final
+source in **1.527 seconds**. Across the runs there are **33 distinct passing checks**:
+eleven new personal-recovery/inventory cases, three existing scheduling-history
+cases, four existing native recovery/capture regressions, six native process cases
+and nine architecture checks. Repeated executions are not counted as new cases.
+Scoped Ruff, formatting, structure and diff checks passed. Review covered selected
+identity/history, native lock lifetimes, immutable archive custody, restored grants,
+permanent deletions, partial replacement and lost acknowledgements. Fixture cleanup
+completed and a final Docker inventory showed no remaining test containers.
+
+This is focused R&D evidence. SQL Server recovery still requires the exact current
+catalog; restoration across later plugin layout additions remains open. The native
+archive profiles retain their existing bounded deadlines. Other server history-guard
+checks, public backup/recovery controls, Windows archive custody and integrated
+normal updates remain before the complete installed rehearsal. No exhaustive suite,
+release qualification, compatibility-lock rebuild, public deployment or Semantic
+Space performance benchmark ran. The main checkout, dev home and user's databases
+were not changed.

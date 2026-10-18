@@ -461,6 +461,49 @@ class PreparedNativeReplacement:
 
 
 @contextmanager
+def _verified_archive(archive_path, archive_digest, fingerprint, catalog, version, deadline):
+    with (
+        _archive(archive_path) as source,
+        tempfile.TemporaryFile() as held,
+    ):
+        while chunk := source.read(_CHUNK):
+            _deadline(deadline)
+            held.write(chunk)
+        held.flush()
+        digest, _size = _hash(held, deadline)
+        if type(archive_digest) is not str or digest != archive_digest:
+            raise CoreStorageUnavailable("SQL Server archive differs from retained provenance.")
+        packed = None
+        try:
+            try:
+                packed = zipfile.ZipFile(held, "r")
+                sequences = _header(packed, fingerprint, catalog, version)
+                for table, count in fingerprint.table_counts:
+                    if count and packed.getinfo(_member(table)).file_size == 0:
+                        raise CoreStorageUnavailable("Native SQL Server table export is empty.")
+            except zipfile.BadZipFile, EOFError, RuntimeError:
+                raise CoreStorageUnavailable("Native SQL Server archive is invalid.") from None
+            yield packed, sequences
+        finally:
+            if packed is not None:
+                packed.close()
+
+
+def verify_core_archive(
+    *, archive_path, archive_digest, fingerprint, current_catalog, native_tool_directory=None
+):
+    """Verify authenticated native bytes without opening any replacement writer."""
+    if type(fingerprint) is not CoreStorageFingerprint:
+        raise CoreStorageUnavailable("SQL Server archive requires its exact fingerprint.")
+    deadline = time.monotonic() + 300
+    version = _tools(native_tool_directory).version(deadline=deadline)
+    with _verified_archive(
+        archive_path, archive_digest, fingerprint, current_catalog, version, deadline
+    ):
+        return fingerprint
+
+
+@contextmanager
 def prepare_replacement(
     lease,
     *,
@@ -491,36 +534,26 @@ def prepare_replacement(
     tools = _tools(native_tool_directory)
     version = tools.version(deadline=deadline)
     with (
-        _archive(archive_path) as source,
-        tempfile.TemporaryFile() as held,
+        _verified_archive(
+            archive_path, expected_archive_digest, expected_fingerprint, catalog, version, deadline
+        ) as (packed, sequences),
         tempfile.TemporaryDirectory(prefix="brane-bcp-held-") as folder,
     ):
-        while chunk := source.read(_CHUNK):
-            _deadline(deadline)
-            held.write(chunk)
-        held.flush()
-        digest, _size = _hash(held, deadline)
-        if type(expected_archive_digest) is not str or digest != expected_archive_digest:
-            raise CoreStorageUnavailable("SQL Server archive differs from retained provenance.")
         directory = Path(folder).resolve()
         try:
-            with zipfile.ZipFile(held, "r") as packed:
-                sequences = _header(packed, expected_fingerprint, catalog, version)
-                for table, count in expected_fingerprint.table_counts:
-                    if count and packed.getinfo(_member(table)).file_size == 0:
-                        raise CoreStorageUnavailable("Native SQL Server table export is empty.")
-                    path = directory / (table + ".bcp")
-                    with (
-                        packed.open(_member(table)) as origin,
-                        _archive(path, create=True) as target,
-                    ):
-                        while chunk := origin.read(_CHUNK):
-                            _deadline(deadline)
-                            if target.write(chunk) != len(chunk):
-                                raise CoreStorageUnavailable(
-                                    "Native SQL Server extraction was incomplete."
-                                )
-                        target.flush()
+            for table, _count in expected_fingerprint.table_counts:
+                path = directory / (table + ".bcp")
+                with (
+                    packed.open(_member(table)) as origin,
+                    _archive(path, create=True) as target,
+                ):
+                    while chunk := origin.read(_CHUNK):
+                        _deadline(deadline)
+                        if target.write(chunk) != len(chunk):
+                            raise CoreStorageUnavailable(
+                                "Native SQL Server extraction was incomplete."
+                            )
+                    target.flush()
         except zipfile.BadZipFile, EOFError, RuntimeError:
             raise CoreStorageUnavailable("Native SQL Server archive is invalid.") from None
         prepared = PreparedNativeReplacement(

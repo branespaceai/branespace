@@ -78,7 +78,7 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
                     "N'$',N'authorization_id',N'1') COLLATE "
                     "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
                     "([__core__].core_json_scalar(payload_json,N'$',N'authorization_id',N'1') "
-                    "COLLATE Latin1_General_100_BIN2_UTF8) END) AS identity FROM events WHERE "
+                    "COLLATE Latin1_General_100_BIN2_UTF8) END) AS [identity] FROM events WHERE "
                     "event_type = %(1)s AND (CASE WHEN (LEN((([__core__].core_json_scalar(paylo"
                     "ad_json,N'$',N'binding_digest',N'1') COLLATE "
                     "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "

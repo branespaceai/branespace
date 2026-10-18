@@ -95,13 +95,13 @@ class SQLServerRemoteSourceStore:
                     ",N'$',N'source_brane_id',N'1') COLLATE "
                     "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
                     "([__core__].core_json_scalar(payload_json,N'$',N'source_brane_id',N'1') "
-                    "COLLATE Latin1_General_100_BIN2_UTF8) END) AS identity FROM events WHERE "
+                    "COLLATE Latin1_General_100_BIN2_UTF8) END) AS [identity] FROM events WHERE "
                     "source = %(1)s AND event_type = %(2)s AND (%(3)s IS NULL OR (CASE WHEN "
                     "(LEN((([__core__].core_json_scalar(payload_json,N'$',N'source_brane_id',N'"
                     "1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
                     "([__core__].core_json_scalar(payload_json,N'$',N'source_brane_id',N'1') "
                     "COLLATE Latin1_General_100_BIN2_UTF8) END) > COALESCE(%(4)s, NCHAR(0))) "
-                    "ORDER BY identity OFFSET 0 ROWS FETCH NEXT %(5)s ROWS ONLY"
+                    "ORDER BY [identity] OFFSET 0 ROWS FETCH NEXT %(5)s ROWS ONLY"
                 ),
                 (
                     REMOTE_SOURCE_EVENT_SOURCE,
