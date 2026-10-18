@@ -153,6 +153,7 @@ class BackupObjectsTests(unittest.TestCase):
             ):
                 manifest = objects.capture_objects(self.home, self.archive, roster)
                 self.assertEqual(manifest.total_bytes, size)
+                self.assertEqual(objects.verify_objects(self.archive, manifest), (1, size))
                 self.assertEqual(
                     objects.restore_objects(
                         self.target, self.archive, manifest, excluded_resources=()
@@ -223,3 +224,22 @@ class BackupObjectsTests(unittest.TestCase):
             objects.restore_objects(self.target, self.archive, manifest, excluded_resources=()),
             (0, 0),
         )
+
+    def test_verification_writes_nothing_and_rejects_content_with_recomputed_zip_crc(self):
+        manifest = objects.capture_objects(self.home, self.archive, self.roster)
+        with patch.object(
+            LocalObjectStore, "import_from", side_effect=AssertionError("verification writes")
+        ):
+            self.assertEqual(
+                objects.verify_objects(self.archive, manifest),
+                (manifest.object_count, manifest.total_bytes),
+            )
+        self.assertFalse(self.destination.exists(self.shared))
+        with ZipFile(self.archive / "objects.zip") as archive:
+            members = [(member, archive.read(member)) for member in archive.infolist()]
+        with ZipFile(self.archive / "objects.zip", "w") as archive:
+            for member, content in members:
+                altered = b"x" * len(content) if member.filename == self.shared.value else content
+                archive.writestr(member, altered)
+        with self.assertRaises(CoreStorageUnavailable):
+            objects.verify_objects(self.archive, manifest)

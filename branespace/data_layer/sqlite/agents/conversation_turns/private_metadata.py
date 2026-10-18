@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from branespace.data_layer.sqlite.agents.conversation_turns.corpus_revision import (
@@ -57,6 +58,7 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
     ) -> tuple[str, ...]:
         self._ownership.require_private_scope(principal_scope)
         _validate_limit(limit)
+        exclusions = json.dumps(tuple(sorted(self._ownership.restored_exclusions())))
         rows = self._connection.execute(
             """
             SELECT r.id FROM relations r
@@ -73,7 +75,8 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
                       AND parent.target_type = 'brane' AND parent.role = 'conversation'
                   JOIN resource_ownerships own ON own.resource_id = parent.target_id
                   WHERE m.relation_id = r.id AND m.role = 'message' AND m.target_type = 'brane'
-                      AND own.principal_id = ? AND own.private_space_id = ?)
+                      AND own.principal_id = ? AND own.private_space_id = ?
+                      AND parent.target_id NOT IN (SELECT value FROM json_each(?)))
             ORDER BY r.created_at COLLATE BINARY, r.id COLLATE BINARY LIMIT ?
             """,
             (
@@ -81,6 +84,7 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
                 require_non_empty("event_id", event_id),
                 principal_scope.principal_id,
                 principal_scope.private_space_id,
+                exclusions,
                 limit,
             ),
         ).fetchall()
@@ -90,6 +94,8 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
         self, conversation_id: str, principal_scope: PrincipalScope
     ) -> AgentSessionRecord | None:
         self._ownership.require_private_scope(principal_scope)
+        if conversation_id in self._ownership.restored_exclusions():
+            return None
         row = self._connection.execute(
             _SESSION_SELECT + _OWNERSHIP_PREDICATE + " AND b.id = ?",
             (
@@ -118,12 +124,14 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
         }
         if not isinstance(order_by, str) or order_by not in orders:
             raise AgentSessionTurnValidationError("session order is invalid.")
+        exclusions = json.dumps(tuple(sorted(self._ownership.restored_exclusions())))
         rows = self._connection.execute(
             _SESSION_SELECT
             + _OWNERSHIP_PREDICATE
+            + " AND b.id NOT IN (SELECT value FROM json_each(?))"
             + ("" if include_archived else _CANONICAL_UNARCHIVED)
             + f" ORDER BY {orders[order_by]} LIMIT ?",
-            (principal_scope.principal_id, principal_scope.private_space_id, limit),
+            (principal_scope.principal_id, principal_scope.private_space_id, exclusions, limit),
         ).fetchall()
         return tuple(self._private_record(row, principal_scope) for row in rows)
 

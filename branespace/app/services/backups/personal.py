@@ -78,7 +78,7 @@ def create_personal_backup_under_maintenance(
         raise CoreStorageUnavailable("Selected storage does not yet support personal backup.")
     # Constructing a selected factory validates its non-secret boot coordinates.
     # No directory walk copies arbitrary configuration, secrets or trust records.
-    initial_configuration = current_configuration(home, selected)
+    current_configuration(home, selected)
     binding = read_history_binding(home, selected.identity)
     if binding is None:
         if admission_directory is None:
@@ -97,35 +97,52 @@ def create_personal_backup_under_maintenance(
             binding = anchor.publish_admission(admission)
         elif state.phase != "ready" or state.admission != binding.admission:
             raise CoreStorageUnavailable("An unresolved restoration must be settled first.")
-        create_archive_directory(directory, home, Path(binding.descriptor.directory))
-        with backup.capture(
-            expected_history=binding.admission,
+        manifest, _ = capture_personal_archive(
+            home=home,
+            custody=custody,
+            selected=selected,
+            backup=backup,
+            binding=binding,
+            directory=directory,
             native_tool_directory=native_tool_directory,
-            archive_path=directory / "core.dump",
-        ) as captured:
-            configuration = capture_configuration(home, directory, selected)
-            manifest, _ = prepare_backup_manifest(
-                home=home,
-                revision=selected.admitted_revision,
-                history=binding.admission,
-                captured=captured,
-                directory=directory,
-                configuration=configuration,
-            )
-            verified_configuration = verify_configuration(
-                directory, configuration, selected.admitted_revision
-            )
-            if (
-                verified_configuration != initial_configuration
-                or current_configuration(home, selected) != initial_configuration
-            ):
-                raise CoreStorageUnavailable("Boot configuration changed during backup.")
-            require_storage_maintenance(custody, home)
-            # This remains a candidate until adapter exit has confirmed custody
-            # and the independent anchor has durably retained the exact receipt.
-            publish_manifest(directory, manifest)
-        require_storage_maintenance(custody, home)
+        )
         anchor.retain_backup(manifest.receipt())
         if read_retained_manifest(directory, anchor) != manifest:
             raise CoreStorageUnavailable("Backup publication was not confirmed.")
         return manifest
+
+
+def capture_personal_archive(
+    *, home, custody, selected, backup, binding, directory, native_tool_directory, boundary=None
+):
+    """Capture under already-held host/anchor custody; caller retains the final receipt."""
+    require_storage_maintenance(custody, home)
+    initial_configuration = current_configuration(home, selected)
+    create_archive_directory(directory, home, Path(binding.descriptor.directory))
+    with backup.capture(
+        expected_history=binding.admission,
+        native_tool_directory=native_tool_directory,
+        archive_path=directory / "core.dump",
+        boundary=boundary,
+    ) as captured:
+        configuration = capture_configuration(home, directory, selected)
+        manifest, retention = prepare_backup_manifest(
+            home=home,
+            revision=selected.admitted_revision,
+            history=binding.admission,
+            captured=captured,
+            directory=directory,
+            configuration=configuration,
+            boundary=boundary,
+        )
+        if (
+            verify_configuration(directory, configuration, selected.admitted_revision)
+            != initial_configuration
+            or current_configuration(home, selected) != initial_configuration
+        ):
+            raise CoreStorageUnavailable("Boot configuration changed during backup.")
+        require_storage_maintenance(custody, home)
+        # Publication is a candidate until adapter exit confirms native custody.
+        publish_manifest(directory, manifest)
+    require_storage_maintenance(custody, home)
+    return manifest, retention

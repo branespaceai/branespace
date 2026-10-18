@@ -31,6 +31,8 @@ class BackupStorageBoundaryTests(unittest.TestCase):
     def test_personal_capture_composition_does_not_import_concrete_database_implementations(self):
         paths = (
             PACKAGE_ROOT / "app/services/backups/personal.py",
+            PACKAGE_ROOT / "app/services/backups/personal_restore.py",
+            PACKAGE_ROOT / "app/services/backups/restore_evidence.py",
             PACKAGE_ROOT / "app/runtime/storage/backup_configuration.py",
             PACKAGE_ROOT / "app/runtime/storage/backup_archive.py",
         )
@@ -117,6 +119,7 @@ class BackupStorageBoundaryTests(unittest.TestCase):
         source = contract.read_text()
         self.assertIn("class PersonalCoreStorageBackup(Protocol)", source)
         self.assertIn("A yielded capture is database evidence", source)
+        self.assertIn("class PersonalCoreStorageRestoration(Protocol)", source)
 
 
 if __name__ == "__main__":

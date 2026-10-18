@@ -2,6 +2,7 @@
 
 import sqlite3
 
+from branespace.data_layer.sqlite.runtime.exclusions import excluded_conversation_ids
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
@@ -94,9 +95,14 @@ class SQLiteResourceOwnershipStore:
             ),
         )
 
+    def restored_exclusions(self):
+        return excluded_conversation_ids(self._connection, self._transactions)
+
     def get_owned(
         self, resource_id: str, principal_scope: PrincipalScope
     ) -> ResourceOwnership | None:
+        if resource_id in self.restored_exclusions():
+            return None
         row = self._connection.execute(
             """
             SELECT * FROM resource_ownerships

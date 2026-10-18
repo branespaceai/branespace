@@ -186,6 +186,17 @@ def restore_objects(
     roster = inspect_object_roster(directory, manifest)
     target = LocalObjectStore(root=home / "objects")
     required, total = _objects(roster, exclusions), 0
+    with _validated_object_archive(directory, manifest, roster) as archive:
+        for digest in required:
+            member = archive.getinfo(digest)
+            with archive.open(member) as source:
+                stored = target.import_from(ObjectId(digest), source, size_bytes=member.file_size)
+            total += stored.size_bytes
+    return len(required), total
+
+
+@contextmanager
+def _validated_object_archive(directory, manifest, roster):
     with private_archive_directory(directory) as descriptor, _zip_archive(descriptor) as archive:
         members = archive.infolist()
         expected = set(_objects(roster, manifest.excluded_resources))
@@ -202,12 +213,28 @@ def restore_objects(
             )
         ):
             raise CoreStorageUnavailable("Backup ZIP contents differ from its manifest.")
-        for digest in required:
-            member = archive.getinfo(digest)
-            with archive.open(member) as source:
-                stored = target.import_from(ObjectId(digest), source, size_bytes=member.file_size)
-            total += stored.size_bytes
-    return len(required), total
+        yield archive
+
+
+def verify_objects(directory: Path, manifest: ObjectArchiveManifest):
+    """Stream-check every archived physical file without writing to a home."""
+    roster = inspect_object_roster(directory, manifest)
+    total = 0
+    with _validated_object_archive(directory, manifest, roster) as archive:
+        for identity in _objects(roster, manifest.excluded_resources):
+            digest, size = hashlib.sha256(), 0
+            with archive.open(identity) as source:
+                while chunk := source.read(1024 * 1024):
+                    digest.update(chunk)
+                    size += len(chunk)
+            if digest.hexdigest() != identity or size != archive.getinfo(identity).file_size:
+                raise CoreStorageUnavailable(
+                    "Backup physical file differs from its content digest."
+                )
+            total += size
+    if total != manifest.total_bytes:
+        raise CoreStorageUnavailable("Backup physical file set is incomplete.")
+    return len(_objects(roster, manifest.excluded_resources)), total
 
 
 @contextmanager

@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.runtime.managed_service.configuration import load_service_configuration
+from branespace.app.services.backups.restore_evidence import restore_artifacts as _artifacts
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.bootstrap.storage.files import read_bindings
@@ -38,7 +39,6 @@ from .backup_archive import (
     prepare_backup_manifest,
     publish_manifest,
     read_retained_manifest,
-    read_retention,
 )
 from .backup_objects import restore_objects
 from .managed import _compose, _managed_selection
@@ -147,30 +147,6 @@ def create_managed_backup(
                 manifest, _ = _capture_archive(selected, captured, directory)
             anchor.retain_backup(manifest.receipt())
             return manifest
-
-
-def _artifacts(anchor, intent):
-    backup = read_retained_manifest(Path(intent.backup_directory), anchor)
-    safety = read_retained_manifest(Path(intent.safety_directory), anchor)
-    retention = read_retention(Path(intent.safety_directory), safety.retention)
-    if (
-        backup.receipt() != intent.backup
-        or safety.receipt().manifest_digest != intent.safety_manifest_digest
-        or safety.fingerprint.history != intent.departed
-        or retention.history != intent.departed
-        or (retention.head_event_id, retention.head_sequence)
-        != (safety.fingerprint.event_id, safety.fingerprint.event_sequence)
-        or (retention.backup_history_id, retention.backup_event_id, retention.backup_event_sequence)
-        != (
-            backup.fingerprint.history.history_id,
-            intent.backup_event_id,
-            intent.backup_event_sequence,
-        )
-        or (retention.tail_digest, retention.review_digest, retention.exclusions_digest)
-        != (intent.tail_digest, intent.review_digest, intent.exclusions_digest)
-    ):
-        raise CoreStorageUnavailable("Restore evidence differs from its fixed intent.")
-    return backup, safety, retention
 
 
 def inspect_managed_restore(

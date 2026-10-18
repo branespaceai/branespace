@@ -25,7 +25,10 @@ from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVec
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.storage import CoreStorageBootstrap
-from branespace.plugin_api.infrastructure.backup_v1 import PersonalCoreStorageBackup
+from branespace.plugin_api.infrastructure.backup_v1 import (
+    PersonalCoreStorageBackup,
+    PersonalCoreStorageRestoration,
+)
 from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMaintenanceScope
 
 CORE_STORAGE_CONTRACT = "branespace.core-storage.v1"
@@ -79,6 +82,7 @@ class CoreStorageServices:
         Callable[[CoreStorageRevision, CoreStorageRevision], CoreStorageMaintenanceScope] | None
     ) = None
     backup: PersonalCoreStorageBackup | None = None
+    restoration: PersonalCoreStorageRestoration | None = None
 
 
 CoreStorageFactory = Callable[[CoreStorageContext], CoreStorageServices]

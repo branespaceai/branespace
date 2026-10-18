@@ -141,7 +141,7 @@ class PreparedStorageReplacement(Protocol):
         ...
 
 
-class ManagedRestoreLease(Protocol):
+class CoreStorageRestoreLease(Protocol):
     """Native exclusion within independent, closed host restoration custody."""
 
     def prepare_replacement(
@@ -204,7 +204,7 @@ class ManagedStorageRestoration(Protocol):
         expected_history: CoreHistoryAdmission,
         departed: NamespaceStamp,
         recovery: bool = False,
-    ) -> AbstractContextManager[ManagedRestoreLease]: ...
+    ) -> AbstractContextManager[CoreStorageRestoreLease]: ...
 
     def verify_publication(
         self, admission: CoreHistoryAdmission, retention: CoreRestoreRetention

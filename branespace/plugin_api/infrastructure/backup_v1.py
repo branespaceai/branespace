@@ -1,6 +1,6 @@
-"""Personal selected-database capture under independent native-owner custody.
+"""Personal selected-database backup and recovery under native-owner custody.
 
-This contract grants neither maintenance ownership nor restoration. The host must
+These contracts grant no maintenance or restoration authority by themselves. The host must
 hold stopped-runtime maintenance and the separate history anchor through enrollment,
 capture, object/configuration verification and durable manifest publication.
 Native connections, snapshots, utility arguments and credentials stay in the adapter.
@@ -10,8 +10,14 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Protocol
 
-from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment, CoreHistoryAdmission
-from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
+from branespace.kernel.domain.substrate.storage import (
+    CoreAnchorEnrollment,
+    CoreHistoryAdmission,
+    CoreHistoryTransition,
+    CoreRestoreRetention,
+    CoreStorageFingerprint,
+)
+from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup, CoreStorageRestoreLease
 
 
 class PersonalCoreStorageBackup(Protocol):
@@ -34,4 +40,42 @@ class PersonalCoreStorageBackup(Protocol):
         fail closed. Capture may leave an incomplete output after failure; it cannot
         be adopted as a completed archive or retried at that path implicitly.
         """
+        ...
+
+
+class PersonalCoreStorageRestoration(Protocol):
+    """Native replacement under separate stopped-owner and closed-anchor custody.
+
+    The host fixes the exact intent, preserves the current tail and authorizes
+    replacement separately from backup. No managed namespace is created. Personal
+    transitions use zero for the shared transition's managed-generation field.
+    Native connections, utilities and schema validation remain in the adapter.
+    """
+
+    def verify_backup(
+        self,
+        *,
+        native_tool_directory: Path | None,
+        archive_path: Path,
+        archive_digest: str,
+        fingerprint: CoreStorageFingerprint,
+        tool_version: str,
+    ) -> CoreStorageFingerprint:
+        """Validate the native artifact without replacing or adopting a database."""
+        ...
+
+    def current_history(self) -> CoreHistoryAdmission:
+        """Observe a candidate for comparison with an independently fixed intent."""
+        ...
+
+    def restoration(
+        self, *, expected_fingerprint: CoreStorageFingerprint, transition: CoreHistoryTransition
+    ) -> AbstractContextManager[CoreStorageRestoreLease]:
+        """Hold native exclusion through replacement and canonical publication."""
+        ...
+
+    def verify_publication(
+        self, admission: CoreHistoryAdmission, retention: CoreRestoreRetention
+    ) -> None:
+        """Read back canonical history and exclusions before host admission opens."""
         ...

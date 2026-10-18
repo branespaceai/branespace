@@ -9063,3 +9063,79 @@ restored physical files, not the entire personal database. Each runner removed
 only its owned fixture. The user's `oracle-free`, live dev home and main checkout
 were untouched; no release artifacts, compatibility locks, canonical evidence or
 public deployment were produced.
+
+
+### R&D checkpoint — explicit personal SQLite native restoration (2026-10-18)
+
+The selected-storage infrastructure now has a separate personal restoration port,
+with an initial SQLite implementation. Personal ownership remains separate from
+managed enrollment. The host coordinates the existing independent history anchor,
+retained native database archive, streamed ZIP64 physical files and non-secret
+configuration. The adapter alone owns native database replacement and canonical
+history publication. No public CLI/UI or normal-update caller uses this new path yet.
+
+The host prepares a complete safety capture of the current database/files and the
+newer work/deletion review, closes runtime admission, and requires acknowledgment
+of that exact review before replacement. SQLite validates the exact current
+fingerprint again under its native exclusive lock, then uses its native backup API
+to restore the database once. A canonical new-history receipt and deletion exclusions
+precede file restoration and matching external/boot admission. A later observation
+can settle a lost acknowledgment; it never dispatches replacement again. Preparing
+or verifying an archive does not authorize restoration.
+
+The concrete challenge found that existing SQLite private-conversation readers did
+not consult retained restoration exclusions: a deleted conversation appeared after
+restoring an older backup. Ownership, private metadata, pagination and message-relation
+queries now apply the canonical exclusion set. A second restoration preserves that
+set too. Initial native-target validation also incorrectly reused the archive-only
+0600 rule; it now validates the existing database's custody in its private 0700
+directory without changing the database file mode. Exclusive SQLite locking was
+observed before and after the native backup commit with a competing native connection.
+
+Focused evidence (the Python executable was the main checkout's `.venv/bin/python -B`;
+all databases and physical files were disposable):
+
+- `python -B -m unittest -v tests.integration.conversations.test_private_metadata.SQLiteMetadataTests tests.integration.conversations.test_personal_conversation_ownership tests.integration.substrate.restore.sqlite.test_personal_backup`:
+  **24 passed in 16.810 seconds**. This covers the shared capture helper and existing
+  private metadata/ownership paths.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_restore`:
+  the initial expanded run was **15 passed, 4 errors in 19.952 seconds**. Ten of those
+  were unintentionally rediscovered imported backup tests; the fixture import was
+  corrected. The four synthetic fault checks needed an explicit event actor and the
+  adapter's documented `CoreStorageUnavailable` result for injected I/O faults.
+  The exact `test_intervening_database_write_requires_fresh_review`,
+  `test_lost_history_ack_finishes_physical_files_without_replacement`,
+  `test_lost_replacement_ack_is_observed_without_dispatching_twice` and
+  `test_unconfirmed_replacement_stays_closed_and_is_never_retried` methods were rerun
+  with the new object-verification challenge and
+  `tests.architecture.application.test_backup_storage_boundary`: **11 passed in
+  6.510 seconds**. The earlier five personal restore scenarios had passed, including
+  the exact database/file round trip, deletion exclusion, bad review/corrupt ZIP,
+  active-runtime refusal and final-acknowledgment reconciliation.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_restore.SQLitePersonalRestoreTests.test_native_exclusion_holds_across_database_replacement_commit tests.integration.substrate.restore.sqlite.test_personal_restore.SQLitePersonalRestoreTests.test_corrupted_native_archive_is_refused_before_database_replacement tests.integration.substrate.restore.custody.test_backup_objects`:
+  **13 passed in 5.873 seconds**. The physical-file check captures, verifies and
+  restores **1 GiB** with whole-file APIs disabled and measured Python allocation
+  below **16 MiB**; it verifies the exact final hash and ZIP64 metadata. The archive
+  verifier writes no home files and rejects changed content even with a valid ZIP CRC.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_restore.SQLitePersonalRestoreTests.test_second_restore_preserves_deletions_captured_by_the_first_restore`:
+  **1 passed in 2.728 seconds**, including exclusion before private pagination.
+- `python -B -m unittest -q tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer`:
+  **3 passed in 7.129 seconds**. Scoped Ruff, formatting, ten affected-directory
+  structure checks and `git diff --check` passed. The combined runs establish
+  **56 distinct passing focused cases**, not an exhaustive suite or qualification.
+
+The final challenge also identified remaining runtime work: personal queue/turn and
+browser-binding adapters still explicitly refuse restored history, and historical
+SQLite deletion-cleanup candidates need the existing history cutoff treatment.
+These deferrals prevent a complete restored-instance experience. They must be
+resolved with current-history versus historical-work tests before the public
+personal restore command or native UI is connected. The new service is an R&D
+storage-level route, not a claim of an integrated usable restored desktop.
+
+PostgreSQL, MySQL, Oracle and SQL Server personal restoration ports, Windows archive
+custody, normal-update integration, the public backup/recovery experience and broad
+scale/deadline treatment remain open. Existing 10,000-reference, 256-table and
+300-second capture bounds and the separate 16 MiB artifact-ingestion bound remain;
+the physical backup archive has no 1 MiB file-size cap. No other-provider native
+restore, real dev home, main checkout, release qualification, repinning, public
+deployment or user prompt replay was performed in this slice.
