@@ -6699,3 +6699,60 @@ admission and restart. Native Oracle/PostgreSQL, native Windows/package updates
 and exhaustive qualification were not exercised in this slice. All work used
 disposable data; the live development instance and public environments were
 untouched. The owner's Semantic Space post-restart observation remains pending.
+
+
+## Conversation consumer update hold — R&D 2026-10-18
+
+The personal conversation worker now exposes the same reversible
+`pause_for_update` / `update_pause_settled` / `resume_after_update` pattern as the
+other runtime owners. A hold stops new database claims; issued claims and their
+turns continue through ordinary execution and terminal settlement. Fresh wake
+notifications cannot bypass it. Shutdown, a failed consumer and cancellation
+make the worker unavailable to an update probe. Handles belong to one live
+worker and its owning event loop.
+
+A disposable SQLite scenario starts a turn, pauses intake during its model call,
+lets that turn complete, then queues another turn. The queued turn stays intact
+through repeated wake notifications and executes once after deliberate release.
+Both outputs remain available through a reopened service. The initial scenario
+failed because the worker had no update-hold interface; evidence is retained at
+`/private/tmp/brane-worker-update-before-20261018.log`.
+
+Challenge review identified and reproduced two races in the first implementation:
+consumers awakened by a release could cross an immediately acquired replacement
+hold, and shutdown could admit a hold while its pending-input owner was closing.
+The consumer now checks the current hold immediately before issuing a database
+claim, and shutdown closes update admission before awaiting pending-input cleanup.
+The failed reproductions are retained in
+`/private/tmp/brane-worker-update-repause-before-20261018.log` and
+`/private/tmp/brane-worker-update-shutdown-before-20261018.log`.
+
+Focused verification on the final source:
+
+```sh
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.integration.agents.session_workers.test_worker_lifecycle \
+  tests.unit.app.services.agent_sessions.test_retained_sequential_dispatch
+# 17 passed, 11.222 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries
+# 44 passed, 32.317 seconds.
+```
+
+Results are retained in `/private/tmp/brane-worker-update-verified-20261018.log`
+and `/private/tmp/brane-worker-update-boundaries-20261018.log`. The lifecycle
+checks include issued database claims, duplicate/stale/foreign handles, wrong
+thread access, shutdown during a hold, failed/cancelled consumers, and ordinary
+worker wake, publication and cancellation behavior. Six unchanged result-evidence
+helpers moved into a neighboring module to keep the worker below 1,000 lines;
+their ASTs were compared with the prior source. Ruff, formatting, both affected
+directory structure checks and `git diff --check` pass.
+
+This handle proves settlement of one worker's claims and turns only. The
+coordinator must still combine HTTP, pending-input, scheduling, channel,
+relevance, Memory, computer/effect and durable-activity custody before stopping
+Core for native record preparation or application replacement. Automatic idle
+schema preparation and the complete ordinary update journey remain unfinished.
+No release qualification, package repinning, live development-home change or
+public deployment was performed.

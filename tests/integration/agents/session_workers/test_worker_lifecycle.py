@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 
 from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
@@ -500,6 +502,259 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
 
         self.assertEqual(reopened.state, AgentSessionTurnState.COMPLETED.value)
         self.assertEqual(reopened.output_text_blocks, ("durable model output",))
+
+    def test_update_hold_finishes_claimed_turn_and_defers_next_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            first = create_and_submit(
+                service, preset_id=preset_id, preset_revision=preset_revision, suffix="update-first"
+            )
+            command = _BlockingSuccessfulAgentRunCommand(app_home=service.app_home)
+            worker = AgentSessionWorker(
+                service=service,
+                command=command,
+                authority_scope=AUTHORITY_SCOPE,
+                generation_id=new_worker_generation_id(),
+                poll_seconds=0.01,
+            )
+
+            async def completed(turn):
+                async with asyncio.timeout(3):
+                    while True:
+                        current = await asyncio.to_thread(
+                            service.get_turn, session_id=turn.session_id, turn_id=turn.turn_id
+                        )
+                        if current.state == AgentSessionTurnState.COMPLETED.value:
+                            return current
+                        await asyncio.sleep(0.01)
+
+            async def exercise():
+                await worker.start()
+                try:
+                    self.assertTrue(await asyncio.to_thread(command.started.wait, 1.0))
+                    hold = worker.pause_for_update()
+                    self.assertFalse(worker.update_pause_settled(hold))
+                    command.release.set()
+                    await completed(first)
+                    async with asyncio.timeout(3):
+                        while not worker.update_pause_settled(hold):
+                            await asyncio.sleep(0.01)
+                    # A command admitted before the surrounding coordinator seals
+                    # intake may still enqueue; this worker must not claim it.
+                    second = await asyncio.to_thread(
+                        create_and_submit,
+                        service,
+                        preset_id=preset_id,
+                        preset_revision=preset_revision,
+                        suffix="update-second",
+                    )
+                    for _ in range(5):
+                        worker.wake()
+                        await asyncio.sleep(0.01)
+                    queued = service.get_turn(session_id=second.session_id, turn_id=second.turn_id)
+                    self.assertEqual(queued.state, AgentSessionTurnState.QUEUED.value)
+                    self.assertEqual(command.invocation_count, 1)
+                    self.assertTrue(worker.update_pause_settled(hold))
+                    worker.resume_after_update(hold)
+                    await completed(second)
+                    self.assertEqual(command.invocation_count, 2)
+                    return second
+                finally:
+                    command.release.set()
+                    await worker.stop()
+
+            second = asyncio.run(exercise())
+            reopened = AgentSessionService(
+                app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
+            )
+            for turn in (first, second):
+                result = reopened.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
+                self.assertEqual(result.state, AgentSessionTurnState.COMPLETED.value)
+                self.assertEqual(result.output_text_blocks, ("durable model output",))
+
+
+class WorkerUpdatePauseTests(unittest.IsolatedAsyncioTestCase):
+    def worker(self, claim=lambda **_kwargs: None):
+        service = SimpleNamespace(
+            reconcile_pending_content_deletions=lambda: None,
+            reconcile_interrupted_turns=lambda: SimpleNamespace(outcome_unknown_turn_ids=()),
+            claim_next_turn=claim,
+        )
+        return AgentSessionWorker(
+            service=service,
+            command=None,
+            authority_scope=AUTHORITY_SCOPE,
+            generation_id=new_worker_generation_id(),
+            poll_seconds=0.01,
+        )
+
+    async def settled(self, worker, hold):
+        async with asyncio.timeout(2):
+            while not worker.update_pause_settled(hold):
+                await asyncio.sleep(0.001)
+
+    async def test_issued_database_claim_must_return_before_pause_is_settled(self):
+        entered, release = Event(), Event()
+
+        def claim(**_kwargs):
+            entered.set()
+            if not release.wait(2):
+                raise AssertionError("claim was not released")
+            return None
+
+        worker = self.worker(claim)
+        await worker.start()
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            hold = worker.pause_for_update()
+            self.assertFalse(worker.update_pause_settled(hold))
+            release.set()
+            await self.settled(worker, hold)
+            # The same worker can resume and acquire a new hold without restart.
+            worker.resume_after_update(hold)
+            second = worker.pause_for_update()
+            self.assertIsNot(second, hold)
+            await self.settled(worker, second)
+        finally:
+            release.set()
+            await asyncio.wait_for(worker.stop(), timeout=2)
+
+    async def test_handles_are_owner_loop_bound_and_shutdown_unblocks_paused_consumers(self):
+        worker = self.worker()
+        with self.assertRaises(RuntimeError):
+            worker.pause_for_update()
+        await worker.start()
+        try:
+            hold = worker.pause_for_update()
+            await self.settled(worker, hold)
+            with self.assertRaises(RuntimeError):
+                worker.pause_for_update()
+            for invalid in (None, object()):
+                with self.assertRaises(RuntimeError):
+                    worker.update_pause_settled(invalid)
+                with self.assertRaises(RuntimeError):
+                    worker.resume_after_update(invalid)
+            with self.assertRaises(RuntimeError):
+                await asyncio.to_thread(worker.resume_after_update, hold)
+            self.assertTrue(worker.update_pause_settled(hold))
+            worker.resume_after_update(hold)
+            with self.assertRaises(RuntimeError):
+                worker.update_pause_settled(hold)
+            with self.assertRaises(RuntimeError):
+                worker.resume_after_update(hold)
+            current = worker.pause_for_update()
+            await self.settled(worker, current)
+            # Let the consumers actually wait behind the hold before shutdown.
+            await asyncio.sleep(0)
+        finally:
+            await asyncio.wait_for(worker.stop(), timeout=2)
+        for operation in (
+            worker.pause_for_update,
+            lambda: worker.update_pause_settled(current),
+            lambda: worker.resume_after_update(current),
+        ):
+            with self.assertRaises(RuntimeError):
+                operation()
+
+    async def test_immediate_repause_fences_consumers_awakened_by_previous_release(self):
+        entered = Event()
+
+        def claim(**_kwargs):
+            entered.set()
+            return None
+
+        worker = self.worker(claim)
+        await worker.start()
+        try:
+            first = worker.pause_for_update()
+            # The four consumers reach the disabled claim gate.
+            for _ in range(3):
+                await asyncio.sleep(0)
+            self.assertFalse(entered.is_set())
+            worker.resume_after_update(first)
+            second = worker.pause_for_update()
+            self.assertFalse(await asyncio.to_thread(entered.wait, 0.1))
+            self.assertTrue(worker.update_pause_settled(second))
+            worker.resume_after_update(second)
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+        finally:
+            await asyncio.wait_for(worker.stop(), timeout=2)
+
+    async def test_shutdown_refuses_new_hold_while_pending_input_owner_is_closing(self):
+        entered, release = Event(), Event()
+
+        def close():
+            entered.set()
+            if not release.wait(2):
+                raise AssertionError("pending input close was not released")
+
+        worker = self.worker()
+        worker.pending_input_owner = SimpleNamespace(start=lambda: None, close=close)
+        await worker.start()
+        stopping = asyncio.create_task(worker.stop())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            with self.assertRaises(RuntimeError):
+                worker.pause_for_update()
+        finally:
+            release.set()
+            await asyncio.wait_for(stopping, timeout=2)
+
+    async def test_failed_claim_does_not_report_a_settled_update_or_strand_siblings(self):
+        entered, release = Event(), Event()
+
+        def claim(**_kwargs):
+            entered.set()
+            if not release.wait(2):
+                raise AssertionError("claim was not released")
+            raise RuntimeError("synthetic database failure")
+
+        worker = self.worker(claim)
+        await worker.start()
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            hold = worker.pause_for_update()
+            self.assertFalse(worker.update_pause_settled(hold))
+            release.set()
+            with self.assertRaisesRegex(RuntimeError, "synthetic database failure"):
+                await asyncio.wait_for(worker._task, timeout=2)
+            with self.assertRaises(RuntimeError):
+                worker.update_pause_settled(hold)
+            with self.assertRaises(RuntimeError):
+                worker.resume_after_update(hold)
+        finally:
+            release.set()
+            with self.assertRaisesRegex(RuntimeError, "synthetic database failure"):
+                await asyncio.wait_for(worker.stop(), timeout=2)
+
+    async def test_cancelled_consumer_cannot_report_idle_while_its_database_call_is_live(self):
+        entered, release, completed = Event(), Event(), Event()
+
+        def claim(**_kwargs):
+            entered.set()
+            if not release.wait(2):
+                raise AssertionError("claim was not released")
+            completed.set()
+            return None
+
+        worker = self.worker(claim)
+        await worker.start()
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            hold = worker.pause_for_update()
+            worker._task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await worker._task
+            self.assertFalse(completed.is_set())
+            with self.assertRaises(RuntimeError):
+                worker.update_pause_settled(hold)
+            with self.assertRaises(RuntimeError):
+                worker.resume_after_update(hold)
+        finally:
+            release.set()
+            self.assertTrue(await asyncio.to_thread(completed.wait, 1))
+            with self.assertRaises(asyncio.CancelledError):
+                await worker.stop()
 
 
 if __name__ == "__main__":
