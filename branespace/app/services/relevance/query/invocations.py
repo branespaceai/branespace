@@ -165,6 +165,11 @@ class RelevanceProviderInvocationLane:
         self._lock = Lock()
         self._in_flight = False
 
+    def has_active_work(self) -> bool:
+        """Observe the provider lifetime, including after its caller timed out."""
+        with self._lock:
+            return self._in_flight
+
     def invoke(
         self,
         operation: Callable[[], RelevanceQueryInvocationResult],

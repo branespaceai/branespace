@@ -6,6 +6,8 @@ import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
+from time import monotonic, sleep
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -282,6 +284,95 @@ def _stale_database(app_home: Path) -> None:
 def _unreachable_database(app_home: Path) -> None:
     initialize_selected_core(app_home)
     database_path(app_home).write_bytes(b"not a SQLite database")
+
+
+class RelevanceQueryUpdateTests(unittest.TestCase):
+    def query_service(self):
+        from tests.unit.app.services.relevance import test_production
+
+        composition = test_production.ProductionRelevanceCompositionTests.lifecycle_composition(
+            self
+        )
+        query = composition.query_service
+        self.addCleanup(query._settlement_recovery.stop)
+        self.assertTrue(query._settlement_recovery.reconcile_once())
+        query._settlement_recovery.start()
+        return query
+
+    def test_timed_out_query_and_readiness_threads_prevent_update_settlement(self):
+        for family in ("query", "readiness"):
+            with self.subTest(family=family):
+                query = self.query_service()
+                recovery = query._settlement_recovery
+                route = SimpleNamespace(operation_route_digest="sha256:" + "a" * 64)
+                lane = (
+                    query._query_invocation_lane(route)
+                    if family == "query"
+                    else query._readiness_invocation_lane(route)
+                )
+                entered, release, returned = threading.Event(), threading.Event(), threading.Event()
+                calls = []
+
+                def provider(
+                    calls=calls, family=family, entered=entered, release=release, returned=returned
+                ):
+                    calls.append(family)
+                    entered.set()
+                    try:
+                        if not release.wait(3):
+                            raise AssertionError("provider was not released")
+                        raise RuntimeError("synthetic provider failure after caller timeout")
+                    finally:
+                        returned.set()
+
+                with recovery.reserve(family):
+                    pass
+                try:
+                    result = lane.invoke(provider, deadline_seconds=0.01)
+                    state = result[0] if family == "readiness" else result.state.value
+                    self.assertEqual(state, "timed_out")
+                    self.assertTrue(entered.is_set())
+                    # The caller may have durably recorded outcome_unknown while
+                    # the same native provider thread still owns work.
+                    recovery.settled(family)
+                    self.assertEqual(recovery.pending, 0)
+                    hold = query.pause_for_update()
+                    self.assertFalse(query.update_pause_settled(hold))
+                    with self.assertRaises(RuntimeError), recovery.reserve("new-operation"):
+                        self.fail("Paused query admission accepted a new operation.")
+                    release.set()
+                    self.assertTrue(returned.wait(1))
+                    deadline = monotonic() + 2
+                    while not query.update_pause_settled(hold) and monotonic() < deadline:
+                        sleep(0.001)
+                    self.assertTrue(query.update_pause_settled(hold))
+                    self.assertEqual(calls, [family])
+                    query.resume_after_update(hold)
+                    with recovery.reserve("after-release"):
+                        pass
+                    recovery.settled("after-release")
+                finally:
+                    release.set()
+                    self.assertTrue(returned.wait(2))
+
+    def test_query_probe_rechecks_hold_after_observing_provider_lanes(self):
+        query = self.query_service()
+        lane = query._query_invocation_lane(
+            SimpleNamespace(operation_route_digest="sha256:" + "b" * 64)
+        )
+        hold = query.pause_for_update()
+
+        def release_during_probe(_lane):
+            query.resume_after_update(hold)
+            return False
+
+        with (
+            patch.object(
+                type(lane), "has_active_work", autospec=True, side_effect=release_during_probe
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            query.update_pause_settled(hold)
 
 
 if __name__ == "__main__":

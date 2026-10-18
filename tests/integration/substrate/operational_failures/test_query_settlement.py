@@ -24,7 +24,6 @@ from branespace.app.services.relevance.query import settlement
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
 from branespace.app.services.relevance.query.settlement_recovery import QuerySettlementRecovery
 from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionError,
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
@@ -39,6 +38,7 @@ from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationState,
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.substrate.operational_failures._query_fixtures import (
     bind_storage,
     nonblocking_queries,
@@ -461,7 +461,7 @@ class QuerySettlementTests(unittest.TestCase):
         record = self.operation(conversation=conversation)
         native = sqlite3.OperationalError("private SQL and account credential")
         native.sqlite_errorcode = sqlite3.SQLITE_IOERR
-        wrapped = DatabaseSessionError("private database path", sqlite_cause=native)
+        wrapped = CoreStorageUnavailable("private database path")
         wrapped.__cause__ = native
         private_exception = type("private_account_error", (Exception,), {})
         error = private_exception("private provider content")
@@ -477,7 +477,8 @@ class QuerySettlementTests(unittest.TestCase):
         )
         self.assertIn("stage=settle exception_families=Exception,RuntimeError,Exception", message)
         self.assertIn("host_sites=app.services.relevance.query.settlement:", message)
-        self.assertIn("database_errors=SQLITE_IOERR:10", message)
+        self.assertIn("database_errors=storage_unavailable", message)
+        self.assertNotIn("SQLITE_", message)
         self.assertNotIn("private", message)
         self.assertNotIn(str(self.home), message)
         self.assertIsNone(logs.records[0].exc_info)
@@ -501,7 +502,7 @@ class QuerySettlementTests(unittest.TestCase):
                     self.settle(record, succeeded=True)
             finally:
                 blocker.execute("ROLLBACK")
-        self.assertIn("database_errors=SQLITE_BUSY:5", logs.records[0].getMessage())
+        self.assertIn("database_errors=storage_unavailable", logs.records[0].getMessage())
         self.assertIn(f"operation={record.operation_id}", logs.records[0].getMessage())
         self.owner._runtime_generation = record.runtime_generation
         self.owner._recovery_lock = Lock()

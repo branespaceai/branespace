@@ -58,6 +58,7 @@ class QuerySettlementRecovery:
         self._entries: dict[str, _Settlement] = {}
         self._draining = False
         self._closed = False
+        self._update_hold: object | None = None
         self._reporting_revision = 0
         self._wake = Event()
         self._stop = Event()
@@ -66,12 +67,44 @@ class QuerySettlementRecovery:
         self._thread: Thread | None = None
         self._reconcile = reconcile
 
+    def pause_for_update(self) -> object:
+        """Refuse new operations while existing local receipt work keeps settling."""
+        with self._lock:
+            self._require_update_owner()
+            if self._update_hold is not None:
+                raise QuerySettlementRecoveryUnavailable("Query receipt custody is paused.")
+            self._update_hold = hold = object()
+        self._wake.set()
+        return hold
+
+    def update_pause_settled(self, hold: object) -> bool:
+        with self._lock:
+            self._require_update_hold(hold)
+            return not self._entries and not self._draining and self._reconcile is None
+
+    def resume_after_update(self, hold: object) -> None:
+        with self._lock:
+            self._require_update_hold(hold)
+            self._update_hold = None
+        self._wake.set()
+
+    def _require_update_owner(self) -> None:
+        # All callers hold _lock. A dead or stopped owner cannot prove settlement.
+        if self._closed or (self._thread is not None and not self._thread.is_alive()):
+            raise QuerySettlementRecoveryUnavailable("Query receipt update pause is unavailable.")
+
+    def _require_update_hold(self, hold: object) -> None:
+        self._require_update_owner()
+        if hold is None or hold is not self._update_hold:
+            raise QuerySettlementRecoveryUnavailable("Query receipt update pause is unavailable.")
+
     @contextmanager
     def reserve(self, operation_id: str) -> Iterator[None]:
         """Reserve receipt capacity before creating or dispatching an operation."""
         with self._lock:
             if (
                 self._closed
+                or self._update_hold is not None
                 or type(operation_id) is not str
                 or not operation_id
                 or operation_id in self._entries
@@ -187,7 +220,11 @@ class QuerySettlementRecovery:
 
     def _drain_pending(self) -> tuple[int, bool]:
         with self._lock:
-            if self._closed or self._draining:
+            if (
+                self._closed
+                or self._draining
+                or (self._update_hold is not None and not self._entries)
+            ):
                 return 0, False
             self._draining = True
             self._idle.clear()
@@ -249,6 +286,8 @@ class QuerySettlementRecovery:
                 if self._thread.is_alive():
                     return
                 raise QuerySettlementRecoveryUnavailable("Query receipt worker is unavailable.")
+            if self._update_hold is not None:
+                raise QuerySettlementRecoveryUnavailable("Query receipt custody is paused.")
             self._thread = Thread(
                 target=self._run, name="branespace-relevance-query-settlement", daemon=True
             )

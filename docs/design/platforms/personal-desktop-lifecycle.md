@@ -6756,3 +6756,69 @@ Core for native record preparation or application replacement. Automatic idle
 schema preparation and the complete ordinary update journey remain unfinished.
 No release qualification, package repinning, live development-home change or
 public deployment was performed.
+
+
+## Relevance query update hold — R&D 2026-10-18
+
+The relevance query service now exposes a reversible update hold. It refuses
+new operation reservations while retaining existing operations, startup
+reconciliation and local receipt recovery. Release requires the exact live
+owner handle; duplicate, stale, foreign, stopped and failed-owner probes cannot
+establish readiness. Receipt recovery continues during the hold and does not
+replay a provider invocation.
+
+A receipt recorded after a caller timeout does not prove the provider thread
+has returned. The service therefore observes both query and readiness invocation
+lanes as well as the reserved-operation roster, reconciliation and active receipt
+callbacks. It revalidates the hold after observing those lanes. An empty pending
+receipt count alone is insufficient. This implements the accepted update
+boundary and introduces no new permission, provider selection or retry rule.
+
+The disposable selected-SQLite composition exercised real invocation-lane threads
+whose callers timed out, followed by receipt settlement, a rejected fresh
+reservation, provider return and deliberate release. The same scenario covers
+query and readiness lanes. Focused owner tests additionally cover receipt retry,
+startup reconciliation, active callbacks after roster removal, and concurrent
+release during a readiness probe. The initial missing-interface failure remains
+in `/private/tmp/brane-relevance-update-before-20261018.log`.
+
+Focused verification:
+
+```sh
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.integration.relevance.runtime.test_server_composition.RelevanceQueryUpdateTests \
+  tests.integration.substrate.operational_failures.test_query_recovery_owner
+# 18 passed, 2.091 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.integration.substrate.operational_failures.test_query_settlement \
+  tests.integration.substrate.operational_failures.test_query_reporting_recovery \
+  tests.integration.substrate.operational_failures.test_relevance_settlement
+# 60 passed, 44.499 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries
+# 44 passed, 33.733 seconds.
+```
+
+The first settlement run found two outdated SQLite-specific diagnostic
+assertions. Both fail identically with the four changed production modules loaded
+from unchanged commit `c3c73a0d2301fe58d064406b7f56228c54ad2848`; evidence is in
+`/private/tmp/brane-relevance-update-baseline-settlement-20261018.log`. The fixtures
+now inject and assert the existing selected-storage error family. Their receipt
+preservation, transaction rollback, no-replay, availability and privacy assertions
+remain. Production diagnostic behavior is unchanged.
+
+Final logs are `/private/tmp/brane-relevance-update-verified-20261018.log`,
+`/private/tmp/brane-relevance-update-settlement-fixed-20261018.log` and
+`/private/tmp/brane-relevance-update-boundaries-20261018.log`. Ruff, formatting,
+the four affected source/test directory structure checks and `git diff --check`
+pass. No native remote-database qualification or full update rehearsal was run.
+
+This hold covers relevance query admission, receipt recovery and provider
+invocation lifetime. The whole-instance coordinator must still combine it with
+the existing indexing-maintenance and other runtime-owner holds, seal intake,
+stop Core and obtain exclusive selected-storage maintenance custody. Automatic
+record-schema preparation and complete package replacement remain unfinished.
+No live development instance, release artifact, package pin or public environment
+was changed.

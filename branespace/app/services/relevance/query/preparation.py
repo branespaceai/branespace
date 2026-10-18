@@ -921,6 +921,25 @@ class ProductionRelevanceQueryService(
     def require_reporting_complete(self) -> int:
         return require_reporting_complete(self)
 
+    def pause_for_update(self) -> object:
+        return self._settlement_recovery.pause_for_update()
+
+    def update_pause_settled(self, hold: object) -> bool:
+        # Receipt completion and provider lifetime are separate: timeout can
+        # terminalize an operation while its native thread is still running.
+        if not self._settlement_recovery.update_pause_settled(hold):
+            return False
+        with self._lane_lock:
+            active = any(
+                lane.has_active_work()
+                for lanes in (self._query_lanes, self._readiness_lanes)
+                for lane in lanes.values()
+            )
+        return not active and self._settlement_recovery.update_pause_settled(hold)
+
+    def resume_after_update(self, hold: object) -> None:
+        self._settlement_recovery.resume_after_update(hold)
+
     def _query_invocation_lane(
         self,
         sealed_route: SealedRelevanceRoute,

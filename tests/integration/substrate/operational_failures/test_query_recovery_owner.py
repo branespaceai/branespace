@@ -236,3 +236,114 @@ class QuerySettlementRecoveryTests(unittest.TestCase):
             recovery.stop()
         self.assertFalse(thread.is_alive())
         self.assertEqual(recovery.pending, 0)
+
+    def test_update_hold_counts_unsettled_reservations_and_rejects_new_work(self):
+        recovery = self.recovery()
+        with recovery.reserve("active-query"):
+            pass
+        hold = recovery.pause_for_update()
+        self.assertEqual(recovery.pending, 0)
+        self.assertTrue(recovery.reporting_complete)
+        self.assertFalse(recovery.update_pause_settled(hold))
+        with self.assertRaises(RuntimeError), recovery.reserve("new-query"):
+            self.fail("Update hold admitted a new operation.")
+        recovery.settled("active-query")
+        self.assertTrue(recovery.update_pause_settled(hold))
+        with self.assertRaises(RuntimeError):
+            recovery.pause_for_update()
+        for invalid in (None, object()):
+            with self.assertRaises(RuntimeError):
+                recovery.update_pause_settled(invalid)
+            with self.assertRaises(RuntimeError):
+                recovery.resume_after_update(invalid)
+        recovery.resume_after_update(hold)
+        with self.assertRaises(RuntimeError):
+            recovery.update_pause_settled(hold)
+        with self.assertRaises(RuntimeError):
+            recovery.resume_after_update(hold)
+        with recovery.reserve("after-release"):
+            pass
+        recovery.settled("after-release")
+
+    def test_local_receipt_retry_continues_during_update_hold(self):
+        recovery = self.recovery()
+        receipt = Mock(side_effect=[False, True])
+        with recovery.reserve("finished-query"):
+            pass
+        recovery.recover("finished-query", receipt)
+        hold = recovery.pause_for_update()
+        self.assertFalse(recovery.update_pause_settled(hold))
+        self.assertEqual(recovery.retry_pending(), 1)
+        self.assertFalse(recovery.update_pause_settled(hold))
+        self.assertEqual(recovery.retry_pending(), 1)
+        self.assertTrue(recovery.update_pause_settled(hold))
+        self.assertEqual(recovery.retry_pending(), 0)
+        self.assertEqual(receipt.call_count, 2)
+
+    def test_startup_reconciliation_must_finish_before_update_settlement(self):
+        entered, release = Event(), Event()
+
+        def reconcile():
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("reconciliation was not released")
+            return True
+
+        recovery = self.recovery(reconcile=reconcile)
+        hold = recovery.pause_for_update()
+        self.assertFalse(recovery.update_pause_settled(hold))
+        thread = Thread(target=recovery.reconcile_once)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(1))
+            self.assertFalse(recovery.update_pause_settled(hold))
+        finally:
+            release.set()
+            thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(recovery.update_pause_settled(hold))
+
+    def test_empty_receipt_roster_does_not_hide_a_callback_that_is_still_running(self):
+        recovery = self.recovery()
+        entered, release = Event(), Event()
+
+        def receipt():
+            recovery.settled("query")
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("receipt was not released")
+            return True
+
+        with recovery.reserve("query"):
+            pass
+        recovery.recover("query", receipt)
+        hold = recovery.pause_for_update()
+        thread = Thread(target=recovery.retry_pending)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(1))
+            self.assertEqual(recovery.pending, 0)
+            self.assertFalse(recovery.has_custody("query"))
+            self.assertFalse(recovery.update_pause_settled(hold))
+        finally:
+            release.set()
+            thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(recovery.update_pause_settled(hold))
+
+    def test_update_hold_cannot_start_or_resume_a_stopped_worker(self):
+        recovery = self.recovery()
+        first = recovery.pause_for_update()
+        with self.assertRaises(RuntimeError):
+            recovery.start()
+        recovery.resume_after_update(first)
+        recovery.start()
+        hold = recovery.pause_for_update()
+        recovery.stop()
+        for operation in (
+            recovery.pause_for_update,
+            lambda: recovery.update_pause_settled(hold),
+            lambda: recovery.resume_after_update(hold),
+        ):
+            with self.assertRaises(RuntimeError):
+                operation()
