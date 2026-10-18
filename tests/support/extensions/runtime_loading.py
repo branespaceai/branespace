@@ -6,11 +6,11 @@ from contextlib import closing
 from json import dumps, loads
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -68,7 +68,7 @@ def runtime_result_for_single_activated_plugin(
             requires=requires,
             risk_class=risk_class,
         )
-        initialize_database(app_home)
+        initialize_selected_core(app_home)
         with closing(connect_database(database_path(app_home))) as connection:
             lifecycle = SQLitePluginLifecycleStore(connection)
             events = SQLiteEventStore(connection)

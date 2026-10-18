@@ -73,7 +73,9 @@ def read_function_tool_receipts(
         raise ValueError("function_tool_receipt_page_invalid")
     try:
         with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.require_current(expected_history)
+            history = storage.history.require_current(
+                storage.admitted_history if expected_history is None else expected_history
+            )
             # Run inspection also uses this module's receipt validator.
             # Resolve composition only after module initialization is over.
             from branespace.app.services.agents.runs.function_tools.inspection.runs import (

@@ -43,6 +43,10 @@ from branespace.kernel.ports.substrate.transactions import (
 
 
 class SQLitePluginConfigurationSession:
+    @property
+    def admitted_history(self):
+        return self._expected_history
+
     def __init__(
         self, connection, expected_identity=None, expected_revision=None, *, expected_history=None
     ) -> None:

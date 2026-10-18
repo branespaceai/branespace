@@ -70,7 +70,10 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                 writer_scope = None if readonly else scope
                 if not readonly:
                     session.require_participants(scope)
-                history = session.history.require_current(expected_history, scope=writer_scope)
+                history = session.history.require_current(
+                    (session.admitted_history if expected_history is None else expected_history),
+                    scope=writer_scope,
+                )
                 remote = claimed.command_origin == "remote.channel"
                 turns = session.turns
                 profiles = (

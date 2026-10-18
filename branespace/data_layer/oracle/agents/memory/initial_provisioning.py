@@ -60,6 +60,7 @@ def prepare_initial_layout(adapter, request):
                 connection,
                 expected_store_id=adapter._revision.identity.store_id,
                 expected_revision=adapter._revision,
+                expected_history=adapter._history,
                 transactions=transactions,
             )
             store, key = require_initial_target(connection, transactions, request)

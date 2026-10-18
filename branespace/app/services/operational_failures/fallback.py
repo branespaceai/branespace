@@ -143,7 +143,9 @@ def _capture_invocation(
         if expected_history is None and publication is not None:
             expected_history = publication.history
         with storage_provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.require_current(expected_history)
+            history = session.history.require_current(
+                session.admitted_history if expected_history is None else expected_history
+            )
         if operation_scope_digest is not None and (
             type(operation_scope_digest) is not str
             or not operation_scope_digest.startswith("sha256:")

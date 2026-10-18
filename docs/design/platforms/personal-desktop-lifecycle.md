@@ -8022,7 +8022,7 @@ changed.
 
 ## Personal database recovery for normal updates — approved 2026-10-18
 
-**Status: owner-approved 2026-10-18; native PostgreSQL capture implemented in R&D; the complete workflow and qualification remain pending.**
+**Status: owner-approved 2026-10-18; native PostgreSQL capture and enrolled personal startup implemented in R&D; the complete workflow and qualification remain pending.**
 Architecture authority is the coordinated accepted ADR-175/162 amendment and register.
 ADR-162/175 already require a selected-provider recovery prerequisite before schema
 changes. The earlier recognized-restoration boundary covered only managed deployments. A home-only copy cannot meet this prerequisite for personal Oracle,
@@ -8167,3 +8167,81 @@ restoration, update integration and other adapters' personal capture remain pend
 Do not enroll a user's home through this unfinished workflow. No real home, selected
 database, release pin, compatibility lock or published artifact was changed. The owned
 container and its generated credential file are removed after this focused run.
+
+
+### R&D checkpoint — personal startup after backup enrollment, 2026-10-18
+
+The startup factory now receives the exact history admission read from the independent
+host anchor. All five selected adapters propagate it to their personal sessions and
+available statistics, browser, maintenance, plugin-record and native-vector ports.
+Host wrappers retain shared anchor custody through ordinary operations; backup retains
+its separate exclusive owner. Missing, closed or mismatched anchor state prevents
+ordinary access before native work. A handle captured before enrollment cannot adopt
+that enrollment implicitly.
+
+Conversation and plugin-configuration sessions expose their already supplied history
+pin through a read-only typed property. Application readers use it when capturing a
+new operation's history. An explicitly retained expectation still takes precedence;
+the low-level `require_current(None)` continues to reject enrolled histories. This
+corrects the initial-history assumption found through actual HTTP startup and plugin
+record operations after enrollment. It creates no authority from database inspection,
+restored browser credentials or permission renewal. The ADR-175 register clarification
+records this interpretation without changing the approved recovery boundary.
+
+Disposable SQLite tests cover HTTP identity startup, plugin-record create/read,
+notification/relevance/operational readers, exact retained-history rejection, absent
+or closed anchors, enrollment publication gaps, reader/maintenance exclusion and
+compatible artifact maintenance. Real PostgreSQL tests enroll through the selected
+factory, prepare and populate a native Memory vector layout, capture it, reopen ordinary
+storage and apply a compatible artifact update while preserving history. The native
+capture and readback regressions also continue to pass.
+
+The challenge pass found that three maintenance adapters would create a second
+transaction manager inside an existing read snapshot. They now pass the same manager
+to the history reader; a focused regression checks Oracle, MySQL and SQL Server
+composition. These three engines were not run natively in this checkpoint. Explicit
+operation-history requirements were preserved in tool execution and credential paths;
+redundant changes to those paths were removed.
+
+Focused commands used the repository Python 3.14 environment and `python -B -m unittest -v`:
+
+- `tests.integration.substrate.restore.custody.test_personal_history.PersonalHistoryTests`
+  and `tests.integration.substrate.restore.custody.test_history_admission`.
+- `CoreStorageBootstrapTests` and `CoreStorageMaintenanceTests` in
+  `tests.integration.substrate.runtime.test_core_storage_bootstrap` and
+  `tests.integration.substrate.runtime.test_core_storage_maintenance`.
+- `SQLiteInboxTests` in `tests.integration.substrate.status.test_selected_notifications`
+  and `SQLiteOperationalStorageTests` in
+  `tests.integration.substrate.persistence.test_operational_storage`.
+- `SQLiteSelectedRecordTests.test_http_replace_tombstone_replay_and_new_endpoint_recover_durable_state`
+  and `.test_retained_history_and_home_cannot_be_retargeted` in
+  `tests.integration.domain_records.test_selected_records`.
+- `PluginRuntimeLoadingTests.test_runtime_loading_stages_provider_handler_without_invoking_it`
+  in `tests.integration.extensions.runtime_core.test_plugin_runtime_loading`.
+- `tests.integration.substrate.restore.custody.test_personal_database_backup` and
+  `PersonalPostgreSQLHistoryTests` in the new history module, via `unittest.TextTestRunner`
+  with the owned fixture's `BRANESPACE_TEST_POSTGRES_*` environment.
+- Backup and desktop-service boundary modules, ADR admission/reciprocal-spine,
+  storage semantics and restoration-lineage checks, and kernel/data-layer/bootstrap
+  import and Core-consumer port boundaries.
+
+After correcting the new test assertions and two outdated fixture assumptions,
+**106 distinct current focused cases passed across these runs**, including 12 native
+PostgreSQL cases and 22 architecture checks. The bootstrap fixture now distinguishes
+unknown engines from supported server engines requiring explicit destinations; the
+plugin-runtime fixture initializes a selected Core binding. Neither fix relaxes a
+product check. The initial 42-case run retained its failures in
+`/private/tmp/brane-personal-history-focused-20261018.log`; the repaired cases and
+additional checks have separate `admission`, `consumers`, `runtime-loading`,
+`native-regression`, `native-update`, `boundaries` and `imports` logs under the same
+`/private/tmp/brane-personal-history-…-20261018.log` pattern.
+
+Scoped Ruff format/check, `git diff --check`, and structure checks for all 45
+changed Python directories passed. The main development checkout remains clean.
+
+This completes enrolled-startup propagation, not the complete backup feature. The
+combined physical-file/non-secret-configuration manifest, explicit same-instance
+restoration, update integration and other adapters' personal capture remain pending.
+No real home, dev Core, provider release pin, compatibility lock or public artifact
+was changed. Native tests used only an owned local PostgreSQL container and generated
+credentials, removed after verification. No release qualification was performed.

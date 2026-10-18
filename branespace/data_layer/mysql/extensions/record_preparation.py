@@ -17,7 +17,7 @@ from branespace.data_layer.mysql.runtime.privileges import (
     _require_operator,
     require_runtime_privileges,
 )
-from branespace.data_layer.mysql.runtime.provider_selection import require_selected_revision
+from branespace.data_layer.mysql.runtime.provider_selection import require_session_admission
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork, in_transaction
@@ -292,7 +292,7 @@ def prepare_under_custody(connection, runtime, request, require_current):
 
 
 class MySQLRecordSchemaMaintenance:
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, expected_history=None):
         from branespace.data_layer.mysql.database.connection import MySQLDestination
         from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 
@@ -317,6 +317,7 @@ class MySQLRecordSchemaMaintenance:
             )
         )
         self.operator, self.runtime, self.revision = operator, runtime, revision
+        self.history = expected_history
 
     def prepare(self, request):
         with (
@@ -327,6 +328,12 @@ class MySQLRecordSchemaMaintenance:
             def current(transactions):
                 lease.require_held()
                 _require_personal_namespace(connection)
-                require_selected_revision(connection, self.revision, transactions=transactions)
+                require_session_admission(
+                    connection,
+                    expected_store_id=self.revision.identity.store_id,
+                    expected_revision=self.revision,
+                    expected_history=self.history,
+                    transactions=transactions,
+                )
 
             return prepare_under_custody(connection, self.runtime, request, current)

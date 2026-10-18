@@ -68,7 +68,9 @@ def publish_agent_turn_completion(
     try:
         provider = storage_provider
         with provider.session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.require_current(expected_history)
+            history = storage.history.require_current(
+                storage.admitted_history if expected_history is None else expected_history
+            )
             principal = require_local_notification_scope(storage)
             turn = storage.turns.get(turn_id)
             if turn is None or turn.state not in _TURN_NOTICES:

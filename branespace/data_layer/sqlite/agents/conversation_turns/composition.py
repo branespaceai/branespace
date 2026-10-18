@@ -216,6 +216,10 @@ from branespace.kernel.ports.substrate.transactions import (
 
 
 class SQLiteConversationSession:
+    @property
+    def admitted_history(self):
+        return self._expected_history
+
     def __init__(
         self,
         connection: sqlite3.Connection,

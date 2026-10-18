@@ -38,7 +38,9 @@ class RelevanceSourceStorage:
         self.session = session
         with nullcontext() if existing_snapshot else session.read_snapshot():
             session.require_coherent_read()
-            self.history = session.history.require_current(expected_history)
+            self.history = session.history.require_current(
+                session.admitted_history if expected_history is None else expected_history
+            )
             self.principal = self._personal_scope()
         self.messages, self.feedback = session.relevance_messages, session.feedback
         self.transactions = session.transactions

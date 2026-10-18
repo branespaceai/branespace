@@ -79,9 +79,10 @@ class PostgreSQLNativeVectorLayoutProvisioner:
     integration is required before exposing the port to a managed host.
     """
 
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, expected_history=None):
         require_separate_targets(operator, runtime, revision)
         self._operator, self._runtime, self._revision = operator, runtime, revision
+        self._history = expected_history
 
     def prepare_message_layout(self, request):
         with self._custody(request) as (connection, transactions, journal, require_current):
@@ -259,6 +260,7 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                 connection,
                 expected_store_id=self._revision.identity.store_id,
                 expected_revision=self._revision,
+                expected_history=self._history,
             )
             retained = connection.execute(
                 "SELECT r.job_id,r.request_digest FROM relevance_projection_retirements r "
@@ -306,6 +308,7 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                     connection,
                     expected_store_id=self._revision.identity.store_id,
                     expected_revision=self._revision,
+                    expected_history=self._history,
                 )
                 if (
                     journal.retirement_facts()["retirement_request_digest"]
@@ -409,6 +412,7 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                     connection,
                     expected_store_id=self._revision.identity.store_id,
                     expected_revision=self._revision,
+                    expected_history=self._history,
                 )
                 require_job(
                     request, coordination.get(request.job_id), allow_finalize=building_index

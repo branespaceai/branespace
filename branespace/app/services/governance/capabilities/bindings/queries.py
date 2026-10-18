@@ -67,7 +67,7 @@ def inspect_capability_bindings(
         storage_provider = select_core_storage(app_home).conversation_storage()
         with storage_provider.session(readonly=True) as session, session.read_snapshot():
             session.require_coherent_read()
-            history = session.history.require_current(None)
+            history = session.history.require_current(session.admitted_history)
         runtime_result = load_plugin_runtime_providers(
             home=app_home,
             plugin_source_roots=plugin_source_roots,

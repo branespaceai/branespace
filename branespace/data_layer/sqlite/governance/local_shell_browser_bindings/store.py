@@ -52,13 +52,19 @@ _COLUMNS = """
 
 class SQLiteLocalShellBrowserBindingStore:
     def __init__(
-        self, database_file: Path, *, expected_identity=None, expected_revision=None
+        self,
+        database_file: Path,
+        *,
+        expected_identity=None,
+        expected_revision=None,
+        expected_history=None,
     ) -> None:
         if not isinstance(database_file, Path):
             raise TypeError("database_file must be a Path.")
         self._database_file = database_file.expanduser().resolve()
         self._expected_identity = expected_identity
         self._expected_revision = expected_revision
+        self._expected_history = expected_history
 
     @contextmanager
     def _session(self, *, readonly=False):
@@ -69,9 +75,24 @@ class SQLiteLocalShellBrowserBindingStore:
                     if self._expected_identity is not None:
                         require_core_store_identity(connection, self._expected_identity)
                     if self._expected_revision is not None:
-                        require_selected_revision(connection, self._expected_revision)
-                    if self._expected_identity is not None or self._expected_revision is not None:
-                        SQLiteHistoryReader(connection, transactions).require_current(None)
+                        require_selected_revision(
+                            connection,
+                            self._expected_revision,
+                            expected_history=self._expected_history,
+                        )
+                    if any(
+                        value is not None
+                        for value in (
+                            self._expected_identity,
+                            self._expected_revision,
+                            self._expected_history,
+                        )
+                    ):
+                        history = SQLiteHistoryReader(connection, transactions).require_current(
+                            self._expected_history
+                        )
+                        if history.history_id != history.identity.history_id:
+                            raise BindingStoreError("Restored browser authority is not admitted.")
                     yield connection
         except sqlite3.Error, ValueError, CoreStorageUnavailable:
             raise BindingStoreError("browser-binding persistence is unavailable.") from None

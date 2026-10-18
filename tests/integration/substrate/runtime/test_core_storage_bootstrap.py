@@ -485,8 +485,8 @@ assert not any(name.startswith(('branespace.app', 'branespace.bootstrap', 'brane
             self.assertEqual(read_local_identity(self.home), identity)
             self.assertEqual(select_core_storage(self.home).binding, current)
 
-    def test_unqualified_engines_fail_before_creating_home(self):
-        for engine in ("", "oracle", "mssql", "mysql"):
+    def test_unknown_engines_fail_before_creating_home(self):
+        for engine in ("", "mssql", "unknown"):
             with self.subTest(engine=engine):
                 code, _, error = self.run_cli(
                     [
@@ -501,13 +501,15 @@ assert not any(name.startswith(('branespace.app', 'branespace.bootstrap', 'brane
                 self.assertIn("not admitted", error)
                 self.assertFalse(self.home.exists())
 
-    def test_postgresql_requires_explicit_destination_before_creating_home(self):
-        code, _, error = self.run_cli(
-            ["init", "--home", str(self.home), "--storage-engine", "postgresql"]
-        )
-        self.assertEqual(code, 1)
-        self.assertIn("destination", error)
-        self.assertFalse(self.home.exists())
+    def test_server_engines_require_explicit_destination_before_creating_home(self):
+        for engine in ("postgresql", "oracle", "mysql", "sqlserver"):
+            with self.subTest(engine=engine):
+                code, _, error = self.run_cli(
+                    ["init", "--home", str(self.home), "--storage-engine", engine]
+                )
+                self.assertEqual(code, 1)
+                self.assertIn("destination", error)
+                self.assertFalse(self.home.exists())
 
     def test_existing_unbound_database_is_never_adopted(self):
         ensure_home(self.home)

@@ -30,7 +30,10 @@ def notification_session(provider, *, readonly=False, expected_history=None, req
         with owner as scope:
             if not readonly:
                 storage.require_participants(scope)
-            history = storage.history.require_current(expected_history, scope=scope)
+            history = storage.history.require_current(
+                (storage.admitted_history if expected_history is None else expected_history),
+                scope=scope,
+            )
             require_local_notification_scope(storage)
             if require_active is not None:
                 require_active()

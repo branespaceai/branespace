@@ -15,7 +15,9 @@ class OperationalStorage:
             raise OperationalStatusUnavailable("selected operational storage is required")
         self.session = session
         with session.read_snapshot():
-            self.history = session.history.require_current(expected_history)
+            self.history = session.history.require_current(
+                session.admitted_history if expected_history is None else expected_history
+            )
             self._require_personal_scope()
         self.service, self.transactions, self.store = service_for_session(
             session, expected_history=self.history

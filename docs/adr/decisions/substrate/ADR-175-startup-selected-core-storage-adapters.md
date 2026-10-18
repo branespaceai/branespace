@@ -24,6 +24,8 @@ Owner-approved in-place amendment, 2026-10-16: ADR-162 normal updates delegate e
 admission; other maintenance retains separate confirmation.
 Owner-approved 2026-10-18: personal native ownership may authorize same-instance backup
 and explicit recovery without managed enrollment; updates delegate capture, never restore.
+Clarified 2026-10-18: selected sessions expose the caller-captured history pin to consumers;
+reading it neither adopts database history nor authorizes restoration.
 Implementation authorized; acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162
 Builds on ADR-003, ADR-173 and ADR-174.

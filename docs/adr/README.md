@@ -292,7 +292,8 @@ restoration to personal native ownership without managed enrollment. The selecte
 adapter captures the database; file/configuration archives remain separate and bound
 to the same manifest. Exclusive custody, independent history anchor, complete current
 tail, known-deletion exclusions, new-history admission and uncertainty rules remain.
-Updates may create the required recovery point, never restore it automatically.
+Updates may create the required recovery point, never restore it automatically. Selected
+sessions expose the already captured history pin; this cannot adopt database history.
 Personal remote update recovery is the concrete consumer; retained identity, ownership
 and recovery authority are durable. Managed conversion and deferral were the alternatives.
 This engine-independent choice fits ADR-175 with reciprocal ADR-162 metadata, not a new

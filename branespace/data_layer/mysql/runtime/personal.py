@@ -21,6 +21,7 @@ from branespace.data_layer.mysql.runtime.provider import MySQLCoreStorageBootstr
 from branespace.data_layer.mysql.runtime.provider_selection import (
     _maintain_selection,
     require_selected_revision,
+    require_session_admission,
 )
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -51,8 +52,15 @@ def _require_personal_namespace(connection):
 
 
 class MySQLPersonalCoreStorageBootstrap:
-    def __init__(self, operator, runtime):
+    def __init__(self, operator, runtime, *, expected_history=None):
         self._operator, self._runtime = operator, runtime
+        self._history = expected_history
+
+    def _require_history(self, connection, transactions, identity):
+        _require_history_admission(
+            inspect_current_history(connection, transactions, expected_store_id=identity.store_id),
+            self._history,
+        )
 
     def initialize(self, identity):
         with open_connection(self._operator, namespace_required=False) as connection:
@@ -86,13 +94,20 @@ class MySQLPersonalCoreStorageBootstrap:
             transactions = MySQLUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
                 _require_personal_namespace(connection)
-                require_selected_revision(connection, revision, transactions=transactions)
+                require_session_admission(
+                    connection,
+                    expected_store_id=revision.identity.store_id,
+                    expected_revision=revision,
+                    expected_history=self._history,
+                    transactions=transactions,
+                )
 
     def require_maintenance_target(self, identity):
         with open_connection(self._operator, maintenance=True) as connection:
             transactions = MySQLUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
                 _require_personal_namespace(connection)
+                self._require_history(connection, transactions, identity)
                 if (
                     inspect_core_identity(
                         connection, transactions, expected_store_id=identity.store_id
@@ -112,7 +127,7 @@ class MySQLPersonalCoreStorageBootstrap:
                     inspect_current_history(
                         connection, transactions, expected_store_id=before.identity.store_id
                     ),
-                    None,
+                    self._history,
                 )
                 require_selected_revision(
                     connection, before, transactions=transactions, current_schema=False
@@ -139,6 +154,7 @@ class MySQLPersonalCoreStorageBootstrap:
             _initialization_lock(connection, self._operator.database) as lease,
         ):
             _require_personal_namespace(connection)
+            self._require_history(connection, MySQLUnitOfWork(connection), before.identity)
             require_maintenance_privileges(connection, self._runtime)
             applied = _maintain_selection(
                 connection,

@@ -13,7 +13,7 @@ from typing import Literal, Protocol
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionRecord
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.agents.agent_run_composition_presets import (
     AgentRunCompositionPresetStore,
 )
@@ -298,6 +298,16 @@ class ConversationStorageSession(Protocol):
     computer_delegation_policy: ComputerDelegationPolicyStore
     response_construction_selection: ResponseConstructionSelectionStore
     history: CoreHistoryReader
+
+    @property
+    def admitted_history(self) -> CoreHistoryAdmission | None:
+        """Exact caller-supplied pin, never discovered or renewed from database state.
+
+        None retains the unenrolled-initial-history requirement. Consumers may use
+        this pin as their default expectation; an explicitly retained pin still wins.
+        """
+        ...
+
     deletions: ConversationDeletionStore
     transactions: RollbackVerifyingTransactionManager
     plugin_activity: PluginLifecycleActivityReader

@@ -57,7 +57,9 @@ def recent_profile_runs(home, preset_id, limit=20, *, storage_provider, expected
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ValueError("agent_debug_history_limit_invalid")
         with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.require_current(expected_history)
+            history = storage.history.require_current(
+                storage.admitted_history if expected_history is None else expected_history
+            )
             links = storage.profile_history.recent_runs(
                 preset_id=preset_id, authority_scope=f"app_home:{home}", limit=limit
             )
@@ -90,7 +92,9 @@ def profile_model_round(home, preset_id, move_id, *, storage_provider, expected_
     try:
         home = resolve_home(home)
         with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.require_current(expected_history)
+            history = storage.history.require_current(
+                storage.admitted_history if expected_history is None else expected_history
+            )
             link = storage.profile_history.for_model_move(
                 preset_id=preset_id, authority_scope=f"app_home:{home}", move_id=move_id
             )

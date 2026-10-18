@@ -50,7 +50,9 @@ class CoreLocalRecordStorage:
             select_core_storage(self.home).conversation_storage() if provider is None else provider
         )
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.history = session.history.require_current(expected_history)
+            self.history = session.history.require_current(
+                session.admitted_history if expected_history is None else expected_history
+            )
             self.principal = self._personal_scope(session)
 
     def _personal_scope(self, session):

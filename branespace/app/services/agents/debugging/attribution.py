@@ -15,7 +15,9 @@ def capture_profile_coordinates(
     """Treat caller metadata as a candidate; canonical joins alone attribute it."""
     try:
         with storage.read_snapshot():
-            history = storage.history.require_current(expected_history)
+            history = storage.history.require_current(
+                storage.admitted_history if expected_history is None else expected_history
+            )
             turn = storage.turns.get(turn_id)
             run = storage.runtime.get_run(run_id)
             if turn is None or run is None or run.job_id != job.id:

@@ -71,9 +71,10 @@ class OracleNativeVectorLayoutProvisioner:
     integration is required before exposing the port to a managed host.
     """
 
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, expected_history=None):
         require_separate_targets(operator, runtime, revision)
         self._operator, self._runtime, self._revision = operator, runtime, revision
+        self._history = expected_history
 
     def prepare_message_layout(self, request):
         with self._custody(request) as (connection, transactions, journal, require_current):
@@ -243,6 +244,7 @@ class OracleNativeVectorLayoutProvisioner:
                     connection,
                     expected_store_id=self._revision.identity.store_id,
                     expected_revision=self._revision,
+                    expected_history=self._history,
                     transactions=transactions,
                 )
                 retained = rows(
@@ -296,6 +298,7 @@ class OracleNativeVectorLayoutProvisioner:
                     connection,
                     expected_store_id=self._revision.identity.store_id,
                     expected_revision=self._revision,
+                    expected_history=self._history,
                     transactions=transactions,
                 )
                 if (
@@ -398,6 +401,7 @@ class OracleNativeVectorLayoutProvisioner:
                     connection,
                     expected_store_id=self._revision.identity.store_id,
                     expected_revision=self._revision,
+                    expected_history=self._history,
                     transactions=transactions,
                 )
                 require_job(

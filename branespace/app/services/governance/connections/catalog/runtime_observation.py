@@ -148,7 +148,9 @@ def _inert_fingerprint(home, roots, *, storage_provider=None, expected_history=N
         connection_storage(storage_provider).session(readonly=True) as storage,
         storage.read_snapshot(),
     ):
-        history = storage.history.require_current(expected_history)
+        history = storage.history.require_current(
+            storage.admitted_history if expected_history is None else expected_history
+        )
         lifecycle = storage.lifecycle.list_records()
         statuses = activation_statuses_from_events(
             storage.events.list_events_by_type(

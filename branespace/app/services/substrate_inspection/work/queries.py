@@ -40,7 +40,9 @@ def read_background_work(
     after = _decode_cursor(cursor)
     try:
         with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.require_current(expected_history)
+            history = storage.history.require_current(
+                storage.admitted_history if expected_history is None else expected_history
+            )
             snapshot = storage.background_work.read_snapshot(
                 limit=limit,
                 after=after,

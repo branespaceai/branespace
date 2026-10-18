@@ -6,6 +6,7 @@ from typing import Protocol
 
 from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSnapshot
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.extensions.plugin_registry_sources import PluginRegistrySourceStore
 from branespace.kernel.ports.extensions.plugin_settings import (
     PluginSettingsSchemaActivationResolver,
@@ -40,6 +41,16 @@ class PluginConfigurationSettings(PluginSettingsStore, Protocol):
 
 class PluginConfigurationSession(ScopedTransactionManager, Protocol):
     history: CoreHistoryReader
+
+    @property
+    def admitted_history(self) -> CoreHistoryAdmission | None:
+        """Exact caller-supplied pin, never discovered or renewed from database state.
+
+        None retains the unenrolled-initial-history requirement. Consumers may use
+        this pin as their default expectation; an explicitly retained pin still wins.
+        """
+        ...
+
     settings_registry: SettingsStore
     registry_sources: PluginRegistrySourceStore
     lifecycle: PluginLifecycleStore

@@ -37,7 +37,9 @@ def inspect_agent_run(
 
     try:
         with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.require_current(expected_history)
+            history = storage.history.require_current(
+                storage.admitted_history if expected_history is None else expected_history
+            )
             fallback_job, fallback_run, fallback_move = _fallback_runtime_identity(
                 storage.runtime,
                 normalized_job_id,

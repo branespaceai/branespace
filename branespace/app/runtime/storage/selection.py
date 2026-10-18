@@ -12,6 +12,7 @@ from branespace.bootstrap.storage.binding import CoreStorageBinding
 from branespace.bootstrap.storage.credential_resolver import BootCredentialResolver
 from branespace.bootstrap.storage.destination import publish_destination, read_destination
 from branespace.bootstrap.storage.files import publish_binding, read_bindings
+from branespace.bootstrap.storage.history import read_history_binding
 from branespace.bootstrap.storage.maintenance import (
     capture_settled_binding,
     require_settled_maintenance,
@@ -62,7 +63,18 @@ class _AdmittedProvider:
             destination = read_destination(home, binding.destination_digest)
         credentials = BootCredentialResolver(home, None) if vault is None else vault
         credentials.require_home(home)
-        return self.factory(CoreStorageContext(binding.admitted_revision, destination, credentials))
+        from .personal_history import bind_personal_history
+
+        history = read_history_binding(home, binding.identity)
+        services = self.factory(
+            CoreStorageContext(
+                binding.admitted_revision,
+                destination,
+                credentials,
+                history=None if history is None else history.admission,
+            )
+        )
+        return bind_personal_history(services, history)
 
 
 def _binding_descriptor(

@@ -74,21 +74,35 @@ def compose_core_storage(context):
     target = OracleCoreDestination.from_bytes(context.destination)
     vault, revision = (context.credentials, context.revision)
     runtime, operator = (target.runtime(vault), target.operator(vault))
-    bootstrap = OraclePersonalCoreStorageBootstrap(operator, runtime)
+    bootstrap = OraclePersonalCoreStorageBootstrap(
+        operator, runtime, expected_history=context.history
+    )
     provider = OracleConversationProofProvider(
-        runtime, revision.identity.store_id, expected_revision=revision
+        runtime,
+        revision.identity.store_id,
+        expected_revision=revision,
+        expected_history=context.history,
     )
     return CoreStorageServices(
         bootstrap=bootstrap,
         conversations=provider,
         configuration=OraclePluginConfigurationProofProvider(
-            runtime, revision.identity.store_id, expected_revision=revision
+            runtime,
+            revision.identity.store_id,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         statistics=OracleNativeStatsRepository(
-            runtime, expected_identity=revision.identity, expected_revision=revision
+            runtime,
+            expected_identity=revision.identity,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         browser_bindings=OracleLocalShellBrowserBindingStore(
-            runtime, revision.identity.store_id, expected_revision=revision
+            runtime,
+            revision.identity.store_id,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         require_revision=partial(bootstrap.require_revision, revision),
@@ -96,10 +110,14 @@ def compose_core_storage(context):
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
-        record_schemas=OracleRecordSchemaMaintenance(operator, runtime, revision),
-        native_vector_layouts=OracleNativeVectorLayoutProvisioner(operator, runtime, revision),
+        record_schemas=OracleRecordSchemaMaintenance(
+            operator, runtime, revision, expected_history=context.history
+        ),
+        native_vector_layouts=OracleNativeVectorLayoutProvisioner(
+            operator, runtime, revision, expected_history=context.history
+        ),
         memory_native_vector_layouts=OracleMemoryNativeVectorLayoutProvisioner(
-            operator, runtime, revision
+            operator, runtime, revision, expected_history=context.history
         ),
         location=f"{target.host}:{target.port}/{target.service_name or 'sid=' + target.sid}/{target.namespace}",
     )

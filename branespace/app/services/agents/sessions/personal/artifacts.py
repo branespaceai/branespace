@@ -270,7 +270,7 @@ def read_artifact_content(service, *, session_id, turn_id, artifact_version_id):
             if not _uses_selected_view(service, record):
                 service._execution.require_legacy()
             item = _selected_item(service, context, record, artifact_version_id)
-            history = context.session.history.require_current(None)
+            history = context.session.history.require_current(context.session.admitted_history)
             principal = context.principal_scope
         content = _read(LocalObjectStore(root=service.app_home / "objects"), item)
         with personal_turn_session(

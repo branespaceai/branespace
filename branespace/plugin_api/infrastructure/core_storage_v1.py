@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Protocol
 
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
-from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+)
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.kernel.ports.extensions.record_fields import RecordSchemaMaintenance
@@ -45,6 +49,14 @@ class CoreStorageContext:
     revision: CoreStorageRevision
     destination: Path | bytes = field(repr=False)
     credentials: CoreStorageCredentials = field(repr=False)
+    history: CoreHistoryAdmission | None = None
+
+    def __post_init__(self):
+        if self.history is not None and (
+            type(self.history) is not CoreHistoryAdmission
+            or self.history.identity != self.revision.identity
+        ):
+            raise CoreStorageUnavailable("Core storage history belongs to another selection.")
 
 
 @dataclass(frozen=True, slots=True)

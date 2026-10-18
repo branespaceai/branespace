@@ -109,7 +109,9 @@ def _write_agent_run_memory_selection(
                     scope = active_scope
                     try:
                         transactions.require_active(active_scope)
-                        history = session.history.require_current(None, scope=active_scope)
+                        history = session.history.require_current(
+                            session.admitted_history, scope=active_scope
+                        )
                         before = validate_agent_run_running_prefix(
                             runtime=runtime,
                             events=events,

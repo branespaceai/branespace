@@ -45,7 +45,9 @@ def _operational_services(*, readonly=False, storage_provider, expected_history=
     with storage_provider.session(readonly=readonly) as session:
         if readonly:
             with session.read_snapshot():
-                history = session.history.require_current(expected_history)
+                history = session.history.require_current(
+                    session.admitted_history if expected_history is None else expected_history
+                )
                 yield service_for_session(session, expected_history=history)
                 session.history.require_current(history)
         else:

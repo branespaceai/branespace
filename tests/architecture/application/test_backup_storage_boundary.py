@@ -66,6 +66,24 @@ class BackupStorageBoundaryTests(unittest.TestCase):
         self.assertIn("Amended by ADR-175 on 2026-10-18", runtime)
         self.assertIn("It never delegates restoration or managed-service enrollment", runtime)
 
+    def test_selected_sessions_expose_captured_history_without_implicit_adoption(self):
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
+        from branespace.kernel.ports.extensions.configuration import PluginConfigurationSession
+        from branespace.kernel.ports.substrate.storage import CoreHistoryReader
+
+        for contract in (ConversationStorageSession, PluginConfigurationSession):
+            self.assertIsInstance(contract.admitted_history, property)
+            self.assertIsNone(contract.admitted_history.fset)
+            self.assertIn("caller-supplied", contract.admitted_history.__doc__)
+        self.assertIn("absence never adopts history", CoreHistoryReader.require_current.__doc__)
+        adapter_context = PACKAGE_ROOT / "plugin_api/infrastructure/core_storage_v1.py"
+        for name in imported_module_names(adapter_context):
+            self.assertFalse(
+                imports_forbidden_prefix(
+                    name, ("branespace.app", "branespace.bootstrap", "branespace.data_layer")
+                )
+            )
+
     def test_personal_backup_contract_has_no_database_or_host_authority_implementation(self):
         contract = PACKAGE_ROOT / "plugin_api/infrastructure/backup_v1.py"
         forbidden = (

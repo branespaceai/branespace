@@ -56,7 +56,7 @@ class AppPluginRuntimeObservationRecorder:
         self._storage_provider = storage_provider
         with storage_provider.session(readonly=True) as session, session.read_snapshot():
             session.require_coherent_read()
-            self._history = session.history.require_current(None)
+            self._history = session.history.require_current(session.admitted_history)
 
     def record_observation(
         self,

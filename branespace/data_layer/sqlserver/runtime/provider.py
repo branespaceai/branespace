@@ -70,21 +70,35 @@ def compose_core_storage(context):
     target = SQLServerCoreDestination.from_bytes(context.destination)
     vault, revision = (context.credentials, context.revision)
     runtime, operator = (target.runtime(vault), target.operator(vault))
-    bootstrap = SQLServerPersonalCoreStorageBootstrap(operator, runtime)
+    bootstrap = SQLServerPersonalCoreStorageBootstrap(
+        operator, runtime, expected_history=context.history
+    )
     provider = SQLServerConversationProofProvider(
-        runtime, revision.identity.store_id, expected_revision=revision
+        runtime,
+        revision.identity.store_id,
+        expected_revision=revision,
+        expected_history=context.history,
     )
     return CoreStorageServices(
         bootstrap=bootstrap,
         conversations=provider,
         configuration=SQLServerPluginConfigurationProofProvider(
-            runtime, revision.identity.store_id, expected_revision=revision
+            runtime,
+            revision.identity.store_id,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         statistics=SQLServerNativeStatsRepository(
-            runtime, expected_identity=revision.identity, expected_revision=revision
+            runtime,
+            expected_identity=revision.identity,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         browser_bindings=SQLServerLocalShellBrowserBindingStore(
-            runtime, revision.identity.store_id, expected_revision=revision
+            runtime,
+            revision.identity.store_id,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         require_revision=partial(bootstrap.require_revision, revision),
@@ -92,7 +106,9 @@ def compose_core_storage(context):
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
-        record_schemas=SQLServerRecordSchemaMaintenance(operator, runtime, revision),
+        record_schemas=SQLServerRecordSchemaMaintenance(
+            operator, runtime, revision, expected_history=context.history
+        ),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
     )
 

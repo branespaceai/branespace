@@ -24,6 +24,7 @@ from branespace.data_layer.postgresql.runtime.privileges import (
 from branespace.data_layer.postgresql.runtime.provider_selection import (
     _maintain_selection,
     require_selected_revision,
+    require_session_admission,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -48,8 +49,14 @@ def _require_personal_namespace(connection):
 
 
 class PostgreSQLPersonalCoreStorageBootstrap:
-    def __init__(self, operator, runtime):
+    def __init__(self, operator, runtime, *, expected_history=None):
         self._operator, self._runtime = operator, runtime
+        self._history = expected_history
+
+    def _require_history(self, connection, identity):
+        _require_history_admission(
+            inspect_current_history(connection, expected_store_id=identity.store_id), self._history
+        )
 
     def initialize(self, identity):
         with open_connection(self._operator, namespace_required=False) as connection:
@@ -84,7 +91,12 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             postgresql_read_snapshot(connection),
         ):
             _require_personal_namespace(connection)
-            require_selected_revision(connection, revision)
+            require_session_admission(
+                connection,
+                expected_store_id=revision.identity.store_id,
+                expected_revision=revision,
+                expected_history=self._history,
+            )
 
     def require_maintenance_target(self, identity):
         with (
@@ -92,6 +104,7 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             postgresql_read_snapshot(connection),
         ):
             _require_personal_namespace(connection)
+            self._require_history(connection, identity)
             if inspect_core_identity(connection, expected_store_id=identity.store_id) != identity:
                 raise CoreStorageUnavailable("PostgreSQL maintenance identity differs.")
             require_migration_history(connection, complete=False)
@@ -105,7 +118,7 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             _require_personal_namespace(connection)
             _require_history_admission(
                 inspect_current_history(connection, expected_store_id=before.identity.store_id),
-                None,
+                self._history,
             )
             require_selected_revision(connection, before, current_schema=False)
             migrations = load_migrations()
@@ -131,6 +144,7 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             _initialization_lock(connection, self._operator.namespace),
         ):
             _require_personal_namespace(connection)
+            self._require_history(connection, before.identity)
             require_maintenance_privileges(connection, self._runtime)
             count = _maintain_selection(
                 connection, before=before, after=after, migration_digest=migration_digest

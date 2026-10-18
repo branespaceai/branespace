@@ -48,7 +48,9 @@ def read_function_tool_turn_receipts(
         raise ValueError("function_tool_turn_receipt_page_invalid")
     try:
         with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.require_current(expected_history)
+            history = storage.history.require_current(
+                storage.admitted_history if expected_history is None else expected_history
+            )
             turn_rows = storage.function_tool_turns.by_id(turn_id)
             if turn_rows is None or turn_rows.turn.conversation_id != session_id:
                 storage.history.require_current(history)

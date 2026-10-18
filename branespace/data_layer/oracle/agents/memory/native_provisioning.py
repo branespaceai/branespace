@@ -40,9 +40,10 @@ from branespace.kernel.ports.memory.native_vector_layouts import (
 
 
 class OracleMemoryNativeVectorLayoutProvisioner:
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, expected_history=None):
         require_separate_targets(operator, runtime, revision)
         self._operator, self._runtime, self._revision = operator, runtime, revision
+        self._history = expected_history
 
     def prepare_initial_layout(self, request):
         from branespace.data_layer.oracle.agents.memory.initial_provisioning import (
@@ -159,6 +160,7 @@ class OracleMemoryNativeVectorLayoutProvisioner:
                     connection,
                     expected_store_id=self._revision.identity.store_id,
                     expected_revision=self._revision,
+                    expected_history=self._history,
                     transactions=transactions,
                 )
                 key, corpus_owner, rebuild = require_target(

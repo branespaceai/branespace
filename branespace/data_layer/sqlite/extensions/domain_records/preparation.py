@@ -159,8 +159,9 @@ class SchemaJournal(SchemaCatalog):
 
 
 class SQLiteRecordSchemaMaintenance:
-    def __init__(self, path, revision):
+    def __init__(self, path, revision, *, expected_history=None):
         self.path, self.revision = path, revision
+        self.history = expected_history
 
     def prepare(self, request):
         try:
@@ -205,7 +206,10 @@ class SQLiteRecordSchemaMaintenance:
             return receipt
 
     def _require_current(self, connection):
-        _require_personal_namespace(connection)
+        _require_personal_namespace(connection, expected_history=self.history)
         require_selected_revision(
-            connection, self.revision, migration_digest=migration_manifest_digest()
+            connection,
+            self.revision,
+            migration_digest=migration_manifest_digest(),
+            expected_history=self.history,
         )

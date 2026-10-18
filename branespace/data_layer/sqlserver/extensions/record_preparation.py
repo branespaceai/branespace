@@ -21,7 +21,7 @@ from branespace.data_layer.sqlserver.database.schema import _initialization_lock
 from branespace.data_layer.sqlserver.database.statements import execute, row
 from branespace.data_layer.sqlserver.runtime.personal import _require_personal_namespace
 from branespace.data_layer.sqlserver.runtime.privileges import _require_operator
-from branespace.data_layer.sqlserver.runtime.provider_selection import require_selected_revision
+from branespace.data_layer.sqlserver.runtime.provider_selection import require_session_admission
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
@@ -280,7 +280,7 @@ def prepare_under_custody(connection, runtime, request, require_current):
 
 
 class SQLServerRecordSchemaMaintenance:
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, expected_history=None):
         require(
             type(operator) is SQLServerDestination
             and type(runtime) is SQLServerDestination
@@ -302,6 +302,7 @@ class SQLServerRecordSchemaMaintenance:
             )
         )
         self.operator, self.runtime, self.revision = operator, runtime, revision
+        self.history = expected_history
 
     def prepare(self, request):
         with (
@@ -313,6 +314,12 @@ class SQLServerRecordSchemaMaintenance:
             def require_current(transactions):
                 lease.require_held()
                 _require_personal_namespace(connection)
-                require_selected_revision(connection, self.revision, transactions=transactions)
+                require_session_admission(
+                    connection,
+                    expected_store_id=self.revision.identity.store_id,
+                    expected_revision=self.revision,
+                    expected_history=self.history,
+                    transactions=transactions,
+                )
 
             return prepare_under_custody(connection, self.runtime, request, require_current)

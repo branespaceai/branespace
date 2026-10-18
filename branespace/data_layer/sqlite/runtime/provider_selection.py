@@ -99,20 +99,27 @@ def require_selected_revision(
     )
 
 
-def require_current_selection(path: Path, revision: CoreStorageRevision) -> None:
+def require_current_selection(
+    path: Path, revision: CoreStorageRevision, *, expected_history=None
+) -> None:
     with closing(connect_readonly_database(path)) as connection, sqlite_read_snapshot(connection):
         require_selected_revision(
-            connection, revision, migration_digest=migration_manifest_digest()
+            connection,
+            revision,
+            migration_digest=migration_manifest_digest(),
+            expected_history=expected_history,
         )
 
 
-def inspect_personal_maintenance(path: Path, before, after) -> CoreStorageMaintenanceScope:
+def inspect_personal_maintenance(
+    path: Path, before, after, *, expected_history=None
+) -> CoreStorageMaintenanceScope:
     require_maintenance_transition(before, after)
     _require_target_file(path)
     _require_maintenance_write_access(path)
     with closing(connect_readonly_database(path)) as connection, sqlite_read_snapshot(connection):
-        _require_personal_namespace(connection)
-        require_selected_revision(connection, before)
+        _require_personal_namespace(connection, expected_history=expected_history)
+        require_selected_revision(connection, before, expected_history=expected_history)
         expected = prepare_migrations(load_migrations())
         count = _require_forward_history(connection, migrations=expected)
         return CoreStorageMaintenanceScope(
@@ -126,12 +133,14 @@ def inspect_personal_maintenance(path: Path, before, after) -> CoreStorageMainte
         )
 
 
-def require_personal_maintenance_target(path: Path, identity: CoreStoreIdentity) -> None:
+def require_personal_maintenance_target(
+    path: Path, identity: CoreStoreIdentity, *, expected_history=None
+) -> None:
     _require_target_file(path)
     with closing(connect_readonly_database(path)) as connection, sqlite_read_snapshot(connection):
         require_core_store_identity(connection, identity)
         _require_forward_history(connection)
-        _require_personal_namespace(connection)
+        _require_personal_namespace(connection, expected_history=expected_history)
 
 
 def _require_maintenance_write_access(path: Path) -> None:
@@ -147,7 +156,7 @@ def _require_target_file(path: Path) -> None:
         raise CoreStorageUnavailable("Core maintenance requires a direct single-link store.")
 
 
-def _require_personal_namespace(connection) -> None:
+def _require_personal_namespace(connection, *, expected_history=None) -> None:
     if (
         connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name='managed_namespace_history'"
@@ -157,7 +166,14 @@ def _require_personal_namespace(connection) -> None:
         raise CoreStorageUnavailable(
             "Managed Core maintenance requires its explicit namespace drain and barrier."
         )
-    _require_initial_history(connection)
+    if expected_history is None:
+        _require_initial_history(connection)
+    else:
+        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+
+        SQLiteHistoryReader(connection, SQLiteUnitOfWork(connection)).require_current(
+            expected_history
+        )
 
 
 def _require_initial_history(connection) -> None:
@@ -179,6 +195,7 @@ def maintain_personal_selection(
     before: CoreStorageRevision,
     after: CoreStorageRevision,
     migration_digest: str,
+    expected_history=None,
 ) -> int:
     """Caller retains exclusive personal process custody through binding publication.
 
@@ -200,11 +217,16 @@ def maintain_personal_selection(
             raise CoreStorageUnavailable("Core maintenance native exclusion is unavailable.")
         connection.execute("BEGIN EXCLUSIVE")
         require_core_store_identity(connection, before.identity)
-        _require_personal_namespace(connection)
+        _require_personal_namespace(connection, expected_history=expected_history)
         _require_forward_history(connection)
         latest = _latest_admission(connection)
         if latest is not None and latest.payload.get("binding_digest") == after.binding_digest:
-            require_selected_revision(connection, after, migration_digest=migration_digest)
+            require_selected_revision(
+                connection,
+                after,
+                migration_digest=migration_digest,
+                expected_history=expected_history,
+            )
             if latest.payload["previous_binding_digest"] != before.binding_digest:
                 raise CoreStorageUnavailable(
                     "Core maintenance predecessor differs from its intent."
@@ -215,12 +237,12 @@ def maintain_personal_selection(
                 raise CoreStorageUnavailable("Core maintenance receipt has incompatible schema.")
             connection.execute("COMMIT")
             return 0
-        require_selected_revision(connection, before)
+        require_selected_revision(connection, before, expected_history=expected_history)
         connection.execute("COMMIT")
         applied_count = run_migrations(connection, load_migrations())
         transactions = SQLiteUnitOfWork(connection)
         with transactions.transaction():
-            require_selected_revision(connection, before)
+            require_selected_revision(connection, before, expected_history=expected_history)
             SQLiteEventStore(connection).append(
                 event_type=CORE_PROVIDER_ADMITTED_EVENT,
                 source=CORE_STORE_EVENT_SOURCE,
@@ -231,5 +253,10 @@ def maintain_personal_selection(
                     "migration_digest": migration_digest,
                 },
             )
-            require_selected_revision(connection, after, migration_digest=migration_digest)
+            require_selected_revision(
+                connection,
+                after,
+                migration_digest=migration_digest,
+                expected_history=expected_history,
+            )
         return applied_count

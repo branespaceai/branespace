@@ -49,21 +49,35 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
     target = PostgreSQLCoreDestination.from_bytes(context.destination)
     vault, revision = context.credentials, context.revision
     runtime, operator = target.runtime(vault), target.operator(vault)
-    bootstrap = PostgreSQLPersonalCoreStorageBootstrap(operator, runtime)
+    bootstrap = PostgreSQLPersonalCoreStorageBootstrap(
+        operator, runtime, expected_history=context.history
+    )
     provider = PostgreSQLConversationProofProvider(
-        runtime, revision.identity.store_id, expected_revision=revision
+        runtime,
+        revision.identity.store_id,
+        expected_revision=revision,
+        expected_history=context.history,
     )
     return CoreStorageServices(
         bootstrap=bootstrap,
         conversations=provider,
         configuration=PostgreSQLPluginConfigurationProofProvider(
-            runtime, revision.identity.store_id, expected_revision=revision
+            runtime,
+            revision.identity.store_id,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         statistics=PostgreSQLNativeStatsRepository(
-            runtime, expected_identity=revision.identity, expected_revision=revision
+            runtime,
+            expected_identity=revision.identity,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         browser_bindings=PostgreSQLLocalShellBrowserBindingStore(
-            runtime, revision.identity.store_id, expected_revision=revision
+            runtime,
+            revision.identity.store_id,
+            expected_revision=revision,
+            expected_history=context.history,
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         require_revision=partial(bootstrap.require_revision, revision),
@@ -72,10 +86,14 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
         backup=PostgreSQLPersonalCoreBackup(operator, runtime, revision),
-        record_schemas=PostgreSQLRecordSchemaMaintenance(operator, runtime, revision),
-        native_vector_layouts=PostgreSQLNativeVectorLayoutProvisioner(operator, runtime, revision),
+        record_schemas=PostgreSQLRecordSchemaMaintenance(
+            operator, runtime, revision, expected_history=context.history
+        ),
+        native_vector_layouts=PostgreSQLNativeVectorLayoutProvisioner(
+            operator, runtime, revision, expected_history=context.history
+        ),
         memory_native_vector_layouts=PostgreSQLMemoryNativeVectorLayoutProvisioner(
-            operator, runtime, revision
+            operator, runtime, revision, expected_history=context.history
         ),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
     )

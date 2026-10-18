@@ -14,7 +14,7 @@ from branespace.data_layer.oracle.database.schema import _initialization_lock
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.native_vector_provisioning import require_separate_targets
 from branespace.data_layer.oracle.runtime.personal import _require_personal_namespace
-from branespace.data_layer.oracle.runtime.provider_selection import require_selected_revision
+from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
@@ -277,9 +277,10 @@ def prepare_under_custody(connection, runtime, request, require_current):
 
 
 class OracleRecordSchemaMaintenance:
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, expected_history=None):
         require_separate_targets(operator, runtime, revision)
         self.operator, self.runtime, self.revision = operator, runtime, revision
+        self.history = expected_history
 
     def prepare(self, request):
         with (
@@ -290,6 +291,12 @@ class OracleRecordSchemaMaintenance:
             def current(transactions):
                 lease.require_held()
                 _require_personal_namespace(connection)
-                require_selected_revision(connection, self.revision, transactions=transactions)
+                require_session_admission(
+                    connection,
+                    expected_store_id=self.revision.identity.store_id,
+                    expected_revision=self.revision,
+                    expected_history=self.history,
+                    transactions=transactions,
+                )
 
             return prepare_under_custody(connection, self.runtime, request, current)

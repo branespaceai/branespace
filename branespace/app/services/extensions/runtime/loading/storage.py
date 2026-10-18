@@ -36,7 +36,9 @@ def selected_runtime_facts(provider, *, expected_history=None):
 
 def runtime_facts_in_snapshot(session, *, expected_history=None):
     """Read runtime facts using the caller's existing selected snapshot."""
-    history = session.history.require_current(expected_history)
+    history = session.history.require_current(
+        session.admitted_history if expected_history is None else expected_history
+    )
     cursor = session.preparation_changes.read(runtime_only=True).cursor
     records = session.lifecycle.list_records()
     statuses = activation_statuses_from_events(

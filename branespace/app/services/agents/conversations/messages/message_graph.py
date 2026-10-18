@@ -97,7 +97,10 @@ def record_text_blocks_message_for_conversation(
     try:
         with storage_provider.session() as session, session.transaction() as scope:
             session.require_participants(scope)
-            session.history.require_current(expected_history, scope=scope)
+            session.history.require_current(
+                (session.admitted_history if expected_history is None else expected_history),
+                scope=scope,
+            )
             registry = registry_for(session)
             require_owned_conversation(session, conversation_id)
             stored_object = prepare_text_blocks_content(text_blocks)
@@ -131,7 +134,10 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
     try:
         with storage_provider.session() as session, session.transaction() as scope:
             session.require_participants(scope)
-            session.history.require_current(expected_history, scope=scope)
+            session.history.require_current(
+                (session.admitted_history if expected_history is None else expected_history),
+                scope=scope,
+            )
             registry = registry_for(session)
             require_owned_conversation(session, conversation_id)
             stored_object = prepare_text_blocks_content(text_blocks)
@@ -364,7 +370,10 @@ def record_message_model_invocation_relation(
     try:
         with storage_provider.session() as session, session.transaction() as scope:
             session.require_participants(scope)
-            session.history.require_current(expected_history, scope=scope)
+            session.history.require_current(
+                (session.admitted_history if expected_history is None else expected_history),
+                scope=scope,
+            )
             registry = registry_for(session)
             if owned_message_parent(session, message_id) is None:
                 raise ResourceAuthorityError("Private message is unavailable.")
@@ -397,7 +406,10 @@ def record_message_model_invocation_relations(
     try:
         with storage_provider.session() as session, session.transaction() as scope:
             session.require_participants(scope)
-            session.history.require_current(expected_history, scope=scope)
+            session.history.require_current(
+                (session.admitted_history if expected_history is None else expected_history),
+                scope=scope,
+            )
             registry = registry_for(session)
             relation_ids: list[str] = []
             for message_id in message_ids:

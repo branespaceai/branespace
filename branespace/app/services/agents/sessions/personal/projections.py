@@ -155,7 +155,11 @@ def get_turn(service, *, session_id, turn_id):
         else:
             service._execution.require_legacy()
             view = _turn_view(service.app_home, record, usage={}, context=context)
-        history = context.session.history.require_current(None) if _has_artifacts(view) else None
+        history = (
+            context.session.history.require_current(context.session.admitted_history)
+            if _has_artifacts(view)
+            else None
+        )
         principal = context.principal_scope
     return _observe_with_artifact_authority(
         service, (record,), (view,), history=history, principal=principal
@@ -175,7 +179,7 @@ def get_session(service, *, session_id, after_sequence, normalized_limit):
         page = rows[:normalized_limit]
         views = tuple(turn_view(service, context, turn) for turn in page)
         history = (
-            context.session.history.require_current(None)
+            context.session.history.require_current(context.session.admitted_history)
             if any(_has_artifacts(view) for view in views)
             else None
         )

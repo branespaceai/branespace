@@ -86,7 +86,9 @@ def inspect_function_tool_run_in_storage(
         or not 1 <= page_limit <= 256
     ):
         raise ValueError("function_tool_inspection_page_invalid")
-    history = storage.history.require_current(expected_history, scope=scope)
+    history = storage.history.require_current(
+        (storage.admitted_history if expected_history is None else expected_history), scope=scope
+    )
     rows = read_function_tool_run_rows_in_storage(
         storage, home=home, job_id=job_id, after_sequence=after_sequence, page_limit=page_limit
     )

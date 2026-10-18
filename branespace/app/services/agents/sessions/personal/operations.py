@@ -134,7 +134,10 @@ def run_turn_phase(
         claimed = kwargs["claimed"]
         session = context.session
         if not sequential:
-            session.history.require_current(expected_history, scope=context.scope)
+            session.history.require_current(
+                (session.admitted_history if expected_history is None else expected_history),
+                scope=context.scope,
+            )
             require_session(context, claimed.conversation_id)
             context.turns.require(claimed.turn_id)
         if kwargs.get("response_payload", {}).get("artifacts"):

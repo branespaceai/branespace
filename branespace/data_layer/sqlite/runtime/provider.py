@@ -35,7 +35,11 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
     path, revision = context.destination, context.revision
     if not isinstance(path, Path) or not path.is_absolute():
         raise CoreStorageUnavailable("SQLite requires an explicit absolute database path.")
-    arguments = dict(expected_identity=revision.identity, expected_revision=revision)
+    arguments = dict(
+        expected_identity=revision.identity,
+        expected_revision=revision,
+        expected_history=context.history,
+    )
     return CoreStorageServices(
         bootstrap=SQLiteCoreStorageBootstrap(path),
         conversations=SQLiteConversationStorageProvider(path, **arguments),
@@ -43,15 +47,28 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         statistics=SQLiteNativeStatsRepository(path, **arguments),
         browser_bindings=SQLiteLocalShellBrowserBindingStore(path, **arguments),
         probe_initialization=lambda: None,
-        require_revision=partial(require_current_selection, path, revision),
+        require_revision=partial(
+            require_current_selection, path, revision, expected_history=context.history
+        ),
         migration_digest=migration_manifest_digest,
         require_maintenance_target=partial(
-            require_personal_maintenance_target, path, revision.identity
+            require_personal_maintenance_target,
+            path,
+            revision.identity,
+            expected_history=context.history,
         ),
         maintain=lambda before, after, digest: maintain_personal_selection(
-            path, before=before, after=after, migration_digest=digest
+            path,
+            before=before,
+            after=after,
+            migration_digest=digest,
+            expected_history=context.history,
         ),
-        inspect_maintenance=partial(inspect_personal_maintenance, path),
+        inspect_maintenance=partial(
+            inspect_personal_maintenance, path, expected_history=context.history
+        ),
         location=str(path),
-        record_schemas=SQLiteRecordSchemaMaintenance(path, revision),
+        record_schemas=SQLiteRecordSchemaMaintenance(
+            path, revision, expected_history=context.history
+        ),
     )

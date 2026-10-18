@@ -159,6 +159,10 @@ from branespace.kernel.ports.substrate.transactions import TransactionScope, Tra
 
 
 class MySQLConversationSession:
+    @property
+    def admitted_history(self):
+        return self._expected_history
+
     def __init__(
         self,
         connection: Connection,

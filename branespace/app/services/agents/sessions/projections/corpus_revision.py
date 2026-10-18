@@ -79,7 +79,7 @@ def read_agent_session_corpus_revision_details(
     try:
         provider = select_personal_execution_storage(app_home, storage_provider).provider
         with provider.session(readonly=True) as session, session.read_snapshot():
-            session.history.require_current(None)
+            session.history.require_current(session.admitted_history)
             session.ownership.require_private_scope(require_personal_scope(session))
             return agent_session_corpus_revision_details(session.conversations)
     except (
