@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.runtime.desktop import bundles
 from tools.web_shell.distribution import desktop_app
 
 
@@ -83,14 +84,17 @@ class NativeApplicationGuardTests(unittest.TestCase):
         shutil.copyfile(self.binary, self.guard)
         self.guard.chmod(0o500)
         self.marker = self.root / f".{self.app.name}.branespace-update-pending"
+        self.candidate = self.root / "Candidate.app"
+        shutil.copytree(self.app, self.candidate)
+        (self.candidate / "Contents/Resources/candidate-version.txt").write_text("next-version")
         self.request = {
             "schema": "branespace.application_guard_request.v1",
             "mode": "begin",
             "application": str(self.app),
             "owner": "direct",
             "update_id": str(uuid4()),
-            "previous_sha256": "a" * 64,
-            "candidate_sha256": "b" * 64,
+            "previous_sha256": bundles.fingerprint(self.app),
+            "candidate_sha256": bundles.fingerprint(self.candidate),
             "registrations_sha256": "c" * 64,
         }
 
@@ -144,6 +148,22 @@ class NativeApplicationGuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 126, result.stderr.decode(errors="replace"))
         self.assertEqual(result.stdout, b"")
         return result
+
+    def inspect_candidate(self, process):
+        request = {
+            "schema": "branespace.application_guard_command.v1",
+            "operation": "verify_candidate",
+            "update_id": self.request["update_id"],
+        }
+        payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
+        process.stdin.write(len(payload).to_bytes(4, "big") + payload)
+        process.stdin.flush()
+        ready, _, _ = select.select([process.stdout], [], [], 10)
+        self.assertTrue(ready, "native candidate inspection must return a bounded result")
+        response = json.loads(process.stdout.readline(4096))
+        self.assertEqual(response["update_id"], self.request["update_id"])
+        self.assertEqual(response["schema"], "branespace.application_guard_result.v1")
+        return response["state"]
 
     def close_guard(self, process):
         process.stdin.close()
@@ -202,12 +222,103 @@ class NativeApplicationGuardTests(unittest.TestCase):
         self.close_guard(guard)
         self.assert_entry_held()
 
+    def test_native_candidate_fingerprint_matches_python_and_retains_hold(self):
+        resources = self.candidate / "Contents/Resources"
+        (resources / 'quote"backslash\\line\nŽluťoučký-🌀.txt').write_bytes(
+            b"exact candidate bytes\x00"
+        )
+        (resources / "line\nbreak.txt").write_bytes(b"control-character path")
+        (resources / "contained").symlink_to("candidate-version.txt")
+        self.request["candidate_sha256"] = bundles.fingerprint(self.candidate)
+        guard = self.start_guard()
+        self.assertEqual(self.inspect_candidate(guard), "candidate_mismatch")
+        self.app.rename(self.root / "Retained.app")
+        shutil.copytree(self.candidate, self.app, symlinks=True)
+        self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
+        self.assert_entry_held()
+        self.assertTrue(self.marker.is_file())
+        (self.app / "Contents/Resources/candidate-version.txt").write_text("changed after copy")
+        self.assertEqual(self.inspect_candidate(guard), "candidate_mismatch")
+        self.assert_entry_held()
+        self.close_guard(guard)
+        self.assert_entry_held()
+
+    def test_native_candidate_rejects_escaping_links_and_writable_files(self):
+        guard = self.start_guard()
+        self.app.rename(self.root / "Retained.app")
+        shutil.copytree(self.candidate, self.app)
+        self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
+        path = self.app / "Contents/Resources/candidate-version.txt"
+        content = path.read_bytes()
+        path.unlink()
+        path.symlink_to(self.root / "outside")
+        self.assertEqual(self.inspect_candidate(guard), "candidate_mismatch")
+        path.unlink()
+        path.write_bytes(content)
+        path.chmod(0o666)
+        self.assertEqual(self.inspect_candidate(guard), "candidate_mismatch")
+        self.close_guard(guard)
+        self.assert_entry_held()
+
+    def test_changed_original_bundle_never_reports_ready_or_clears_its_intent(self):
+        runtime = self.app / "Contents/Resources/runtime/bin/python3.14"
+        runtime.write_text(runtime.read_text() + "# changed after preflight\n")
+        result = self.reject_guard()
+        self.assertIn(b"Reconcile this update", result.stderr)
+        self.assertTrue(self.marker.is_file())
+        self.assertEqual(
+            json.loads(self.marker.read_bytes())["previous_sha256"], self.request["previous_sha256"]
+        )
+        self.assert_entry_held()
+        resumed = self.start_guard(mode="resume")
+        self.assertEqual(self.inspect_candidate(resumed), "candidate_mismatch")
+        self.close_guard(resumed)
+        self.assert_entry_held()
+
+    def test_candidate_inspection_refuses_a_replaced_guard_inode(self):
+        guard = self.start_guard()
+        self.app.rename(self.root / "Retained.app")
+        shutil.copytree(self.candidate, self.app)
+        self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
+        original = self.root / "original-intent"
+        self.marker.rename(original)
+        self.marker.write_bytes(original.read_bytes())
+        self.marker.chmod(0o600)
+        self.assertEqual(self.inspect_candidate(guard), "guard_changed")
+        self.assertTrue(original.is_file())
+        self.assert_entry_held()
+        self.close_guard(guard)
+        self.assertTrue(self.marker.is_file())
+
+    def test_candidate_inspection_rejects_unbound_and_completion_commands(self):
+        for index, change in enumerate(
+            (
+                {"update_id": str(uuid4())},
+                {"operation": "complete"},
+                {"extra": True},
+            )
+        ):
+            with self.subTest(change=change):
+                guard = self.start_guard(**({"mode": "resume"} if index else {}))
+                command = {
+                    "schema": "branespace.application_guard_command.v1",
+                    "operation": "verify_candidate",
+                    "update_id": self.request["update_id"],
+                } | change
+                payload = json.dumps(command, sort_keys=True, separators=(",", ":")).encode()
+                before = self.marker.read_bytes()
+                guard.stdin.write(len(payload).to_bytes(4, "big") + payload)
+                guard.stdin.flush()
+                self.close_guard(guard)
+                self.assertEqual(self.marker.read_bytes(), before)
+                self.assert_entry_held()
+
     def test_replacement_and_guard_loss_do_not_clear_the_hold(self):
         guard = self.start_guard()
         before = self.marker.read_bytes()
         old = self.root / "Retained.app"
         self.app.rename(old)
-        shutil.copytree(old, self.app)
+        shutil.copytree(self.candidate, self.app)
         self.assert_entry_held()
         self.close_guard(guard)
         self.assertEqual(self.marker.read_bytes(), before)
@@ -270,7 +381,7 @@ class NativeApplicationGuardTests(unittest.TestCase):
             {"owner": "arbitrary-command"},
             {"previous_sha256": "B" * 64},
             {"mode": "complete"},
-            {"candidate_sha256": "a" * 64},
+            {"candidate_sha256": self.request["previous_sha256"]},
             {"update_id": str(uuid4()).upper()},
         ):
             with self.subTest(changes=changes):
@@ -314,6 +425,7 @@ class NativeApplicationGuardTests(unittest.TestCase):
             " print(json.dumps({'home':str(home)}),flush=True)\n"
             " session.wait()\n"
         )
+        self.request["previous_sha256"] = bundles.fingerprint(self.app)
         owner = subprocess.Popen(
             [str(self.binaries / "BranespaceCLI")],
             stdin=subprocess.DEVNULL,
@@ -369,7 +481,7 @@ class NativeApplicationGuardTests(unittest.TestCase):
         guard = self.start_guard()
         old = self.root / "Retained.app"
         self.app.rename(old)
-        shutil.copytree(old, self.app)
+        shutil.copytree(self.candidate, self.app)
         self.assert_entry_held()
         self.close_guard(guard)
         self.assert_entry_held()

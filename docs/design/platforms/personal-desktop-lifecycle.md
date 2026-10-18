@@ -7552,3 +7552,76 @@ completion and transfer to a new instance owner, compatible selected-storage
 admission, automatic restart and recovery presentation. Linux/Windows native
 custody and package-manager behavior remain unqualified. The pending record is
 not cleared until that verified completion or explicit repair path exists.
+
+
+## Native replacement-byte inspection checkpoint — 2026-10-18
+
+R&D only. The native application guard now independently inspects bundle bytes
+without executing the candidate's interpreter. After exclusive acquisition, a
+new attempt compares the actual installed bundle with its recorded previous
+fingerprint before reporting readiness. Original-byte drift retains the pending
+intent and reports that the update must be reconciled; it cannot silently
+continue with a different installed version.
+
+While custody is held, a framed `verify_candidate` command bound to the same
+update identity compares the installed tree with the intended candidate. It
+reports `candidate_bytes_verified`, `candidate_mismatch` or `guard_changed`.
+The protected pending file, its current named inode, canonical parent and exact
+contents are checked before and after inspection. The response grants no launch,
+release authentication, storage admission, intent removal or completion. EOF,
+malformed commands and attempts to send a completion operation retain the hold.
+Reacquiring an interrupted attempt still requires its exact protected intent.
+
+The fingerprint follows the existing `desktop.bundles.fingerprint` encoding:
+ordered canonical ASCII JSON records with a newline, relative paths, permission
+modes, per-file SHA-256 values and contained relative symlink targets. Native
+inspection accepts current-user or root ownership under the approved shared
+application-input boundary. It rejects unsafe write modes, non-regular file
+objects, hard-linked regular files, dangling/escaping links and detected inode
+or metadata changes. Enumeration and reads are bounded by 100,000 entries and
+8 GiB, matching the existing local-bundle limits. These are input-size bounds,
+not a promise that an arbitrary filesystem call can be cancelled or timed out.
+SHA-256 uses the system CryptoKit framework; no candidate code, per-file child
+process or new third-party library is involved.
+
+Verification:
+
+```text
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.release.web_shell_delivery.test_native_application_guard
+  tests.unit.release.web_shell_distribution.test_desktop_app
+  tests.unit.release.web_shell_delivery.test_macos_delivery
+  tests.unit.release.web_shell_delivery.test_macos_package
+  tests.integration.onboarding.test_server_update_preparation
+73 passed, no skips; 72.297 seconds.
+Log: /private/tmp/brane-native-candidate-inspection-focused-20261018.log
+
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardTests.test_changed_original_bundle_never_reports_ready_or_clears_its_intent
+1 additional focused check passed; 1.918 seconds.
+Log: /private/tmp/brane-native-candidate-original-drift-20261018.log
+```
+
+The cases compare native results with the independent existing Python
+fingerprint, including Unicode, supplementary characters, quotes, backslashes,
+control characters and contained links. They cover changed candidate bytes,
+unsafe links/modes, a replaced pending inode with identical contents, commands
+for another update and forbidden completion messages. Every successful byte
+inspection leaves native application entry blocked. The actual Core/Shell-fixture
+handoff and installer-loss scenario also remains passing.
+
+Both native GUI and CLI compiled, and Clang's analysis of the guard completed
+without diagnostics. `otool -L` confirmed that the CLI, including CryptoKit, uses
+system libraries. Disposable outputs are under
+`/private/tmp/brane-candidate-native-*`. Ruff, formatting, scoped structure and
+diff checks passed. No application was installed, signed, notarized, repinned,
+deployed or qualified; no dev home or startup service changed.
+
+This is a current byte inspection, not a durable release/admission receipt. The
+owning update operation must still prove authenticated candidate provenance,
+complete consumer inventory and settlement, package completion, compatible
+selected-storage admission, registration and restart before clearing the hold.
+The native mode deliberately has no clearing operation yet. Manager wiring,
+verified owner transfer, recovery presentation and the Linux/Windows equivalents
+remain open; the previously recorded architecture and qualification obligations
+are unchanged.

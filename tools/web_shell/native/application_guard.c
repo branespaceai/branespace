@@ -147,3 +147,22 @@ done:
     }
     return result;
 }
+
+int branespace_application_update_guard_current(const char *application, const void *intent,
+                                               size_t length, const int retained[4]) {
+    char parent[PATH_MAX], canonical[PATH_MAX], marker[NAME_MAX + 1];
+    struct stat opened, named;
+    if (getuid() != geteuid() || getgid() != getegid() ||
+        !application || !intent || !length || length > 4096 ||
+        strlen(application) >= sizeof(parent) || retained[0] < 3 || retained[1] < 3) return 0;
+    strcpy(parent, application);
+    char *name = strrchr(parent, '/');
+    if (!name || name == parent || !name[1]) return 0;
+    int size = snprintf(marker, sizeof(marker), ".%s.branespace-update-pending", name + 1);
+    if (size < 0 || size >= (int)sizeof(marker)) return 0;
+    *name = '\0';
+    if (!realpath(parent, canonical) || strcmp(parent, canonical) ||
+        fstat(retained[0], &opened) || lstat(parent, &named) || !same_file(&opened, &named) ||
+        !safe_parent(retained[0]) || flock(retained[1], LOCK_EX | LOCK_NB)) return 0;
+    return exact_intent(retained[0], retained[1], marker, intent, length);
+}

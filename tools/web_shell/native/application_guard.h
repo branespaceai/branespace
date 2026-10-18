@@ -5,4 +5,6 @@
  * two; the pending intent excludes starts even if replacement is incomplete. */
 int branespace_application_update_guard(const char *application, const void *intent,
                                        size_t length, int resume, int retained[4]);
+int branespace_application_update_guard_current(const char *application, const void *intent,
+                                               size_t length, const int retained[4]);
 #endif

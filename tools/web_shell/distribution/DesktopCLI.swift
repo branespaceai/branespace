@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import CoreFoundation
+import CryptoKit
 
 // Resolve the executable itself, including a terminal's PATH symlink, so the
 // command remains paired with its app's runtime after relocation or replacement.
@@ -162,6 +163,151 @@ func nativeUpdateHold() -> Never {
     }
 }
 
+// Same canonical tree fingerprint as desktop.bundles: bytes, modes and
+// contained relative links. It detects replacement; it is not publisher trust.
+enum NativeBundleFailure: Error { case changed }
+
+func bundleHex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 {
+    let alphabet = Array("0123456789abcdef".utf8)
+    return String(decoding: digest.flatMap { [alphabet[Int($0 >> 4)], alphabet[Int($0 & 15)]] }, as: UTF8.self)
+}
+
+func bundleQuoted(_ text: String) -> String {
+    let hex = Array("0123456789abcdef".utf8)
+    var bytes: [UInt8] = [34]
+    for unit in text.utf16 {
+        switch unit {
+        case 34: bytes += [92, 34]
+        case 92: bytes += [92, 92]
+        case 8: bytes += [92, 98]
+        case 9: bytes += [92, 116]
+        case 10: bytes += [92, 110]
+        case 12: bytes += [92, 102]
+        case 13: bytes += [92, 114]
+        case 32...126: bytes.append(UInt8(unit))
+        default:
+            bytes += [92, 117, hex[Int((unit >> 12) & 15)], hex[Int((unit >> 8) & 15)],
+                      hex[Int((unit >> 4) & 15)], hex[Int(unit & 15)]]
+        }
+    }
+    bytes.append(34)
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+func bundleSame(_ first: stat, _ second: stat) -> Bool {
+    first.st_dev == second.st_dev && first.st_ino == second.st_ino && first.st_mode == second.st_mode &&
+    first.st_uid == second.st_uid && first.st_nlink == second.st_nlink && first.st_size == second.st_size &&
+    first.st_mtimespec.tv_sec == second.st_mtimespec.tv_sec && first.st_mtimespec.tv_nsec == second.st_mtimespec.tv_nsec &&
+    first.st_ctimespec.tv_sec == second.st_ctimespec.tv_sec && first.st_ctimespec.tv_nsec == second.st_ctimespec.tv_nsec
+}
+
+func bundleInfo(_ path: String) throws -> stat {
+    var info = stat()
+    guard lstat(path, &info) == 0 else { throw NativeBundleFailure.changed }
+    return info
+}
+
+func bundleChildren(_ path: String, _ before: stat, _ limit: Int) throws -> [String] {
+    let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard descriptor >= 0 else { throw NativeBundleFailure.changed }
+    var opened = stat()
+    guard fstat(descriptor, &opened) == 0, bundleSame(before, opened) else {
+        close(descriptor); throw NativeBundleFailure.changed
+    }
+    guard let directory = fdopendir(descriptor) else {
+        close(descriptor); throw NativeBundleFailure.changed
+    }
+    defer { closedir(directory) }
+    var names = [String]()
+    while true {
+        errno = 0
+        guard let entry = readdir(directory) else {
+            guard errno == 0 else { throw NativeBundleFailure.changed }
+            break
+        }
+        let length = Int(entry.pointee.d_namlen)
+        let name = withUnsafeBytes(of: entry.pointee.d_name) { bytes -> String? in
+            guard length > 0 && length < bytes.count else { return nil }
+            return String(bytes: bytes.prefix(length), encoding: .utf8)
+        }
+        guard let name = name else { throw NativeBundleFailure.changed }
+        if name == "." || name == ".." { continue }
+        guard names.count < limit else { throw NativeBundleFailure.changed }
+        names.append(name)
+    }
+    return names.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+}
+
+func bundleFileDigest(_ path: String, _ before: stat) throws -> String {
+    let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { throw NativeBundleFailure.changed }
+    defer { close(descriptor) }
+    var opened = stat()
+    guard fstat(descriptor, &opened) == 0, bundleSame(before, opened) else { throw NativeBundleFailure.changed }
+    var digest = SHA256()
+    var remaining = before.st_size
+    var buffer = [UInt8](repeating: 0, count: 65536)
+    while remaining > 0 {
+        let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, min($0.count, Int(remaining))) }
+        if count < 0 && errno == EINTR { continue }
+        guard count > 0 else { throw NativeBundleFailure.changed }
+        digest.update(data: Data(buffer.prefix(count)))
+        remaining -= off_t(count)
+    }
+    var extra: UInt8 = 0
+    guard read(descriptor, &extra, 1) == 0,
+          fstat(descriptor, &opened) == 0, bundleSame(before, opened) else { throw NativeBundleFailure.changed }
+    return bundleHex(digest.finalize())
+}
+
+func nativeBundleFingerprint(_ root: String) throws -> String {
+    guard let resolvedRoot = realpath(root, nil) else { throw NativeBundleFailure.changed }
+    let canonical = String(cString: resolvedRoot)
+    free(resolvedRoot)
+    guard canonical == root, (try bundleInfo(root)).st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
+        throw NativeBundleFailure.changed
+    }
+    var digest = SHA256(), pending = [root]
+    var count = 0
+    var total: off_t = 0
+    while let path = pending.popLast() {
+        count += 1
+        guard count <= 100000 else { throw NativeBundleFailure.changed }
+        let before = try bundleInfo(path)
+        let type = before.st_mode & mode_t(S_IFMT)
+        guard before.st_uid == getuid() || before.st_uid == 0 else { throw NativeBundleFailure.changed }
+        guard type == mode_t(S_IFLNK) || (before.st_mode & 0o022) == 0 else { throw NativeBundleFailure.changed }
+        let relative = path == root ? "." : String(decoding: path.utf8.dropFirst(root.utf8.count + 1), as: UTF8.self)
+        let mode = before.st_mode & 0o7777
+        var record: String
+        if type == mode_t(S_IFDIR) {
+            let children = try bundleChildren(path, before, 100000 - count - pending.count)
+            pending += children.reversed().map { path + "/" + $0 }
+            record = "{\"kind\":\"directory\",\"mode\":\(mode),\"path\":\(bundleQuoted(relative))}\n"
+        } else if type == mode_t(S_IFLNK) {
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            let length = bytes.withUnsafeMutableBytes { readlink(path, $0.baseAddress, $0.count) }
+            guard length > 0 && length < bytes.count,
+                  let target = String(bytes: bytes.prefix(length), encoding: .utf8), !target.hasPrefix("/"),
+                  let resolved = realpath(path, nil) else { throw NativeBundleFailure.changed }
+            let destination = String(cString: resolved)
+            free(resolved)
+            guard destination == root || destination.utf8.starts(with: (root + "/").utf8) else {
+                throw NativeBundleFailure.changed
+            }
+            record = "{\"kind\":\"link\",\"mode\":\(mode),\"path\":\(bundleQuoted(relative)),\"target\":\(bundleQuoted(target))}\n"
+        } else if type == mode_t(S_IFREG), before.st_nlink == 1, before.st_size >= 0,
+                  before.st_size <= 8 * 1024 * 1024 * 1024 - total {
+            total += before.st_size
+            let content = try bundleFileDigest(path, before)
+            record = "{\"kind\":\"file\",\"mode\":\(mode),\"path\":\(bundleQuoted(relative)),\"sha256\":\"\(content)\"}\n"
+        } else { throw NativeBundleFailure.changed }
+        guard bundleSame(before, try bundleInfo(path)) else { throw NativeBundleFailure.changed }
+        digest.update(data: Data(record.utf8))
+    }
+    return bundleHex(digest.finalize())
+}
+
 // Installer-only custody primitive. Candidate authentication and complete
 // consumer settlement belong to the owning update operation before this call.
 // Closing this helper does not complete an update or remove the persisted hold.
@@ -203,19 +349,50 @@ func nativeApplicationGuard() -> Never {
     guard descriptors.withUnsafeBufferPointer({
         branespace_close_other_descriptors($0.baseAddress, Int32($0.count))
     }) == 1, chdir("/") == 0 else { fail("Application update custody is unavailable.") }
+    let guardCurrent = { () -> Bool in
+        application.withCString { path in
+            payload.withUnsafeBytes { bytes in
+                retained.withUnsafeBufferPointer {
+                    branespace_application_update_guard_current(path, bytes.baseAddress, bytes.count, $0.baseAddress) == 1
+                }
+            }
+        }
+    }
+    if mode == "begin" {
+        guard guardCurrent(), let observed = try? nativeBundleFingerprint(application),
+              observed == previous, guardCurrent() else {
+            fail("The installed application or its update guard changed. Reconcile this update before starting it.")
+        }
+    }
     let response: [String: Any] = ["schema": "branespace.application_guard_result.v1",
                                     "update_id": update, "state": "held", "resumed": mode == "resume"]
     guard let body = nativeJSON(response) else { fail("Application update status is unavailable.") }
     nativeWrite(STDOUT_FILENO, body + Data([10]))
-    // EOF, additional input or a lost controlling process closes the exclusive
-    // descriptors but deliberately leaves the protected intent untouched.
+    // EOF, malformed commands or a lost controller close process custody while
+    // preserving the intent. Byte verification alone never clears the hold.
     while true {
         var observation = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         if poll(&observation, 1, 1000) < 0 {
             if errno == EINTR { continue }
             exit(75)
         }
-        if observation.revents != 0 { exit(75) }
+        if observation.revents == 0 { continue }
+        guard let header = nativeRead(STDIN_FILENO, 4) else { exit(75) }
+        let length = header.reduce(0) { ($0 << 8) | Int($1) }
+        guard let bytes = nativeRead(STDIN_FILENO, length), let command = nativeObject(bytes),
+              Set(command.keys) == Set(["schema", "operation", "update_id"]),
+              command["schema"] as? String == "branespace.application_guard_command.v1",
+              command["operation"] as? String == "verify_candidate",
+              command["update_id"] as? String == update else { exit(75) }
+        var state = "guard_changed"
+        if guardCurrent() {
+            let observed = try? nativeBundleFingerprint(application)
+            if guardCurrent() { state = observed == candidate ? "candidate_bytes_verified" : "candidate_mismatch" }
+        }
+        let response: [String: Any] = ["schema": "branespace.application_guard_result.v1",
+                                        "update_id": update, "state": state, "resumed": mode == "resume"]
+        guard let body = nativeJSON(response) else { exit(75) }
+        nativeWrite(STDOUT_FILENO, body + Data([10]))
     }
 }
 
