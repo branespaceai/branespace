@@ -10,9 +10,11 @@ release qualification.
 SQLite, PostgreSQL, Oracle and MySQL ordinary record writes and reads now use
 prepared native fields through a typed selected-session port. Create/replace
 publish fields atomically with the canonical graph and retained encoding; reads
-no longer decode that encoding. SQL Server still needs native-field runtime,
-preparation and recovery integration and currently refuses record preparation
-rather than using a serialized fallback. The
+no longer decode that encoding. SQL Server now has selected-session field and
+operator-preparation wiring, but the fresh native database workflow has not run.
+Its admitted catalog fingerprint still predates the unified schema; complete
+native recovery and changing-catalog backup/restore remain unfinished. It has no
+serialized fallback. The
 existing `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
 projection, separate from complete native business fields. Running-service
 maintenance orchestration and the report/reference correction below also remain.
@@ -897,3 +899,63 @@ SQL Server behavior. The revised Windows compiler probe also remains pending:
 Jump Desktop's window became visible, but input failed with `noWindowsAvailable`.
 Ruff, formatting, four changed-directory structure checks and `git diff --check`
 passed. No live database, grants, service, package or release coordinate changed.
+
+## SQL Server preparation and selected-session checkpoint — 2026-10-18
+
+R&D only. Four normalized journal tables now bind layouts and object definitions
+to canonical branes/events and preparation requests. Native foreign keys enforce
+their relationships. A fixed binary type key indexes the exact plugin/type/compiler
+identity without truncating plugin identifiers; receipt validation rechecks it.
+Filtered unique completion-event indexes allow multiple pending preparations.
+The fresh migration inventory has 586 statements, including ten journal-table,
+index and mutation-clock statements; all four journal tables are runtime read-only.
+
+Operator preparation commits intent first, then creates field tables, grants
+SELECT/INSERT, inspects native definitions and commits completion in one owned
+SQL Server transaction. Stable target tables precede dependent foreign keys.
+Custody is checked before and after each phase. Native failures do not retry,
+and an unknown transaction commit remains unknown. Personal preparation retains
+the native initialization lock and exact selected revision; managed preparation
+uses the existing drain/barrier maintenance session.
+
+The selected-session field port now binds private ownership, exact prepared
+request/layout receipts and native field publication/read. It reuses only pure
+layout compilation. Ordinary record writes retain their caller's transaction;
+plugins receive no connection or DDL capability. Runtime privilege inspection
+recognizes only canonically prepared tables and rejects UPDATE/DELETE/ALTER on
+immutable fields or mutation of preparation metadata.
+
+Catalog recovery now separates verified record objects from the fixed Core
+fingerprint. This is not a complete backup/restore claim. Before this change,
+inspection already showed that the checked-in SQL Server fingerprint covered 89
+tables and did not match the unified-schema migration digest. It has not been
+regenerated without a native observation. Fresh initialization, prepared runtime
+record writes, grant enforcement, restart and dynamic-schema restoration still
+need native execution. Restoring across differing prepared catalogs remains a
+separate unfinished integration case. No historical data importer is added.
+
+Focused Python 3.14 verification used `PYTHONPATH=.`:
+
+```sh
+python -B -m unittest -q \
+  tests.unit.extensions.test_sqlserver_record_preparation \
+  tests.unit.extensions.test_sqlserver_record_fields \
+  tests.unit.extensions.test_sqlserver_record_recovery \
+  tests.unit.extensions.test_native_record_fields \
+  tests.integration.substrate.restore.sqlserver.test_record_fields
+# 68 collected: 66 passed, 2 native integration tests skipped.
+
+python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+# 55 passed.
+```
+
+The pending native case prepares two related declarations, reuses their exact
+receipt without additional events, writes/reads native values through the runtime
+session's typed port, and checks runtime journal mutation and DDL denial. It was
+collected but not executed; the local mock-based checks do not replace that
+proof. Ruff, formatting, migration inventory, structural checks and
+`git diff --check` passed. No running instance, database, account grant, package
+artifact or release coordinate changed. Automatic idle service orchestration,
+the real CRM historical-report correction and broader integrated rehearsal remain.

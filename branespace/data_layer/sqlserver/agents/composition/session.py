@@ -61,6 +61,7 @@ from branespace.data_layer.sqlserver.extensions.agent_activity import (
     SQLServerPluginLifecycleActivityReader,
 )
 from branespace.data_layer.sqlserver.extensions.domain_records import (
+    SQLServerDomainRecordFieldStore,
     SQLServerDomainRecordProjectionStore,
 )
 from branespace.data_layer.sqlserver.extensions.plugin_registry_sources import (
@@ -244,6 +245,11 @@ class SQLServerConversationSession:
         self.ownership = SQLServerResourceOwnershipStore(connection, self.transactions)
         self.domain_records = SQLServerDomainRecordProjectionStore(
             connection, transactions=self.transactions, ownership=self.ownership
+        )
+        self.record_fields = SQLServerDomainRecordFieldStore(
+            connection,
+            transactions=self.transactions,
+            ownership=self.ownership,
         )
         self.local_identity = SQLServerLocalIdentityStore(
             connection, transactions=self.transactions
@@ -589,6 +595,7 @@ class SQLServerConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,
@@ -697,6 +704,7 @@ class SQLServerConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.record_fields,
             self.structured_content,
             self.message_vectors,
             self.record_vectors,

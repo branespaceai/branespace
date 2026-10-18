@@ -314,7 +314,7 @@ class SQLServerManagedNamespace(_RuntimeNamespace):
                 barrier.require_held()
                 control.require_held()
 
-            session = SQLServerMaintenanceSession(connection, require_custody)
+            session = SQLServerMaintenanceSession(connection, self._runtime, require_custody)
             try:
                 yield session
                 session.require_settled()
@@ -655,8 +655,12 @@ class SQLServerManagedService:
 
 
 class SQLServerMaintenanceSession:
-    def __init__(self, connection, require_custody):
-        self._connection, self._require_custody = connection, require_custody
+    def __init__(self, connection, runtime, require_custody):
+        self._connection, self._runtime, self._require_custody = (
+            connection,
+            runtime,
+            require_custody,
+        )
         self._closed = False
 
     def _require_open(self, *, idle=True):
@@ -665,6 +669,19 @@ class SQLServerMaintenanceSession:
         self._require_custody()
         if idle and in_transaction(self._connection):
             raise NamespaceAdmissionError("SQLServer DDL cannot enter an application transaction.")
+
+    def prepare_record_schema(self, request):
+        from branespace.data_layer.sqlserver.extensions.record_preparation import (
+            prepare_under_custody,
+        )
+
+        self.require_settled()
+        return prepare_under_custody(
+            self._connection,
+            self._runtime,
+            request,
+            lambda transactions: self._require_open(idle=False),
+        )
 
     def grant_runtime_access(self, runtime):
         self._require_open()

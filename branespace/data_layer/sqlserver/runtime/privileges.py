@@ -1,6 +1,7 @@
 """Dedicated SQL Server accounts; authority stops at the selected Core schema."""
 
 from branespace.data_layer.sqlserver.database.connection import (
+    _RECORD_PREPARATION_TABLES,
     _SUBSTRATE_TABLES,
     SQLServerDestination,
     open_connection,
@@ -19,6 +20,7 @@ CORE_PROTECTED_TABLES = (
     "core_storage_history_receipts",
     "core_history_deletion_exclusions",
     "sqlserver_storage_changes",
+    *sorted(_RECORD_PREPARATION_TABLES),
 )
 MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
 _FUNCTIONS = {
@@ -90,11 +92,16 @@ def require_runtime_privileges(connection, runtime):
     _base(connection, runtime)
     if not _permissions(connection, runtime.namespace, "SCHEMA") <= {"VIEW DEFINITION"}:
         raise CoreStorageUnavailable("SQL Server runtime has schema mutation authority.")
-    for item in rows(
+    objects = rows(
         connection,
         "SELECT name,RTRIM(type) AS type FROM sys.objects "
         "WHERE schema_id=SCHEMA_ID() AND type IN ('U','V','P','FN','IF','TF')",
-    ):
+    )
+    tables = {item["name"] for item in objects if item["type"] == "U"}
+    record_tables = set()
+    if tables >= _RECORD_PREPARATION_TABLES:
+        record_tables = _prepared_tables(connection)
+    for item in objects:
         name = item["name"]
         if name in _FUNCTIONS and item["type"] == "FN":
             allowed = {"EXECUTE", "VIEW DEFINITION"}
@@ -102,10 +109,28 @@ def require_runtime_privileges(connection, runtime):
             allowed = {"SELECT", "VIEW DEFINITION"}
             if name not in CORE_PROTECTED_TABLES:
                 allowed |= {"INSERT"} if name == "events" else {"INSERT", "UPDATE", "DELETE"}
+        elif name in record_tables and item["type"] == "U":
+            allowed = {"SELECT", "INSERT", "VIEW DEFINITION"}
         else:
             raise CoreStorageUnavailable("SQL Server runtime object inventory differs.")
         if not _permissions(connection, runtime.namespace + "." + name, "OBJECT") <= allowed:
             raise CoreStorageUnavailable("SQL Server runtime object authority is excessive.")
+
+
+def _prepared_tables(connection):
+    from contextlib import nullcontext
+
+    from branespace.data_layer.sqlserver.extensions.record_recovery import admitted_catalog
+    from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+
+    scope = (
+        nullcontext()
+        if in_transaction(connection)
+        else SQLServerUnitOfWork(connection, readonly=True).read_snapshot()
+    )
+    with scope:
+        catalog = admitted_catalog(connection)
+        return {name for item in catalog["record_fields"] for name in item["tables"]}
 
 
 def _require_operator(connection):
@@ -175,7 +200,8 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         item["name"]
         for item in rows(connection, "SELECT name FROM sys.tables WHERE schema_id=SCHEMA_ID()")
     }
-    if tables != _SUBSTRATE_TABLES:
+    record_tables = _prepared_tables(connection)
+    if tables != _SUBSTRATE_TABLES | record_tables:
         raise CoreStorageUnavailable("SQL Server grant inventory differs.")
     account = identifier(runtime.user)
     namespace = identifier(runtime.namespace)
@@ -184,7 +210,11 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         privileges = (
             "SELECT"
             if table in protected_tables
-            else ("SELECT, INSERT" if table == "events" else "SELECT, INSERT, UPDATE, DELETE")
+            else (
+                "SELECT, INSERT"
+                if table == "events" or table in record_tables
+                else "SELECT, INSERT, UPDATE, DELETE"
+            )
         )
         execute(
             connection,

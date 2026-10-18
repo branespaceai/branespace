@@ -218,6 +218,9 @@ def read_catalog(connection, *, record_tables=()):
 
 
 def catalog_profile(catalog):
+    from branespace.data_layer.sqlserver.extensions.record_recovery import fixed_catalog
+
+    catalog = fixed_catalog(catalog)
     return {
         "schema_version": 1,
         "sqlserver_major": 17,
@@ -228,8 +231,22 @@ def catalog_profile(catalog):
 
 
 def require_catalog(connection):
-    require_migration_history(connection, complete=True)
-    catalog = read_catalog(connection)
+    from contextlib import nullcontext
+
+    from branespace.data_layer.sqlserver.extensions.record_recovery import admitted_catalog
+    from branespace.data_layer.sqlserver.transactions.unit_of_work import (
+        SQLServerUnitOfWork,
+        in_transaction,
+    )
+
+    scope = (
+        nullcontext()
+        if in_transaction(connection)
+        else SQLServerUnitOfWork(connection, readonly=True).read_snapshot()
+    )
+    with scope:
+        require_migration_history(connection, complete=True)
+        catalog = admitted_catalog(connection)
     try:
         expected = json.loads(
             resources.files(__package__).joinpath("fingerprint_profile.json").read_text()

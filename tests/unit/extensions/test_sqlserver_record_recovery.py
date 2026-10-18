@@ -66,6 +66,9 @@ class SQLServerRecordRecoveryTests(unittest.TestCase):
         self.journal = self.native.SchemaCatalog(self.connection, Mock())
         self.journal.events = Mock()
         self.layout_row = {
+            "type_key": self.native.type_key(
+                PLUGIN, self.layout.declaration.record_type_id, COMPILER_ID
+            ),
             "layout_digest": self.layout.layout_digest,
             "declaring_plugin_id": PLUGIN,
             "record_type_id": self.layout.declaration.record_type_id,

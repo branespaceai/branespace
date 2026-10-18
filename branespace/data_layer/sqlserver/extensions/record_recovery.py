@@ -25,6 +25,10 @@ from branespace.kernel.domain.domain_records.storage import (
 from .record_schema import schema_plan
 
 
+def type_key(plugin_id, record_type_id, compiler_id):
+    return bytes.fromhex(digest([plugin_id, record_type_id, compiler_id])[7:])
+
+
 def require(value):
     if not value:
         raise RecordSchemaUnavailable("Native record preparation facts are inconsistent.")
@@ -77,6 +81,10 @@ class SchemaCatalog:
 
     def retained_layout(self, row):
         self.require_transaction()
+        require(
+            row["type_key"]
+            == type_key(row["declaring_plugin_id"], row["record_type_id"], row["compiler_id"])
+        )
         objects = native_rows(
             self._connection,
             "SELECT ordinal,object_name,object_kind,definition_digest FROM plugin_record_field_objects "

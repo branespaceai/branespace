@@ -9,6 +9,7 @@ from branespace.data_layer.sqlserver.database.connection import (
     _LEGACY_SUBSTRATE_TABLES,
     _MEMORY_CORPUS_TABLES,
     _MESSAGE_VECTOR_TABLES,
+    _RECORD_PREPARATION_TABLES,
     _STRUCTURED_CONTENT_TABLES,
 )
 from branespace.data_layer.sqlserver.database.statements import execute, rows
@@ -149,6 +150,7 @@ def load_migrations() -> tuple[SQLServerMigration, ...]:
         "substrate/structured_content.sql",
         "relevance/message_vectors.sql",
         "substrate/memory_corpus.sql",
+        "extensions/record_fields.sql",
     }:
         raise CoreStorageUnavailable("SQLServer migration resource inventory differs.")
     result = []
@@ -203,6 +205,20 @@ def load_migrations() -> tuple[SQLServerMigration, ...]:
         result.append(
             SQLServerMigration(
                 f"{len(_SOURCES) + 4:04d}.{index:04d}", "substrate/memory_corpus", statement
+            )
+        )
+    source = root.joinpath("extensions/record_fields.sql").read_text(encoding="utf-8")
+    if not source or len(source.encode("utf-8")) > 1024 * 1024:
+        raise CoreStorageUnavailable("Record preparation migration resource is invalid.")
+    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
+    for index, statement in enumerate(
+        (*statements, *change_tracking_statements(tables=_RECORD_PREPARATION_TABLES)), 1
+    ):
+        result.append(
+            SQLServerMigration(
+                f"{len(_SOURCES) + 5:04d}.{index:04d}",
+                "extensions/record_fields",
+                statement,
             )
         )
     return tuple(result)

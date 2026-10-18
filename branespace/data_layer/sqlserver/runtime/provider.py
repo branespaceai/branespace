@@ -49,6 +49,9 @@ def compose_core_storage(context):
     from branespace.data_layer.sqlserver.extensions.composition import (
         SQLServerPluginConfigurationProofProvider,
     )
+    from branespace.data_layer.sqlserver.extensions.record_preparation import (
+        SQLServerRecordSchemaMaintenance,
+    )
     from branespace.data_layer.sqlserver.governance.identity.browser_bindings import (
         SQLServerLocalShellBrowserBindingStore,
     )
@@ -88,6 +91,7 @@ def compose_core_storage(context):
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
+        record_schemas=SQLServerRecordSchemaMaintenance(operator, runtime, revision),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
     )
 

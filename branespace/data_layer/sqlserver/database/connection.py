@@ -185,11 +185,20 @@ _MEMORY_CORPUS_TABLES = frozenset(
         "memory_corpus_rebuilds",
     )
 )
+_RECORD_PREPARATION_TABLES = frozenset(
+    (
+        "plugin_record_field_layouts",
+        "plugin_record_field_objects",
+        "plugin_record_schema_preparations",
+        "plugin_record_preparation_layouts",
+    )
+)
 _SUBSTRATE_TABLES = (
     _LEGACY_SUBSTRATE_TABLES
     | _STRUCTURED_CONTENT_TABLES
     | _MESSAGE_VECTOR_TABLES
     | _MEMORY_CORPUS_TABLES
+    | _RECORD_PREPARATION_TABLES
 )
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")

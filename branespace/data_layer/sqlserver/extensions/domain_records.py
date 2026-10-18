@@ -34,6 +34,7 @@ from branespace.kernel.domain.domain_records.projections import (
 )
 from branespace.kernel.domain.domain_records.storage import (
     RecordFieldsIntegrityError,
+    RecordSchemaUnavailable,
     RecordVersion,
     RecordVersionKey,
 )
@@ -697,3 +698,67 @@ class SQLServerRecordFields:
             RecordFieldRows(self.layout.layout_digest, tuple(rows)),
             expected_content_identity=version.content_object_id,
         )
+
+
+class SQLServerDomainRecordFieldStore:
+    """Selected-session port; no feature receives native SQL or schema authority."""
+
+    def __init__(self, connection, *, transactions, ownership, principal=None):
+        self._connection = connection
+        self._transactions, self._ownership, self._principal = transactions, ownership, principal
+        self._compiled = None
+
+    def for_private_scope(self, principal):
+        self._ownership.require_private_scope(principal)
+        return type(self)(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=principal,
+        )
+
+    def require_prepared(self, request):
+        from .record_recovery import SchemaCatalog
+
+        self._transactions.require_readable(self._connection)
+        return SchemaCatalog(self._connection, self._transactions).require_prepared(request)
+
+    def _fields(self, request, record_type_id):
+        from .record_recovery import SchemaCatalog
+        from .record_schema import schema_plan
+
+        self._transactions.require_readable(self._connection)
+        if self._principal is None:
+            raise RecordSchemaUnavailable("Native record access requires a private owner.")
+        self._ownership.require_private_scope(self._principal)
+        if self._compiled is None or self._compiled.request != request:
+            self._compiled = schema_plan(request)
+        plan = self._compiled
+        catalog = SchemaCatalog(self._connection, self._transactions)
+        prepared = catalog.preparation(plan)
+        if prepared is None or prepared["completion_event_id"] is None:
+            raise RecordSchemaUnavailable("Native record preparation is unsettled.")
+        matches = tuple(
+            (layout, objects)
+            for layout, objects in zip(plan.layouts, plan.objects, strict=True)
+            if layout.declaration.record_type_id == record_type_id
+        )
+        if len(matches) != 1:
+            raise RecordSchemaUnavailable("Native record declaration is unavailable.")
+        layout, objects = matches[0]
+        retained = catalog.layout(layout, objects)
+        if retained is None or retained["completion_event_id"] is None:
+            raise RecordSchemaUnavailable("Native record layout is unsettled.")
+        return SQLServerRecordFields(
+            self._connection,
+            transactions=self._transactions,
+            layout=layout,
+            principal=self._principal,
+        )
+
+    def publish(self, *, request, record_type_id, version, document, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._fields(request, record_type_id).publish(version, document)
+
+    def read(self, *, request, record_type_id, version):
+        return self._fields(request, record_type_id).read(version)

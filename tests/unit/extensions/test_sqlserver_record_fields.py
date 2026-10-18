@@ -200,3 +200,100 @@ class SQLServerRecordFieldBoundaryTests(unittest.TestCase):
         ):
             self.fields.read(self.version.key)
         self.assertEqual(self.rows.call_args.args[2], (self.version.version_id, 1))
+
+
+@unittest.skipUnless(find_spec("pyodbc"), "requires the optional SQL Server driver")
+class SQLServerSelectedRecordPortTests(unittest.TestCase):
+    def setUp(self):
+        from branespace.data_layer.sqlserver.extensions import domain_records, record_recovery
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+
+        self.native = domain_records
+        self.connection, self.transactions, self.ownership = object(), Mock(), Mock()
+        self.principal = PrincipalScope(str(uuid4()), str(uuid4()))
+        self.request = RecordSchemaRequest(
+            PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (record_declaration(),)
+        )
+        self.port = self.native.SQLServerDomainRecordFieldStore(
+            self.connection,
+            transactions=self.transactions,
+            ownership=self.ownership,
+        ).for_private_scope(self.principal)
+        self.catalog = Mock()
+        self.catalog.preparation.return_value = {"completion_event_id": "settled"}
+        self.catalog.layout.return_value = {"completion_event_id": "settled"}
+        self.enterContext(patch.object(record_recovery, "SchemaCatalog", return_value=self.catalog))
+        self.fields = self.enterContext(patch.object(self.native, "SQLServerRecordFields"))
+
+    def test_read_rechecks_current_owner_and_receipt_with_pure_compilation_reuse(self):
+        for _ in range(2):
+            self.port.read(
+                request=self.request, record_type_id="fixture.entry.v1", version="version"
+            )
+        self.assertEqual(self.catalog.preparation.call_count, 2)
+        self.assertEqual(self.catalog.layout.call_count, 2)
+        self.assertEqual(self.ownership.require_private_scope.call_count, 3)
+        self.fields.assert_called_with(
+            self.connection,
+            transactions=self.transactions,
+            layout=self.port._compiled.layouts[0],
+            principal=self.principal,
+        )
+        self.assertEqual(self.fields.return_value.read.call_count, 2)
+
+    def test_unsettled_preparation_or_layout_never_opens_native_fields(self):
+        for target in (self.catalog.preparation, self.catalog.layout):
+            original = target.return_value
+            for state in (None, {"completion_event_id": None}):
+                target.return_value = state
+                with (
+                    self.subTest(state=state),
+                    self.assertRaises(self.native.RecordSchemaUnavailable),
+                ):
+                    self.port.read(
+                        request=self.request, record_type_id="fixture.entry.v1", version="version"
+                    )
+            target.return_value = original
+        self.fields.assert_not_called()
+
+    def test_undeclared_record_type_and_unbound_private_scope_are_rejected(self):
+        with self.assertRaises(self.native.RecordSchemaUnavailable):
+            self.port.read(
+                request=self.request, record_type_id="foreign.type.v1", version="version"
+            )
+        unbound = self.native.SQLServerDomainRecordFieldStore(
+            self.connection,
+            transactions=self.transactions,
+            ownership=self.ownership,
+        )
+        with self.assertRaises(self.native.RecordSchemaUnavailable):
+            unbound.read(request=self.request, record_type_id="fixture.entry.v1", version="version")
+        self.fields.assert_not_called()
+
+    def test_foreign_transaction_or_owner_stops_before_receipt_and_dml(self):
+        self.transactions.require_active_for_connection.side_effect = TransactionScopeError(
+            "foreign writer"
+        )
+        with self.assertRaises(TransactionScopeError):
+            self.port.publish(
+                request=self.request,
+                record_type_id="fixture.entry.v1",
+                version="version",
+                document={},
+                scope="foreign",
+            )
+        self.catalog.preparation.assert_not_called()
+        self.ownership.require_private_scope.side_effect = self.native.RecordSchemaUnavailable(
+            "foreign owner"
+        )
+        with self.assertRaises(self.native.RecordSchemaUnavailable):
+            self.port.read(
+                request=self.request, record_type_id="fixture.entry.v1", version="version"
+            )
+        self.fields.assert_not_called()
+
+    def test_schema_inspection_requires_current_read_custody(self):
+        self.transactions.require_readable.side_effect = TransactionScopeError("no snapshot")
+        with self.assertRaises(TransactionScopeError):
+            self.port.require_prepared(self.request)
+        self.catalog.require_prepared.assert_not_called()
