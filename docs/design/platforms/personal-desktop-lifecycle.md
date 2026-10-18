@@ -7232,3 +7232,60 @@ complete package-manager updates remain unfinished. Native Windows shutdown,
 remote-provider update rehearsal, automatic record-schema activation and release
 qualification remain open. Main, the live development home and public deployments
 were not changed.
+
+
+## macOS native application entry checkpoint — 2026-10-18
+
+R&D only. Inspection before implementing persistent application custody found
+that both the AppKit controller and packaged login startup executed bundled Python
+directly. A compiled native Swift probe opened an inheritable synthetic descriptor
+and launched Python through Foundation `Process`. The child did not inherit that
+same file descriptor. Retaining a lease only in the GUI would therefore not retain
+it in a child after GUI death. Probe source and the observed result are under
+`/private/tmp/brane-native-inheritance-20261018`; this is not a release artifact.
+
+The AppKit controller now sends its existing fixed desktop command through the
+application's `Contents/MacOS/BranespaceCLI`. Packaged launchd definitions use that
+same native entry before bundled Python. AppKit's isolated environment, exact
+argument values and output handling are unchanged. The compiled CLI continues to
+preserve arguments, standard input/output, working directory and process exit.
+Explicit source/venv service fixtures retain their existing path; that path is not
+an application distribution with native custody.
+
+Packaged publication and explicit startup verify the selected application layout,
+current-user/root custody, regular native executable backing, permissions and
+Mach-O header. A missing, indirect, writable, non-executable or script replacement
+cannot fall back to the interpreter. This is input admission, not code-signing or
+release-integrity evidence. Definition inspection and removal remain possible
+when application files are missing. An uppercase `.APP` suffix cannot bypass native
+entry selection. The existing read-only application-input consumer invariant now
+includes launchd; private service-file ownership remains separate.
+
+```sh
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.unit.app.desktop.test_selection \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_app_update \
+  tests.unit.app.desktop.test_application \
+  tests.unit.release.web_shell_distribution.test_desktop_app \
+  tests.architecture.application.test_desktop_service_boundary
+# 78 passed; 1.825 seconds.
+```
+
+The checks include execution of the compiled native CLI with the generated login
+arguments and a disposable bundled-runtime stand-in. The changed AppKit source
+also compiled to a disposable output without being launched or signed. Logs are
+`/private/tmp/brane-macos-native-entry-verified-20261018.log` and
+`/private/tmp/brane-macos-native-ui-build-20261018.log`. Ruff, formatting, affected
+structure checks and `git diff --check` pass. The native-input consumer invariant
+and a fixture's explicit selection replacement were corrected after focused
+failures; no production refusal was weakened.
+
+This establishes the native entry path; it does not yet acquire an application
+lease, publish installer intent or authorize replacement. Native entry must acquire
+its own lease, and controlled Core/Shell/worker creation must explicitly retain it:
+Foundation closes unrelated descriptors, and the Python process owners currently
+use explicit descriptor/handle allowlists. Persistent update state, native package
+hook integration, compatible selected-storage admission and automatic restart
+remain unfinished. No live launchd registration, application installation, main
+checkout, development instance or public environment was changed.

@@ -298,6 +298,21 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         arguments = ("--name", "two words", "Žluťoučký", "$(not-a-command);*", "")
         self.assert_forwarded(self.invoke(self.command, *arguments), *arguments)
 
+    def test_login_command_reaches_the_same_native_entry_before_python(self):
+        from branespace.app.runtime.desktop.launchd import definition
+
+        resources = self.app / "Contents/Resources"
+        selected = SimpleNamespace(
+            interpreter=self.runtime,
+            spec=SimpleNamespace(
+                compatibility_record_path=resources / "release/shell-compatibility.json"
+            ),
+        )
+        paths = SimpleNamespace(label="disposable", home=self.root / "home", user_home=self.root)
+        command = plistlib.loads(definition(paths, selected))["ProgramArguments"]
+        self.assertEqual(command[0], str(self.command))
+        self.assert_forwarded(self.invoke(command[0], *command[1:]), *command[1:])
+
     def test_path_symlink_chain_uses_the_apps_runtime(self):
         alias = self.bin / "relative link"
         alias.symlink_to(os.path.relpath(self.command, self.bin))

@@ -216,8 +216,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func process(_ action: String, expectedUpdate: String? = nil) -> Process {
         let task = Process()
-        task.executableURL = resources.appendingPathComponent("runtime/bin/python3.14")
-        task.arguments = ["-I", "-B", "-m", "branespace", "shell", "desktop", action,
+        // Foundation closes unrelated descriptors. Enter through the native
+        // command so each child can obtain application custody before Python.
+        task.executableURL = resources.deletingLastPathComponent()
+            .appendingPathComponent("MacOS/BranespaceCLI")
+        task.arguments = ["shell", "desktop", action,
                           "--resources", resources.path, "--home", home.path]
         if let expectedUpdate { task.arguments! += ["--expected-update", expectedUpdate] }
         task.currentDirectoryURL = URL(fileURLWithPath: "/")

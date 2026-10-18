@@ -127,3 +127,102 @@ class DesktopSelectionTests(unittest.TestCase):
         self.assertNotIn("UserName", value)
         self.assertNotIn("StandardOutPath", value)
         self.assertNotIn("TOKEN", json.dumps(value))
+
+    def packaged_selection(self):
+        paths, selected = prepared(self)
+        bundle = paths.home.parent / "Branespace with spaces.app"
+        resources = bundle / "Contents/Resources"
+        executable = bundle / "Contents/MacOS/BranespaceCLI"
+        executable.parent.mkdir(parents=True, mode=0o700)
+        executable.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(16))
+        executable.chmod(0o700)
+        selected = replace(
+            selected,
+            interpreter=resources / "runtime/bin/python3.14",
+            spec=replace(
+                selected.spec,
+                compatibility_record_path=resources / "release/shell-compatibility.json",
+            ),
+        )
+        write_bytes(paths.selection, json.dumps(selected.payload()).encode("utf-8"), replace=True)
+        return paths, selected, executable
+
+    def test_packaged_login_uses_native_entry_and_missing_files_do_not_block_removal(self):
+        from branespace.app.runtime.desktop.launchd import LaunchAgent
+
+        paths, selected, executable = self.packaged_selection()
+        value = plistlib.loads(definition(paths, selected))
+        self.assertEqual(
+            value["ProgramArguments"],
+            [str(executable), "shell", "service", "run", "--home", str(paths.home)],
+        )
+        manager = LaunchAgent(paths)
+        manager.publish(selected)
+        executable.unlink()
+        manager.require_definition(selected)
+        manager.remove()
+        self.assertFalse(paths.plist.exists())
+        with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"):
+            manager.publish(selected)
+        self.assertFalse(paths.plist.exists())
+
+    def test_packaged_native_entry_has_no_interpreter_fallback(self):
+        from branespace.app.runtime.desktop.launchd import LaunchAgent
+
+        for kind in ("script", "symlink", "hardlink", "writable", "nonexecutable", "fifo"):
+            with self.subTest(kind=kind):
+                paths, selected, executable = self.packaged_selection()
+                if kind == "script":
+                    executable.write_bytes(b"#!/bin/sh\nexit 0\n")
+                elif kind == "symlink":
+                    target = executable.with_name("other")
+                    executable.rename(target)
+                    executable.symlink_to(target.name)
+                elif kind == "hardlink":
+                    os.link(executable, executable.with_name("alias"))
+                elif kind == "writable":
+                    executable.chmod(0o722)
+                elif kind == "nonexecutable":
+                    executable.chmod(0o600)
+                else:
+                    executable.unlink()
+                    os.mkfifo(executable, 0o700)
+                with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"):
+                    LaunchAgent(paths).publish(selected)
+                self.assertFalse(paths.plist.exists())
+
+    def test_packaged_interpreter_and_release_must_identify_the_same_application(self):
+        _paths, selected, executable = self.packaged_selection()
+        changed = replace(selected, interpreter=executable.parent.parent / "other/bin/python3.14")
+        with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"):
+            definition(_paths, changed)
+
+    def test_packaged_start_rechecks_native_input_before_launchctl(self):
+        from branespace.app.runtime.desktop.launchd import LaunchAgent
+
+        paths, selected, executable = self.packaged_selection()
+        manager = LaunchAgent(paths)
+        manager.publish(selected)
+        executable.write_bytes(b"#!/bin/sh\nexit 0\n")
+        with (
+            patch.object(manager, "command") as command,
+            self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"),
+        ):
+            manager.start()
+        command.assert_not_called()
+
+    def test_case_variant_app_suffix_cannot_bypass_native_entry(self):
+        paths, selected, executable = self.packaged_selection()
+        bundle = executable.parents[2]
+        renamed = bundle.with_suffix(".APP")
+        changed = replace(
+            selected,
+            interpreter=renamed / selected.interpreter.relative_to(bundle),
+            spec=replace(
+                selected.spec,
+                compatibility_record_path=renamed
+                / selected.spec.compatibility_record_path.relative_to(bundle),
+            ),
+        )
+        command = plistlib.loads(definition(paths, changed))["ProgramArguments"]
+        self.assertEqual(command[0], str(renamed / "Contents/MacOS/BranespaceCLI"))

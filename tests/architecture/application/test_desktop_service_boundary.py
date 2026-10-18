@@ -80,7 +80,7 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
                     )
                 ):
                     consumers.add(path.name)
-        self.assertEqual(consumers, {"application.py", "catalog.py"})
+        self.assertEqual(consumers, {"application.py", "catalog.py", "launchd.py"})
 
     def test_versioned_runtime_support_preserves_legacy_authority_and_ownership(self):
         adr = (
