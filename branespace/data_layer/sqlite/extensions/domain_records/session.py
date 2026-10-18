@@ -56,5 +56,8 @@ class SQLiteDomainRecordFieldStore:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         self._fields(request, record_type_id).publish(version, document)
 
+    def resolve_version(self, *, request, record_type_id, record_id, revision):
+        return self._fields(request, record_type_id).resolve_version(record_id, revision)
+
     def read(self, *, request, record_type_id, version):
         return self._fields(request, record_type_id).read(version)

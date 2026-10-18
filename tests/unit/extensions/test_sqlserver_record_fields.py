@@ -1,7 +1,7 @@
 """SQL Server field boundary checks; native SQL semantics need the server probe."""
 
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
 from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -79,6 +79,8 @@ class SQLServerRecordFieldBoundaryTests(unittest.TestCase):
             self.fields.publish(self.version, self.document)
         with self.assertRaises(TransactionScopeError):
             self.fields.read(self.version.key)
+        with self.assertRaises(TransactionScopeError):
+            self.fields.resolve_version(self.version.record_id, self.version.revision)
         self.row.assert_not_called()
         self.rows.assert_not_called()
         self.execute.assert_not_called()
@@ -89,6 +91,8 @@ class SQLServerRecordFieldBoundaryTests(unittest.TestCase):
             self.fields.read(self.version.key)
         with self.assertRaises(RecordFieldsIntegrityError):
             self.fields.publish(self.version, self.document)
+        with self.assertRaises(RecordFieldsIntegrityError):
+            self.fields.resolve_version(self.version.record_id, self.version.revision)
         for call in self.row.call_args_list:
             self.assertEqual(
                 call.args[2],
@@ -135,6 +139,42 @@ class SQLServerRecordFieldBoundaryTests(unittest.TestCase):
             self.fields.publish(self.version, self.document)
         self.assertIs(raised.exception, error)
         self.assertEqual(self.execute.call_count, 2)
+
+    def test_resolve_binds_exact_revision_without_reading_payload_or_mutating(self):
+        self.row.side_effect = [{"owned": 1}, asdict(self.version)]
+        self.assertEqual(
+            self.fields.resolve_version(self.version.record_id, self.version.revision),
+            self.version,
+        )
+        _, statement, parameters = self.row.call_args.args
+        sql, bound = _bind(statement, parameters)
+        self.assertIn("WHERE record_id=? AND revision=?", sql)
+        self.assertEqual(bound, (self.version.record_id, self.version.revision))
+        self.assertNotIn(self.version.record_id, sql)
+        self.rows.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_resolve_rejects_invalid_coordinates_before_database_reads(self):
+        for record_id, revision in (
+            ("not-a-uuid", 1),
+            (self.version.record_id, 0),
+            (self.version.record_id, True),
+            (self.version.record_id, "1"),
+        ):
+            with self.subTest(revision=revision), self.assertRaises(ValueError):
+                self.fields.resolve_version(record_id, revision)
+        self.row.assert_not_called()
+        self.rows.assert_not_called()
+
+    def test_resolve_missing_or_wrong_revision_never_substitutes_latest(self):
+        self.row.side_effect = [{"owned": 1}, None]
+        self.assertIsNone(self.fields.resolve_version(self.version.record_id, 9))
+        for change in ({"record_id": str(uuid4())}, {"revision": 2}):
+            self.row.side_effect = [{"owned": 1}, asdict(self.version) | change]
+            with self.subTest(change=change), self.assertRaises(RecordFieldsIntegrityError):
+                self.fields.resolve_version(self.version.record_id, self.version.revision)
+        self.rows.assert_not_called()
+        self.execute.assert_not_called()
 
     def prepare_read(self, *, records=None):
         self.row.side_effect = [
@@ -290,6 +330,23 @@ class SQLServerSelectedRecordPortTests(unittest.TestCase):
             self.port.read(
                 request=self.request, record_type_id="fixture.entry.v1", version="version"
             )
+        self.fields.assert_not_called()
+
+    def test_resolve_requires_current_receipt_and_exact_declared_type(self):
+        arguments = dict(
+            request=self.request,
+            record_type_id="fixture.entry.v1",
+            record_id=str(uuid4()),
+            revision=1,
+        )
+        self.port.resolve_version(**arguments)
+        self.fields.return_value.resolve_version.assert_called_once_with(arguments["record_id"], 1)
+        self.fields.reset_mock()
+        with self.assertRaises(self.native.RecordSchemaUnavailable):
+            self.port.resolve_version(**(arguments | {"record_type_id": "foreign.type.v1"}))
+        self.catalog.preparation.return_value = {"completion_event_id": None}
+        with self.assertRaises(self.native.RecordSchemaUnavailable):
+            self.port.resolve_version(**arguments)
         self.fields.assert_not_called()
 
     def test_schema_inspection_requires_current_read_custody(self):

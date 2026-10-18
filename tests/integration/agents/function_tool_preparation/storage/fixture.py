@@ -83,6 +83,9 @@ def arrange(test):
         install_plugin(plugin_source_roots=(test.root,), **arguments)
         enable_plugin(**arguments)
         activation = activate_plugin(plugin_source_roots=(test.root,), **arguments)
+        if activation.failure_code == "activation_record_schema_preparation_required":
+            test.prepare_fixture_record_schema(plugin_id)
+            activation = activate_plugin(plugin_source_roots=(test.root,), **arguments)
         test.assertTrue(activation.activated, activation.failure_code)
     if getattr(test, "connection_model", False):
         test.connection = connections.create_connection(

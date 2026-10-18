@@ -34,6 +34,21 @@ class DomainRecordFieldStore(Protocol):
         """Publish fields with graph, encoding, event and outcome in the caller's transaction."""
         ...
 
+    def resolve_version(
+        self,
+        *,
+        request: RecordSchemaRequest,
+        record_type_id: str,
+        record_id: str,
+        revision: int,
+    ) -> RecordVersion | None:
+        """Resolve a captured revision in this owner/type; never substitute the latest.
+
+        The caller retains its snapshot and must validate the canonical graph for
+        its operation. Resolving retained coordinates grants no record authority.
+        """
+        ...
+
     def read(
         self,
         *,

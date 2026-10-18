@@ -8,17 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from threading import Barrier, local
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
@@ -41,7 +42,6 @@ from branespace.data_layer.sqlite.agents.sequential_presets.store import (
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetService,
@@ -50,11 +50,15 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
     test_typed_coordinator as coordinator,
 )
 from tests.integration.agents.function_tools.profiles import test_tool_options as fixture
-from tests.support.extensions.contract_sidecars import install_and_activate
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
-SIBLINGS = REPOSITORY_ROOT.parent / "branespace_plugins"
+SIBLINGS = Path(
+    os.environ.get(
+        "BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT", REPOSITORY_ROOT.parent / "branespace_plugins"
+    )
+).resolve()
 
 
 def install_business_plugins(owner):
@@ -71,20 +75,7 @@ def install_business_plugins(owner):
             destination = target / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / relative, destination)
-        manifest = PluginManifest.from_mapping(manifest_data)
-        stage = stage_plugin_runtime_artifacts(
-            app_home=owner.home,
-            plugin_id=manifest_data["id"],
-            source_root=target,
-            artifact_paths=tuple(manifest_data["runtime_artifacts"]),
-        )
-        install_and_activate(
-            app_home=owner.home,
-            source_root=owner.root,
-            manifest_path=target / "plugin.json",
-            manifest=manifest,
-            runtime_artifact_revision=stage.runtime_artifact_revision,
-        )
+        install_enable_activate_plugin(owner.home, manifest_data["id"], owner.root)
 
 
 class BusinessPluginDmlTests(unittest.TestCase):

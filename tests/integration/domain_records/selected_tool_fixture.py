@@ -74,6 +74,52 @@ class SelectedRecordToolFixture(ToolResultFixture):
                 if record.declaration.record_type_id == "crm.contact.v2"
             )
 
+    def prepare_fixture_record_schema(self, plugin_id):
+        from branespace.app.runtime.plugins.sources import (
+            discover_activation_manifest_candidates,
+            discover_source_plugins,
+        )
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            activation_runtime_artifact_phase_result,
+        )
+        from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+            prepare_record_schema_under_maintenance,
+        )
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.services.extensions.plugins.activation import (
+            activation_candidate_for,
+            manifest_contract_digest,
+        )
+
+        native = getattr(self, "native_records", None)
+        if native is None:
+            with personal_storage_maintenance(self.home) as custody:
+                prepare_record_schema_under_maintenance(
+                    home=self.home,
+                    plugin_id=plugin_id,
+                    plugin_source_roots=(self.root,),
+                    custody=custody,
+                )
+            return
+        candidates = discover_activation_manifest_candidates(discover_source_plugins((self.root,)))
+        manifest = activation_candidate_for(plugin_id, candidates).manifest
+        phase = activation_runtime_artifact_phase_result(
+            app_home=self.home,
+            plugin_id=plugin_id,
+            activation_candidates=candidates,
+        )
+        request = RecordSchemaRequest(
+            plugin_id,
+            manifest.version,
+            manifest_contract_digest(manifest),
+            None if phase is None else phase.runtime_artifact_revision,
+            manifest.domain_record_types,
+        )
+        native.namespace.drain()
+        with native.namespace.maintenance() as custody:
+            custody.prepare_record_schema(request)
+
     def record_arguments(self, *, storage=None):
         return dict(
             app_home=self.home,

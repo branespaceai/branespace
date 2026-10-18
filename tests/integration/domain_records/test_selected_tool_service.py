@@ -1,9 +1,11 @@
 """Real plugin host-service effects retain selected storage and private authority."""
 
 import os
+import tempfile
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -83,6 +85,55 @@ class SelectedRecordToolContract(SelectedRecordToolFixture):
             [e.payload["effect_certainty"] for e in self.tool_settlements()],
             ["confirmed", "confirmed", "no_effect", "confirmed"],
         )
+
+    def test_captured_contact_revision_resolves_after_replacement_and_tombstone(self):
+        captured = []
+
+        def update():
+            (record,) = self.read_contacts().records
+            captured.append(record.record_id)
+            return dict(
+                operation="update",
+                record_type_id="crm.contact.v2",
+                record_id=record.record_id,
+                expected_revision=1,
+                document=insert_contact()["document"] | {"full_name": "Revised contact"},
+            )
+
+        def remove():
+            return dict(
+                operation="delete",
+                record_type_id="crm.contact.v2",
+                record_id=captured[0],
+                expected_revision=2,
+            )
+
+        turn = self.run_statements([insert_contact(), update, remove])
+        self.assertEqual(turn.state.value, "completed")
+        self.assertEqual(self.read_contacts().records, ())
+        request = self.record_type.schema_request
+        arguments = dict(request=request, record_type_id="crm.contact.v2", record_id=captured[0])
+        with self.records.snapshot() as session:
+            first = session.record_fields.resolve_version(**arguments, revision=1)
+            second = session.record_fields.resolve_version(**arguments, revision=2)
+            self.assertNotEqual(first.version_id, second.version_id)
+            self.assertNotEqual(first.lifecycle_event_id, second.lifecycle_event_id)
+            for version, name in ((first, "Selected private contact"), (second, "Revised contact")):
+                document = session.record_fields.read(
+                    request=request, record_type_id="crm.contact.v2", version=version.key
+                )
+                self.assertEqual(document["full_name"], name)
+            self.assertIsNone(session.record_fields.resolve_version(**arguments, revision=3))
+            self.assertIsNone(
+                session.record_fields.resolve_version(
+                    **(arguments | {"record_type_id": "crm.account.v1"}), revision=1
+                )
+            )
+            for revision in (0, -1, True, "1"):
+                with self.subTest(revision=revision), self.assertRaises(ValueError):
+                    session.record_fields.resolve_version(**arguments, revision=revision)
+        with self.records.snapshot() as reopened:
+            self.assertEqual(reopened.record_fields.resolve_version(**arguments, revision=1), first)
 
     def test_denied_tool_never_enters_record_commands(self):
         with patch.object(
@@ -224,10 +275,26 @@ class SQLiteRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL required",
 )
 class PostgreSQLRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
     def setUp(self):
-        self.setup_records(test_profile.PostgreSQLProfileTests.setUp)
+        self.setup_records(self.setup_native_records)
 
-    reopen = test_profile.PostgreSQLProfileTests.reopen
+    @staticmethod
+    def setup_native_records(test):
+        from branespace.bootstrap.home.paths import ensure_home
+        from tests.integration.agents.function_tool_preparation.storage.fixture import arrange
+        from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+        test.native_records = PostgreSQLRestoreFixture()
+        test.addCleanup(test.native_records.doCleanups)
+        test.native_records.setUp()
+        test.home = ensure_home(Path(test.enterContext(tempfile.TemporaryDirectory())))
+        test.provider = test.reopen()
+        arrange(test)
+
+    def reopen(self):
+        return self.native_records.provider()

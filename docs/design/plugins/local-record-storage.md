@@ -959,3 +959,56 @@ proof. Ruff, formatting, migration inventory, structural checks and
 `git diff --check` passed. No running instance, database, account grant, package
 artifact or release coordinate changed. Automatic idle service orchestration,
 the real CRM historical-report correction and broader integrated rehearsal remain.
+
+## Exact historical version lookup checkpoint — 2026-10-18
+
+R&D only. The selected-session field port can now resolve a captured record ID
+and positive revision to its retained version, content identity and lifecycle
+event. SQLite, PostgreSQL, Oracle, MySQL and SQL Server implement the same typed
+operation in their data-layer adapters. Lookup retains transaction custody,
+private ownership and exact prepared declaration checks; it never substitutes
+the current revision or grants graph/read authority by itself. This read-only
+primitive introduces no schema change or plugin connection access.
+
+The real CRM worker rehearsal creates a contact, replaces its fields and
+logically deletes it. The active query then excludes it, while exact revisions
+1 and 2 retain their original values in the selected database. Missing revisions
+and a different declared record type cannot resolve to the current record.
+The fixture now uses actual activation and admitted schema preparation instead
+of fabricating a successful activation event. PostgreSQL uses separate operator
+and runtime credentials in a disposable namespace.
+
+Focused Python 3.14 checks passed (99 distinct tests):
+
+```sh
+PYTHONPATH=. python -B -m unittest -q \
+  tests.unit.extensions.test_sqlserver_record_fields \
+  tests.unit.extensions.test_native_record_fields
+# 35 passed, including invalid/mismatched coordinates, ownership, transaction
+# custody, bound SQL Server parameters and unsettled preparation refusal.
+
+BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. python -B -m unittest -q \
+  tests.integration.domain_records.test_selected_tool_service.SQLiteRecordToolTests
+# 8 passed; the injected lost-commit case retains outcome_unknown without replay.
+
+BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py \
+  tests.integration.domain_records.test_selected_tool_service.PostgreSQLRecordToolTests.test_captured_contact_revision_resolves_after_replacement_and_tombstone
+# 1 passed against disposable PostgreSQL 17; its temporary container was removed.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+# 55 passed.
+```
+
+Ruff, formatting, ten changed-directory structural checks and `git diff --check`
+passed. The new lookup was not executed on native Oracle, MySQL or SQL Server in
+this checkpoint. This is a prerequisite for the approved saved-report correction:
+its explicit historical-reference declarations, native foreign keys and bounded
+query model remain unfinished. Permanent record deletion also remains the
+separate gap documented above; this rehearsal exercises tombstoning only. No
+running development home, release artifact or public deployment changed.

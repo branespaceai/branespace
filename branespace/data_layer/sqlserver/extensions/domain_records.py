@@ -41,6 +41,8 @@ from branespace.kernel.domain.domain_records.storage import (
 from branespace.kernel.domain.extensions.domain_records import (
     MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
     validate_domain_record_document,
+    validate_domain_record_revision,
+    validate_domain_record_uuid,
 )
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -655,6 +657,36 @@ class SQLServerRecordFields:
                 values,
             )
 
+    def resolve_version(self, record_id, revision):
+        self.transactions.require_readable(self.connection)
+        validate_domain_record_uuid("record_id", record_id)
+        validate_domain_record_revision(revision)
+        self._require_owner(record_id)
+        root = native_row(
+            self.connection,
+            "SELECT record_id,revision,version_id,content_object_id,lifecycle_event_id "
+            f"FROM {qualified(self.layout.root.name)} "
+            "WHERE record_id=%(1)s AND revision=%(2)s",
+            (record_id, revision),
+        )
+        if root is None:
+            return None
+        version = RecordVersion(
+            *tuple(
+                root[key]
+                for key in (
+                    "record_id",
+                    "revision",
+                    "version_id",
+                    "content_object_id",
+                    "lifecycle_event_id",
+                )
+            )
+        )
+        if version.record_id != record_id or version.revision != revision:
+            raise RecordFieldsIntegrityError("Native record version coordinate differs.")
+        return version
+
     def read(self, version):
         self.transactions.require_readable(self.connection)
         if type(version) is not RecordVersionKey:
@@ -759,6 +791,9 @@ class SQLServerDomainRecordFieldStore:
     def publish(self, *, request, record_type_id, version, document, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         self._fields(request, record_type_id).publish(version, document)
+
+    def resolve_version(self, *, request, record_type_id, record_id, revision):
+        return self._fields(request, record_type_id).resolve_version(record_id, revision)
 
     def read(self, *, request, record_type_id, version):
         return self._fields(request, record_type_id).read(version)
