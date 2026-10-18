@@ -71,7 +71,7 @@ export function SchedulerView(props: {
       <p class="scheduled__section-label">Your tasks <span>{snapshot()?.tasks.length ?? 0}</span></p>
       <nav class="scheduled__list" aria-label="Scheduled task list"><For each={snapshot()?.tasks}>{item =>
         <button type="button" class="scheduled__list-item" aria-current={selected() === item.schedule_id ? "true" : undefined} onClick={() => setSelected(item.schedule_id)}>
-          <strong>{item.definition.title}</strong><span>{item.state === "active" ? date(item.next_at, item.definition.rule.timezone) : stateLabel(item.state)}</span>
+          <strong>{item.definition.title}</strong><span>{item.requires_review ? "Review after restore" : item.state === "active" ? date(item.next_at, item.definition.rule.timezone) : stateLabel(item.state)}</span>
         </button>
       }</For></nav>
       <Show when={snapshot()?.tasks.length === 0 && !loading()}><p class="scheduled__muted">No scheduled tasks yet.</p></Show>
@@ -87,25 +87,29 @@ export function SchedulerView(props: {
           <strong>{idea[0]}</strong><span>{idea[1]}</span>
         </Button>}</For></div>
       </div></Show>}>{current => <article class="scheduled__detail">
-        <header><div><p class="scheduled__eyebrow">{stateLabel(current().state)}</p><h1>{current().definition.title}</h1></div>
-          <div class="scheduled__actions"><Button size="small" disabled={busy() || current().occurrences.some(run => ["claimed", "running"].includes(run.state))} onClick={() => { setError(undefined); setForm({ task: current() }); }}><Icon name="edit" /> Edit</Button>
+        <header><div><p class="scheduled__eyebrow">{current().requires_review ? "Review after restore" : stateLabel(current().state)}</p><h1>{current().definition.title}</h1></div>
+          <div class="scheduled__actions"><Button size="small" disabled={busy() || current().occurrences.some(run => !run.historical && ["claimed", "running"].includes(run.state))} onClick={() => { setError(undefined); setForm({ task: current() }); }}><Icon name="edit" /> Edit</Button>
             <DropdownMenu><DropdownMenu.Trigger as={Button} variant="quiet" class="br-icon-button" aria-label="Task actions"><Icon name="more" /></DropdownMenu.Trigger>
               <DropdownMenu.Portal><DropdownMenu.Content class="br-popup br-menu" aria-label="Task actions">
-                <DropdownMenu.Item class="br-menu-item" disabled={busy()} onSelect={() => void control(current(), current().state === "active" ? "pause" : "resume")}>
-                  {current().state === "active" ? "Pause task" : "Resume task"}</DropdownMenu.Item>
+                <DropdownMenu.Item class="br-menu-item" disabled={busy()} onSelect={() => void control(current(), current().state === "active" && !current().requires_review ? "pause" : "resume")}>
+                  {current().requires_review ? "Resume future runs" : current().state === "active" ? "Pause task" : "Resume task"}</DropdownMenu.Item>
                 <DropdownMenu.Separator class="br-menu-separator" />
                 <DropdownMenu.Item class="br-menu-item" disabled={busy()} onSelect={() => setDeleting(current())}>Delete task</DropdownMenu.Item>
               </DropdownMenu.Content></DropdownMenu.Portal>
             </DropdownMenu>
           </div></header>
-        <p class="scheduled__next">{current().next_at && current().state === "active" ? `Next run ${date(current().next_at, current().definition.rule.timezone)}` : stateLabel(current().state)} <span>· {current().definition.rule.timezone}</span></p>
+        <p class="scheduled__next">{current().requires_review ? "Waiting for your review" : current().next_at && current().state === "active" ? `Next run ${date(current().next_at, current().definition.rule.timezone)}` : stateLabel(current().state)} <span>· {current().definition.rule.timezone}</span></p>
+        <Show when={current().requires_review}><UiAlert severity="warning">
+          This task was restored from a backup. Review its instructions before resuming. Earlier runs will not be repeated.
+          <Button size="small" variant="primary" disabled={busy()} onClick={() => void control(current(), "resume")}>Resume future runs</Button>
+        </UiAlert></Show>
         <Show when={current().reason}>{text => <UiAlert severity="warning">{text()}</UiAlert>}</Show>
         <div class="scheduled__instructions">{promptText(current().definition)}</div>
         <p class="scheduled__muted">{current().definition.conversation_mode === "new" ? "A new conversation for every run" : "Continues one conversation for this task"}</p>
         <h3>Recent runs</h3>
         <Show when={current().occurrences.length} fallback={<p class="scheduled__muted">Results will appear here after the first run.</p>}>
           <ul class="scheduled__history"><For each={current().occurrences}>{run => <li>
-            <div><strong>{stateLabel(run.state)}</strong><time datetime={run.due_at}>{date(run.due_at, current().definition.rule.timezone)}</time><Show when={run.reason}><p>{run.reason}</p></Show></div>
+            <div><strong>{run.historical ? "Before restore · " : ""}{stateLabel(run.state)}</strong><time datetime={run.due_at}>{date(run.due_at, current().definition.rule.timezone)}</time><Show when={run.reason}><p>{run.reason}</p></Show></div>
             <Show when={run.conversation_deleted}><span class="scheduled__muted">Conversation deleted</span></Show>
             <Show when={run.session_id && !run.conversation_deleted}><Button size="small" variant="quiet" onClick={() => props.onOpenConversation(run.session_id!, current().definition.title)}>Open conversation <Icon name="arrow" /></Button></Show>
           </li>}</For></ul>

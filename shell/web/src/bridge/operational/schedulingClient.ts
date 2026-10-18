@@ -53,6 +53,7 @@ export function parseSnapshot(value: unknown): SchedulerSnapshot {
     const task = requireRecord(raw, "Scheduled task"); uuid(task.schedule_id); uuid(task.definition_id);
     if (!Number.isInteger(task.revision) || Number(task.revision) < 1 ||
       !["active", "paused", "completed", "missed", "deleted"].includes(String(task.state)) ||
+      typeof task.requires_review !== "boolean" ||
       !Array.isArray(task.occurrences) || task.occurrences.length > 100) throw new Error("Invalid scheduled task.");
     const definition = requireRecord(task.definition, "Schedule definition");
     if (typeof definition.title !== "string" || typeof definition.provider_id !== "string" ||
@@ -61,6 +62,7 @@ export function parseSnapshot(value: unknown): SchedulerSnapshot {
     for (const rawOccurrence of task.occurrences) {
       const run = requireRecord(rawOccurrence, "Scheduled occurrence"); uuid(run.occurrence_id);
       if (typeof run.conversation_deleted !== "boolean") throw new Error("Invalid conversation deletion status.");
+      if (typeof run.historical !== "boolean") throw new Error("Invalid occurrence history status.");
       if (run.session_id !== null) uuid(run.session_id);
       if (run.turn_id !== null) uuid(run.turn_id);
       if (typeof run.due_at !== "string" || !Number.isFinite(Date.parse(run.due_at))) throw new Error("Invalid occurrence time.");

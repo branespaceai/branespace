@@ -51,6 +51,10 @@ class PrivateSchedules:
         self.definition(definition_id)
         return self.store.definition_content(definition_id)
 
+    def definition_is_current(self, definition_id):
+        self.definition(definition_id)
+        return self.store.definition_is_current(definition_id)
+
     def get(self, schedule_id):
         return self._owned(self.store.get(schedule_id))
 

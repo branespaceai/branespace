@@ -37,9 +37,11 @@ class ScheduledTasks:
                 dict(
                     **r.payload(),
                     definition=store.definition_content(r.definition_id),
+                    requires_review=not store.definition_is_current(r.definition_id),
                     occurrences=[
                         dict(
                             o.payload(),
+                            historical=not store.definition_is_current(o.definition_id),
                             conversation_deleted=(
                                 o.session_id is not None
                                 and store.conversation_deleted(o.session_id)
@@ -128,14 +130,23 @@ class ScheduledTasks:
                 raise ScheduleConflict("Edit and save this task to start a new conversation.")
             if store.occurrences(schedule_id, active=True) and action in {"resume", "delete"}:
                 raise ScheduleConflict("Wait for this task's active run before continuing.")
-            store.put(
-                previous.advance(
-                    state={"pause": "paused", "delete": "deleted", "resume": "active"}[action],
+            if action == "resume" and not store.definition_is_current(previous.definition_id):
+                store.save(
+                    schedule_id,
+                    canonical_json_bytes(definition),
+                    state="active",
                     next_at=due,
-                    reason=None,
-                ),
-                previous=previous,
-            )
+                    previous=previous,
+                )
+            else:
+                store.put(
+                    previous.advance(
+                        state={"pause": "paused", "delete": "deleted", "resume": "active"}[action],
+                        next_at=due,
+                        reason=None,
+                    ),
+                    previous=previous,
+                )
         return self.snapshot()
 
     def recover(self):
@@ -151,7 +162,7 @@ class ScheduledTasks:
     def advance_missed(self):
         now = timestamp(self.clock())
         with self.transaction() as store:
-            tasks = store.list()
+            tasks = tuple(t for t in store.list() if store.definition_is_current(t.definition_id))
         for task in tasks:
             if task.state == "active" and task.next_at <= now:
                 try:
@@ -191,7 +202,7 @@ class ScheduledTasks:
             raise ScheduleConflict("Invalid scheduled run capacity.")
         now = timestamp(self.clock())
         with self.transaction() as store:
-            tasks = store.list()
+            tasks = tuple(t for t in store.list() if store.definition_is_current(t.definition_id))
         claims = []
         for task in tasks:
             if task.state != "active" or task.next_at > now:
@@ -245,6 +256,8 @@ class ScheduledTasks:
     def acknowledge(self, occurrence_id, turn_id):
         with self.transaction() as store:
             current = store.occurrence(occurrence_id)
+            if current is not None and not store.definition_is_current(current.definition_id):
+                raise ScheduleConflict("This occurrence belongs to restored history.")
             if current is not None and current.state == "running" and current.turn_id == turn_id:
                 return current
             if current is None or current.state != "claimed" or current.session_id is None:

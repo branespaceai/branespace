@@ -9424,3 +9424,57 @@ at `/private/tmp/branespace-schedule-recovery-rnd-20261018/`; restore its
 implementing the next slice. No scheduling-history eligibility or UI fix is claimed
 here. The main checkout, development home and existing Oracle container were not
 modified. Representative cold/warm Oracle performance measurement remains pending.
+
+### R&D checkpoint: schedules after personal restoration (2026-10-18)
+
+The preceding native SQLite restore reproduction now passes. Restored definitions
+remain inspectable but require explicit review before future scheduling. The typed
+schedule port identifies current definitions from canonical history transitions;
+all five native adapters keep that query inside the participating database session.
+Historical claims retain their recorded outcomes, do not occupy current capacity,
+cannot authorize new scheduled intake, and do not block an ordinary fresh message.
+Historical provenance is validated before exclusion, including canonical/projected
+inventory consistency. Projection rebuild does not revive dispatch authority.
+
+Explicit Resume captures a new definition and future due time using the existing
+exact-revision control. Old runs are not repeated. Expired one-time tasks need an
+edited future date; pausing and deleting remain possible without resuming. The Web
+Shell shows "Review after restore" and historical run labels, permits editing despite
+old claims, and exposes "Resume future runs". Existing profile and permission checks
+remain binding. ADR-172/175, their reciprocal spine and executable checks now state
+this consequence of the already approved personal no-replay policy.
+
+Focused commands used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B`
+from this worktree, with only synthetic data and a disposable PostgreSQL container:
+
+- `-m unittest -v tests.integration.substrate.restore.sqlite.test_personal_scheduled_recovery tests.integration.agents.pending_inputs.test_scheduled_tasks.SelectedSQLiteScheduledTasks tests.architecture.conversations.test_accepted_scheduling_adr`:
+  **28 passed in 21.389 seconds**. Includes native personal restore, old receipt
+  mutation refusal, new/manual intake, capacity, rebuild and expired one-time tasks.
+- `-m unittest -v tests.integration.substrate.restore.schedules.test_history.PostgreSQLScheduleHistoryTests tests.integration.substrate.restore.native.test_record_objects.PostgreSQLScheduledHistoryRestoreTests tests.integration.agents.pending_inputs.test_scheduled_tasks.SelectedPostgreSQLScheduledTasks`:
+  **22 passed in 39.105 seconds**. Includes actual `pg_dump`/`pg_restore`, retained
+  deleted-conversation history, current-history selection and ordinary scheduling.
+- `-m unittest -v tests.architecture.governance.test_accepted_identity_storage_adrs.AcceptedIdentityStorageAdrTests.test_decisions_pass_admission_and_reciprocal_spine tests.architecture.governance.test_accepted_identity_storage_adrs.AcceptedIdentityStorageAdrTests.test_restoration_preserves_old_work_and_permanent_deletion_without_replay tests.integration.agents.pending_inputs.test_scheduler_lifecycle`:
+  the two ADR and seven update/pause checks passed. The plugin case initially used
+  a missing worktree-relative external catalog, and PostgreSQL was initially skipped.
+  With the explicit local plugin root and PostgreSQL fixture environment,
+  `-m unittest -v tests.integration.agents.pending_inputs.test_scheduler_lifecycle.SchedulerPluginTests tests.integration.agents.pending_inputs.test_scheduler_lifecycle.PostgreSQLSchedulerPluginTests`
+  then passed both real-plugin cases in **2.249 seconds**.
+- `-m unittest -q tests.architecture.repository.test_import_and_core_boundaries`:
+  **44 passed in 33.782 seconds**.
+- In `shell/web`, `npm run test:interaction -- src/modules/scheduled/SchedulerView.interaction.test.tsx`:
+  **7 passed**; `npm run typecheck` passed. The UI test proves no resumption on
+  rendering and one exact control request on the owner's explicit button click.
+
+There are **112 distinct passing focused checks**. Changed Python files pass Ruff
+and formatting; affected code/test directories pass structure checks. All five
+schedule/intake module pairs import. Review confirmed SQL stays in native adapters,
+the application consumes a typed port, and no new credentials or DDL are introduced.
+The new Oracle, MySQL and SQL Server history tests remain unrun against live engines;
+the implementation is not a five-engine recovery qualification.
+
+Historical deletion cleanup, the other providers' personal restoration, public
+backup/recovery controls, Windows archive custody and normal-update integration
+remain open before the complete installed rehearsal. Main/dev state, the user's
+Oracle container, release pins and public deployments remain untouched. No exhaustive
+suite or release qualification ran. Oracle cold/warm performance measurement is
+still pending; this recovery slice makes no performance claim.

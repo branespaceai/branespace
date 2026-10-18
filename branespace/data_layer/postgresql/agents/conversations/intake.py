@@ -57,6 +57,9 @@ class PostgreSQLDirectIntakeGuard:
             if not (event.event_type == INPUT_EVENT and event.payload.get("input_id") in historical)
         ]
         rows[1] = [row for row in rows[1] if row["input_id"] not in historical]
+        events, rows[2] = PostgreSQLScheduleStore(
+            self._connection, self._transactions
+        )._current_intake(events, rows[2])
         return events, rows, actors
 
     def require_direct_submission_available(self, conversation_id, idempotency_key, *, scope):
@@ -76,10 +79,9 @@ class PostgreSQLDirectIntakeGuard:
 
     def require_scheduled_submission_available(self, occurrence, *, route=None, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        current = PostgreSQLScheduleStore(self._connection, self._transactions).occurrence(
-            occurrence.occurrence_id
-        )
-        if current != occurrence:
+        schedules = PostgreSQLScheduleStore(self._connection, self._transactions)
+        current = schedules.occurrence(occurrence.occurrence_id)
+        if current != occurrence or not schedules.definition_is_current(current.definition_id):
             raise PendingInputConflict("Scheduled intake claim changed.")
         if (
             route is not None

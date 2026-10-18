@@ -63,10 +63,9 @@ class SQLiteDirectIntakeGuard:
 
     def require_scheduled_submission_available(self, occurrence, *, route=None, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        current = SQLiteScheduleStore(self._connection, self._transactions).occurrence(
-            occurrence.occurrence_id
-        )
-        if current != occurrence:
+        schedules = SQLiteScheduleStore(self._connection, self._transactions)
+        current = schedules.occurrence(occurrence.occurrence_id)
+        if current != occurrence or not schedules.definition_is_current(current.definition_id):
             raise PendingInputConflict("Scheduled intake claim changed.")
         if (
             route is not None
@@ -177,4 +176,7 @@ class SQLiteDirectIntakeGuard:
         events, rows[0] = SQLiteRoutingAttemptStore(
             self._connection, self._transactions
         )._current_intake(events, rows[0])
+        events, rows[2] = SQLiteScheduleStore(self._connection, self._transactions)._current_intake(
+            events, rows[2]
+        )
         return current_personal_inputs(self._connection, self._transactions, events, rows)

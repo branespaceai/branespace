@@ -75,10 +75,9 @@ class OracleDirectIntakeGuard:
 
     def require_scheduled_submission_available(self, occurrence, *, route=None, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        current = OracleScheduleStore(self._connection, self._transactions).occurrence(
-            occurrence.occurrence_id
-        )
-        if current != occurrence:
+        schedules = OracleScheduleStore(self._connection, self._transactions)
+        current = schedules.occurrence(occurrence.occurrence_id)
+        if current != occurrence or not schedules.definition_is_current(current.definition_id):
             raise PendingInputConflict("Scheduled intake claim changed.")
         if (
             route is not None
@@ -194,4 +193,7 @@ class OracleDirectIntakeGuard:
                 for record in records:
                     record["payload_json"] = json.loads(record["payload_json"])
             projections.append(records)
+        events, projections[2] = OracleScheduleStore(
+            self._connection, self._transactions
+        )._current_intake(events, projections[2])
         return (events, projections)

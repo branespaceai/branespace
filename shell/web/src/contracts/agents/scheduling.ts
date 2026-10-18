@@ -13,12 +13,14 @@ export interface ScheduledOccurrence {
   state: "claimed" | "running" | "completed" | "failed" | "cancelled" | "outcome_unknown" | "skipped";
   session_id: string | null; turn_id: string | null; reason: string | null;
   conversation_deleted: boolean;
+  historical: boolean;
 }
 export interface ScheduledTask {
   schedule_id: string; revision: number; definition_id: string;
   state: "active" | "paused" | "completed" | "missed" | "deleted";
   next_at: string | null; conversation_id: string | null; reason: string | null;
   definition: ScheduleDefinition; occurrences: ScheduledOccurrence[];
+  requires_review: boolean;
 }
 export interface SchedulerSnapshot {
   tasks: ScheduledTask[];

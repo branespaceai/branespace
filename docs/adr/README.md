@@ -305,9 +305,11 @@ facts remain inspectable without mutation or replay. New personal work retains o
 control defaults and permission checks, without managed enrollment or Resume authority.
 ADR-171 applies that history boundary to routing reservations, owner recovery and
 target handoff: historical receipts remain readable without mutation or replay.
+ADR-172 applies the same boundary to scheduled occurrences and current capacity;
+explicit resumption captures a new definition and future due time without replay.
 Personal remote update recovery is the concrete consumer; retained identity, ownership
 and recovery authority are durable. Managed conversion and deferral were the alternatives.
-This engine-independent choice fits ADR-175 with reciprocal ADR-162/134/171 metadata, not a new
+This engine-independent choice fits ADR-175 with reciprocal ADR-162/134/171/172 metadata, not a new
 number or normative companion; no identity retires and LEGACY-MAP remains unchanged.
 Implementation and qualification are separate.
 

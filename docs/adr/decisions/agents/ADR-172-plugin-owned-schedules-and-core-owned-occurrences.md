@@ -18,6 +18,9 @@ deletion retains content-free occurrence references and pauses reuse tasks.
 ADR-143/173 permit those exact deletion facts to validate retained scheduling
 history; they confer no conversation access, restoration or execution authority.
 
+Amended by ADR-175 (personal same-instance recovery, clarified 2026-10-18):
+restored schedule definitions and occurrence receipts grant no current dispatch.
+
 ## Context
 
 Users need recurring and future Agent submissions without keeping a conversation
@@ -129,6 +132,18 @@ user's data. Content-free retired references preserve history while allowing
 ordinary deletion; reuse requires a deliberate review before future admission.
 This is a bounded amendment to the existing scheduling and deletion owners, with
 no new ADR identity, normative companion, or permission grant.
+
+### Personal recovery and explicit resumption
+
+ADR-175's approved same-instance recovery preserves prior-history definitions and
+occurrence receipts for inspection. They confer no current admission, conversation
+exclusion or active-run capacity; recovery does not rewrite their outcomes. A restored
+task visibly requires review. Explicit Resume captures a new current-history definition
+of the reviewed instructions and selects its next future time; missed runs stay skipped.
+An explicit edit may do the same. Pause or delete remains available without granting
+execution. Existing Profile, permission, conversation-deletion and uncertainty checks
+remain binding. Native storage validates historical references before excluding them
+from current admission; inspection and projection rebuild confer no new authority.
 
 ### Deferred local submission and later human presentation
 

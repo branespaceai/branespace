@@ -12,6 +12,10 @@ class ScheduleStore(Protocol):
         """Read typed schedule metadata and its exact captured execution command."""
         ...
 
+    def definition_is_current(self, definition_id: str) -> bool:
+        """Validate the definition and compare its canonical history with this session."""
+        ...
+
     def save(
         self,
         schedule_id: str,

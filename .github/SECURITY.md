@@ -669,8 +669,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Prior-history browser registrations cannot renew access or consume current-history
   active-binding quota. The native owner uses ordinary fresh trusted-launch pairing;
   neither restoration nor an old registration replay creates browser authority.
-  Historical turn, pending-input and routing facts grant no current mutation or dispatch:
-  current-history selection and capacity preserve prior states without replay.
+  Historical turn, pending-input, routing and occurrence facts grant no current mutation or dispatch:
+  current-history selection and capacity preserve prior states without replay. Resuming a
+  restored schedule captures new recurring intent under ordinary current permissions.
 - ADR-175's bounded online vector provisioning exception uses only the selected
   trusted adapter and separate operator credentials. Ordinary runtime and feature
   plugins retain no DDL authority. Exact space/generation scope, adapter-chosen

@@ -408,12 +408,20 @@ class PostgreSQLScheduledHistoryRestoreTests(PostgreSQLRestoreFixture):
             PostgreSQLStructuredContentStore,
         )
 
+        expected = [
+            dict(
+                task,
+                requires_review=True,
+                occurrences=[dict(run, historical=True) for run in task["occurrences"]],
+            )
+            for task in before
+        ]
         with patch.object(
             PostgreSQLStructuredContentStore,
             "read",
             side_effect=AssertionError("Serialized restored schedule read"),
         ):
-            self.assertEqual(reopened.snapshot(), before)
+            self.assertEqual(reopened.snapshot(), expected)
         with reopened.transaction() as store:
             store.rebuild()
         with patch.object(
@@ -421,7 +429,7 @@ class PostgreSQLScheduledHistoryRestoreTests(PostgreSQLRestoreFixture):
             "read",
             side_effect=AssertionError("Serialized rebuilt schedule read"),
         ):
-            self.assertEqual(reopened.snapshot(), before)
+            self.assertEqual(reopened.snapshot(), expected)
             self.assertEqual(reopened.claim_due(), [])
 
 

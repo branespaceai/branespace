@@ -18,9 +18,6 @@ from branespace.data_layer.sqlserver.database.statements import (
 from branespace.data_layer.sqlserver.database.statements import (
     row as native_row,
 )
-from branespace.data_layer.sqlserver.database.statements import (
-    rows as native_rows,
-)
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
@@ -118,6 +115,29 @@ class SQLServerScheduleStore:
     def definition_content(self, definition_id):
         with self._snapshot():
             return self._definitions.read(self.definition(definition_id))
+
+    def definition_is_current(self, definition_id):
+        with self._snapshot():
+            self.definition(definition_id)
+            fact = self.events.get_event(definition_id)
+            cutoff = native_row(
+                self._connection,
+                "SELECT MAX(sequence) AS cutoff FROM events "
+                "WHERE event_type='kernel.storage.history_transitioned.v1'",
+            )["cutoff"]
+            return cutoff is None or fact.sequence > cutoff
+
+    def _require_occurrence_history(self, definition_id, latest_event_id):
+        first = self.events.get_event(definition_id)
+        last = self._event(latest_event_id, "occurrence")
+        crossed = native_row(
+            self._connection,
+            "SELECT MAX(sequence) AS cutoff FROM events WHERE "
+            "event_type='kernel.storage.history_transitioned.v1' AND sequence>%(1)s AND sequence<=%(2)s",
+            (first.sequence, last.sequence),
+        )["cutoff"]
+        if first.sequence >= last.sequence or crossed is not None:
+            raise ScheduleConflict("Scheduled occurrence crosses its captured history.")
 
     def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
         self._writer(scope)
@@ -237,6 +257,7 @@ class SQLServerScheduleStore:
                     object_target=True,
                 )
             else:
+                self._require_occurrence_history(value.definition_id, row["latest_event_id"])
                 self._require_relation(value, "schedule", "schedule", definition["schedule_id"])
                 for role in ("session_id", "turn_id"):
                     target = getattr(value, role)
@@ -274,50 +295,53 @@ class SQLServerScheduleStore:
             )
 
         columns = ", ".join(column(field) for field in fields)
-        return native_rows(
-            self._connection,
-            (
-                f"WITH ranked AS (SELECT "
-                f"{columns}"
-                f", ROW_NUMBER() OVER (PARTITION BY "
-                f"{identity_key(key)}"
-                f" ORDER BY sequence DESC) AS current_rank FROM events WHERE "
-                f"event_type=%(kind)s), candidates AS (SELECT "
-                f"{', '.join(fields)}"
-                f" FROM ranked WHERE current_rank=1 UNION SELECT "
-                f"{', '.join(fields)}"
-                f" FROM "
-                f"{table}"
-                f") SELECT "
-                f"{key}"
-                f" AS identity,MIN("
-                f"{order_key}"
-                f") AS ordering FROM candidates WHERE ("
-                f"{predicate}"
-                f") OR "
-                f"{key}"
-                f" IS NULL GROUP BY "
-                f"{key}"
-                f" ORDER BY ordering "
-                f"{direction}"
-                f", "
-                f"{key}"
-                f" COLLATE Latin1_General_100_BIN2_UTF8 OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS "
-                f"ONLY"
-            ),
-            {"kind": SOURCE + "." + kind, "limit": limit} | args,
+        query = (
+            f"WITH ranked AS (SELECT "
+            f"{columns}"
+            f", ROW_NUMBER() OVER (PARTITION BY "
+            f"{identity_key(key)}"
+            f" ORDER BY sequence DESC) AS current_rank FROM events WHERE "
+            f"event_type=%(kind)s), candidates AS (SELECT "
+            f"{', '.join(fields)}"
+            f" FROM ranked WHERE current_rank=1 UNION SELECT "
+            f"{', '.join(fields)}"
+            f" FROM "
+            f"{table}"
+            f") SELECT "
+            f"{key}"
+            f" AS identity,MIN("
+            f"{order_key}"
+            f") AS ordering FROM candidates WHERE ("
+            f"{predicate}"
+            f") OR "
+            f"{key}"
+            f" IS NULL GROUP BY "
+            f"{key}"
+            f" ORDER BY ordering "
+            f"{direction}"
+            f", "
+            f"{key}"
+            f" COLLATE Latin1_General_100_BIN2_UTF8 OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS "
+            f"ONLY"
         )
+        params = {"kind": SOURCE + "." + kind, "limit": limit} | args
+        if limit is None:
+            query = query.removesuffix(" OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS ONLY")
+            params.pop("limit")
+        yield from iter_rows(self._connection, query, params)
 
     def list(self):
         with self._snapshot():
-            rows = self._inventory(
-                kind="schedule",
-                key="schedule_id",
-                table="scheduled_tasks",
-                order_key="next_at",
-                predicate="state != 'deleted'",
-                args={},
-                limit=MAX_SCHEDULES + 1,
+            rows = tuple(
+                self._inventory(
+                    kind="schedule",
+                    key="schedule_id",
+                    table="scheduled_tasks",
+                    order_key="next_at",
+                    predicate="state != 'deleted'",
+                    args={},
+                    limit=MAX_SCHEDULES + 1,
+                )
             )
             if len(rows) > MAX_SCHEDULES:
                 raise ScheduleConflict("Schedule inventory exceeds its bound.")
@@ -346,21 +370,24 @@ class SQLServerScheduleStore:
             identity(turn_id)
             where.append("turn_id=%(turn_id)s")
             args["turn_id"] = turn_id
-        with self._snapshot():
-            candidates = self._inventory(
-                kind="occurrence",
-                key="occurrence_id",
-                table="scheduled_occurrences",
-                order_key="due_at",
-                predicate=" AND ".join(where) or "1=1",
-                args=args,
-                limit=limit + 1 if active else limit,
-                descending=True,
-            )
-            if active and len(candidates) > limit:
-                raise ScheduleConflict("Active occurrence inventory exceeds its bound.")
-            values = tuple(self.occurrence(item["identity"]) for item in candidates)
-            for value in values:
+        with (
+            self._snapshot(),
+            closing(
+                self._inventory(
+                    kind="occurrence",
+                    key="occurrence_id",
+                    table="scheduled_occurrences",
+                    order_key="due_at",
+                    predicate=" AND ".join(where) or "1 = 1",
+                    args=args,
+                    limit=None if active else limit,
+                    descending=True,
+                )
+            ) as rows,
+        ):
+            values = []
+            for row in rows:
+                value = self.occurrence(row["identity"])
                 if (
                     value is None
                     or (active and value.state not in {"claimed", "running"})
@@ -371,7 +398,40 @@ class SQLServerScheduleStore:
                     )
                 ):
                     raise ScheduleConflict("Occurrence inventory is inconsistent.")
-            return values
+                if active and not self.definition_is_current(value.definition_id):
+                    continue
+                values.append(value)
+                if active and len(values) > limit:
+                    raise ScheduleConflict("Active occurrence inventory exceeds its bound.")
+            return tuple(values)
+
+    def _current_intake(self, events, rows):
+        identities = dict.fromkeys(
+            [
+                e.payload.get("occurrence_id")
+                for e in events
+                if e.event_type == SOURCE + ".occurrence"
+            ]
+            + [row["occurrence_id"] for row in rows]
+        )
+        historical = set()
+        for occurrence_id in identities:
+            value = self.occurrence(occurrence_id)
+            if value is None:
+                raise ScheduleConflict("Scheduled intake projection is unavailable.")
+            if not self.definition_is_current(value.definition_id):
+                historical.add(occurrence_id)
+        return (
+            [
+                e
+                for e in events
+                if not (
+                    e.event_type == SOURCE + ".occurrence"
+                    and e.payload.get("occurrence_id") in historical
+                )
+            ],
+            [row for row in rows if row["occurrence_id"] not in historical],
+        )
 
     def put(self, value, *, previous=None, scope=None):
         self._writer(scope)
@@ -386,6 +446,10 @@ class SQLServerScheduleStore:
             raise ScheduleConflict("This task changed. Refresh before editing.")
         require_schedule_transition(value, previous)
         definition = self.definition(value.definition_id)
+        if not self.definition_is_current(value.definition_id) and (
+            not is_schedule or value.state not in {"paused", "deleted"}
+        ):
+            raise ScheduleConflict("Review and resume this restored task before starting new work.")
         if is_schedule and definition["schedule_id"] != value_id:
             raise ScheduleConflict("Schedule definition belongs to another task.")
         if previous is None:

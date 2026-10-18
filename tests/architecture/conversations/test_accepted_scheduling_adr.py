@@ -36,6 +36,18 @@ class AcceptedSchedulingAdrTests(unittest.TestCase):
             markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"),
         )
 
+    def test_personal_restoration_never_revives_scheduled_dispatch(self):
+        records = {n: text for n, _, text in adr_records()}
+        self.assertIn("172", adr_declared_amendment_targets(records["175"]))
+        self.assertIn("Amended by ADR-175", markdown_section(records["172"], "Status"))
+        for phrase in (
+            "active-run capacity",
+            "does not rewrite their outcomes",
+            "Resume captures a new current-history definition",
+            "missed runs stay skipped",
+        ):
+            self.assertIn(phrase, records["172"])
+
     def test_host_has_no_concrete_scheduler_dependency_or_generic_invoker(self):
         root = Path(__file__).resolve().parents[3]
         for base in (

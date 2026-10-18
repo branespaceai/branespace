@@ -29,9 +29,9 @@ reading it neither adopts database history nor authorizes restoration. ADR-162 c
 that personal recovery requires ordinary fresh native browser pairing, without
 reviving historical browser authority or changing its recorded lifecycle. ADR-134's
 personal recovery clarification separates current work from retained historical turns
-and inputs; ADR-171 applies the same no-replay boundary to retained routing receipts.
+and inputs; ADR-171/172 apply the same no-replay boundary to routing and schedules.
 Implementation authorized; acceptance qualifies no engine, artifact or deployment.
-Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162, ADR-171
+Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162, ADR-171, ADR-172
 Builds on ADR-003, ADR-173 and ADR-174.
 
 ## Admission Gate
@@ -251,7 +251,7 @@ review/disposition references, then matching external anchor and boot admission.
 all three to agree. An uncertain restore stays closed; exact intent/ receipt readback settles
 acknowledgement without repeating replacement or minting a new history. READY in the anchor alone is
 insufficient. Failed publication permits no rollback; ADR-173 reconfirmation remains required. Old
-queued work gains no replay authority; prior routing receipts retain their state without new custody.
+queued work, routing and schedule receipts grant no replay; resuming a schedule captures new intent.
 
 This does not detect every out-of-band same-history rollback or joint replay of anchor and DB.
 Ordinary maintenance does not advance history; native setup authority alone cannot authorize

@@ -2,6 +2,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ScheduledTask, SchedulerSnapshot } from "../../contracts/agents/scheduling";
 import { SchedulerView } from "./SchedulerView";
+import { parseSnapshot } from "../../bridge/operational/schedulingClient";
 
 const id = "00000001-1111-4111-8111-111111111111";
 const profile = { id: "preset_" + "a".repeat(32), revision: "rev_" + "b".repeat(32), label: "Basic test", family: "ordinary" as const };
@@ -17,11 +18,11 @@ function button(label: string) {
   return element;
 }
 function task(): ScheduledTask {
-  return { schedule_id: id, definition_id: id, revision: 2, state: "paused", next_at: "2026-10-10T09:00:00Z", conversation_id: null, reason: null,
+  return { schedule_id: id, definition_id: id, revision: 2, state: "paused", requires_review: false, next_at: "2026-10-10T09:00:00Z", conversation_id: null, reason: null,
     definition: { title: "Morning report", provider_id: "fixture.scheduler", conversation_mode: "reuse", family: "ordinary",
       rule: { frequency: "daily", timezone: "Europe/Warsaw", hour: 9, minute: 0, weekday: 0, monthday: 1, once_at: "" },
       submission: { preset_id: profile.id, preset_revision: profile.revision, goal: [{ type: "text", text: "Check updates." }] } },
-    occurrences: [{ occurrence_id: id, definition_id: id, revision: 3, due_at: "2026-10-03T07:00:00Z", state: "completed", session_id: id, turn_id: id, reason: null, conversation_deleted: false }],
+    occurrences: [{ occurrence_id: id, definition_id: id, revision: 3, due_at: "2026-10-03T07:00:00Z", state: "completed", session_id: id, turn_id: id, reason: null, conversation_deleted: false, historical: false }],
   };
 }
 async function mount(tasks: ScheduledTask[] = []) {
@@ -81,4 +82,32 @@ test("deleted conversation history keeps its outcome without an unavailable link
   expect(f.host.querySelector(".scheduled__history")?.textContent).toContain("Conversation deleted");
   expect([...f.host.querySelectorAll("button")].some(b => b.textContent?.includes("Open conversation"))).toBe(false);
   expect(f.open).not.toHaveBeenCalled();
+});
+
+test("restored tasks wait for an explicit resume and historical claims do not disable editing", async () => {
+  const scheduled = task();
+  scheduled.state = "active"; scheduled.requires_review = true;
+  scheduled.occurrences[0]!.historical = true;
+  scheduled.occurrences[0]!.state = "claimed";
+  const f = await mount([scheduled]);
+  document.querySelector<HTMLButtonElement>(".scheduled__list-item")!.click();
+  expect(f.host.textContent).toContain("Review after restore");
+  expect(f.host.textContent).toContain("Earlier runs will not be repeated");
+  expect(f.host.textContent).toContain("Before restore · Starting");
+  expect(f.host.querySelector(".scheduled__next")?.textContent).not.toContain("Next run");
+  expect(button("Edit").disabled).toBe(false);
+  expect(f.operations.control).not.toHaveBeenCalled();
+  button("Resume future runs").click();
+  await vi.waitFor(() => expect(f.operations.control).toHaveBeenCalledOnce());
+  expect(f.operations.control.mock.calls[0]).toEqual([scheduled, "resume", expect.any(AbortSignal)]);
+});
+
+test("the scheduling client refuses absent or malformed recovery flags", () => {
+  const value = { tasks: [task()], providers: [], error: null };
+  expect(parseSnapshot(value)).toEqual(value);
+  for (const invalid of [undefined, null, "false"]) {
+    expect(() => parseSnapshot({ ...value, tasks: [{ ...task(), requires_review: invalid }] })).toThrow();
+    const changed = { ...task(), occurrences: [{ ...task().occurrences[0], historical: invalid }] };
+    expect(() => parseSnapshot({ ...value, tasks: [changed] })).toThrow();
+  }
 });

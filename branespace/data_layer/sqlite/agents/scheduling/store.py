@@ -1,7 +1,7 @@
 """SQLite schedule projections validated against canonical occurrence facts."""
 
 import hashlib
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from uuid import UUID, uuid5
 
 from branespace.data_layer.sqlite.agents.pending_inputs.commands import PersonalCommandContentStore
@@ -113,6 +113,27 @@ class SQLiteScheduleStore:
         with self._snapshot():
             return self._definitions.read(self.definition(definition_id))
 
+    def definition_is_current(self, definition_id):
+        with self._snapshot():
+            self.definition(definition_id)
+            fact = self.events.get_event(definition_id)
+            cutoff = self.db.execute(
+                "SELECT MAX(sequence) AS cutoff FROM events "
+                "WHERE event_type='kernel.storage.history_transitioned.v1'"
+            ).fetchone()[0]
+            return cutoff is None or fact.sequence > cutoff
+
+    def _require_occurrence_history(self, definition_id, latest_event_id):
+        first = self.events.get_event(definition_id)
+        last = self._event(latest_event_id, "occurrence")
+        crossed = self.db.execute(
+            "SELECT MAX(sequence) AS cutoff FROM events WHERE "
+            "event_type='kernel.storage.history_transitioned.v1' AND sequence>? AND sequence<=?",
+            (first.sequence, last.sequence),
+        ).fetchone()[0]
+        if first.sequence >= last.sequence or crossed is not None:
+            raise ScheduleConflict("Scheduled occurrence crosses its captured history.")
+
     def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
         self._writer(scope)
         with self._atomic():
@@ -223,6 +244,7 @@ class SQLiteScheduleStore:
                     object_target=True,
                 )
             else:
+                self._require_occurrence_history(value.definition_id, row["latest_event_id"])
                 self._require_relation(value, "schedule", "schedule", definition["schedule_id"])
                 for role in ("session_id", "turn_id"):
                     target = getattr(value, role)
@@ -260,19 +282,26 @@ class SQLiteScheduleStore:
             UNION SELECT {", ".join(fields)} FROM {table}
         ) SELECT {key} AS identity, MIN({order_key}) AS ordering FROM candidates
         WHERE {predicate} GROUP BY {key}
-        ORDER BY ordering {direction} NULLS FIRST, {key}  LIMIT ?"""
-        return self.db.execute(query, (SOURCE + "." + kind, *args, limit)).fetchall()
+        ORDER BY ordering {direction} NULLS FIRST, {key}"""
+        values = (SOURCE + "." + kind, *args)
+        if limit is not None:
+            query += " LIMIT ?"
+            values += (limit,)
+        with closing(self.db.execute(query, values)) as cursor:
+            yield from cursor
 
     def list(self):
         with self._snapshot():
-            rows = self._inventory(
-                kind="schedule",
-                key="schedule_id",
-                table="scheduled_tasks",
-                order_key="next_at",
-                predicate="state != 'deleted'",
-                args=(),
-                limit=MAX_SCHEDULES + 1,
+            rows = tuple(
+                self._inventory(
+                    kind="schedule",
+                    key="schedule_id",
+                    table="scheduled_tasks",
+                    order_key="next_at",
+                    predicate="state != 'deleted'",
+                    args=(),
+                    limit=MAX_SCHEDULES + 1,
+                )
             )
             if len(rows) > MAX_SCHEDULES:
                 raise ScheduleConflict("Schedule inventory exceeds its bound.")
@@ -301,21 +330,24 @@ class SQLiteScheduleStore:
             identity(turn_id)
             where.append("turn_id = ?")
             args.append(turn_id)
-        with self._snapshot():
-            rows = self._inventory(
-                kind="occurrence",
-                key="occurrence_id",
-                table="scheduled_occurrences",
-                order_key="due_at",
-                predicate=" AND ".join(where) or "1 = 1",
-                args=args,
-                limit=limit + 1 if active else limit,
-                descending=True,
-            )
-            if active and len(rows) > limit:
-                raise ScheduleConflict("Active occurrence inventory exceeds its bound.")
-            values = tuple(self.occurrence(row["identity"]) for row in rows)
-            for value in values:
+        with (
+            self._snapshot(),
+            closing(
+                self._inventory(
+                    kind="occurrence",
+                    key="occurrence_id",
+                    table="scheduled_occurrences",
+                    order_key="due_at",
+                    predicate=" AND ".join(where) or "1 = 1",
+                    args=args,
+                    limit=None if active else limit,
+                    descending=True,
+                )
+            ) as rows,
+        ):
+            values = []
+            for row in rows:
+                value = self.occurrence(row["identity"])
                 if (
                     value is None
                     or (active and value.state not in {"claimed", "running"})
@@ -326,7 +358,40 @@ class SQLiteScheduleStore:
                     )
                 ):
                     raise ScheduleConflict("Occurrence inventory is inconsistent.")
-            return values
+                if active and not self.definition_is_current(value.definition_id):
+                    continue
+                values.append(value)
+                if active and len(values) > limit:
+                    raise ScheduleConflict("Active occurrence inventory exceeds its bound.")
+            return tuple(values)
+
+    def _current_intake(self, events, rows):
+        identities = dict.fromkeys(
+            [
+                e.payload.get("occurrence_id")
+                for e in events
+                if e.event_type == SOURCE + ".occurrence"
+            ]
+            + [row["occurrence_id"] for row in rows]
+        )
+        historical = set()
+        for occurrence_id in identities:
+            value = self.occurrence(occurrence_id)
+            if value is None:
+                raise ScheduleConflict("Scheduled intake projection is unavailable.")
+            if not self.definition_is_current(value.definition_id):
+                historical.add(occurrence_id)
+        return (
+            [
+                e
+                for e in events
+                if not (
+                    e.event_type == SOURCE + ".occurrence"
+                    and e.payload.get("occurrence_id") in historical
+                )
+            ],
+            [row for row in rows if row["occurrence_id"] not in historical],
+        )
 
     def put(self, value, *, previous=None, scope=None):
         self._writer(scope)
@@ -341,6 +406,10 @@ class SQLiteScheduleStore:
             raise ScheduleConflict("This task changed. Refresh before editing.")
         require_schedule_transition(value, previous)
         definition = self.definition(value.definition_id)
+        if not self.definition_is_current(value.definition_id) and (
+            not is_schedule or value.state not in {"paused", "deleted"}
+        ):
+            raise ScheduleConflict("Review and resume this restored task before starting new work.")
         if is_schedule and definition["schedule_id"] != value_id:
             raise ScheduleConflict("Schedule definition belongs to another task.")
         if previous is None:
