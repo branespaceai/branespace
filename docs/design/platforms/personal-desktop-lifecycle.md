@@ -9253,3 +9253,64 @@ personal recovery controls, other providers' personal restoration ports, Windows
 archive custody and normal-update integration remain open. No real dev home, main
 checkout, release artifact, external model request or user prompt was changed or
 replayed. The database backup and streamed ZIP64 physical-file archive remain separate.
+
+
+### R&D checkpoint — personal SQLite queue after restoration (2026-10-18)
+
+The selected SQLite personal queue now reads retained inputs through their verified
+history while reserving capacity, mutation, steering and handoff authority for current
+work. Historical input identities and content remain inspectable. Recovery does not
+rewrite an uncertain handoff as held, cancelled or completed. Historical queue controls
+are validated before supplying the approved ordinary defaults for new history; new
+control events carry the current history ID. The existing single mutable control row
+continues to project its latest canonical fact, with all prior facts retained.
+
+Current intake excludes historical personal input owners only after validating the
+canonical lifecycle and exact native projection. Orphan rows, missing projections,
+changed conversation membership and cross-history mutations are not hidden by a
+history filter. Terminal omission also verifies lineage. Current cancellation/review,
+queue limits and ordinary process-restart behavior remain in force. SQL and native
+history lookup stay in the SQLite adapter; no new kernel port, datastore or schema was
+introduced. These are consequences of ADR-134/175's approved personal recovery boundary.
+
+The first disposable native reproduction failed at `Personal queue requires initial
+Core history`. The subsequent uncertain-handoff reproduction failed at `Conversation
+has an active intake owner`. Both pass after the correction. A real native backup and
+restore followed by authenticated HTTP queue submission now runs one fresh request
+through the registered Engine and deterministic local model exactly once, retains the
+old dispatching input verbatim and does not replay either request after restart. The
+fixture explicitly grants fresh model authority after restoration; restoration itself
+does not create that grant. No external model was called.
+
+Focused commands and outcomes (Python was the main checkout's `.venv/bin/python -B`):
+
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_queue_recovery`:
+  **7 passed in 12.576 seconds**, covering native restore, repeated restore, old queue
+  capacity, ordinary restart, historical cancellation, missing projections and forged
+  cross-history mutation. After adding terminal-omission validation, the exact
+  `test_cross_history_input_change_is_rejected_before_dispatch` passed in 2.023 seconds;
+  the expanded direct/current intake challenge
+  `test_interrupted_old_handoff_does_not_block_new_admission` passed in 1.977 seconds.
+- `python -B -m unittest -q tests.integration.agents.pending_inputs.test_queue.SQLitePersonalPendingTests tests.integration.agents.pending_inputs.test_queue.PendingInputTests`:
+  **34 passed in 20.086 seconds**. The 20 native checks were rerun after the final
+  lineage change and passed in 11.149 seconds.
+- With `BRANESPACE_TEST_ENGINE_ROOT=/Users/ivansivak/dev/projects/branespace_plugins`,
+  the eight `tests.integration.agents.pending_inputs.test_selected_queue.SQLiteSelectedQueueTests`
+  and five `tests.integration.agents.pending_inputs.test_routing_queue` checks passed.
+  Three steering checks initially could not bind their disposable loopback server in
+  the sandbox. Outside that sandbox, one background-worker case reported a storage
+  availability failure; its exact diagnostic rerun passed in 6.966 seconds without a
+  source change. Its cause is unconfirmed, so this is not concurrency qualification.
+- With that same fixture environment, `python -B -m unittest -q tests.integration.agents.pending_inputs.test_steering tests.integration.substrate.restore.sqlite.test_personal_queue_worker_recovery`:
+  **4 passed in 28.588 seconds**, including the native-restore HTTP worker rehearsal.
+- `python -B -m unittest -q tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer`:
+  **11 passed in 7.551 seconds**. Scoped Ruff, formatting, three affected-directory
+  structural checks and `git diff --check` passed. There are **69 distinct passing
+  focused checks**, not an exhaustive run or release qualification.
+
+Historical routing attempts and scheduled occurrences still need current-history
+selection and mutation treatment in their own owners and native admission constraints;
+this queue correction does not qualify those backgrounds. Historical deletion cleanup,
+public personal recovery controls, other providers' personal restoration, Windows
+archive custody, normal-update integration and the complete installed-desktop rehearsal
+also remain open. The main checkout, real dev home and release artifacts were untouched.

@@ -3,11 +3,16 @@
 import json
 from contextlib import closing, contextmanager
 from copy import copy
+from dataclasses import replace
 from functools import wraps
 from itertools import chain, groupby
 from threading import get_ident
 from uuid import UUID, uuid5
 
+from branespace.data_layer.sqlite.agents.pending_inputs.personal_controls import (
+    read_control,
+    write_control,
+)
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ATTEMPT_BRANE,
@@ -19,10 +24,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
 )
-from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
-    CAPTURE_EVENT,
-    CONTROL_EVENT,
-)
+from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
 from branespace.kernel.domain.agents.sessions.metadata import require_conversation_metadata
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
@@ -195,8 +197,6 @@ class SQLitePersonalPendingInputStore:
             return self._operation_admission[0]
         require_local_scope(self._identities.read(), self._principal_scope)
         current = self._history.require_current(self._expected_history, scope=self._scope)
-        if current.history_id != current.identity.history_id:
-            raise PendingInputConflict("Personal queue requires initial Core history.")
         return current
 
     def _owner(self, session_id):
@@ -331,11 +331,8 @@ class SQLitePersonalPendingInputStore:
             or (brane.brane_type != INPUT_BRANE or brane.source_event_id != first.id)
         ):
             raise PendingInputConflict("Personal input graph differs from canonical facts.")
-        self._history.require_fact_history(
-            self._require().history_id,
-            first.sequence,
-            last_sequence=latest.sequence,
-            scope=self._scope,
+        historical = self._history.fact_history(
+            first.sequence, last_sequence=latest.sequence, scope=self._scope
         )
         self._require_relation(input_id, "conversation", record.session_id, first.id)
         for key, value, role in (
@@ -367,7 +364,13 @@ class SQLitePersonalPendingInputStore:
             self._require_relation(input_id, relation_role, value, source.id)
             if role == "turn":
                 turn = self.get_turn(value)
-                if turn is None or turn.conversation_id != record.session_id:
+                if (
+                    turn is None
+                    or turn.conversation_id != record.session_id
+                    or not (historical.transition_sequence or 0)
+                    < turn.accepted_event_sequence
+                    < source.sequence
+                ):
                     raise PendingInputConflict(
                         "Personal input turn belongs to another conversation."
                     )
@@ -383,8 +386,21 @@ class SQLitePersonalPendingInputStore:
                 record, (event_from_row(row) for row in _rows(cursor))
             )
 
+    def _current_input(self, record):
+        first, latest = self._history_pair(INPUT_EVENT, "input_id", record.input_id)
+        historical = self._history.fact_history(
+            first.sequence, last_sequence=latest.sequence, scope=self._scope
+        )
+        return historical.history_id == self._require().history_id
+
+    def _require_current_input(self, record):
+        if not self._current_input(record):
+            raise PendingInputConflict("Historical input grants no current mutation or dispatch.")
+
     def _input_ids(self, session_id, active):
-        yield from _candidate_inputs(self._connection, session_id=session_id, active=active)
+        yield from _candidate_inputs(
+            self._connection, self._history, session_id=session_id, active=active, scope=self._scope
+        )
 
     @_native_operation
     def list(self, session_id, *, active=True):
@@ -402,6 +418,8 @@ class SQLitePersonalPendingInputStore:
                 or (active and record.state not in ACTIVE_INPUT_STATES)
             ):
                 raise PendingInputConflict("Personal input inventory contradicts canonical facts.")
+            if active and not self._current_input(record):
+                continue
             records.append(record)
             if active and len(records) > MAX_PENDING_INPUTS:
                 raise PendingInputConflict("Personal queue exceeds its active input bound.")
@@ -411,7 +429,7 @@ class SQLitePersonalPendingInputStore:
     def sessions(self):
         self._require()
         selected = set()
-        for input_id in _candidate_inputs(self._connection):
+        for input_id in _candidate_inputs(self._connection, self._history, scope=self._scope):
             validate_uuid("input_id", input_id)
             first, _ = self._history_pair(INPUT_EVENT, "input_id", input_id)
             if first is None:
@@ -430,7 +448,8 @@ class SQLitePersonalPendingInputStore:
                 record = self.get(input_id)
                 if record is None or record.state not in ACTIVE_INPUT_STATES:
                     raise PendingInputConflict("Personal recovery inventory is incomplete.")
-                selected.add(session_id)
+                if self._current_input(record):
+                    selected.add(session_id)
         return tuple(sorted(selected))
 
     def _recovery_owner(self, session_id):
@@ -473,47 +492,7 @@ class SQLitePersonalPendingInputStore:
         return owner
 
     def _control(self, session_id):
-        self._owner(session_id)
-        row = self._connection.execute(
-            "SELECT * FROM conversation_input_controls WHERE session_id = ?", (session_id,)
-        ).fetchone()
-        first, latest = self._history_pair(CONTROL_EVENT, "session_id", session_id)
-        if row is None and latest is None:
-            return dict(session_id=session_id, revision=0, paused=False, reviewed_turn_id=None), 0
-        if row is None or latest is None:
-            raise PendingInputConflict("Personal control projection is unavailable.")
-        value = {key: row[key] for key in ("session_id", "revision", "paused", "reviewed_turn_id")}
-        value["paused"] = bool(value["paused"])
-        history_id = self._require().history_id
-        canonical = dict(latest.payload)
-        fact_history = canonical.pop("history_id", history_id)
-        self._history.require_fact_history(
-            history_id, first.sequence, last_sequence=latest.sequence, scope=self._scope
-        )
-        if (
-            fact_history != history_id
-            or first.payload.get("history_id", history_id) != history_id
-            or first.source != INPUT_SOURCE
-            or first.actor_id != "local.node.operator"
-            or latest.source != INPUT_SOURCE
-            or latest.actor_id != "local.node.operator"
-            or latest.id != row["latest_event_id"]
-            or canonical != value
-            or type(latest.payload.get("paused")) is not bool
-            or type(latest.payload.get("revision")) is not int
-            or latest.payload["revision"] < 1
-            or first.payload.get("revision") != 1
-        ):
-            raise PendingInputConflict("Personal controls contradict canonical facts.")
-        if value["reviewed_turn_id"] is not None:
-            turn = self.get_turn(value["reviewed_turn_id"])
-            if (
-                turn is None
-                or turn.conversation_id != session_id
-                or turn.accepted_event_sequence >= latest.sequence
-            ):
-                raise PendingInputConflict("Personal control turn is unavailable.")
-        return value, latest.sequence
+        return read_control(self, session_id)
 
     @_native_operation
     def control(self, session_id):
@@ -521,44 +500,20 @@ class SQLitePersonalPendingInputStore:
 
     @_native_operation
     def set_control(self, session_id, *, expected_revision, paused, reviewed_turn_id=None):
-        previous = self.control(session_id)
-        if (
-            type(expected_revision) is not int
-            or expected_revision != previous["revision"]
-            or type(paused) is not bool
-        ):
-            raise PendingInputConflict("Personal controls changed. Refresh before editing.")
-        if reviewed_turn_id is not None:
-            turn = self.get_turn(reviewed_turn_id)
-            if turn is None or turn.conversation_id != session_id:
-                raise PendingInputConflict("Reviewed turn is outside this conversation.")
-        value = dict(
-            session_id=session_id,
-            revision=expected_revision + 1,
+        return write_control(
+            self,
+            session_id,
+            expected_revision=expected_revision,
             paused=paused,
             reviewed_turn_id=reviewed_turn_id,
         )
-        with self._atomic():
-            event = self._events.append(
-                event_type=CONTROL_EVENT,
-                source=INPUT_SOURCE,
-                actor_id="local.node.operator",
-                payload={**value, "history_id": self._require().history_id},
-            )
-            self._connection.execute(
-                "INSERT INTO conversation_input_controls (session_id,revision,paused,reviewed_turn_id,latest_event_id) "
-                "VALUES (?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision, "
-                "paused=excluded.paused, reviewed_turn_id=excluded.reviewed_turn_id, "
-                "latest_event_id=excluded.latest_event_id",
-                (session_id, value["revision"], int(paused), reviewed_turn_id, event.id),
-            )
-            return self.control(session_id)
 
     @_native_operation
     def rebuild_commands(self, input_id):
         record = self.get(input_id)
         if record is None or record.mode != "queue":
             raise PendingInputConflict("Captured execution input is unavailable.")
+        self._require_current_input(record)
         with self._atomic():
             self._commands.rebuild(brane_id=input_id, scope=self._scope)
 
@@ -589,10 +544,16 @@ class SQLitePersonalPendingInputStore:
         require_pending_input_content(record, previous, content)
         if self.get(record.input_id) != previous:
             raise PendingInputConflict("Personal input changed. Refresh before editing.")
+        if previous is not None:
+            self._require_current_input(previous)
+        if record.turn_id is not None:
+            self._personal_turns.require_personal_turn(record.turn_id, **self._turn_args())
         if previous is None and len(self.list(record.session_id)) >= MAX_PENDING_INPUTS:
             raise PendingInputConflict("Personal queue is full.")
         if record.target_turn_id is not None:
-            target = self.get_turn(record.target_turn_id)
+            target = self._personal_turns.require_personal_turn(
+                record.target_turn_id, **self._turn_args()
+            )
             if target is None or target.conversation_id != record.session_id:
                 raise PendingInputConflict("Steering target belongs to another conversation.")
         with self._atomic():
@@ -687,6 +648,8 @@ class SQLitePersonalPendingInputStore:
                 or latest.state != session.latest_turn_state
             ):
                 raise PendingInputConflict("Personal conversation latest turn differs.")
+            if latest.accepted_event_sequence <= (self._require().transition_sequence or 0):
+                return replace(session, turn_count=0, latest_turn_id=None, latest_turn_state=None)
         return session
 
     @_native_operation
@@ -695,6 +658,7 @@ class SQLitePersonalPendingInputStore:
         current = self.get(record.input_id)
         if current != record or record.state != "dispatching" or record.mode != "queue":
             raise PendingInputConflict("Personal queue claim changed.")
+        self._require_current_input(current)
         if self.latest_turn(record.session_id).active_turn_id is not None:
             raise PendingInputConflict("Personal conversation has an active turn.")
         events, rows = self._intake._facts(record.session_id)
@@ -723,6 +687,10 @@ class SQLitePersonalPendingInputStore:
         turn = None if not rows else self.get_turn(rows[0]["turn_id"])
         if rows and (turn is None or turn.run_id != run_id):
             raise PendingInputConflict("Run turn projection is unavailable.")
+        if turn is not None and turn.accepted_event_sequence <= (
+            self._require().transition_sequence or 0
+        ):
+            return None
         return turn
 
     @_native_operation
@@ -739,7 +707,7 @@ class SQLitePersonalPendingInputStore:
     def record_model_context(self, *, turn_id, run_id, invocation_id, input_ids):
         self._require_writer()
         self._require()
-        turn = self.get_turn(turn_id)
+        turn = self._personal_turns.require_personal_turn(turn_id, **self._turn_args())
         validate_uuid("invocation_id", invocation_id)
         if (
             turn is None
@@ -761,6 +729,7 @@ class SQLitePersonalPendingInputStore:
                 raise PendingInputConflict(
                     "Personal model update is not an applied exact-turn input."
                 )
+            self._require_current_input(record)
         self._events.append(
             event_type="kernel.conversation_inputs.model_context.selected",
             source=INPUT_SOURCE,
@@ -790,6 +759,9 @@ class SQLitePersonalPendingInputStore:
             raise PendingInputConflict("Personal route projection is unavailable.")
         events = tuple(event_from_row(item) for item in rows)
         current = _route_facts(events)
+        self._history.fact_history(
+            events[0].sequence, last_sequence=events[-1].sequence, scope=self._scope
+        )
         self._owner(current.session_id)
         brane = self._branes.get_brane(attempt_id)
         self._route_projection(row, current, events[-1].id)
@@ -864,11 +836,16 @@ class SQLitePersonalPendingInputStore:
                     facts.append(event_from_row(row))
                     projection = {field: row["projected_" + field] for field in fields}
                 current = _route_facts(facts)
+                self._history.fact_history(
+                    facts[0].sequence, last_sequence=facts[-1].sequence, scope=self._scope
+                )
                 self._route_projection(projection, current, facts[-1].id)
                 if current.attempt_id != identity or current.session_id != session_id:
                     raise PendingInputConflict("Personal route inventory is unavailable.")
                 if current.state in {"reserved", "classifying", "selected", "dispatching"}:
-                    active.append(self._routing(identity))
+                    value = self._routing(identity)
+                    if value[1] > (self._require().transition_sequence or 0):
+                        active.append(value)
                     if len(active) > 1:
                         raise PendingInputConflict("Personal conversation has conflicting routes.")
         return active
@@ -894,7 +871,8 @@ class SQLitePersonalPendingInputStore:
             value = self._routing(row["attempt_id"])
             if value is None or value[0].session_id != session_id:
                 raise PendingInputConflict("Personal route inventory is unavailable.")
-            values.append(value)
+            if value[1] > (self._require().transition_sequence or 0):
+                values.append(value)
         return values
 
     @_native_operation
@@ -947,7 +925,7 @@ def _rows(cursor):
         yield from batch
 
 
-def _candidate_inputs(connection, *, session_id=None, active=True):
+def _candidate_inputs(connection, history, *, session_id=None, active=True, scope=None):
     # Terminal omission needs the same lifecycle proof as a direct read. Select
     # all canonical session memberships so a moved head cannot hide its origin.
     query = (
@@ -982,7 +960,8 @@ def _candidate_inputs(connection, *, session_id=None, active=True):
                 record = PendingInput(**{field: first["projected_" + field] for field in _FIELDS})
 
                 events = (event_from_row(row) for row in chain((first,), grouped))
-                _, latest = require_personal_input_facts(record, events)
+                created, latest = require_personal_input_facts(record, events)
+                history.fact_history(created.sequence, last_sequence=latest.sequence, scope=scope)
                 if (
                     first["projected_event_id"] != latest.id
                     or record.input_id != identity

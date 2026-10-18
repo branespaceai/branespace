@@ -2,6 +2,7 @@
 
 import json
 
+from branespace.data_layer.sqlite.agents.pending_inputs.history import current_personal_inputs
 from branespace.data_layer.sqlite.agents.pending_inputs.managed import (
     SQLiteManagedPendingInputStore,
 )
@@ -173,4 +174,4 @@ class SQLiteDirectIntakeGuard:
                 for record in records:
                     record["payload_json"] = json.loads(record["payload_json"])
             rows.append(records)
-        return events, rows
+        return current_personal_inputs(self._connection, self._transactions, events, rows)
