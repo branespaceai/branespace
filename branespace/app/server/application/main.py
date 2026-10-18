@@ -919,6 +919,7 @@ def create_server_app(
         lifecycle=lifecycle_admission,
         memory=memory_wake_worker,
         computer=computer_execution_process_gates,
+        generation_id=mounted_runtime.computer_resources.host_generation_id,
     )
     app.state.begin_request_drain = lifespan_service.begin_request_drain
     if shell_authority_handoff_url is not None:

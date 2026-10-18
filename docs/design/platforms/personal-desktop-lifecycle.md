@@ -7021,3 +7021,89 @@ obtain exclusive application/selected-storage custody before replacement and
 compatible maintenance. Package-manager coordination, automatic record-schema
 activation, native provider rehearsals and release qualification remain unfinished.
 This checkpoint changes no live home, public environment or release pin.
+
+## Native update preparation exchange — R&D 2026-10-18
+
+The installed runtime's existing OS-user-protected control channel now carries
+closed update inspection, preparation and cancellation frames. The supervisor
+forwards them through its inherited Core control socket; Core dispatches them to
+the server's owning event loop. Existing status, pairing, origin-rebind and
+shutdown operations keep their existing authority. This adds no browser route,
+new permission, package write or selected-database maintenance operation.
+
+Every attempt is bound to a Core generation UUID, update UUID and exact
+installation-owner selection digest. The digest correlates the reviewed selection;
+it is not evidence that release bytes, compatibility or installer ownership have
+been verified. Those checks still precede this exchange in the normal update
+operation. Inspection without an attempt is read-only and reveals the current
+generation and active preparation, if any. A stale generation, changed selection,
+unknown attempt or malformed frame never creates or releases a hold.
+
+Preparation returns promptly while a retained task owns the reversible server
+hold. Repeating an attempt inspects its state rather than acquiring again. Lost
+acknowledgements and native observation timeouts do not cancel the accepted work.
+Cancellation reports `cancelling` until issued probes actually settle, then releases
+the exact hold. Cancelling before the retained driver starts also releases the
+already acquired hold; the driver is not discarded with `Task.cancel()`. Partial
+release failure remains inspectable and can be retried with the exact cancellation
+request. Shutdown owns pending native drivers before lower runtime teardown.
+
+Terminal attempt receipts remain in memory for that process generation, capped at
+32 without eviction into replay. Exhaustion admits no new preparation. A new Core
+generation rejects all prior-generation requests. These are transient operational
+receipts, not durable installation intent or application-domain records. A future
+installer cannot use an old `ready` response as replacement authority after Core
+restarts or loses native control. Readiness inspection rechecks the retained
+server/effect owners. An interrupted internal control stream is detached before
+close and cannot be reused as a subsequent response, even if close itself fails.
+
+The disposable two-hop rehearsal runs the actual public control handler, Core
+control handler and assembled personal server event loop with protected Unix
+sockets. Its child-process liveness is a test double; it does not launch a packaged
+supervisor/child pair. It discards the preparation acknowledgement, reads back the
+same ready attempt, confirms HTTP is fenced, refuses a changed cancellation
+selection, and restores HTTP through the exact cancellation. Repeating the old
+preparation returns `cancelled` and does not reacquire the hold. Separate checks
+cover late acceptance after a timed-out observer, pre-start and in-flight
+cancellation, receipt capacity, stale generations, partial releases, late effect
+custody and interrupted internal streams.
+
+The implementation challenge pass reproduced two protocol/cleanup defects and
+corrected them: cancellation results must not assert `ready`, and a failed socket
+close must not leave its interrupted stream reusable. Failure logs are
+`/private/tmp/brane-native-update-cancel-response-before-20261018.log` and
+`/private/tmp/brane-native-update-close-before-20261018.log`.
+
+Verification:
+
+```sh
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.unit.app.server.test_native_update_control \
+  tests.unit.app.server.test_update_preparation \
+  tests.integration.onboarding.test_server_update_preparation \
+  tests.unit.app.runtime.test_web_shell_control \
+  tests.unit.app.runtime.test_web_shell_supervisor \
+  tests.system.computer.executions.test_server_lifespan_shutdown.ServerLifespanFailClosedShutdownTests
+# 100 collected: 88 passed, 12 native Windows checks skipped; 8.791 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries
+# 44 passed, 32.630 seconds.
+```
+
+The final equivalent `contextlib.suppress` cleanup style also passed the five
+native protocol validation/stream tests. Logs are
+`/private/tmp/brane-native-update-final-20261018.log`,
+`/private/tmp/brane-native-update-boundaries-20261018.log` and
+`/private/tmp/brane-native-update-validation-final-20261018.log`. Ruff, formatting,
+changed-directory structure checks and `git diff --check` pass. The new module has
+an explicit unit-tier assignment; the global inventory digest was not regenerated.
+
+The next handoff must bind settled shutdown to this exact preparation and preserve
+an installation-owner intent across replacement and restart. This exchange alone
+does not obtain exclusive application/storage custody, stop the installed service,
+replace files, perform compatible storage admission, update registrations or
+restart instances. Native Windows transport, packaged process rehearsal, automatic
+record-schema activation, full package-manager updates and release qualification
+remain unfinished. The live development home and public environments were not
+changed.

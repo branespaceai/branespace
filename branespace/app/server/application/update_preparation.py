@@ -7,6 +7,10 @@ application/storage custody. No browser route or update authority is added here.
 
 import asyncio
 import math
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from branespace.app.runtime.web_shell.control import WebShellUpdateRequest, WebShellUpdateResult
 
 from .lifespan import _run_async_to_settlement, _run_sync_to_settlement, _settle_task
 
@@ -16,14 +20,41 @@ class ServerUpdatePreparationUnavailable(RuntimeError):
         super().__init__("Server update preparation is unavailable.")
 
 
+@dataclass(slots=True)
+class _NativeAttempt:
+    request: WebShellUpdateRequest
+    hold: object | None
+    state: str = "preparing"
+    cancel_requested: bool = False
+    task: asyncio.Task | None = None
+
+
 class ServerUpdatePreparation:
-    def __init__(self, *, http, owners, lifecycle, memory, computer, settlement_wait_seconds=1.0):
+    def __init__(
+        self,
+        *,
+        http,
+        owners,
+        lifecycle,
+        memory,
+        computer,
+        settlement_wait_seconds=1.0,
+        generation_id=None,
+    ):
         if (
             type(settlement_wait_seconds) is not float
             or not math.isfinite(settlement_wait_seconds)
             or settlement_wait_seconds < 0.0
         ):
             raise ValueError("Server update settlement wait is invalid.")
+        self.generation_id = str(uuid4()) if generation_id is None else generation_id
+        if (
+            type(self.generation_id) is not str
+            or str(UUID(self.generation_id)) != self.generation_id
+        ):
+            raise ValueError("Server update generation is invalid.")
+        self._native_attempts = {}
+        self._native_active_id = None
         self._settlement_wait_seconds = settlement_wait_seconds
         self._http = http
         self._owners = tuple(owner for owner in owners if owner is not None)
@@ -180,15 +211,130 @@ class ServerUpdatePreparation:
         self._hold = None
         self._incomplete = False
 
+    def request_native_update(self, request):
+        """Bridge only the protected native control thread to the owning loop.
+
+        Timing out observation never cancels an accepted request or drops a hold.
+        The caller reconciles the exact attempt with inspect_update.
+        """
+        if self._loop is None or self._loop.is_closed() or not self._loop.is_running():
+            raise ServerUpdatePreparationUnavailable()
+        try:
+            same_loop = asyncio.get_running_loop() is self._loop
+        except RuntimeError:
+            same_loop = False
+        if same_loop:
+            raise ServerUpdatePreparationUnavailable()
+        operation = self.native_update_request(request)
+        try:
+            future = asyncio.run_coroutine_threadsafe(operation, self._loop)
+        except RuntimeError:
+            operation.close()
+            raise ServerUpdatePreparationUnavailable() from None
+        return future.result(timeout=1.0)
+
+    async def native_update_request(self, request):
+        if type(request) is not WebShellUpdateRequest:
+            raise ServerUpdatePreparationUnavailable()
+        self._require_owner()
+        unavailable = WebShellUpdateResult.for_request(
+            request, generation_id=self.generation_id, state="unavailable"
+        )
+        if request.operation == "inspect_update" and not request.update_id:
+            if self._native_active_id is None:
+                return WebShellUpdateResult.for_request(
+                    request, generation_id=self.generation_id, state="idle"
+                )
+            active = self._native_attempts[self._native_active_id]
+            return self._native_result(request, active)
+        if request.generation_id != self.generation_id:
+            return unavailable
+        attempt = self._native_attempts.get(request.update_id)
+        if attempt is not None and attempt.request.selection_digest != request.selection_digest:
+            return unavailable
+        if request.operation == "prepare_update" and attempt is None:
+            # Keep terminal receipts for this generation: old retries must not
+            # reacquire a cancelled/postponed hold. Exhaustion admits no new work.
+            if len(self._native_attempts) >= 32:
+                return unavailable
+            if self._native_active_id is not None or self._hold is not None:
+                attempt = _NativeAttempt(request, None, state="postponed")
+            else:
+                attempt = _NativeAttempt(request, self.pause_for_update())
+                self._native_active_id = request.update_id
+                attempt.task = asyncio.create_task(
+                    self._drive_native_update(attempt), name="native-update-preparation"
+                )
+            self._native_attempts[request.update_id] = attempt
+        if attempt is None:
+            return unavailable
+        if request.operation == "cancel_update" and attempt.state not in {"cancelled", "postponed"}:
+            attempt.cancel_requested = True
+            if attempt.task is not None and not attempt.task.done():
+                # Do not cancel an unstarted task and lose its already acquired
+                # hold. Its retained driver releases after issued work settles.
+                attempt.state = "cancelling"
+            else:
+                self._cancel_native_update(attempt)
+        return self._native_result(request, attempt)
+
+    def _native_result(self, request, attempt):
+        if attempt.state == "ready":
+            try:
+                ready = self.update_pause_settled(attempt.hold)
+            except Exception:
+                ready = False
+            if not ready:
+                attempt.state = "unavailable"
+        return WebShellUpdateResult(
+            request.request_id,
+            request.operation,
+            self.generation_id,
+            attempt.request.update_id,
+            attempt.request.selection_digest,
+            attempt.state,
+        )
+
+    def _cancel_native_update(self, attempt):
+        try:
+            if self._hold is attempt.hold and self._hold is not None:
+                self.resume_after_update(attempt.hold)
+            elif self._hold is not None:
+                raise ServerUpdatePreparationUnavailable()
+        except Exception:
+            attempt.state = "unavailable"
+        else:
+            attempt.state = "cancelled"
+            self._native_active_id = None
+
+    async def _drive_native_update(self, attempt):
+        try:
+            if attempt.cancel_requested:
+                self._cancel_native_update(attempt)
+                return
+            ready = await self.prepare_for_update(attempt.hold)
+            attempt.state = "ready" if ready else "postponed"
+            if attempt.cancel_requested:
+                self._cancel_native_update(attempt)
+        except Exception, asyncio.CancelledError:
+            # The result is a retained failure, never implicit replacement or
+            # replay authority. Shutdown independently settles any issued probe.
+            attempt.state = "unavailable"
+        finally:
+            if self._hold is None:
+                self._native_active_id = None
+
     def begin_shutdown(self):
         self._closed = True
         self._ready = False
 
     async def close(self):
         self.begin_shutdown()
-        if self._preparing is not None:
+        active = self._native_attempts.get(self._native_active_id)
+        task = active.task if active is not None and active.task is not None else self._preparing
+        if task is not None:
             try:
-                _, cancellation = await _settle_task(self._preparing)
+                _, cancellation = await _settle_task(task)
             except Exception:
                 # A failed, settled probe is not a failed shutdown. It grants
                 # no update readiness and its child owners close normally.
@@ -209,6 +355,7 @@ def compose_server_update_preparation(
     lifecycle,
     memory,
     computer,
+    generation_id,
 ):
     owner = ServerUpdatePreparation(
         http=http,
@@ -224,6 +371,7 @@ def compose_server_update_preparation(
         lifecycle=lifecycle,
         memory=memory,
         computer=computer,
+        generation_id=generation_id,
     )
     lifespan.update_preparation = owner
     return owner

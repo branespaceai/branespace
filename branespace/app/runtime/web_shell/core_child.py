@@ -12,8 +12,10 @@ from uuid import RFC_4122, UUID
 
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
-    WebShellCoreControlRequest,
     WebShellCoreControlResult,
+    WebShellUpdateRequest,
+    WebShellUpdateResult,
+    decode_control_request,
     receive_control_payload,
     send_control_payload,
 )
@@ -138,11 +140,13 @@ def _start_core_control_server(channel: socket.socket, *, app: object) -> thread
     def serve() -> None:
         while True:
             try:
-                request = WebShellCoreControlRequest.from_payload(receive_control_payload(channel))
+                request = decode_control_request(receive_control_payload(channel), core=True)
             except OSError, WebShellControlError:
                 return
             try:
-                if request.operation == "pair":
+                if type(request) is WebShellUpdateRequest:
+                    result = app.state.update_preparation.request_native_update(request)
+                elif request.operation == "pair":
                     issuer = app.state.trusted_shell_launch_issuer
                     issued = issuer.issue_launch()
                     result = WebShellCoreControlResult(
@@ -163,12 +167,15 @@ def _start_core_control_server(channel: socket.socket, *, app: object) -> thread
                         revoked_binding_count=count,
                     )
             except Exception:
-                result = WebShellCoreControlResult(
-                    request_id=request.request_id,
-                    operation=request.operation,
-                    state="error",
-                    error_code="operation_unavailable",
-                )
+                if type(request) is WebShellUpdateRequest:
+                    result = WebShellUpdateResult.for_request(request, state="unavailable")
+                else:
+                    result = WebShellCoreControlResult(
+                        request_id=request.request_id,
+                        operation=request.operation,
+                        state="error",
+                        error_code="operation_unavailable",
+                    )
             try:
                 send_control_payload(channel, result.to_payload())
             except OSError, WebShellControlError:

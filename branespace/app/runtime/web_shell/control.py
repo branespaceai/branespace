@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import stat
 import struct
@@ -368,6 +369,163 @@ class WebShellCoreControlResult:
             raise WebShellControlError("Core control result is invalid.") from exc
 
 
+# This channel coordinates reversible intake only. These digests bind an exact
+# installation-owner selection; they are not evidence of verified release bytes.
+_UPDATE_REQUEST_SCHEMA = "branespace.web_shell_update_request.v1"
+_UPDATE_RESULT_SCHEMA = "branespace.web_shell_update_result.v1"
+_UPDATE_FIELDS = frozenset(
+    (
+        "schema",
+        "version",
+        "request_id",
+        "operation",
+        "generation_id",
+        "update_id",
+        "selection_digest",
+    )
+)
+_UPDATE_OPERATIONS = frozenset(("inspect_update", "prepare_update", "cancel_update"))
+_UPDATE_STATES = frozenset(
+    (
+        "idle",
+        "preparing",
+        "ready",
+        "postponed",
+        "cancelling",
+        "cancelled",
+        "unavailable",
+    )
+)
+
+
+def _update_binding(update_id, digest):
+    if update_id == "" and digest == "":
+        return
+    _uuid(update_id)
+    if type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise WebShellControlError("Update selection is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
+class WebShellUpdateRequest:
+    request_id: str
+    operation: str
+    generation_id: str = ""
+    update_id: str = ""
+    selection_digest: str = ""
+
+    def __post_init__(self):
+        _uuid(self.request_id)
+        if self.operation not in _UPDATE_OPERATIONS:
+            raise WebShellControlError("Update operation is invalid.")
+        _update_binding(self.update_id, self.selection_digest)
+        if self.operation != "inspect_update" or self.update_id or self.generation_id:
+            _uuid(self.generation_id)
+            _uuid(self.update_id)
+
+    def to_payload(self):
+        return {
+            "schema": _UPDATE_REQUEST_SCHEMA,
+            "version": WEB_SHELL_CONTROL_VERSION,
+            "request_id": self.request_id,
+            "operation": self.operation,
+            "generation_id": self.generation_id,
+            "update_id": self.update_id,
+            "selection_digest": self.selection_digest,
+        }
+
+    @classmethod
+    def from_payload(cls, payload):
+        exact = _exact_payload(payload, fields=_UPDATE_FIELDS, schema=_UPDATE_REQUEST_SCHEMA)
+        try:
+            return cls(
+                **{key: value for key, value in exact.items() if key not in {"schema", "version"}}
+            )
+        except TypeError, ValueError:
+            raise WebShellControlError("Update request is invalid.") from None
+
+
+@dataclass(frozen=True, slots=True)
+class WebShellUpdateResult:
+    request_id: str
+    operation: str
+    generation_id: str
+    update_id: str
+    selection_digest: str
+    state: str
+
+    def __post_init__(self):
+        _uuid(self.request_id)
+        if self.operation not in _UPDATE_OPERATIONS or self.state not in _UPDATE_STATES:
+            raise WebShellControlError("Update response is invalid.")
+        _update_binding(self.update_id, self.selection_digest)
+        if self.operation == "cancel_update" and self.state not in {
+            "cancelling",
+            "cancelled",
+            "postponed",
+            "unavailable",
+        }:
+            raise WebShellControlError("Update cancellation response is invalid.")
+        if self.generation_id or self.state != "unavailable":
+            _uuid(self.generation_id)
+        if self.state == "idle":
+            if self.operation != "inspect_update" or self.update_id:
+                raise WebShellControlError("Update idle response is invalid.")
+        elif self.state != "unavailable":
+            _uuid(self.update_id)
+
+    @classmethod
+    def for_request(cls, request, *, generation_id="", state):
+        return cls(
+            request.request_id,
+            request.operation,
+            generation_id,
+            request.update_id,
+            request.selection_digest,
+            state,
+        )
+
+    def to_payload(self):
+        return {
+            "schema": _UPDATE_RESULT_SCHEMA,
+            "version": WEB_SHELL_CONTROL_VERSION,
+            "request_id": self.request_id,
+            "operation": self.operation,
+            "generation_id": self.generation_id,
+            "update_id": self.update_id,
+            "selection_digest": self.selection_digest,
+            "state": self.state,
+        }
+
+    @classmethod
+    def from_payload(cls, payload):
+        exact = _exact_payload(
+            payload, fields=_UPDATE_FIELDS | {"state"}, schema=_UPDATE_RESULT_SCHEMA
+        )
+        try:
+            return cls(
+                **{key: value for key, value in exact.items() if key not in {"schema", "version"}}
+            )
+        except TypeError, ValueError:
+            raise WebShellControlError("Update response is invalid.") from None
+
+    def require_response_to(self, request):
+        if self.request_id != request.request_id or self.operation != request.operation:
+            raise WebShellControlError("Update response does not match its request.")
+        if request.update_id and (
+            self.update_id != request.update_id
+            or self.selection_digest != request.selection_digest
+            or (self.state != "unavailable" and self.generation_id != request.generation_id)
+        ):
+            raise WebShellControlError("Update response selection changed.")
+
+
+def decode_control_request(payload, *, core=False):
+    if type(payload) is dict and payload.get("schema") == _UPDATE_REQUEST_SCHEMA:
+        return WebShellUpdateRequest.from_payload(payload)
+    return (WebShellCoreControlRequest if core else WebShellControlRequest).from_payload(payload)
+
+
 @dataclass(slots=True)
 class InstalledRuntimeControlListener:
     socket: socket.socket
@@ -454,16 +612,23 @@ def bind_installed_runtime_control(home: Path) -> RuntimeControlListener:
 
 def request_installed_runtime_control(
     home: Path,
-    request: WebShellControlRequest,
+    request: WebShellControlRequest | WebShellUpdateRequest,
     *,
     timeout_seconds: float = WEB_SHELL_CONTROL_TIMEOUT_SECONDS,
-) -> WebShellControlResult:
-    if type(request) is not WebShellControlRequest:
+) -> WebShellControlResult | WebShellUpdateResult:
+    if type(request) not in {WebShellControlRequest, WebShellUpdateRequest}:
         raise WebShellControlError("Web Shell control request is invalid.")
     try:
         with _connect_control(resolve_home(home), _timeout(timeout_seconds)) as client:
             send_control_payload(client, request.to_payload())
-            result = WebShellControlResult.from_payload(receive_control_payload(client))
+            decoder = (
+                WebShellUpdateResult
+                if type(request) is WebShellUpdateRequest
+                else WebShellControlResult
+            )
+            result = decoder.from_payload(receive_control_payload(client))
+            if type(result) is WebShellUpdateResult:
+                result.require_response_to(request)
     except (OSError, WebShellControlError, CoreStorageUnavailable) as exc:
         raise WebShellControlUnavailableError(
             "installed Web Shell runtime control is unavailable."
@@ -747,6 +912,9 @@ __all__ = (
     "WebShellControlUnavailableError",
     "WebShellCoreControlRequest",
     "WebShellCoreControlResult",
+    "WebShellUpdateRequest",
+    "WebShellUpdateResult",
+    "decode_control_request",
     "bind_installed_runtime_control",
     "receive_control_payload",
     "request_installed_runtime_control",

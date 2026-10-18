@@ -23,7 +23,10 @@ from branespace.app.runtime.web_shell.control import (
     WebShellControlResult,
     WebShellCoreControlRequest,
     WebShellCoreControlResult,
+    WebShellUpdateRequest,
+    WebShellUpdateResult,
     bind_installed_runtime_control,
+    decode_control_request,
     receive_control_payload,
     send_control_payload,
 )
@@ -393,15 +396,20 @@ class WebShellSession:
             with connection:
                 connection.settimeout(2.0)
                 try:
-                    request = WebShellControlRequest.from_payload(
-                        receive_control_payload(connection)
-                    )
+                    request = decode_control_request(receive_control_payload(connection))
                     result = self._handle_control(request)
                     send_control_payload(connection, result.to_payload())
                 except OSError, WebShellControlError:
                     continue
 
-    def _handle_control(self, request: WebShellControlRequest) -> WebShellControlResult:
+    def _handle_control(
+        self, request: WebShellControlRequest | WebShellUpdateRequest
+    ) -> WebShellControlResult | WebShellUpdateResult:
+        if type(request) is WebShellUpdateRequest:
+            try:
+                return self._exchange_core_control(request)
+            except WebShellControlError:
+                return WebShellUpdateResult.for_request(request, state="unavailable")
         if request.operation in {"open", "status"}:
             return WebShellControlResult(
                 request_id=request.request_id,
@@ -475,8 +483,8 @@ class WebShellSession:
 
     def _exchange_core_control(
         self,
-        request: WebShellCoreControlRequest,
-    ) -> WebShellCoreControlResult:
+        request: WebShellCoreControlRequest | WebShellUpdateRequest,
+    ) -> WebShellCoreControlResult | WebShellUpdateResult:
         with self._lock:
             core = next(
                 (child for child in self._children if child.role == "Core"),
@@ -484,10 +492,25 @@ class WebShellSession:
             )
             if core is None or core.control is None or core.process.poll() is not None:
                 raise WebShellControlError("Core control is unavailable.")
-            send_control_payload(core.control, request.to_payload())
-            result = WebShellCoreControlResult.from_payload(receive_control_payload(core.control))
-        if result.request_id != request.request_id or result.operation != request.operation:
-            raise WebShellControlError("Core control response is invalid.")
+            try:
+                send_control_payload(core.control, request.to_payload())
+                decoder = (
+                    WebShellUpdateResult
+                    if type(request) is WebShellUpdateRequest
+                    else WebShellCoreControlResult
+                )
+                result = decoder.from_payload(receive_control_payload(core.control))
+                if result.request_id != request.request_id or result.operation != request.operation:
+                    raise WebShellControlError("Core control response is invalid.")
+                if type(result) is WebShellUpdateResult:
+                    result.require_response_to(request)
+            except OSError, WebShellControlError:
+                # An interrupted stream cannot be reused as the next reply.
+                # No timeout or old acknowledgement establishes update readiness.
+                lost_channel, core.control = core.control, None
+                with suppress(OSError):
+                    lost_channel.close()
+                raise WebShellControlError("Core control is unavailable.") from None
         return result
 
 

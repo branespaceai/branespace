@@ -1457,6 +1457,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.server.test_domain_record_endpoint_external_recovery" = "unit"
 "tests.unit.app.server.test_http_shutdown_diagnostics" = "unit"
 "tests.unit.app.server.test_update_preparation" = "unit"
+"tests.unit.app.server.test_native_update_control" = "unit"
 "tests.unit.app.server.test_relevance_federation_composition" = "unit"
 "tests.unit.app.server.test_retained_listener" = "unit"
 "tests.unit.app.server.test_web_shell_core_child" = "unit"
