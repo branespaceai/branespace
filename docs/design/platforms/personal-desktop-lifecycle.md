@@ -9961,3 +9961,64 @@ compatibility repin, public deployment or user database modification was perform
 The owner will evaluate performance during subsequent product testing. Agent-run
 database/Semantic Space benchmarking is no longer a completion gate; remaining work
 prioritizes database correctness and recovery, then the approved lifecycle goal.
+
+### R&D checkpoint: SQL Server native record reconstruction (2026-10-19)
+
+The missing-layout restriction in the preceding checkpoint is now removed. An
+authenticated retained backup can reconstruct native plugin record tables after
+an earlier restore removed them. The selected adapter validates the fixed Core
+catalog, original layout ownership, native definition digests and selected runtime
+principal before replacement. Matching layouts remain exact; later layouts are
+removed and missing layouts are rebuilt inside the existing excluded transaction.
+The finite recipe covers the record compiler's columns, keys, checks, references
+and captured native guards. Original plugin source is unnecessary and does not
+provide recovery SQL authority. The complete native catalog and exact runtime
+grants are rechecked before bulk import; existing final fingerprint and history
+publication checks still apply. This completes the accepted ADR-175/150 recovery
+boundary without changing the host interface or adding architecture authority.
+
+The disposable SQL Server runner from the preceding checkpoint reproduced the
+second-restore rejection before the fix (**1 error in 57.754 seconds**). With the
+fix, the same native fixture (SQL Server **17.0.5005.3**, verified TLS, no published
+port or external network) passed these fully qualified method selections:
+
+- **2 passed in 100.962 seconds**: personal
+  `test_later_backup_reconstructs_missing_plugin_tables_and_native_values` and
+  `test_archive_subset_rejects_changed_schema_or_forged_layout_ownership`.
+- **5 passed in 237.029 seconds**: personal
+  `test_interrupted_table_reconstruction_rolls_back_without_import_or_replay`,
+  `test_restore_removes_only_later_plugin_tables_and_their_grants`,
+  `test_wrong_review_or_damaged_native_archive_cannot_enter_replacement`,
+  `test_lost_native_ack_reconciles_without_replacement_replay`, and native
+  `test_native_restore_preserves_an_unrelated_schema`.
+- **2 passed in 100.744 seconds**, on the final test version: personal
+  `test_interrupted_table_reconstruction_rolls_back_without_import_or_replay` and
+  native `test_native_plugin_fields_restore_without_plugin_sources`.
+
+Class prefixes are the same personal/native classes named in the preceding
+checkpoint. Commands use `/private/tmp/brane-run-sqlserver-personal-diagnostic.py`
+with those exact fully qualified test names. The two-restore scenario checks
+native nested values, NUL/Unicode, large integers, nulls, empty collections,
+foreign references, preparation receipts, grants and fresh record/message writes.
+Reading structured documents is forbidden during its restored native-value check.
+
+Review found that the first interruption test could mistake failure of its writer
+probe for the intended injected interruption. An independent completion assertion
+then failed (**1 failure in 67.424 seconds**). The final test opens and validates
+the competing connection before uncommitted DDL, proves its write transaction is
+denied during creation, and separately checks transaction rollback, no bulk import,
+closed admission and refusal to replay replacement. The earlier five-case run is
+not independent evidence of writer exclusion; the final two-case run is.
+
+The preceding checkpoint's local process/architecture command passed **15 tests
+in 1.543 seconds**. Altogether this slice has **23 distinct passing checks** (eight
+native and fifteen local), with repeated executions counted once. Scoped Ruff,
+formatting, structure and diff checks passed. Final review covered exact catalog
+membership, ownership, reconstruction order, grants, interruption and uncertainty.
+All disposable SQL Server containers were removed.
+
+This is focused R&D, not release qualification. Remaining work includes the other
+server history checks, public backup/recovery controls, Windows archive custody,
+normal update integration and the installed rehearsal. No performance benchmark,
+exhaustive suite, compatibility repin, public deployment or user database change
+was performed; the main checkout and development home remain untouched.

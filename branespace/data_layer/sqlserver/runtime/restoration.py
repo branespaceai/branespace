@@ -356,6 +356,7 @@ class SQLServerPersonalCoreRestoration:
             archive_digest=archive_digest,
             fingerprint=fingerprint,
             current_catalog=catalog,
+            runtime_user=self._runtime.user,
             native_tool_directory=native_tool_directory,
         )
 

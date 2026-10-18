@@ -245,6 +245,11 @@ def record_catalog(catalog, objects):
     tables = {item["name"] for item in objects if item["kind"] == "table"}
     triggers = {item["name"] for item in objects if item["kind"] == "trigger"}
     require(tables and triggers == {name + "_g" for name in tables})
+    return _record_catalog(catalog, tables, triggers)
+
+
+def _record_catalog(catalog, tables, triggers):
+    names = tables | triggers
     result = {
         key: [row for row in catalog[key] if row["table_name"] in tables]
         for key in ("tables", "columns", "defaults", "checks", "foreign", "indexes", "identities")
@@ -418,33 +423,42 @@ def fixed_catalog(catalog):
     return result
 
 
-def archive_record_catalog(catalog, current):
-    """Admit an exact historical subset of currently authenticated native layouts.
+def archive_record_catalog(catalog, current, *, runtime_user):
+    """Validate an authenticated backup's fixed schema and exact native layouts.
 
-    Tables survive plugin uninstall. Ordinary later preparation therefore adds
-    immutable layouts without changing the shapes retained by an earlier backup.
-    This route does not reconstruct missing tables or execute archived SQL.
+    Archive and fingerprint authentication precede this inspection. Only the
+    selected adapter can publish these native definitions during capture; plugin
+    declarations or source files never become recovery SQL authority.
     """
     require(type(catalog) is dict and set(catalog) == set(current))
-    records = validate_manifest(catalog["record_fields"])
-    admitted = {item["layout_digest"]: item for item in validate_manifest(current["record_fields"])}
-    require(all(item == admitted.get(item["layout_digest"]) for item in records))
-    retained = {item["layout_digest"] for item in records}
-    removed = [item for key, item in admitted.items() if key not in retained]
-    tables = {name for item in removed for name in item["tables"]}
-    triggers = {pair[1] for item in removed for pair in item["triggers"]}
-    expected = {**current, "record_fields": records}
-    for key in ("tables", "columns", "defaults", "checks", "foreign", "indexes", "identities"):
-        expected[key] = [row for row in current[key] if row["table_name"] not in tables]
-    expected["programs"] = [row for row in current["programs"] if row["name"] not in triggers]
-    require(canonical_json_bytes(catalog) == canonical_json_bytes(expected))
+    records = validate_manifest(catalog["record_fields"], runtime_user=runtime_user)
+    admitted = {
+        item["layout_digest"]: item
+        for item in validate_manifest(current["record_fields"], runtime_user=runtime_user)
+    }
+    require(
+        canonical_json_bytes(fixed_catalog(catalog)) == canonical_json_bytes(fixed_catalog(current))
+    )
+    owners = {name: key for key, item in admitted.items() for name in item["tables"]}
+    tables = set()
+    for item in records:
+        key = item["layout_digest"]
+        require(key not in admitted or item == admitted[key])
+        require(all(owners.get(name, key) == key for name in item["tables"]))
+        observed = _record_catalog(
+            catalog, set(item["tables"]), {pair[1] for pair in item["triggers"]}
+        )
+        require(digest(observed) == item["catalog_digest"])
+        tables.update(item["tables"])
+    # Compile the finite native recipe now, before any replacement is entered.
+    _record_statements(catalog, tables)
     return catalog
 
 
-def drop_later_record_tables(connection, current, restored, *, require_current):
+def drop_later_record_tables(connection, current, restored, *, runtime_user, require_current):
     """Remove only authenticated later objects inside the replacement transaction."""
     require(in_transaction(connection))
-    archive_record_catalog(restored, current)
+    archive_record_catalog(restored, current, runtime_user=runtime_user)
     retained = {item["layout_digest"] for item in restored["record_fields"]}
     tables = {
         name
@@ -476,3 +490,225 @@ def drop_later_record_tables(connection, current, restored, *, require_current):
         require_current()
         # SQL Server drops the table's triggers, indexes and object grants too.
         execute(connection, "DROP TABLE " + qualified(table))
+
+
+def _record_column(column):
+    require(
+        not any(
+            column[key]
+            for key in (
+                "is_identity",
+                "is_computed",
+                "is_rowguidcol",
+                "is_filestream",
+                "is_sparse",
+                "is_column_set",
+                "generated_always_type",
+            )
+        )
+        and column["encryption_type"] is None
+        and column["expression"] is None
+        and column["is_persisted"] is None
+        and column["scale"] == 0
+    )
+    kind, size = column["data_type"], column["max_length"]
+    if kind == "nvarchar":
+        require(type(size) is int and (size == -1 or 2 <= size <= 8000 and size % 2 == 0))
+        require(
+            column["collation_name"] == "Latin1_General_100_BIN2_UTF8" and column["precision"] == 0
+        )
+        native = (
+            f"NVARCHAR({'max' if size == -1 else size // 2}) COLLATE Latin1_General_100_BIN2_UTF8"
+        )
+    else:
+        require(kind in {"bigint", "tinyint"} and column["collation_name"] is None)
+        require((size, column["precision"]) == ((8, 19) if kind == "bigint" else (1, 3)))
+        native = kind.upper()
+    return (
+        identifier(column["column_name"])
+        + " "
+        + native
+        + (" NULL" if column["is_nullable"] else " NOT NULL")
+    )
+
+
+def _record_keys(catalog, table, columns):
+    indexes = {}
+    for item in catalog["indexes"]:
+        if item["table_name"] == table:
+            require(
+                item["type"] == 2
+                and item["is_unique"]
+                and bool(item["is_primary_key"]) != bool(item["is_unique_constraint"])
+                and not any(
+                    item[key]
+                    for key in (
+                        "is_disabled",
+                        "is_hypothetical",
+                        "has_filter",
+                        "is_included_column",
+                    )
+                )
+                and item["filter_definition"] is None
+                and item["column_name"] in columns
+            )
+            indexes.setdefault(item["index_name"], []).append(item)
+    require(sum(bool(items[0]["is_primary_key"]) for items in indexes.values()) == 1)
+    result = []
+    for name, items in sorted(indexes.items()):
+        items.sort(key=lambda item: item["key_ordinal"])
+        require([item["key_ordinal"] for item in items] == list(range(1, len(items) + 1)))
+        require([item["index_column_id"] for item in items] == list(range(1, len(items) + 1)))
+        primary = items[0]["is_primary_key"]
+        require(all(item["is_primary_key"] == primary for item in items))
+        if primary:
+            require(name == "<primary:" + table + ">")
+            name = table + "_rpk"
+        else:
+            require(re.fullmatch(re.escape(table) + r"_c[0-9]+", name) is not None)
+        keys = ",".join(
+            identifier(item["column_name"]) + (" DESC" if item["is_descending_key"] else " ASC")
+            for item in items
+        )
+        result.append(
+            "CONSTRAINT "
+            + identifier(name)
+            + " "
+            + ("PRIMARY KEY" if primary else "UNIQUE")
+            + " NONCLUSTERED ("
+            + keys
+            + ")"
+        )
+    return result
+
+
+def _record_statements(catalog, tables):
+    """Reconstruct only the native shapes produced by the record compiler."""
+    definitions, foreign, programs = [], [], []
+    all_columns = {}
+    for item in catalog["columns"]:
+        all_columns.setdefault(item["table_name"], set()).add(item["column_name"])
+    require(
+        not any(
+            item["table_name"] in tables for item in catalog["defaults"] + catalog["identities"]
+        )
+    )
+    for table in sorted(tables):
+        columns = sorted(
+            (item for item in catalog["columns"] if item["table_name"] == table),
+            key=lambda item: item["column_id"],
+        )
+        require(
+            columns and [item["column_id"] for item in columns] == list(range(1, len(columns) + 1))
+        )
+        parts = [_record_column(item) for item in columns]
+        parts.extend(_record_keys(catalog, table, all_columns[table]))
+        checks = [item for item in catalog["checks"] if item["table_name"] == table]
+        for index, item in enumerate(checks):
+            require(
+                not any(
+                    item[key] for key in ("is_disabled", "is_not_trusted", "is_not_for_replication")
+                )
+            )
+            require(type(item["definition"]) is str and item["definition"].startswith("("))
+            parts.append(
+                "CONSTRAINT "
+                + identifier(table + "_rc" + str(index))
+                + " CHECK "
+                + item["definition"]
+            )
+        definitions.append("CREATE TABLE " + qualified(table) + " (" + ",".join(parts) + ")")
+        references = {}
+        for item in catalog["foreign"]:
+            if item["table_name"] == table:
+                require(
+                    item["parent_schema"] == "<core>"
+                    and item["parent_table"] in all_columns
+                    and item["column_name"] in all_columns[table]
+                    and item["parent_column"] in all_columns[item["parent_table"]]
+                    and not any(
+                        item[key]
+                        for key in (
+                            "delete_referential_action",
+                            "update_referential_action",
+                            "is_disabled",
+                            "is_not_trusted",
+                            "is_not_for_replication",
+                        )
+                    )
+                )
+                references.setdefault(item["constraint_name"], []).append(item)
+        for index, items in enumerate(references.values()):
+            items.sort(key=lambda item: item["position"])
+            require([item["position"] for item in items] == list(range(1, len(items) + 1)))
+            parent = items[0]["parent_table"]
+            require(all(item["parent_table"] == parent for item in items))
+            foreign.append(
+                "ALTER TABLE "
+                + qualified(table)
+                + " ADD CONSTRAINT "
+                + identifier(table + "_rf" + str(index))
+                + " FOREIGN KEY ("
+                + ",".join(identifier(item["column_name"]) for item in items)
+                + ") REFERENCES "
+                + qualified(parent)
+                + " ("
+                + ",".join(identifier(item["parent_column"]) for item in items)
+                + ")"
+            )
+        guards = [item for item in catalog["programs"] if item["table_name"] == table]
+        require(len(guards) == 1)
+        guard = guards[0]
+        require(
+            guard["name"] == table + "_g"
+            and guard["type"] == "TR"
+            and guard["uses_ansi_nulls"]
+            and guard["uses_quoted_identifier"]
+            and guard["execute_as_principal_id"] is None
+            and not any(
+                guard[key] for key in ("is_schema_bound", "is_disabled", "is_instead_of_trigger")
+            )
+            and type(guard["definition"]) is str
+            and guard["definition"].startswith(
+                "CREATE TRIGGER " + qualified(guard["name"]) + " ON " + qualified(table) + " "
+            )
+        )
+        programs.append(guard["definition"])
+    return tuple(definitions + foreign + programs)
+
+
+def reconstruct_record_tables(connection, current, restored, *, runtime_user, require_current):
+    """Rebuild missing authenticated layouts, then inspect native DDL before import."""
+    from branespace.data_layer.sqlserver.database.catalog import read_catalog
+
+    require(in_transaction(connection))
+    archive_record_catalog(restored, current, runtime_user=runtime_user)
+    present = {item["layout_digest"] for item in current["record_fields"]}
+    tables = {
+        name
+        for item in restored["record_fields"]
+        if item["layout_digest"] not in present
+        for name in item["tables"]
+    }
+    for statement in _record_statements(restored, tables):
+        require_current()
+        execute(connection, statement)
+    for table in sorted(tables):
+        require_current()
+        execute(
+            connection,
+            "GRANT SELECT,INSERT ON OBJECT::"
+            + qualified(table)
+            + " TO "
+            + identifier(runtime_user),
+        )
+    expected_tables = tuple(
+        sorted(name for item in restored["record_fields"] for name in item["tables"])
+    )
+    require_current()
+    actual = {
+        **read_catalog(connection, record_tables=expected_tables),
+        "record_fields": restored["record_fields"],
+    }
+    require(canonical_json_bytes(actual) == canonical_json_bytes(restored))
+    require_grants(connection, expected_tables, runtime_user)

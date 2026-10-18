@@ -45,6 +45,74 @@ def disposable_profile(test):
     )
 
 
+def publish_native_record(provider, request, declaration, document):
+    """Create a canonical record and its native field rows in the same transaction."""
+    from branespace.app.services.governance.identity.local import (
+        initialize_local_identity_in_session,
+    )
+    from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+    from branespace.data_layer.domain_record_fields.rows import content_identity
+    from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+    from branespace.kernel.domain.domain_records.storage import (
+        RecordVersion,
+    )
+    from branespace.kernel.domain.governance.identity import PrincipalScope
+    from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
+    from branespace.kernel.services.branes.service import BraneRegistryService
+
+    layout = compile_record_layout(request.plugin_id, declaration)
+    with provider.session() as session, session.transaction() as scope:
+        identity = initialize_local_identity_in_session(session, scope=scope)
+        principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+        registry = BraneRegistryService(
+            branes=session.branes,
+            relations=session.relations,
+            events=session.events,
+            transactions=session.transactions,
+        )
+        record = registry.create_brane_in_current_transaction(
+            scope=scope,
+            brane_type=declaration.stable_brane_type,
+            actor_id=principal.principal_id,
+        )
+        record_resource_ownership(
+            registry=registry,
+            ownership=session.ownership,
+            transaction_scope=scope,
+            principal_scope=principal,
+            resource_id=record.id,
+            actor_id=principal.principal_id,
+        )
+        version = registry.create_brane_in_current_transaction(
+            scope=scope,
+            brane_type=declaration.version_brane_type,
+            actor_id=principal.principal_id,
+        )
+        session.structured_content.publish(
+            brane_id=version.id,
+            schema_id=declaration.record_schema_id,
+            scope=scope,
+            content=canonical_json_bytes(
+                {"record_schema_id": declaration.record_schema_id, "value": document}
+            ),
+        )
+        event = session.events.append(
+            event_type=declaration.created_event_type,
+            actor_id=principal.principal_id,
+            source="fixture.native",
+            payload={"record_id": record.id},
+        )
+        key = RecordVersion(record.id, 1, version.id, content_identity(layout, document), event.id)
+        session.record_fields.for_private_scope(principal).publish(
+            request=request,
+            record_type_id=declaration.record_type_id,
+            version=key,
+            document=document,
+            scope=scope,
+        )
+    return principal, key
+
+
 @unittest.skipUnless(
     SQLSERVER_AVAILABLE and shutil.which("bcp"), "requires owned SQLServer and BCP"
 )
@@ -224,22 +292,12 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
     def test_native_plugin_fields_restore_without_plugin_sources(self):
         from dataclasses import replace
 
-        from branespace.app.services.governance.identity.local import (
-            initialize_local_identity_in_session,
-        )
-        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
-        from branespace.data_layer.domain_record_fields.rows import content_identity
         from branespace.data_layer.sqlserver.substrate.content import (
             SQLServerStructuredContentStore,
         )
-        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
         from branespace.kernel.domain.domain_records.storage import (
             RecordSchemaRequest,
-            RecordVersion,
         )
-        from branespace.kernel.domain.governance.identity import PrincipalScope
-        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-        from branespace.kernel.services.branes.service import BraneRegistryService
         from tests.unit.extensions.test_native_record_fields import (
             PLUGIN,
             record_declaration,
@@ -248,64 +306,13 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
 
         declaration = record_declaration()
         request = RecordSchemaRequest(PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (declaration,))
-        layout = compile_record_layout(PLUGIN, declaration)
         self.namespace.drain()
         with self.namespace.maintenance() as custody:
             receipt = custody.prepare_record_schema(request)
         history = self.enroll()
         provider = self.provider(history)
         document = sample_document()
-        with provider.session() as session, session.transaction() as scope:
-            identity = initialize_local_identity_in_session(session, scope=scope)
-            principal = PrincipalScope(identity.principal_id, identity.private_space_id)
-            registry = BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            )
-            record = registry.create_brane_in_current_transaction(
-                scope=scope,
-                brane_type=declaration.stable_brane_type,
-                actor_id=principal.principal_id,
-            )
-            record_resource_ownership(
-                registry=registry,
-                ownership=session.ownership,
-                transaction_scope=scope,
-                principal_scope=principal,
-                resource_id=record.id,
-                actor_id=principal.principal_id,
-            )
-            version = registry.create_brane_in_current_transaction(
-                scope=scope,
-                brane_type=declaration.version_brane_type,
-                actor_id=principal.principal_id,
-            )
-            session.structured_content.publish(
-                brane_id=version.id,
-                schema_id=declaration.record_schema_id,
-                scope=scope,
-                content=canonical_json_bytes(
-                    {"record_schema_id": declaration.record_schema_id, "value": document}
-                ),
-            )
-            event = session.events.append(
-                event_type=declaration.created_event_type,
-                actor_id=principal.principal_id,
-                source="fixture.native",
-                payload={"record_id": record.id},
-            )
-            key = RecordVersion(
-                record.id, 1, version.id, content_identity(layout, document), event.id
-            )
-            session.record_fields.for_private_scope(principal).publish(
-                request=request,
-                record_type_id=declaration.record_type_id,
-                version=key,
-                document=document,
-                scope=scope,
-            )
+        principal, key = publish_native_record(provider, request, declaration, document)
         namespace = self.bound_namespace(history)
         departed = namespace.drain()
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "records.zip"

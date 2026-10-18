@@ -237,7 +237,9 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
         self.prepare_record_schema((record_declaration("later"),))
         with open_connection(self.operator) as connection:
             current = require_catalog(connection)
-        self.assertEqual(archive_record_catalog(before, current), before)
+        self.assertEqual(
+            archive_record_catalog(before, current, runtime_user=self.runtime.user), before
+        )
         changed_column = deepcopy(before)
         changed_column["columns"][0]["is_nullable"] ^= 1
         changed_guard = deepcopy(before)
@@ -256,11 +258,150 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
             ("unknown layout", unknown_layout),
         ):
             with self.subTest(name=name), self.assertRaises(RecordSchemaUnavailable):
-                archive_record_catalog(candidate, current)
-        # Missing historical tables require a different demonstrated recovery
-        # route; this subset operation must refuse before replacement can enter.
-        with self.assertRaises(RecordSchemaUnavailable):
-            archive_record_catalog(current, before)
+                archive_record_catalog(candidate, current, runtime_user=self.runtime.user)
+        self.assertEqual(
+            archive_record_catalog(current, before, runtime_user=self.runtime.user), current
+        )
+
+    def test_later_backup_reconstructs_missing_plugin_tables_and_native_values(self):
+        from branespace.data_layer.sqlserver.database.catalog import require_catalog
+        from branespace.data_layer.sqlserver.substrate.content import (
+            SQLServerStructuredContentStore,
+        )
+        from tests.integration.substrate.restore.sqlserver.test_native_tools import (
+            publish_native_record,
+        )
+        from tests.unit.extensions.test_native_record_fields import (
+            record_declaration,
+            sample_document,
+        )
+
+        early_directory = self.directory
+        self.create()
+        declaration, target = record_declaration(reference=True), record_declaration("target")
+        request, receipt = self.prepare_record_schema((declaration, target))
+        provider = self.select().conversation_storage()
+        principal, target_key = publish_native_record(
+            provider, request, target, {"label": "Target"}
+        )
+        document = {**sample_document(), "target": target_key.record_id}
+        _, key = publish_native_record(provider, request, declaration, document)
+        with open_connection(self.operator) as connection:
+            expected_catalog = require_catalog(connection)
+        later_directory = self.root / "later-archive"
+        self.directory = later_directory
+        later_backup = self.create()
+        self.directory = early_directory
+        early_restore = self.prepare()
+        self.assertEqual(self.apply(early_restore).phase, "settled")
+        with open_connection(self.operator) as connection:
+            self.assertEqual(require_catalog(connection)["record_fields"], [])
+        later_restore = prepare_personal_restore(
+            home=self.home,
+            backup_directory=later_directory,
+            safety_directory=self.root / "second-safety",
+            vault=self.vault,
+            clock=lambda: 1792363001,
+        )
+        self.assertEqual(self.apply(later_restore).phase, "settled")
+        selected = self.select()
+        self.assertEqual(selected.binding.identity, later_backup.revision.identity)
+        with (
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+            patch.object(
+                SQLServerStructuredContentStore, "read", side_effect=AssertionError("fallback")
+            ),
+        ):
+            self.assertEqual(session.record_fields.require_prepared(request), receipt)
+            native = session.record_fields.for_private_scope(principal)
+            self.assertEqual(
+                dict(
+                    native.read(
+                        request=request, record_type_id=declaration.record_type_id, version=key.key
+                    )
+                ),
+                document,
+            )
+            self.assertEqual(
+                dict(
+                    native.read(
+                        request=request,
+                        record_type_id=target.record_type_id,
+                        version=target_key.key,
+                    )
+                ),
+                {"label": "Target"},
+            )
+        with open_connection(self.operator) as connection:
+            self.assertEqual(require_catalog(connection), expected_catalog)
+        with open_connection(self.runtime) as connection:
+            require_runtime_privileges(connection, self.runtime)
+        publish_native_record(selected.conversation_storage(), request, target, {"label": "Fresh"})
+        self.later_message()
+
+    def test_interrupted_table_reconstruction_rolls_back_without_import_or_replay(self):
+        from branespace.data_layer.sqlserver.database.catalog import require_catalog
+        from branespace.data_layer.sqlserver.extensions import record_recovery
+        from tests.unit.extensions.test_native_record_fields import record_declaration
+
+        early = self.directory
+        self.create()
+        self.prepare_record_schema((record_declaration(),))
+        later = self.root / "later-archive"
+        self.directory = later
+        self.create()
+        self.directory = early
+        self.assertEqual(self.apply(self.prepare()).phase, "settled")
+        record = prepare_personal_restore(
+            home=self.home,
+            backup_directory=later,
+            safety_directory=self.root / "second-safety",
+            vault=self.vault,
+            clock=lambda: 1792363001,
+        )
+        with open_connection(self.operator) as connection:
+            before = require_catalog(connection)
+        execute, created, excluded = record_recovery.execute, [], []
+
+        def interrupted(connection, statement, *args, **kwargs):
+            result = execute(connection, statement, *args, **kwargs)
+            if statement.startswith("CREATE TABLE "):
+                created.append(statement)
+                with (
+                    self.assertRaises(TransactionAdmissionBusy),
+                    SQLServerUnitOfWork(competing).transaction(defer_unstarted=True),
+                ):
+                    self.fail("Writer entered during native table reconstruction")
+                excluded.append(True)
+                raise OSError("Synthetic interruption after native table creation.")
+            return result
+
+        with (
+            # Establish and validate the independent connection before DDL;
+            # opening one inside uncommitted DDL can wait on the catalog itself.
+            open_connection(self.runtime) as competing,
+            patch.object(record_recovery, "execute", side_effect=interrupted),
+            patch.object(archive.SQLServerTools, "transfer", side_effect=AssertionError("import")),
+            self.assertRaises(archive.NativeRestoreOutcomeUnknown),
+        ):
+            self.apply(record)
+        self.assertEqual(len(created), 1)
+        self.assertEqual(excluded, [True])
+        with open_connection(self.operator) as connection:
+            self.assertEqual(require_catalog(connection), before)
+            self.assertEqual(before["record_fields"], [])
+        with open_connection(self.runtime) as connection:
+            require_runtime_privileges(connection, self.runtime)
+        self.assert_phase(record, "entered")
+        with patch.object(
+            archive.PreparedNativeReplacement, "replace", side_effect=AssertionError("replay")
+        ):
+            with self.assertRaises(CoreStorageUnavailable):
+                self.apply(record)
+            with self.assertRaises(CoreStorageUnavailable):
+                self.reconcile(record)
+        self.assert_phase(record, "entered")
 
     def test_failed_table_removal_rolls_back_and_cannot_be_replayed(self):
         from branespace.data_layer.sqlserver.database.catalog import require_catalog

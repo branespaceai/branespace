@@ -24,6 +24,7 @@ from branespace.data_layer.sqlserver.database.statements import execute
 from branespace.data_layer.sqlserver.extensions.record_recovery import (
     archive_record_catalog,
     drop_later_record_tables,
+    reconstruct_record_tables,
 )
 from branespace.data_layer.sqlserver.transactions.unit_of_work import (
     SQLServerUnitOfWork,
@@ -313,7 +314,7 @@ def export_core(snapshot, archive_path, *, native_tool_directory=None):
     return NativeCoreArchive(fingerprint, digest, size)
 
 
-def _header(packed, fingerprint, catalog, version):
+def _header(packed, fingerprint, catalog, version, *, runtime_user):
     infos = packed.infolist()
     names = [info.filename for info in infos]
     expected = {"metadata.json", *(_member(table) for table, _ in fingerprint.table_counts)}
@@ -347,10 +348,12 @@ def _header(packed, fingerprint, catalog, version):
     ):
         raise CoreStorageUnavailable("SQL Server backup differs from retained provenance.")
     try:
-        restored_catalog = archive_record_catalog(header["catalog"], catalog)
+        restored_catalog = archive_record_catalog(
+            header["catalog"], catalog, runtime_user=runtime_user
+        )
     except KeyError, TypeError, ValueError, RuntimeError:
         raise CoreStorageUnavailable(
-            "SQL Server backup requires exact retained native table definitions."
+            "SQL Server backup native definitions or ownership are invalid."
         ) from None
     if sorted(item["table_name"] for item in restored_catalog["tables"]) != [
         name for name, _count in fingerprint.table_counts
@@ -408,6 +411,14 @@ class PreparedNativeReplacement:
                 connection,
                 self._current_catalog,
                 self._catalog,
+                runtime_user=self._lease._namespace._runtime.user,
+                require_current=self._require_open,
+            )
+            reconstruct_record_tables(
+                connection,
+                self._current_catalog,
+                self._catalog,
+                runtime_user=self._lease._namespace._runtime.user,
                 require_current=self._require_open,
             )
             for table, _count in self._fingerprint.table_counts:
@@ -481,7 +492,9 @@ class PreparedNativeReplacement:
 
 
 @contextmanager
-def _verified_archive(archive_path, archive_digest, fingerprint, catalog, version, deadline):
+def _verified_archive(
+    archive_path, archive_digest, fingerprint, catalog, version, deadline, *, runtime_user
+):
     with (
         _archive(archive_path) as source,
         tempfile.TemporaryFile() as held,
@@ -497,10 +510,14 @@ def _verified_archive(archive_path, archive_digest, fingerprint, catalog, versio
         try:
             try:
                 packed = zipfile.ZipFile(held, "r")
-                restored_catalog, sequences = _header(packed, fingerprint, catalog, version)
+                restored_catalog, sequences = _header(
+                    packed, fingerprint, catalog, version, runtime_user=runtime_user
+                )
                 for table, count in fingerprint.table_counts:
                     if count and packed.getinfo(_member(table)).file_size == 0:
                         raise CoreStorageUnavailable("Native SQL Server table export is empty.")
+            except CoreStorageUnavailable:
+                raise
             except zipfile.BadZipFile, EOFError, RuntimeError:
                 raise CoreStorageUnavailable("Native SQL Server archive is invalid.") from None
             yield packed, restored_catalog, sequences
@@ -510,7 +527,13 @@ def _verified_archive(archive_path, archive_digest, fingerprint, catalog, versio
 
 
 def verify_core_archive(
-    *, archive_path, archive_digest, fingerprint, current_catalog, native_tool_directory=None
+    *,
+    archive_path,
+    archive_digest,
+    fingerprint,
+    current_catalog,
+    runtime_user,
+    native_tool_directory=None,
 ):
     """Verify authenticated native bytes without opening any replacement writer."""
     if type(fingerprint) is not CoreStorageFingerprint:
@@ -518,7 +541,13 @@ def verify_core_archive(
     deadline = time.monotonic() + 300
     version = _tools(native_tool_directory).version(deadline=deadline)
     with _verified_archive(
-        archive_path, archive_digest, fingerprint, current_catalog, version, deadline
+        archive_path,
+        archive_digest,
+        fingerprint,
+        current_catalog,
+        version,
+        deadline,
+        runtime_user=runtime_user,
     ):
         return fingerprint
 
@@ -555,7 +584,13 @@ def prepare_replacement(
     version = tools.version(deadline=deadline)
     with (
         _verified_archive(
-            archive_path, expected_archive_digest, expected_fingerprint, catalog, version, deadline
+            archive_path,
+            expected_archive_digest,
+            expected_fingerprint,
+            catalog,
+            version,
+            deadline,
+            runtime_user=lease._namespace._runtime.user,
         ) as (packed, restored_catalog, sequences),
         tempfile.TemporaryDirectory(prefix="brane-bcp-held-") as folder,
     ):
