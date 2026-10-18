@@ -9478,3 +9478,39 @@ remain open before the complete installed rehearsal. Main/dev state, the user's
 Oracle container, release pins and public deployments remain untouched. No exhaustive
 suite or release qualification ran. Oracle cold/warm performance measurement is
 still pending; this recovery slice makes no performance claim.
+
+### R&D checkpoint: historical SQLite deletion cleanup (2026-10-18)
+
+A native personal restore reproduced one call to physical-object deletion from a
+retained old-history cleanup row. SQLite had not applied ADR-143/175's existing
+history cutoff, although the four server adapters already do. SQLite now checks
+that cutoff in exact owner lookup, both cleanup inventories/counts, candidate
+admission and completion. Old queue rows remain unchanged and cannot consume the
+current cleanup batch. A fresh authorized deletion after restoration still cleans
+up normally. This implements the accepted boundary; no new authority or schema
+was introduced, and known permanent-deletion exclusions remain enforced.
+
+Focused commands used the main checkout's `.venv/bin/python -B` in this worktree:
+
+- The initial single native-restore regression in
+  `tests.integration.substrate.restore.sqlite.test_personal_deletion_recovery`
+  failed in **2.125 seconds** because `LocalObjectStore.delete` was called.
+- `-m unittest -v tests.integration.substrate.restore.sqlite.test_personal_deletion_recovery tests.integration.conversations.test_private_deletions.SQLitePrivateDeletionTests tests.integration.conversations.test_private_deletions.LocalDeletionOutcomeTests`:
+  **19 passed**, with one pre-scenario fixture error in **15.968 seconds**. The
+  old intake fixture referenced nonexistent command content; the unified schema
+  correctly rejected it with a foreign-key violation. It now creates real native
+  command content. The exact failing owner-substitution challenge then passed in
+  **1.012 seconds**, without weakening its assertion or the database constraint.
+- `-m unittest -v tests.integration.substrate.persistence.test_direct_turn_storage.SQLiteDirectTurnTests.test_intake_revision_history_uses_constant_binds_and_only_latest_facts tests.integration.substrate.persistence.test_direct_turn_storage.SQLiteDirectTurnTests.test_terminal_projection_cannot_hide_active_canonical_intake tests.integration.substrate.persistence.test_direct_turn_storage.SQLiteDirectTurnTests.test_guard_rejects_missing_projection_reserved_key_and_foreign_scope tests.integration.substrate.restore.sqlite.test_personal_restore.SQLitePersonalRestoreTests.test_later_permanent_deletion_remains_hidden_after_restoration tests.integration.substrate.restore.sqlite.test_personal_restore.SQLitePersonalRestoreTests.test_second_restore_preserves_deletions_captured_by_the_first_restore tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **14 passed in 7.043 seconds**.
+- With the explicit local plugin catalog, `-m unittest -v tests.integration.substrate.restore.sqlite.test_personal_queue_worker_recovery`:
+  **2 passed in 12.367 seconds**. Fresh HTTP queue/worker execution still runs
+  once after native restoration without replaying an old input or routing attempt.
+
+There are **36 distinct passing focused checks**. Scoped Ruff, formatting,
+structure and diff-whitespace checks passed. The substantive review checked current
+cleanup beside retained rows, direct native guards, unchanged receipts and continued
+deletion exclusions. Other adapters were inspected for parity, not live-tested in
+this SQLite-only correction. Personal restoration for the four server adapters,
+public recovery controls, Windows custody, normal updates and the full installed
+rehearsal remain open. No main checkout, dev data or live database was changed.

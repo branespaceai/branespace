@@ -6,6 +6,7 @@ import sqlite3
 from branespace.data_layer.sqlite.agents.pending_inputs.managed import (
     SQLiteManagedPendingInputStore,
 )
+from branespace.data_layer.sqlite.runtime.exclusions import cleanup_cutoff
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.kernel.domain.agents.sessions.deletion import (
     TURN_DELETION_EVENT_TYPES,
@@ -45,12 +46,15 @@ class SQLiteAgentSessionDeletionStore:
             return None
         record = ConversationDeletion(**dict(row))
         events = SQLiteEventStore(self._connection)
+        deletion_event = events.get_event(record.deletion_event_id)
         require_deletion_provenance(
             record,
             creation=events.get_event(record.conversation_event_id),
             ownership=events.get_event(record.ownership_event_id),
-            deletion=events.get_event(record.deletion_event_id),
+            deletion=deletion_event,
         )
+        if deletion_event.sequence <= cleanup_cutoff(self._connection, self._transactions):
+            return None
         return record
 
     def record(self, deletion, *, scope):
@@ -256,10 +260,11 @@ class SQLiteAgentSessionDeletionStore:
             raise AgentSessionDeletionProjectionError("Content cleanup limit is invalid.")
         rows = self._connection.execute(
             "SELECT d.conversation_id, d.principal_id, d.private_space_id "
-            "FROM private_conversation_deletions d WHERE EXISTS ("
+            "FROM private_conversation_deletions d JOIN events e ON e.id=d.deletion_event_id "
+            "WHERE e.sequence > ? AND EXISTS ("
             "SELECT 1 FROM conversation_agent_session_content_deletions c "
             "WHERE c.session_id = d.conversation_id) ORDER BY d.conversation_id LIMIT ?",
-            (limit,),
+            (cleanup_cutoff(self._connection, self._transactions), limit),
         ).fetchall()
         # Canonical ownership/deletion proof precedes candidate object identities.
         return tuple(
@@ -273,7 +278,9 @@ class SQLiteAgentSessionDeletionStore:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         return int(
             self._connection.execute(
-                "SELECT COUNT(*) AS count FROM conversation_agent_session_content_deletions"
+                "SELECT COUNT(*) AS count FROM conversation_agent_session_content_deletions c "
+                "JOIN events e ON e.id=c.deletion_event_id WHERE e.sequence > ?",
+                (cleanup_cutoff(self._connection, self._transactions),),
             ).fetchone()["count"]
         )
 
@@ -284,10 +291,12 @@ class SQLiteAgentSessionDeletionStore:
             "SELECT c.session_id, c.content_object_id FROM conversation_agent_session_content_deletions c "
             "JOIN private_conversation_deletions d ON d.conversation_id = c.session_id "
             "AND d.deletion_event_id = c.deletion_event_id "
-            "WHERE d.principal_id = ? AND d.private_space_id = ? "
+            "JOIN events e ON e.id=d.deletion_event_id "
+            "WHERE e.sequence > ? AND d.principal_id = ? AND d.private_space_id = ? "
             + ("AND c.session_id = ? " if session_id is not None else "")
             + "ORDER BY c.created_at, c.session_id, c.content_object_id LIMIT ?",
             (
+                cleanup_cutoff(self._connection, self._transactions),
                 principal_scope.principal_id,
                 principal_scope.private_space_id,
                 *((session_id,) if session_id is not None else ()),
@@ -300,9 +309,11 @@ class SQLiteAgentSessionDeletionStore:
         row = self._connection.execute(
             "SELECT COUNT(*) AS count FROM conversation_agent_session_content_deletions c "
             "JOIN private_conversation_deletions d ON d.conversation_id = c.session_id "
-            "WHERE d.principal_id = ? AND d.private_space_id = ? "
+            "JOIN events e ON e.id=d.deletion_event_id "
+            "WHERE e.sequence > ? AND d.principal_id = ? AND d.private_space_id = ? "
             + ("AND c.session_id = ?" if session_id is not None else ""),
             (
+                cleanup_cutoff(self._connection, self._transactions),
                 principal_scope.principal_id,
                 principal_scope.private_space_id,
                 *((session_id,) if session_id is not None else ()),
@@ -312,6 +323,7 @@ class SQLiteAgentSessionDeletionStore:
 
     def require_cleanup_candidate(self, session_id, content_object_id, *, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_current_cleanup(session_id)
         found = self._connection.execute(
             "SELECT 1 FROM events WHERE sequence < (SELECT e.sequence FROM events e "
             "JOIN private_conversation_deletions d ON d.deletion_event_id = e.id "
@@ -365,6 +377,7 @@ class SQLiteAgentSessionDeletionStore:
 
     def finish_content_deletion(self, *, session_id: str, content_object_id: str, scope) -> None:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_current_cleanup(session_id)
         session_id = validate_uuid("session_id", session_id)
         object_id = ObjectId(content_object_id).value
         self._connection.execute(
@@ -374,6 +387,17 @@ class SQLiteAgentSessionDeletionStore:
             """,
             (session_id, object_id),
         )
+
+    def _require_current_cleanup(self, session_id):
+        row = self._connection.execute(
+            "SELECT e.sequence FROM events e JOIN private_conversation_deletions d "
+            "ON d.deletion_event_id=e.id WHERE d.conversation_id=?",
+            (session_id,),
+        ).fetchone()
+        if row is None or row["sequence"] <= cleanup_cutoff(self._connection, self._transactions):
+            raise AgentSessionDeletionProjectionError(
+                "Old-history cleanup has no current owner authority."
+            )
 
     def _relations_touching_branes(self, brane_ids: tuple[str, ...]) -> tuple[str, ...]:
         relation_ids: list[str] = []

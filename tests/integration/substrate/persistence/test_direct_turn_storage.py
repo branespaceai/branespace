@@ -557,6 +557,21 @@ class DirectTurnContract:
                 payload_json=json.dumps(record.payload()),
             )
         elif kind == "pending":
+            from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+            from branespace.kernel.domain.substrate.objects import ObjectId
+            from tests.support.substrate.structured_content import create_managed_command
+
+            command = create_managed_command(session, scope)
+            content = canonical_json_bytes(
+                {
+                    "family": "ordinary",
+                    "submission": {
+                        "preset_id": command.preset_id,
+                        "preset_revision": command.preset_revision,
+                        "goal": [{"type": "text", "text": "Synthetic intake request"}],
+                    },
+                }
+            )
             record = PendingInput(
                 input_id=_uuid(),
                 session_id=conversation,
@@ -564,7 +579,7 @@ class DirectTurnContract:
                 revision=1,
                 state="pending" if active else "removed",
                 position=1,
-                command_object_id="a" * 64,
+                command_object_id=ObjectId.from_bytes(content).value,
                 request_digest="b" * 64,
             )
             source, event_type = "kernel.conversation_inputs", "kernel.conversation_inputs.updated"
@@ -602,6 +617,10 @@ class DirectTurnContract:
                 brane_id=record.attempt_id if kind == "routing" else record.input_id,
                 brane_type="test.intake",
                 source_event_id=event.id,
+            )
+        if kind == "pending":
+            session.personal_inputs._commands.publish(
+                brane_id=record.input_id, raw=content, scope=scope
             )
         if projection:
             self.insert(session, table, dict(**payload, latest_event_id=event.id))
