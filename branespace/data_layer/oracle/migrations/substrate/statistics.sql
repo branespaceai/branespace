@@ -27,7 +27,7 @@ CREATE TABLE native_stat_values (
     source_event_id VARCHAR2(512 CHAR) NOT NULL REFERENCES native_stat_observations(source_event_id),
     metric_id VARCHAR2(255 CHAR) NOT NULL REFERENCES native_stat_metrics(metric_id),
     value NUMBER NOT NULL CHECK (value>=0 AND value<=9007199254740991),
-    PRIMARY KEY(source_event_id,metric_id)
+    CONSTRAINT native_stat_values_pk PRIMARY KEY(source_event_id,metric_id)
 )
 /
 CREATE INDEX native_stat_values_metric ON native_stat_values(metric_id,source_event_id)

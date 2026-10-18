@@ -268,7 +268,7 @@ class OracleNativeRecoveryTests(OracleRestoreFixture):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "core.archive"
         with (
             namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
+            lease.snapshot(timeout=300) as snapshot,
         ):
             artifact = export_core(snapshot, path)
         with namespace.restoration(expected_history=history, departed=departed) as lease:
@@ -377,7 +377,7 @@ class OracleNativeRecoveryTests(OracleRestoreFixture):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "core.archive"
         with (
             namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
+            lease.snapshot(timeout=300) as snapshot,
         ):
             artifact = archive.export_core(snapshot, path)
         with (

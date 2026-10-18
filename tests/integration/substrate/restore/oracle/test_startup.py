@@ -47,6 +47,11 @@ class OracleConnectionIdentifierTests(unittest.TestCase):
         from branespace.data_layer.oracle.database.destination import OracleCoreDestination
 
         with tempfile.TemporaryDirectory() as directory:
+            from branespace.bootstrap.storage.files import _directory
+
+            (Path(directory) / "config").mkdir(mode=0o700)
+            with _directory(Path(directory), create_lock=True):
+                pass
             for profile_id in ("personal-core.v1", "managed-core.model-only.v1"):
                 profile = setup_profile(
                     Path(directory), profile_id, "branespace.storage.oracle.bundled"

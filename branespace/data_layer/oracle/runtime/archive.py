@@ -1,24 +1,21 @@
-"""Typed Core-only Oracle archives; no executable SQL is accepted from an archive."""
+"""Native Oracle Data Pump archives under exact same-instance recovery custody."""
 
 import hashlib
 import json
-import math
 import os
+import re
 import stat
-import struct
 import tempfile
 import time
-from array import array
+import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 
 import oracledb
 
-from branespace.data_layer.oracle.agents.memory.native_layout import create_generation_sql
 from branespace.data_layer.oracle.database.catalog import (
+    _VIEWS,
     fixed_catalog,
     identifier,
     native_definition,
@@ -27,24 +24,12 @@ from branespace.data_layer.oracle.database.catalog import (
     validate_native_manifest,
     vector_dimensions,
 )
-from branespace.data_layer.oracle.database.snapshot import (
-    _part,
-    _value,
-    context_rows,
-    table_columns,
-)
-from branespace.data_layer.oracle.database.statements import execute, rows
-from branespace.data_layer.oracle.extensions.record_recovery import (
-    create_record_objects,
-    drop_record_objects,
-    restore_record_grants,
-)
+from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.snapshot import table_columns
+from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.extensions.record_recovery import (
     validate_manifest as validate_record_manifest,
 )
-from branespace.data_layer.oracle.models.native_vector_indexes import create_ivf_index_sql
-from branespace.data_layer.oracle.models.native_vector_layout import INDEX_RECIPE, create_layout_sql
-from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageFingerprint,
@@ -52,12 +37,13 @@ from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
 
-TOOL_VERSION = "branespace-oracle-logical-v4"
-_MAX_LINE = 64 * 1024 * 1024
+TOOL_VERSION = "branespace-oracle-datapump-v1"
+_MAX_METADATA = 16 * 1024 * 1024
+_CHUNK = 1024 * 1024
 
 
 class NativeRestoreOutcomeUnknown(CoreStorageUnavailable):
-    """A replacement was entered; inspection, never automatic retry, must follow."""
+    """Replacement was entered; inspection, never automatic retry, must follow."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +89,7 @@ def _archive(path, *, create=False):
 def _hash(stream, deadline):
     stream.seek(0)
     digest, size = hashlib.sha256(), 0
-    while chunk := stream.read(1024 * 1024):
+    while chunk := stream.read(_CHUNK):
         _deadline(deadline)
         digest.update(chunk)
         size += len(chunk)
@@ -111,76 +97,355 @@ def _hash(stream, deadline):
     return digest.hexdigest(), size
 
 
-def _write(stream, value):
-    raw = (
-        json.dumps(
-            value, allow_nan=False, sort_keys=True, separators=(",", ":"), ensure_ascii=True
-        ).encode("ascii")
-        + b"\n"
+def _job(fingerprint, purpose):
+    if purpose not in {"E", "V", "R"} or type(fingerprint) is not CoreStorageFingerprint:
+        raise CoreStorageUnavailable("Oracle native job identity is invalid.")
+    return "BR_" + purpose + "_" + fingerprint.digest[:24].upper()
+
+
+def _unavailable(error):
+    codes = sorted(set(re.findall(r"(?:ORA|DPY|DPI)-[0-9]{4,5}", str(error))))
+    code = getattr(error.args[0], "code", None) if error.args else None
+    suffix = (
+        " (" + ",".join(codes) + ")"
+        if codes
+        else f" (native code {code})"
+        if type(code) is int
+        else ""
     )
-    if len(raw) > _MAX_LINE:
-        raise CoreStorageUnavailable("Oracle archive row exceeds its 64 MiB encoded bound.")
-    stream.write(raw)
+    return CoreStorageUnavailable("Oracle Data Pump is unavailable" + suffix + ".")
 
 
-def _read(stream, deadline):
-    _deadline(deadline)
-    raw = stream.readline(_MAX_LINE + 1)
-    if not raw or len(raw) > _MAX_LINE or not raw.endswith(b"\n"):
-        raise CoreStorageUnavailable("Oracle archive record is truncated or exceeds its bound.")
-    try:
-        return json.loads(
-            raw,
-            object_pairs_hook=json_object_without_duplicate_keys,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
+@contextmanager
+def _native_connection(destination, **options):
+    # Sanitize native facts inside the connection boundary, which otherwise
+    # intentionally hides driver details from ordinary application callers.
+    with open_connection(destination, **options) as connection:
+        try:
+            yield connection
+        except oracledb.Error as error:
+            raise _unavailable(error) from None
+
+
+def _directory_access(connection, directory):
+    return {
+        item["privilege"]
+        for item in rows(
+            connection,
+            "SELECT privilege FROM all_tab_privs WHERE table_schema='SYS' AND table_name=:1 "
+            "AND privilege IN ('READ','WRITE') AND (grantee IN (USER,'PUBLIC') OR "
+            "grantee IN (SELECT role FROM session_roles))",
+            (directory,),
         )
-    except ValueError, TypeError, UnicodeError, RecursionError:
-        raise CoreStorageUnavailable("Oracle archive record is invalid.") from None
+    }
 
 
-def _encode(value):
-    # The same tags drive fingerprints and archives. Float hex preserves the
-    # exact binary value, including signed zero; NUMBER uses decimal text.
-    encoded = _value(value)
-    return [encoded[:1].decode("ascii"), encoded[1:].decode("utf-8")]
+def _require_directory(connection, operator, runtime):
+    directory = operator.backup_directory
+    if not directory or re.fullmatch(r"[A-Z][A-Z0-9_]{0,29}", directory) is None:
+        raise CoreStorageUnavailable("Oracle backup requires a provisioned backup directory.")
+    actual = row(
+        connection,
+        "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
+        "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace FROM dual",
+    )
+    if actual != {"principal": operator.namespace, "namespace": operator.namespace}:
+        raise CoreStorageUnavailable("Oracle backup requires its exact schema owner.")
+    if _directory_access(connection, directory) != {"READ", "WRITE"}:
+        raise CoreStorageUnavailable("Oracle backup owner requires scoped directory access.")
+    with _native_connection(runtime, namespace_required=False) as ordinary:
+        if _directory_access(ordinary, directory):
+            raise CoreStorageUnavailable(
+                "Oracle backup directory must exclude the runtime account."
+            )
+    return directory
 
 
-def _decode(value, column):
-    if type(value) is not list or len(value) != 2 or any(type(item) is not str for item in value):
-        raise CoreStorageUnavailable("Oracle archive value shape is invalid.")
-    tag, text = value
-    kind = column["data_type"]
+class _Pump:
+    """Connection-local native jobs and files; no application authority is minted."""
+
+    def __init__(self, connection, directory, owner, require_custody, deadline):
+        self.connection, self.directory, self.owner = connection, directory, owner
+        self.require_custody, self.deadline = require_custody, deadline
+        self.error_codes = set()
+        self.cleanup_jobs, self.owned_files = {}, set()
+
+    def check(self):
+        self.require_custody()
+        _deadline(self.deadline)
+        self.connection.call_timeout = max(1, int((self.deadline - time.monotonic()) * 1000))
+
+    def exists(self, filename):
+        self.check()
+        with self.connection.cursor() as cursor:
+            return (
+                cursor.execute("SELECT BFILENAME(:1,:2) FROM dual", [self.directory, filename])
+                .fetchone()[0]
+                .fileexists()
+            )
+
+    def remove(self, filename):
+        if self.exists(filename):
+            with self.connection.cursor() as cursor:
+                cursor.callproc("UTL_FILE.FREMOVE", [self.directory, filename])
+        self.owned_files.discard(filename)
+
+    def download(self, filename, target):
+        self.check()
+        with self.connection.cursor() as cursor:
+            source = cursor.execute(
+                "SELECT BFILENAME(:1,:2) FROM dual", [self.directory, filename]
+            ).fetchone()[0]
+            digest, position = hashlib.sha256(), 1
+            while True:
+                self.check()
+                chunk = source.read(position, _CHUNK)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                if target is not None:
+                    target.write(chunk)
+                position += len(chunk)
+            return digest.hexdigest(), position - 1
+
+    def upload(self, filename, source, expected):
+        self.check()
+        if self.exists(filename):
+            raise CoreStorageUnavailable("Oracle native staging requires prior-job inspection.")
+        with self.connection.cursor() as cursor:
+            kind = self.connection.gettype("SYS.UTL_FILE.FILE_TYPE")
+            handle = cursor.callfunc(
+                "UTL_FILE.FOPEN", kind, [self.directory, filename, "wb", 32767]
+            )
+            self.owned_files.add(filename)
+            try:
+                digest, size = hashlib.sha256(), 0
+                while chunk := source.read(32767):
+                    self.check()
+                    digest.update(chunk)
+                    size += len(chunk)
+                    cursor.callproc("UTL_FILE.PUT_RAW", [handle, chunk, False])
+            finally:
+                cursor.callproc("UTL_FILE.FCLOSE", [handle])
+        if (digest.hexdigest(), size) != expected or self.download(filename, None) != expected:
+            raise CoreStorageUnavailable("Oracle native staged bytes differ from their archive.")
+
+    def status(self, handle, name, operation):
+        self.check()
+        with self.connection.cursor() as cursor:
+            state, errors, restarts = cursor.var(str, 128), cursor.var(int), cursor.var(int)
+            valid = cursor.var(int)
+            codes = cursor.var(str, 2048)
+            cursor.execute(
+                """DECLARE s ku$_Status; BEGIN
+                    DBMS_DATAPUMP.GET_STATUS(:h, 1+2+4+8, 0, :state, s);
+                    :errors := s.job_status.error_count;
+                    :codes := NULL;
+                    :restarts := s.job_status.restart_count;
+                    :valid := CASE WHEN s.job_status.job_name=:name AND
+                        s.job_status.operation=:operation AND s.job_status.job_mode='TABLE'
+                        AND s.job_description.owner=:owner THEN 1 ELSE 0 END;
+                    IF s.wip IS NOT NULL THEN
+                        FOR i IN 1..s.wip.COUNT LOOP
+                            IF REGEXP_LIKE(s.wip(i).LogText,'ORA-[0-9]+') THEN
+                                :errors := GREATEST(:errors,1);
+                                :codes := SUBSTR(:codes || REGEXP_SUBSTR(s.wip(i).LogText,'ORA-[0-9]+') || ',',1,2000);
+                            END IF;
+                        END LOOP;
+                    END IF;
+                    IF s.error IS NOT NULL THEN
+                        FOR i IN 1..s.error.COUNT LOOP
+                            :errors := GREATEST(:errors,1);
+                            :codes := SUBSTR(:codes || REGEXP_SUBSTR(s.error(i).LogText,'ORA-[0-9]+') || ',',1,2000);
+                        END LOOP;
+                    END IF;
+                END;""",
+                h=handle,
+                state=state,
+                errors=errors,
+                codes=codes,
+                restarts=restarts,
+                valid=valid,
+                name=name,
+                operation=operation,
+                owner=self.owner,
+            )
+            if valid.getvalue() != 1 or restarts.getvalue() != 0:
+                raise CoreStorageUnavailable("Oracle native job differs from its exact operation.")
+            self.error_codes.update(re.findall(r"ORA-[0-9]{5}", codes.getvalue() or ""))
+            return state.getvalue(), errors.getvalue()
+
+    def wait(self, handle, name, operation):
+        errors = 0
+        while True:
+            state, observed = self.status(handle, name, operation)
+            if type(observed) is not int or observed < 0:
+                raise CoreStorageUnavailable("Oracle native job status is incomplete.")
+            errors = max(errors, observed)
+            if state in {"COMPLETED", "STOPPED", "NOT RUNNING"}:
+                if state != "COMPLETED" or errors:
+                    raise CoreStorageUnavailable(
+                        "Oracle Data Pump did not complete without errors"
+                        + (
+                            " (" + ",".join(sorted(self.error_codes)) + ")"
+                            if self.error_codes
+                            else ""
+                        )
+                        + "."
+                    )
+                return
+            if state not in {"DEFINING", "EXECUTING", "IDLING", "COMPLETING", "STOPPING"}:
+                raise CoreStorageUnavailable("Oracle native job state is unsupported.")
+            time.sleep(min(0.1, max(0, self.deadline - time.monotonic())))
+
+    def finish(self, handle, name):
+        self.check()
+        with self.connection.cursor() as cursor:
+            cursor.callproc("DBMS_DATAPUMP.DETACH", [handle])
+            # VERIFY_ONLY may already have removed its master table.
+            if cursor.execute("SELECT 1 FROM user_tables WHERE table_name=:1", [name]).fetchone():
+                cursor.execute("DROP TABLE " + identifier(name) + " PURGE")
+
+    def inspect(self, name, operation):
+        """Wait/read back an existing exact job. Never start or resume it."""
+        self.check()
+        with self.connection.cursor() as cursor:
+            existing = cursor.execute(
+                "SELECT operation,job_mode FROM user_datapump_jobs WHERE job_name=:1", [name]
+            ).fetchone()
+            if existing is None:
+                if cursor.execute(
+                    "SELECT 1 FROM user_tables WHERE table_name=:1", [name]
+                ).fetchone():
+                    raise CoreStorageUnavailable("Oracle native job metadata is unrecognized.")
+                return
+            if existing != (operation, "TABLE"):
+                raise CoreStorageUnavailable("Oracle native job identity conflicts.")
+            handle = cursor.callfunc("DBMS_DATAPUMP.ATTACH", int, [name])
+        self.wait(handle, name, operation)
+        self.finish(handle, name)
+
+    def run(self, operation, name, filename, *, verify=False):
+        self.stage = "open"
+        try:
+            self._run(operation, name, filename, verify=verify)
+        except oracledb.Error as error:
+            raise CoreStorageUnavailable(
+                str(_unavailable(error)) + " Stage: " + self.stage + "."
+            ) from None
+
+    def _run(self, operation, name, filename, *, verify=False):
+        self.check()
+        with self.connection.cursor() as cursor:
+            if cursor.execute("SELECT 1 FROM user_objects WHERE object_name=:1", [name]).fetchone():
+                raise CoreStorageUnavailable("Oracle native job requires prior inspection.")
+            # Obtain the one export SCN before creating native job state. The
+            # caller retains the database writer/DDL barrier throughout.
+            scn = (
+                cursor.callfunc("DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER", int, [])
+                if operation == "EXPORT"
+                else None
+            )
+            if operation == "EXPORT" or verify:
+                self.cleanup_jobs[name] = operation
+            handle = cursor.callfunc("DBMS_DATAPUMP.OPEN", int, [operation, "TABLE", None, name])
+            self.stage = "define"
+            cursor.callproc("DBMS_DATAPUMP.ADD_FILE", [handle, filename, self.directory, None, 1])
+            if operation == "EXPORT":
+                self.owned_files.add(filename)
+            cursor.callproc(
+                "DBMS_DATAPUMP.METADATA_FILTER", [handle, "SCHEMA_EXPR", "= '" + self.owner + "'"]
+            )
+            cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "KEEP_MASTER", 1])
+            if operation == "EXPORT":
+                cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "CHECKSUM", 1])
+                cursor.callproc(
+                    "DBMS_DATAPUMP.SET_PARAMETER", [handle, "CHECKSUM_ALGORITHM", "SHA256"]
+                )
+                cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "FLASHBACK_SCN", scn])
+            else:
+                cursor.callproc(
+                    "DBMS_DATAPUMP.SET_PARAMETER", [handle, "TABLE_EXISTS_ACTION", "REPLACE"]
+                )
+                cursor.callproc(
+                    "DBMS_DATAPUMP.SET_PARAMETER",
+                    [handle, "VERIFY_ONLY" if verify else "VERIFY_CHECKSUM", 1],
+                )
+            # Exactly one dispatch. Failure from here never implies that the
+            # server stopped; the deterministic job remains available to inspect.
+            self.stage = "start"
+            cursor.callproc("DBMS_DATAPUMP.START_JOB", [handle])
+        self.stage = "wait"
+        self.wait(handle, name, operation)
+        self.stage = "finish"
+        self.finish(handle, name)
+        self.cleanup_jobs.pop(name, None)
+
+    def cancel_readonly(self, name, operation):
+        """Cancel only a capture/verification job created by this exact attempt."""
+        self.check()
+        with self.connection.cursor() as cursor:
+            existing = cursor.execute(
+                "SELECT operation,job_mode FROM user_datapump_jobs WHERE job_name=:1", [name]
+            ).fetchone()
+            if existing is None:
+                if cursor.execute(
+                    "SELECT 1 FROM user_tables WHERE table_name=:1", [name]
+                ).fetchone():
+                    raise CoreStorageUnavailable("Oracle temporary job cleanup needs inspection.")
+                return
+            if existing != (operation, "TABLE"):
+                raise CoreStorageUnavailable("Oracle temporary job identity differs.")
+            handle = cursor.callfunc("DBMS_DATAPUMP.ATTACH", int, [name])
+            state, _ = self.status(handle, name, operation)
+            if state == "COMPLETED":
+                self.finish(handle, name)
+            else:
+                cursor.callproc("DBMS_DATAPUMP.STOP_JOB", [handle, 1, 0, 0])
+                if cursor.execute(
+                    "SELECT 1 FROM user_tables WHERE table_name=:1", [name]
+                ).fetchone():
+                    raise CoreStorageUnavailable("Oracle temporary job cleanup is incomplete.")
+
+
+def _pump_for(lease, connection, deadline):
+    operator, runtime = lease._namespace._operator, lease._namespace._runtime
+    directory = _require_directory(connection, operator, runtime)
+    return _Pump(connection, directory, operator.namespace, lease._require_open, deadline)
+
+
+@contextmanager
+def _staging_pump(lease, deadline):
+    pump = None
     try:
-        if tag == "N" and text == "":
-            result = None
-        elif tag == "S" and kind in {"VARCHAR2", "CHAR", "CLOB"}:
-            result = text
-        elif tag == "I" and kind == "NUMBER":
-            result = int(text)
-        elif tag == "D" and kind == "NUMBER":
-            result = Decimal(text)
-        elif tag == "X" and kind == "RAW":
-            result = bytes.fromhex(text)
-        elif tag == "F" and kind == "BINARY_DOUBLE":
-            result = float.fromhex(text)
-            if not math.isfinite(result):
-                raise ValueError
-        elif tag == "V" and kind == "VECTOR":
-            dimensions = vector_dimensions(column)
-            if not 8 <= len(text) <= 65_536 or len(text) % 8:
-                raise ValueError
-            raw = bytes.fromhex(text)
-            count = len(raw) // 4
-            if len(raw) * 2 != len(text) or (dimensions is not None and count != dimensions):
-                raise ValueError
-            result = array("f", struct.unpack(f"<{count}f", raw))
-        else:
-            raise ValueError
-        if _encode(result) != value:
-            raise ValueError
-        return result
-    except ValueError, ArithmeticError:
-        raise CoreStorageUnavailable("Oracle archive value is invalid.") from None
+        with _native_connection(lease._namespace._operator) as connection:
+            pump = _pump_for(lease, connection, deadline)
+            yield pump
+    except BaseException as failure:
+        if pump is not None and (pump.cleanup_jobs or pump.owned_files):
+            try:
+                with _native_connection(lease._namespace._operator) as connection:
+                    cleanup = _pump_for(lease, connection, time.monotonic() + 20)
+                    for name, operation in pump.cleanup_jobs.items():
+                        cleanup.cancel_readonly(name, operation)
+                    for filename in pump.owned_files:
+                        cleanup.remove(filename)
+            except Exception:
+                failure.add_note("Oracle temporary backup state requires explicit inspection.")
+        raise
+
+
+def _metadata(snapshot, fingerprint, catalog, sequences, version, native):
+    return {
+        "format": TOOL_VERSION,
+        "fingerprint": fingerprint.to_payload(),
+        "catalog": catalog,
+        "sequences": sequences,
+        "server_version": version,
+        "namespace": snapshot._owner._namespace._operator.namespace,
+        "native_digest": native[0],
+        "native_size": native[1],
+    }
 
 
 def export_core(snapshot, archive_path):
@@ -188,133 +453,129 @@ def export_core(snapshot, archive_path):
     fingerprint = snapshot.fingerprint()
     catalog = require_catalog(snapshot._connection, transactions=snapshot._transactions)
     sequences = sequence_states(snapshot._connection)
-    header = {
-        "format": TOOL_VERSION,
-        "fingerprint": fingerprint.to_payload(),
-        "sequences": sequences,
-        "catalog": catalog,
-    }
-    with _archive(archive_path, create=True) as stream:
-        _write(stream, header)
-        for table, _count in fingerprint.table_counts:
-            _write(stream, ["table", table])
-            with context_rows(snapshot._connection, catalog, table) as records:
-                for values in records:
-                    snapshot.require_open()
-                    _write(stream, ["row", [_encode(value) for value in values]])
-            _write(stream, ["end", table])
-        _write(stream, ["complete"])
-        stream.flush()
-        os.fsync(stream.fileno())
-        digest, size = _hash(stream, snapshot._deadline)
-        # Validate the bytes actually retained, not only the pre-export state.
-        _verify(stream, catalog, fingerprint, snapshot._deadline)
-        if sequence_states(snapshot._connection) != sequences:
-            raise CoreStorageUnavailable("Oracle sequence changed during excluded export.")
-        snapshot.require_open()
-    return NativeCoreArchive(fingerprint, digest, size)
-
-
-def _records(stream, catalog, fingerprint, deadline):
-    """Parse a finite table roster and stream typed records in archive order."""
-    for table, expected_count in fingerprint.table_counts:
-        if _read(stream, deadline) != ["table", table]:
-            raise CoreStorageUnavailable("Oracle archive table roster differs.")
-        columns = table_columns(catalog, table)
-        for _ in range(expected_count):
-            record = _read(stream, deadline)
-            if (
-                type(record) is not list
-                or len(record) != 2
-                or record[0] != "row"
-                or type(record[1]) is not list
-                or len(record[1]) != len(columns)
-            ):
-                raise CoreStorageUnavailable("Oracle archive row inventory differs.")
-            yield (
-                table,
-                tuple(
-                    _decode(value, column) for value, column in zip(record[1], columns, strict=True)
-                ),
-            )
-        if _read(stream, deadline) != ["end", table]:
-            raise CoreStorageUnavailable("Oracle archive table count differs.")
-    if _read(stream, deadline) != ["complete"] or stream.read(1):
-        raise CoreStorageUnavailable("Oracle archive contains unexpected trailing records.")
-
-
-def _header(stream, fingerprint, deadline):
-    stream.seek(0)
-    header = _read(stream, deadline)
-    # JSON round-trip canonicalizes dataclass tuples to the archive's lists.
-    expected = json.loads(json.dumps(fingerprint.to_payload()))
-    if (
-        type(header) is not dict
-        or set(header) != {"format", "fingerprint", "sequences", "catalog"}
-        or header["format"] != TOOL_VERSION
-        or header["fingerprint"] != expected
-        or storage_payload_digest(header["sequences"]) != fingerprint.sequences_digest
-        or storage_payload_digest(header["catalog"]) != fingerprint.schema_digest
-    ):
-        raise CoreStorageUnavailable("Oracle archive differs from its admitted fingerprint.")
-    return header
-
-
-def _verify(stream, catalog, fingerprint, deadline):
-    header = _header(stream, fingerprint, deadline)
-    if (
-        header["catalog"] != catalog
-        or storage_payload_digest(catalog) != fingerprint.schema_digest
-        or [table for table, _count in fingerprint.table_counts]
-        != sorted(item["table_name"] for item in catalog["tables"])
-    ):
-        raise CoreStorageUnavailable("Oracle archive requires the exact admitted schema.")
-    sequences = header["sequences"]
-    expected_sequences = [
-        (item["table_name"], item["column_name"]) for item in catalog["identities"]
-    ]
-    if (
-        type(sequences) is not list
-        or any(
-            type(item) is not dict
-            or set(item) != {"table_name", "column_name", "last_number"}
-            or type(item["last_number"]) is not int
-            for item in sequences
-        )
-        or sorted((item["table_name"], item["column_name"]) for item in sequences)
-        != sorted(expected_sequences)
-    ):
-        raise CoreStorageUnavailable("Oracle archive identity sequence roster differs.")
-    digest = hashlib.sha256()
-    records = _records(stream, catalog, fingerprint, deadline)
+    name = _job(fingerprint, "E")
+    filename = name.lower() + ".dmp"
     try:
-        for table, count in fingerprint.table_counts:
-            _part(digest, table.encode("ascii"))
-            _part(
-                digest,
-                storage_payload_digest(
-                    [item["column_name"] for item in table_columns(catalog, table)]
-                ).encode("ascii"),
-            )
-            for _ in range(count):
-                actual, values = next(records)
-                if actual != table:
-                    raise CoreStorageUnavailable("Oracle archive row order differs.")
-                _part(digest, b"row")
-                for value in values:
-                    _part(digest, _value(value))
-            _part(digest, str(count).encode("ascii"))
-        if next(records, None) is not None or digest.hexdigest() != fingerprint.rows_digest:
-            raise CoreStorageUnavailable("Oracle archive row content differs from its fingerprint.")
-    except StopIteration:
-        raise CoreStorageUnavailable("Oracle archive row inventory is incomplete.") from None
-    finally:
-        records.close()
-    return sequences
+        with (
+            _archive(archive_path, create=True) as stream,
+            _staging_pump(snapshot._owner, snapshot._deadline) as pump,
+        ):
+            if pump.exists(filename):
+                raise CoreStorageUnavailable("Oracle export requires prior-job inspection.")
+            pump.run("EXPORT", name, filename)
+            with zipfile.ZipFile(
+                stream, "w", compression=zipfile.ZIP_STORED, allowZip64=True
+            ) as archive:
+                with archive.open("core.dmp", "w", force_zip64=True) as target:
+                    native = pump.download(filename, target)
+                encoded = json.dumps(
+                    _metadata(
+                        snapshot,
+                        fingerprint,
+                        catalog,
+                        sequences,
+                        pump.connection.version,
+                        native,
+                    ),
+                    allow_nan=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=True,
+                ).encode("ascii")
+                if len(encoded) > _MAX_METADATA:
+                    raise CoreStorageUnavailable(
+                        "Oracle backup catalog metadata exceeds its bound."
+                    )
+                archive.writestr("manifest.json", encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+            digest, size = _hash(stream, snapshot._deadline)
+            if snapshot.fingerprint() != fingerprint:
+                raise CoreStorageUnavailable("Oracle data changed during native capture.")
+            pump.remove(filename)
+            return NativeCoreArchive(fingerprint, digest, size)
+    except oracledb.Error as error:
+        raise _unavailable(error) from None
+
+
+def _read_metadata(archive, fingerprint, connection, current, runtime_user):
+    entries = archive.infolist()
+    if (
+        len(entries) != 2
+        or {item.filename for item in entries} != {"manifest.json", "core.dmp"}
+        or any(item.compress_type != zipfile.ZIP_STORED or item.flag_bits & 1 for item in entries)
+        or not 0 < archive.getinfo("manifest.json").file_size <= _MAX_METADATA
+    ):
+        raise CoreStorageUnavailable("Oracle archive member inventory is invalid.")
+    try:
+        value = json.loads(
+            archive.read("manifest.json"),
+            object_pairs_hook=json_object_without_duplicate_keys,
+            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
+        )
+        if (
+            type(value) is not dict
+            or set(value)
+            != {
+                "format",
+                "fingerprint",
+                "catalog",
+                "sequences",
+                "server_version",
+                "namespace",
+                "native_digest",
+                "native_size",
+            }
+            or value["format"] != TOOL_VERSION
+            or value["fingerprint"] != json.loads(json.dumps(fingerprint.to_payload()))
+            or value["server_version"] != connection.version
+            or value["namespace"]
+            != row(connection, "SELECT USER AS principal FROM dual")["principal"]
+            or storage_payload_digest(value["catalog"]) != fingerprint.schema_digest
+            or storage_payload_digest(value["sequences"]) != fingerprint.sequences_digest
+            or type(value["native_digest"]) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", value["native_digest"]) is None
+            or type(value["native_size"]) is not int
+            or value["native_size"] <= 0
+            or value["native_size"] != archive.getinfo("core.dmp").file_size
+        ):
+            raise ValueError
+        _archive_catalog(value, current, runtime_user)
+        _sequence_counters(value)
+        return value
+    except ValueError, TypeError, KeyError, UnicodeError, RecursionError:
+        raise CoreStorageUnavailable(
+            "Oracle archive differs from its retained native profile."
+        ) from None
+
+
+def _sequence_counters(metadata):
+    identities = {
+        (item["table_name"], item["column_name"]): item
+        for item in metadata["catalog"]["identities"]
+    }
+    states = metadata["sequences"]
+    if type(states) is not list or len(states) != len(identities):
+        raise CoreStorageUnavailable("Oracle identity counter inventory is invalid.")
+    counters = {}
+    for item in states:
+        if type(item) is not dict or set(item) != {"table_name", "column_name", "last_number"}:
+            raise CoreStorageUnavailable("Oracle identity counter record is invalid.")
+        key = (item["table_name"], item["column_name"])
+        definition, counter = identities.get(key), item["last_number"]
+        if (
+            definition is None
+            or key in counters
+            or type(counter) is not int
+            or not definition["min_value"] <= counter <= definition["max_value"]
+        ):
+            raise CoreStorageUnavailable("Oracle identity counter is outside its admitted profile.")
+        counters[key] = counter
+    return counters
 
 
 def _archive_catalog(header, current, runtime_user):
-    """Authenticate fixed DDL against the current adapter; dynamic DDL is generated locally."""
+    """Validate fixed DDL and dynamic layout recipes before native reconstruction."""
     catalog = header["catalog"]
     if type(catalog) is not dict or set(catalog) - {"native_vectors", "record_fields"} != set(
         current
@@ -354,147 +615,106 @@ def _archive_catalog(header, current, runtime_user):
     return catalog
 
 
-def _create_native_table(connection, obj):
-    if obj["family"] == "message":
-        statement = create_layout_sql(
-            SimpleNamespace(
-                job_id=obj["identity"],
-                vector_space=ModelEmbeddingVectorSpace.from_payload(obj["vector_space"]),
+def inspect_native_replacement(lease, fingerprint, deadline):
+    """Reconcile only the exact native job named by the retained backup identity."""
+    try:
+        with _native_connection(lease._namespace._operator) as connection:
+            pump = _pump_for(lease, connection, deadline)
+            name = _job(fingerprint, "R")
+            pump.inspect(name, "IMPORT")
+            # A completed import may have lost its acknowledgement before view
+            # recompilation. Validate existing view/trigger definitions without
+            # changing their source; no table/data replacement or native job is
+            # started here. Exact catalog verification must still succeed.
+            invalid = rows(
+                connection,
+                "SELECT object_name,object_type FROM user_objects "
+                "WHERE object_type IN ('VIEW','TRIGGER') AND status='INVALID'",
             )
-        )
-    else:
-        statement = create_generation_sql(native_definition(obj))
-    execute(connection, statement)
-
-
-def _create_native_index(connection, obj):
-    # Rebuild the physical index from its admitted recipe; the logical archive
-    # preserves vector bits and index semantics, not Oracle's internal pages.
-    recipe = dict(INDEX_RECIPE, neighbor_partitions=obj["partitions"])
-    execute(
-        connection,
-        create_ivf_index_sql(table=obj["table"], index=obj["table"] + "_A", recipe=recipe),
-    )
+            for view in invalid:
+                if view["object_type"] == "VIEW" and view["object_name"] not in _VIEWS:
+                    raise CoreStorageUnavailable("Oracle restored view is not admitted.")
+                pump.check()
+                execute(
+                    connection,
+                    "ALTER "
+                    + view["object_type"]
+                    + " "
+                    + identifier(view["object_name"])
+                    + " COMPILE",
+                )
+            pump.remove(name.lower() + ".dmp")
+    except oracledb.Error as error:
+        raise _unavailable(error) from None
 
 
 class PreparedNativeReplacement:
-    def __init__(self, lease, archive, fingerprint, catalog, current_catalog, sequences, deadline):
+    def __init__(self, lease, archive, fingerprint, catalog, current, metadata, deadline):
         self._lease, self._archive, self._fingerprint = lease, archive, fingerprint
-        self._catalog, self._sequences, self._deadline = catalog, sequences, deadline
-        self._current_catalog = current_catalog
-        self._closed = self._entered = False
+        self._catalog, self._current_catalog, self._metadata = catalog, current, metadata
+        self._deadline, self._closed, self._used = deadline, False, False
 
     def _require_open(self):
-        if self._closed:
-            raise CoreStorageUnavailable("Prepared Oracle replacement is closed.")
-        _deadline(self._deadline)
         self._lease._require_open()
+        _deadline(self._deadline)
+        if self._closed:
+            raise CoreStorageUnavailable("Oracle prepared replacement is closed.")
 
     def replace(self):
         self._require_open()
-        if self._entered:
-            raise CoreStorageUnavailable("Oracle replacement cannot be dispatched again.")
-        connection = self._lease._connection
-        if (
-            connection.transaction_in_progress
-            or require_catalog(connection) != self._current_catalog
-        ):
-            raise CoreStorageUnavailable("Oracle replacement target changed after preparation.")
-        self._entered = True
+        if self._used:
+            raise CoreStorageUnavailable("Oracle prepared replacement was already dispatched.")
+        self._used = True
+        name = _job(self._fingerprint, "R")
+        phase = "remove_constraints"
         try:
-            # No CASCADE: an external foreign reference prevents destruction.
-            # DDL commits independently; any entered failure remains closed.
-            for obj in self._current_catalog.get("native_vectors", ()):
-                if obj["present"]:
-                    self._require_open()
-                    execute(connection, "DROP TABLE " + identifier(obj["table"]) + " PURGE")
-            for obj in self._catalog.get("native_vectors", ()):
-                if obj["present"]:
-                    self._require_open()
-                    _create_native_table(connection, obj)
-                    if obj["indexed"] and obj["partitions"] == 1:
-                        _create_native_index(connection, obj)
-            drop_record_objects(
-                connection,
-                self._current_catalog.get("record_fields", []),
-                require_current=self._require_open,
-            )
-            create_record_objects(
-                connection,
-                self._catalog.get("record_fields", []),
-                require_current=self._require_open,
-            )
+            connection = self._lease._connection
+            # Only constraints belonging to this already-admitted Core catalog
+            # are removed. An external foreign key still prevents table removal.
+            admitted = {item["table_name"] for item in self._current_catalog["tables"]}
             foreign = rows(
                 connection,
-                "SELECT table_name,constraint_name FROM user_constraints WHERE "
-                "constraint_type='R' ORDER BY table_name,constraint_name",
+                "SELECT table_name,constraint_name FROM user_constraints "
+                "WHERE constraint_type='R' ORDER BY table_name,constraint_name",
             )
-            triggers = rows(
-                connection, "SELECT trigger_name FROM user_triggers ORDER BY trigger_name"
-            )
-            for item in triggers:
-                self._require_open()
-                execute(
-                    connection, "ALTER TRIGGER " + identifier(item["trigger_name"]) + " DISABLE"
-                )
             for item in foreign:
-                self._require_open()
-                execute(
-                    connection,
-                    "ALTER TABLE "
-                    + identifier(item["table_name"])
-                    + " DISABLE CONSTRAINT "
-                    + identifier(item["constraint_name"]),
-                )
-            for item in self._catalog["identities"]:
-                self._require_open()
-                execute(
-                    connection,
-                    "ALTER TABLE "
-                    + identifier(item["table_name"])
-                    + " MODIFY ("
-                    + identifier(item["column_name"])
-                    + " GENERATED BY DEFAULT AS IDENTITY)",
-                )
-            # All row replacement is one native transaction. DDL before/after
-            # it commits independently; any interruption keeps admission closed.
-            for table, _count in self._fingerprint.table_counts:
-                self._require_open()
-                execute(connection, "DELETE FROM " + identifier(table))
-            _header(self._archive, self._fingerprint, self._deadline)
-            records = _records(self._archive, self._catalog, self._fingerprint, self._deadline)
-            try:
-                for table, values in records:
+                if item["table_name"] in admitted:
                     self._require_open()
-                    columns = table_columns(self._catalog, table)
-                    parameters = [
-                        connection.createlob(oracledb.DB_TYPE_CLOB, value)
-                        if column["data_type"] == "CLOB" and value is not None
-                        else value
-                        for column, value in zip(columns, values, strict=True)
-                    ]
                     execute(
                         connection,
-                        "INSERT INTO "
-                        + identifier(table)
-                        + " ("
-                        + ",".join(identifier(item["column_name"]) for item in columns)
-                        + ") VALUES ("
-                        + ",".join(":" + str(index + 1) for index in range(len(columns)))
-                        + ")",
-                        parameters,
+                        "ALTER TABLE "
+                        + identifier(item["table_name"])
+                        + " DROP CONSTRAINT "
+                        + identifier(item["constraint_name"]),
                     )
-            finally:
-                records.close()
-            connection.commit()
+            phase = "remove_tables"
+            for table in self._current_catalog["tables"]:
+                self._require_open()
+                execute(connection, "DROP TABLE " + identifier(table["table_name"]) + " PURGE")
+            phase = "native_import"
+            with _native_connection(
+                self._lease._namespace._operator, namespace_required=False
+            ) as native:
+                pump = _pump_for(self._lease, native, self._deadline)
+                pump.run("IMPORT", name, name.lower() + ".dmp")
+                # Data Pump recreates native vector/record DDL, triggers, grants,
+                # indexes and identities. Exact inspection completes view upkeep
+                # and file cleanup, including after a lost acknowledgement.
+            phase = "identity_counters"
+            # Data Pump reconstructs identity counters from populated rows and
+            # can lose reserved cached values. Retain their exact captured high
+            # water marks, including gaps, as the existing recovery contract requires.
+            counters = _sequence_counters(self._metadata)
+            observed = {
+                (item["table_name"], item["column_name"]): item["last_number"]
+                for item in sequence_states(connection)
+            }
             for item in self._catalog["identities"]:
                 self._require_open()
-                counter = next(
-                    value["last_number"]
-                    for value in self._sequences
-                    if (value["table_name"], value["column_name"])
-                    == (item["table_name"], item["column_name"])
-                )
+                key = (item["table_name"], item["column_name"])
+                counter = counters[key]
+                if observed.get(key) == counter:
+                    continue
                 cache = "NOCACHE" if item["cache_size"] == 0 else "CACHE " + str(item["cache_size"])
                 execute(
                     connection,
@@ -505,53 +725,22 @@ class PreparedNativeReplacement:
                     + f" GENERATED ALWAYS AS IDENTITY (START WITH {counter} INCREMENT BY 1 "
                     + f"MINVALUE {item['min_value']} MAXVALUE {item['max_value']} {cache} NOCYCLE NOORDER))",
                 )
-            for item in foreign:
-                self._require_open()
-                execute(
-                    connection,
-                    "ALTER TABLE "
-                    + identifier(item["table_name"])
-                    + " ENABLE VALIDATE CONSTRAINT "
-                    + identifier(item["constraint_name"]),
-                )
-            for item in triggers:
-                self._require_open()
-                execute(connection, "ALTER TRIGGER " + identifier(item["trigger_name"]) + " ENABLE")
-                # ALTER TABLE invalidates dependent triggers; enabling alone
-                # does not recompile them. Exact catalog readback must see all
-                # enforcement valid before this replacement can be confirmed.
-                execute(
-                    connection, "ALTER TRIGGER " + identifier(item["trigger_name"]) + " COMPILE"
-                )
-            for obj in self._catalog.get("native_vectors", ()):
-                self._require_open()
-                if obj["indexed"] and obj["partitions"] == 8:
-                    _create_native_index(connection, obj)
-                if obj["granted"]:
-                    execute(
-                        connection,
-                        "GRANT SELECT,INSERT,DELETE ON "
-                        + identifier(obj["table"])
-                        + " TO "
-                        + identifier(obj["runtime_user"]),
-                    )
-            restore_record_grants(
-                connection,
-                self._catalog.get("record_fields", []),
-                require_current=self._require_open,
+            phase = "fingerprint"
+            return self._lease.confirm_replacement(
+                self._fingerprint, timeout=max(1, min(300, int(self._deadline - time.monotonic())))
             )
-            remaining = int(self._deadline - time.monotonic())
-            if remaining < 1:
-                raise CoreStorageUnavailable("Oracle replacement inspection deadline elapsed.")
-            return self._lease.confirm_replacement(self._fingerprint, timeout=min(remaining, 300))
         except BaseException as error:
             self._lease._unknown = True
             if not isinstance(error, Exception):
-                error.add_note("Oracle replacement requires inspection before any further action.")
+                error.add_note("Oracle replacement requires inspection before further action.")
                 raise
             raise NativeRestoreOutcomeUnknown(
-                "Oracle replacement outcome requires exact inspection."
-            ) from None
+                "Oracle replacement outcome requires exact inspection (stage "
+                + phase
+                + "; "
+                + type(error).__name__
+                + ")."
+            ) from (error if type(error) is CoreStorageUnavailable else None)
 
     def close(self):
         self._closed = True
@@ -577,26 +766,52 @@ def prepare_replacement(
         raise CoreStorageUnavailable("Oracle replacement belongs to another deployment.")
     deadline = time.monotonic() + timeout
     catalog = require_catalog(lease._connection)
-    with _archive(archive_path) as source, tempfile.TemporaryFile() as archive:
-        # An inode is not immutable. Authenticate a private, unlinked copy and
-        # retain that exact descriptor through dispatch, never reopen the path.
-        while chunk := source.read(1024 * 1024):
-            _deadline(deadline)
-            archive.write(chunk)
-        archive.flush()
-        digest, _size = _hash(archive, deadline)
-        if type(expected_archive_digest) is not str or digest != expected_archive_digest:
-            raise CoreStorageUnavailable("Oracle archive differs from retained provenance.")
-        archived_catalog = _archive_catalog(
-            _header(archive, expected_fingerprint, deadline),
-            catalog,
-            lease._namespace._runtime.user.upper(),
-        )
-        sequences = _verify(archive, archived_catalog, expected_fingerprint, deadline)
-        prepared = PreparedNativeReplacement(
-            lease, archive, expected_fingerprint, archived_catalog, catalog, sequences, deadline
-        )
-        try:
-            yield prepared
-        finally:
-            prepared.close()
+    try:
+        with _archive(archive_path) as source, tempfile.TemporaryFile() as held:
+            while chunk := source.read(_CHUNK):
+                _deadline(deadline)
+                held.write(chunk)
+            held.flush()
+            digest, _ = _hash(held, deadline)
+            if type(expected_archive_digest) is not str or digest != expected_archive_digest:
+                raise CoreStorageUnavailable("Oracle archive differs from retained provenance.")
+            with zipfile.ZipFile(held, "r") as archive:
+                metadata = _read_metadata(
+                    archive,
+                    expected_fingerprint,
+                    lease._connection,
+                    catalog,
+                    lease._namespace._runtime.user,
+                )
+                with _staging_pump(lease, deadline) as pump:
+                    name = _job(expected_fingerprint, "R")
+                    filename = name.lower() + ".dmp"
+                    with archive.open("core.dmp", "r") as native:
+                        pump.upload(
+                            filename, native, (metadata["native_digest"], metadata["native_size"])
+                        )
+                    pump.run("IMPORT", _job(expected_fingerprint, "V"), filename, verify=True)
+                prepared = PreparedNativeReplacement(
+                    lease,
+                    held,
+                    expected_fingerprint,
+                    metadata["catalog"],
+                    catalog,
+                    metadata,
+                    deadline,
+                )
+                try:
+                    yield prepared
+                finally:
+                    prepared.close()
+                    # A failed entered replacement may still be running on the
+                    # server. Its file/job survive for exact later inspection.
+                    if not prepared._used:
+                        with _native_connection(lease._namespace._operator) as connection:
+                            _pump_for(lease, connection, time.monotonic() + 20).remove(filename)
+    except oracledb.Error as error:
+        raise _unavailable(error) from None
+    except (zipfile.BadZipFile, RuntimeError, OSError) as error:
+        if isinstance(error, CoreStorageUnavailable):
+            raise
+        raise CoreStorageUnavailable("Oracle native archive could not be prepared.") from None

@@ -117,6 +117,20 @@ _CONNECTION_FIELDS = (
         ),
         section="accounts",
     ),
+    StorageSetupField(
+        "backup_directory",
+        "Backup directory",
+        "text",
+        "",
+        limit=30,
+        optional=True,
+        section="accounts",
+        help=(
+            "Optional until backup is configured. Enter a DBA-provisioned Oracle DIRECTORY "
+            "dedicated to this Core schema. The migration account needs READ/WRITE and execution of "
+            "DBMS_FLASHBACK; the runtime account must have no directory access."
+        ),
+    ),
 )
 
 
@@ -145,6 +159,7 @@ class OracleCoreDestination:
     tls_ca_certificate: str = ""
     connection_type: str = "service-name"
     sid: str = ""
+    backup_directory: str = ""
     schema: str = "branespace.managed_oracle_destination.v1"
 
     def __post_init__(self):
@@ -178,6 +193,11 @@ class OracleCoreDestination:
                     or value in {"SYS", "SYSTEM", "PUBLIC"}
                 ):
                     raise ValueError
+            if type(self.backup_directory) is not str or (
+                self.backup_directory
+                and re.fullmatch(r"[A-Z][A-Z0-9_]{0,29}", self.backup_directory) is None
+            ):
+                raise ValueError
             # This profile gives DDL custody to the dedicated schema owner;
             # the ordinary service uses its separately provisioned limited user.
             if self.operator_user != self.namespace or self.runtime_user == self.operator_user:
@@ -225,6 +245,7 @@ class OracleCoreDestination:
             service_name=self.service_name,
             sid=self.sid,
             namespace=self.namespace,
+            backup_directory=self.backup_directory,
             user=self.operator_user if operator else self.runtime_user,
             password=lambda: vault.read_secret(ref).reveal(),
             tls_root_certificate=Path(self.tls_root_certificate)

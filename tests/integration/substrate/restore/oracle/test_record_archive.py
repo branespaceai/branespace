@@ -34,7 +34,7 @@ class OracleRecordArchiveTests(OracleNativeRecordFieldFixture):
         archive = directory / "oracle.archive"
         with (
             namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
+            lease.snapshot(timeout=300) as snapshot,
         ):
             artifact = export_core(snapshot, archive)
         self.assertTrue(

@@ -315,9 +315,15 @@ def read_catalog(connection, *, transactions=None):
             )
     for item in index_columns:
         if item["column_name"].startswith("SYS_NC"):
-            names[item["column_name"]] = (
+            # Hidden column names repeat across tables and can be reassigned
+            # during native import. Their identity belongs to this exact index.
+            item["column_name"] = (
                 "<expression:" + item["index_name"] + ":" + str(item["column_position"]) + ">"
             )
+    for item in triggers:
+        # Data Pump appends a line ending after the complete PL/SQL definition.
+        # Preserve every token and all interior whitespace/literal contents.
+        item["trigger_body"] = item["trigger_body"].rstrip("\r\n")
     native = dict(
         oracle_major=23,
         tables=tables,

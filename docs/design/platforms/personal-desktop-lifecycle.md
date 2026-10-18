@@ -8558,3 +8558,119 @@ restoration and normal-update integration remain unfinished.
 Primary references: [Oracle DBMS_DATAPUMP](https://docs.oracle.com/en/database/oracle/oracle-database/26/arpls/DBMS_DATAPUMP.html),
 [Oracle import verification parameters](https://docs.oracle.com/en/database/oracle/oracle-database/26/sutil/parameters-available-command-line-mode-import-oracle-data-pump.html),
 and [python-oracledb LOB semantics](https://python-oracledb.readthedocs.io/en/latest/api_manual/lob.html).
+
+### R&D checkpoint — Oracle Core uses native Data Pump archives, 2026-10-18
+
+The Oracle adapter now writes a native Data Pump dump, replacing its custom JSON
+row archive. `branespace-oracle-datapump-v1` contains `core.dmp` and bounded catalog,
+identity-counter and provenance metadata in a streaming ZIP64 envelope. Application
+files remain in the separate streaming ZIP64 archive implemented earlier. The
+1 MiB buffer is a transfer chunk, not a file-size limit. The Oracle metadata parser
+retains a separate 16 MiB bound; ordinary archive payload bytes are streamed.
+
+This uses the existing typed storage recovery boundary. Driver calls, SQL, native
+file transfer and Data Pump job handling remain under `data_layer/oracle`. The
+optional `backup_directory` destination coordinate names a DBA-provisioned Oracle
+DIRECTORY dedicated to this Core schema. The schema owner needs scoped READ/WRITE
+and `DBMS_FLASHBACK` access; the ordinary runtime must have neither directory grant.
+The application does not create server directories, receive full-database Data Pump
+roles, or restore another application's schema. Physical RMAN recovery of an entire
+cohosted database is outside this same-instance application recovery operation.
+
+Capture holds the existing writer/DDL barrier, exports this admitted owner's tables
+at one SCN, streams the dump through BFILE, retains its hash and rechecks the exact
+source fingerprint. Preparation holds a private copy of the retained archive,
+validates the closed member inventory and current fixed/dynamic schema recipes,
+streams the dump back through a connection-owned UTL_FILE handle, then runs native
+verification before replacement. UTL_FILE's 32,767-byte write bound is per call.
+There is no replacement row codec or database row containing the archive.
+
+Each native operation has an exact job name derived from retained backup identity.
+Replacement dispatches once. Native status includes both error and work-in-progress
+records; an eventual COMPLETED state cannot erase an earlier failure. Interrupted
+export/verification cleanup cancels only its own read-only job and removes only
+its own temporary files. An entered replacement is not cancelled, restarted or
+replayed by that cleanup path. Its uncertain outcome leaves admission closed.
+A new recovery lease may inspect an already completed replacement without START_JOB;
+only exact catalog, row, counter and history confirmation can establish success.
+
+The native round trip exposed three concrete fidelity issues:
+
+- Data Pump adds a final line ending to PL/SQL trigger definitions. Catalog
+  normalization now removes only trailing CR/LF, preserving source tokens and
+  interior text. Generated expression-column names are normalized per index and
+  position; Oracle reuses those hidden names across different tables.
+- Two anonymous primary/unique constraints could cause native import to reuse a
+  reverse-order index and omit the original forward-order index. Their fresh-schema
+  definitions now name the constraints explicitly, preserving both access orders.
+  No existing database or canonical recovery profile was migrated or repinned.
+- Native import can reconstruct identity counters from rows and lose reserved
+  cache gaps. The adapter validates and restores the captured high-water marks,
+  then requires the existing exact fingerprint. Inspection after a lost acknowledgement
+  does not repeat data replacement or counter changes. Existing invalid view/trigger
+  definitions are recompiled before verification; their source is not rewritten.
+
+Focused commands and observed results (Python 3.14, python-oracledb 26.0.1,
+Oracle 26ai Free server 23.26.3.0.0 in newly owned disposable containers):
+
+- `python -B -m unittest -v tests.integration.substrate.restore.oracle.test_native_data_pump.OracleNativeDataPumpTests.test_exact_archive_custody_and_once_only_replacement`:
+  **1 passed in 135.725 seconds**. This verifies exact restoration, changed archive
+  bytes rejected before mutation, held bytes surviving pathname replacement and a
+  refused second replacement dispatch.
+- The same class's `test_completed_replacement_is_inspected_without_replay` and
+  `test_failed_export_cleans_only_its_readonly_job_and_preserves_source`:
+  **2 passed in 142.047 seconds**. The former loses the acknowledgement after native
+  import and counter restoration, then confirms through a fresh recovery lease with
+  native job dispatch forbidden. The latter injects export interruption and verifies
+  no remaining job/dump and an unchanged exact source fingerprint.
+- `python -B -m unittest -v tests.integration.substrate.restore.oracle.test_record_archive.OracleRecordArchiveTests.test_backup_restore_preserves_native_fields_without_plugin_sources`:
+  **1 passed in 273.196 seconds**. Native plugin field tables, relationships and
+  values, including empty CLOB versus null, survive replacement without plugin files;
+  the new history closes admission for the old provider.
+- `python -B -m unittest -v tests.integration.substrate.restore.native_vectors.test_oracle.OracleIndexedArchiveTests.test_native_ivf_vectors_and_catalog_survive_actual_replacement`:
+  **1 passed in 117.141 seconds**. A real provisioned 768-dimensional layout with
+  16 vectors and an IVF index is exported, its vectors are deleted, then the native
+  dump restores exact vector bytes and the complete admitted dynamic catalog. The
+  fixture first corrected its dimension assumption and reused the existing snapshot
+  transaction; those two failed fixture runs are not counted as product evidence.
+- `python -B -m unittest -v tests.integration.substrate.restore.oracle.test_vector_archive.OracleVectorArchiveTests.test_exact_vectors_and_lexical_terms_survive_native_replacement tests.integration.substrate.restore.oracle.test_native_data_pump.OracleNativeDataPumpTests.test_entered_unknown_replacement_stays_closed`:
+  **2 passed in 350.816 seconds**. Native variable-width float32 vectors and lexical
+  terms are restored after synthetic deletion, newer work is not replayed, and an
+  entered uncertain replacement cannot be dispatched twice or reopen admission.
+- `python -B -m unittest -q tests.unit.substrate.storage.test_oracle_archive_vectors tests.unit.substrate.storage.test_oracle_native_archive tests.integration.substrate.restore.oracle.test_startup.OracleConnectionIdentifierTests`:
+  **19 passed in 0.621 seconds**. These cover exact float32 bits/dimensions, bounded
+  stream reads, closed archive members, counter validation, job failure/no-replay,
+  scoped directory access, inert destination parsing and sanitized numeric errors.
+- `python -B -m unittest -v tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **6 passed in 1.193 seconds**.
+
+Failure evidence and remaining scope are explicit. One earlier isolated import
+reported ORA-39002 with native master state FAIL and zero job error count; its cause
+was not established. Later exact restoration and lost-acknowledgement checks passed,
+but they do not explain that failure. Numeric native code chains and native phases
+are now retained without SQL, credentials or message contents. A later two-test batch
+printed success for `test_restoration_history_and_no_replay`, then hit its overall
+480-second runner deadline during `test_entered_unknown_replacement_stays_closed`.
+That interrupted result is not a pass; the same unknown-replacement scenario later
+passed in the fresh-fixture batch recorded above. The earlier container showed
+substantial memory-pressure events and no OOM kill; this is observed contention,
+not proof of the timeout's cause. The runner removed that container and its generated credentials.
+The record restore above used a fresh fixture, without changing the existing user
+`oracle-free` database.
+
+The current adapter still uses the existing bounded 300-second operation budget.
+Large-database duration, cancellation and operator-configurable budgets need their
+own focused treatment; these results do not qualify enterprise-scale backups.
+Windows file/native transport, personal capture wiring for every provider,
+non-secret configuration capture, matched database/file manifest coordination,
+restoration UI and normal update integration remain separate open work. No release qualification, canonical
+profile regeneration, source repinning or public/staging deployment is performed.
+
+The final challenge pass covered scoped job/file cleanup, persistent native jobs,
+exact catalog/row/counter restoration, native IVF data, plugin fields, held archive
+bytes and failure admission. Scoped Ruff checks and formatting passed for all 14
+changed Python files. The structure checker passed for the Oracle adapter and the
+affected test directories; `git diff --check` and the changed-file secret-pattern
+check passed. No exhaustive suite ran. Both owned fixtures and their transient
+credentials were removed; the main development checkout and existing user database
+were left unchanged. All source changes remain on the private R&D branch.

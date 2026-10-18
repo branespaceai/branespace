@@ -122,7 +122,7 @@ CREATE TABLE conversation_agent_turn_attachments (
     size_bytes NUMBER(10) NOT NULL CHECK (size_bytes BETWEEN 0 AND 16777216),
     egress_confirmed NUMBER(1) NOT NULL CHECK (egress_confirmed=1),
     PRIMARY KEY (turn_id,position),
-    UNIQUE (turn_id,artifact_version_id)
+    CONSTRAINT conversation_turn_version_uk UNIQUE (turn_id,artifact_version_id)
 )
 /
 CREATE INDEX conversation_turn_attachment_version_idx

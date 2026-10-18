@@ -112,6 +112,9 @@ class OracleRestoreLease:
         ):
             raise CoreStorageUnavailable("Oracle backup belongs to another deployment.")
         deadline = time.monotonic() + timeout
+        from branespace.data_layer.oracle.runtime.archive import inspect_native_replacement
+
+        inspect_native_replacement(self, expected_fingerprint, deadline)
         settling_deadline = min(deadline, time.monotonic() + 5)
         while True:
             self._require_open()
@@ -240,7 +243,7 @@ class OracleManagedStorageRestoration:
 
         if native_tool_directory is not None:
             raise CoreStorageUnavailable(
-                "Oracle logical recovery does not use an external tool directory."
+                "Oracle Data Pump uses its configured server directory, not a local tool directory."
             )
         with (
             self._namespace.capture(expected_history=expected_history, departed=departed) as lease,

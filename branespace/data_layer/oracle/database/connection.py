@@ -221,6 +221,7 @@ class OracleDestination:
     tls_root_sha256: str | None = None
     local_tcp: bool = False
     sid: str = ""
+    backup_directory: str = ""
 
     def __post_init__(self) -> None:
         if (
@@ -235,6 +236,10 @@ class OracleDestination:
         for value in (self.user, self.namespace):
             if type(value) is not str or not _NAME.fullmatch(value) or value in ("SYS", "SYSTEM"):
                 raise ValueError("A dedicated Oracle user and namespace are required.")
+        if type(self.backup_directory) is not str or (
+            self.backup_directory and not _NAME.fullmatch(self.backup_directory)
+        ):
+            raise ValueError("Oracle backup directory name is invalid.")
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("Oracle destination port is invalid.")
         if self.local_tcp and self.host not in ("127.0.0.1", "::1"):

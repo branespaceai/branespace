@@ -90,6 +90,15 @@ class OracleFixture:
             cursor.execute(
                 f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW TO {owner}"
             )
+        backup_directory = os.environ.get("BRANESPACE_TEST_ORACLE_PUMP_DIRECTORY", "")
+        if backup_directory:
+            import re
+
+            if re.fullmatch(r"[A-Z][A-Z0-9_]{0,29}", backup_directory) is None:
+                raise RuntimeError("Disposable Oracle backup directory is invalid.")
+            with cls.admin() as connection, connection.cursor() as cursor:
+                cursor.execute("GRANT EXECUTE ON SYS.DBMS_FLASHBACK TO " + owner)
+                cursor.execute("GRANT READ,WRITE ON DIRECTORY " + backup_directory + " TO " + owner)
         cls.owner = OracleDestination(
             host="127.0.0.1",
             port=ready["port"],
@@ -98,6 +107,7 @@ class OracleFixture:
             namespace=owner,
             password=lambda: owner_password,
             local_tcp=True,
+            backup_directory=backup_directory,
         )
         cls.runtime = replace(cls.owner, user=runtime, password=lambda: runtime_password)
         cls.initialization_identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "1" * 64)
@@ -143,6 +153,36 @@ class OracleFixture:
 
     @classmethod
     def drop_users(cls):
+        # Native Data Pump jobs survive a disconnected test client. Cancel only
+        # jobs in this fixture's newly generated owner before removing its users.
+        owner = getattr(cls, "owner", None)
+        if owner is not None and owner.user in cls.created_users and owner.backup_directory:
+            import re
+
+            with oracledb.connect(
+                user=owner.user, password=owner.password(), **cls.native
+            ) as native:
+                native.call_timeout = 20000
+                with native.cursor() as cursor:
+                    jobs = cursor.execute(
+                        "SELECT job_name,state FROM user_datapump_jobs"
+                    ).fetchall()
+                    for name, state in jobs:
+                        if re.fullmatch(r"BR_[EVR]_[0-9A-F]{24}", name) is None:
+                            raise RuntimeError("Unrecognized job in disposable Oracle fixture.")
+                        if state != "NOT RUNNING":
+                            handle = cursor.callfunc("DBMS_DATAPUMP.ATTACH", int, [name])
+                            cursor.callproc("DBMS_DATAPUMP.STOP_JOB", [handle, 1, 0, 0])
+                        if cursor.execute(
+                            "SELECT 1 FROM user_tables WHERE table_name=:1", [name]
+                        ).fetchone():
+                            cursor.execute('DROP TABLE "' + name + '" PURGE')
+                        filename = (name.replace("BR_V_", "BR_R_", 1)).lower() + ".dmp"
+                        source = cursor.execute(
+                            "SELECT BFILENAME(:1,:2) FROM dual", [owner.backup_directory, filename]
+                        ).fetchone()[0]
+                        if source.fileexists():
+                            cursor.callproc("UTL_FILE.FREMOVE", [owner.backup_directory, filename])
         with cls.admin() as connection, connection.cursor() as cursor:
             for name in reversed(cls.created_users):
                 cursor.execute(f"DROP USER {name} CASCADE")
