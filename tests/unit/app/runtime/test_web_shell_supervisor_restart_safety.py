@@ -490,7 +490,13 @@ class WebShellStorageSetupTransitionTests(unittest.TestCase):
             )
         )
         self.enterContext(patch(prefix + "_probe_shell"))
-        self.shutdown = self.enterContext(patch(prefix + "_shutdown_children"))
+
+        def settle(children):
+            # Model completed native cleanup, including observable process exit.
+            for child in children:
+                child.process.poll.return_value = 0
+
+        self.shutdown = self.enterContext(patch(prefix + "_shutdown_children", side_effect=settle))
 
     def _shell(self, **kwargs):
         self.order.append("shell")

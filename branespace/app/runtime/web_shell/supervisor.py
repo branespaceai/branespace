@@ -359,9 +359,7 @@ class WebShellSession:
             with self._lock:
                 if self._closed:
                     return
-                self._closed = True
                 children = self._children
-                self._children = []
                 materialized = self._materialized
                 runtime_parent = self._runtime_parent
                 core_listener = self._core_listener
@@ -369,13 +367,20 @@ class WebShellSession:
                 runtime_lock = self._runtime_lock
                 control_listener = self._control_listener
                 control_thread = self._control_thread
+            control_listener.close()
+            control_thread.join(timeout=1.0)
+            _shutdown_children(children)
+            if any(child.process.poll() is None for child in children):
+                raise WebShellLaunchError("Web Shell child settlement is incomplete.")
+            # A failed or uncertain child cleanup retains the same handles,
+            # home lock and selected-storage gate for an explicit retry.
+            with self._lock:
+                self._closed = True
+                self._children = []
             try:
-                control_listener.close()
-                control_thread.join(timeout=1.0)
-                _shutdown_children(children)
-            finally:
                 core_listener.close()
                 shell_listener.close()
+            finally:
                 runtime_lock.close()
                 self._storage_runtime_gate.__exit__(None, None, None)
                 with suppress(OSError):
@@ -899,9 +904,12 @@ def _shutdown_children(children: list[_Child]) -> None:
     by_role = {child.role: child for child in children}
     ordered = [by_role[role] for role in ("Shell", "Core") if role in by_role]
     for child in ordered:
-        _close_quietly(child.parent_liveness_descriptor)
-        if child.control is not None:
-            child.control.close()
+        descriptor, child.parent_liveness_descriptor = child.parent_liveness_descriptor, -1
+        _close_quietly(descriptor)
+        channel, child.control = child.control, None
+        if channel is not None:
+            with suppress(OSError):
+                channel.close()
     failure: BaseException | None = None
     for child in ordered:
         grace = CORE_SHUTDOWN_SECONDS if child.role == "Core" else WEB_SHELL_SHUTDOWN_SECONDS
@@ -911,8 +919,11 @@ def _shutdown_children(children: list[_Child]) -> None:
             if failure is None:
                 failure = exc
     for child in ordered:
-        child.output.join()
-        child.errors.join()
+        if child.process.poll() is not None:
+            child.output.join()
+            child.errors.join()
+        elif failure is None:
+            failure = WebShellLaunchError("Web Shell child settlement is incomplete.")
     if failure is not None:
         raise failure
 

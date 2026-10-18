@@ -7107,3 +7107,51 @@ restart instances. Native Windows transport, packaged process rehearsal, automat
 record-schema activation, full package-manager updates and release qualification
 remain unfinished. The live development home and public environments were not
 changed.
+
+
+## Supervisor settlement custody checkpoint — 2026-10-18
+
+R&D only. While preparing the exact native update shutdown handoff, a disposable
+subprocess reproduction found that failed child cleanup released the installed
+runtime lock while the child was still alive. The same cleanup path also released
+selected-storage custody and marked the supervisor closed, preventing a retry.
+
+The supervisor now retains its children, runtime lock, storage runtime gate and
+materialized application until native child exit is observed. Cleanup can be
+retried against the same retained handles. The shared shutdown helper independently
+checks actual exit before reporting settlement; a helper return is insufficient.
+Consumed liveness descriptors and control channels are detached before closing, so
+a later retry cannot close an unrelated descriptor that reused the old number.
+Output tails are joined only after process exit. The existing successful-shutdown
+test fixture now models observable child exit instead of only returning success.
+
+The focused challenge covers failed settlement, falsely successful cleanup,
+descriptor reuse and a second cleanup attempt. New tests use an owned disposable
+POSIX subprocess plus real installed-runtime and selected-storage locks. While the
+child remains alive, another runtime cannot acquire the home lock and storage
+maintenance cannot acquire exclusive custody. After the owned child exits, an
+explicit retry releases both gates and repeated successful cleanup is idempotent.
+
+```sh
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.unit.app.server.test_supervisor_settlement \
+  tests.unit.app.runtime.test_web_shell_supervisor \
+  tests.unit.app.runtime.test_web_shell_supervisor_restart_safety
+# 39 passed; 0.446 seconds.
+```
+
+The baseline failed two cases; its log is
+`/private/tmp/brane-supervisor-custody-before-20261018.log`. The final focused log is
+`/private/tmp/brane-supervisor-custody-real-locks-final-20261018.log`. An intermediate
+sandboxed run could not bind the localhost sockets required by two existing tests;
+the final run used the approved disposable-test execution context. Ruff, formatting,
+three affected-directory structure checks and `git diff --check` pass. The new
+module has an explicit unit-tier assignment; no global test inventory or release
+evidence was regenerated.
+
+This correction preserves retryable custody while the supervisor process remains
+alive. It does not make forced termination update readiness, survive supervisor
+process death, retain shared application custody through descendants, or implement
+the exact prepared shutdown/installer-intent/replacement/restart workflow. Those
+normal-update requirements remain open. Native Windows settlement is unverified.
+The development instance, main checkout and public environments were not changed.
