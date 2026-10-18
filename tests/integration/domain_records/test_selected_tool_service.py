@@ -1,5 +1,6 @@
 """Real plugin host-service effects retain selected storage and private authority."""
 
+import asyncio
 import os
 import tempfile
 import unittest
@@ -147,27 +148,6 @@ class SelectedRecordToolContract(SelectedRecordToolFixture):
             domain_record_declaration_digest,
         )
 
-        captured = []
-
-        def update():
-            (record,) = self.read_contacts().records
-            captured.append(record.record_id)
-            return dict(
-                operation="update",
-                record_type_id="crm.contact.v2",
-                record_id=record.record_id,
-                expected_revision=1,
-                document=insert_contact()["document"] | {"full_name": "Changed after report"},
-            )
-
-        def remove():
-            return dict(
-                operation="delete",
-                record_type_id="crm.contact.v2",
-                record_id=captured[0],
-                expected_revision=2,
-            )
-
         with patch.object(
             _UncachedProfileMetadata,
             "materialize",
@@ -175,24 +155,7 @@ class SelectedRecordToolContract(SelectedRecordToolFixture):
                 "Historical references unexpectedly bypassed the metadata cache"
             ),
         ):
-            turn = self.run_statements(
-                [
-                    insert_contact(),
-                    {
-                        "operation": "report",
-                        "title": "Captured contacts",
-                        "query_description": "The original contact names",
-                        "select": {
-                            "record_type_id": "crm.contact.v2",
-                            "limit": 5,
-                            "where": {"field": "full_name", "op": "contains", "value": "Selected"},
-                            "order_by": [{"field": "full_name", "direction": "asc"}],
-                        },
-                    },
-                    update,
-                    remove,
-                ]
-            )
+            turn, captured = self.capture_contact_report_history()
         self.assertEqual(turn.state.value, "completed")
         self.assertEqual(
             [e.payload["effect_certainty"] for e in self.tool_settlements()],
@@ -376,6 +339,67 @@ class SQLiteRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
     def setUp(self):
         self.setup_records(test_profile.SQLiteProfileTests.setUp)
 
+    def test_personal_snapshot_restores_report_history_from_one_database(self):
+        from branespace.app.services.backups.commands import (
+            create_node_snapshot,
+            restore_node_snapshot,
+        )
+        from branespace.app.services.backups.queries import verify_node_snapshot
+        from branespace.app.services.extensions.domain_records.queries import (
+            query_domain_records,
+            read_domain_record,
+        )
+        from branespace.kernel.domain.extensions.domain_records import (
+            domain_record_declaration_digest,
+        )
+
+        turn, (contact_id,) = self.capture_contact_report_history()
+        self.assertEqual(turn.state.value, "completed")
+        request = self.record_type.schema_request
+        declaration = next(
+            item for item in request.declarations if item.record_type_id == "crm.query_report.v2"
+        )
+        arguments = self.record_arguments() | {
+            "record_type_id": declaration.record_type_id,
+            "declaration_digest": domain_record_declaration_digest(request.plugin_id, declaration),
+        }
+        (saved,) = query_domain_records(**arguments, limit=50, cursor=None).records
+        original = read_domain_record(**arguments, record_id=saved.record_id)
+        with self.records.snapshot() as session:
+            source = session.record_fields.resolve_version(
+                request=request, record_type_id="crm.contact.v2", record_id=contact_id, revision=1
+            )
+        asyncio.run(self.mounted.stop())
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        snapshot, restored = directory / "snapshot", directory / "restored"
+        create_node_snapshot(app_home=self.home, destination=snapshot, node_is_stopped=True)
+        verified = verify_node_snapshot(snapshot)
+        self.assertEqual([entry.path for entry in verified.databases], ["data/branespace.sqlite3"])
+        restore_node_snapshot(snapshot_path=snapshot, app_home=restored)
+        reader = authority.CoreLocalRecordStorage(restored)
+        arguments.update(app_home=restored, storage=reader)
+        recovered = read_domain_record(**arguments, record_id=saved.record_id)
+        self.assertEqual(recovered.document, original.document)
+        self.assertEqual(recovered.record.record_id, saved.record_id)
+        with reader.snapshot() as session:
+            session.record_fields.require_prepared(request)
+            self.assertEqual(
+                session.record_fields.resolve_version(
+                    request=request,
+                    record_type_id="crm.contact.v2",
+                    record_id=contact_id,
+                    revision=1,
+                ),
+                source,
+            )
+            self.assertEqual(
+                session.record_fields.read(
+                    request=request, record_type_id="crm.contact.v2", version=source.key
+                )["full_name"],
+                recovered.document["rows"][0]["full_name"],
+            )
+        self.assertEqual(reader.principal, self.records.principal)
+
     reopen = test_profile.SQLiteProfileTests.reopen
 
 
@@ -403,3 +427,142 @@ class PostgreSQLRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
 
     def reopen(self):
         return self.native_records.provider()
+
+    def test_native_restore_preserves_report_history_and_removes_later_prepared_tables(self):
+        from branespace.app.services.extensions.domain_records.queries import (
+            query_domain_records,
+            read_domain_record,
+        )
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.data_layer.postgresql.database.native_tools import (
+            export_core,
+            prepare_replacement,
+        )
+        from branespace.data_layer.postgresql.database.object_manifest import capture_object_roster
+        from branespace.data_layer.postgresql.extensions.record_schema import schema_plan
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.domain.extensions.domain_records import (
+            domain_record_declaration_digest,
+        )
+        from tests.integration.substrate.restore.native.native_tools_fixture import (
+            DockerPostgreSQLTools,
+        )
+        from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
+
+        turn, (contact_id,) = self.capture_contact_report_history()
+        self.assertEqual(turn.state.value, "completed")
+        request = self.record_type.schema_request
+        declaration = next(
+            item for item in request.declarations if item.record_type_id == "crm.query_report.v2"
+        )
+        arguments = self.record_arguments() | {
+            "record_type_id": declaration.record_type_id,
+            "declaration_digest": domain_record_declaration_digest(request.plugin_id, declaration),
+        }
+        (saved,) = query_domain_records(**arguments, limit=50, cursor=None).records
+        original = read_domain_record(**arguments, record_id=saved.record_id)
+        with self.records.snapshot() as session:
+            source = session.record_fields.resolve_version(
+                request=request, record_type_id="crm.contact.v2", record_id=contact_id, revision=1
+            )
+        self.assertEqual(original.document["rows"][0]["revision"], 1)
+        self.assertEqual(self.read_contacts().records, ())
+        asyncio.run(self.mounted.stop())
+
+        native = self.native_records
+        history = native.enroll()
+        old_reader = authority.CoreLocalRecordStorage(
+            self.home, provider=native.provider(history), expected_history=history
+        )
+        arguments["storage"] = old_reader
+        self.assertEqual(
+            read_domain_record(**arguments, record_id=saved.record_id).document, original.document
+        )
+        namespace = native.bound_namespace(history)
+        departed = namespace.drain()
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        archive = directory / "crm.dump"
+        tools = DockerPostgreSQLTools(native.operator)
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            self.assertEqual(capture_object_roster(snapshot), ())
+            artifact = export_core(snapshot, tools, native.operator, archive)
+        self.assertTrue(
+            any(name.startswith("dr_") for name, _ in artifact.fingerprint.table_counts)
+        )
+
+        # A later plugin preparation must disappear when restoring this older
+        # archive; it cannot survive as an unowned table or stale runtime grant.
+        later = RecordSchemaRequest(
+            PLUGIN, "1.0.0", "sha256:" + "b" * 64, None, (record_declaration("after_backup"),)
+        )
+        later_tables = {
+            item.name
+            for group in schema_plan(later).objects
+            for item in group
+            if item.kind == "table"
+        }
+        with namespace.maintenance() as custody:
+            custody.prepare_record_schema(later)
+        departed = namespace.drain()
+        transition = replace(
+            native.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+            backup_event_id=artifact.fingerprint.event_id,
+            backup_event_sequence=artifact.fingerprint.event_sequence,
+        )
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with prepare_replacement(
+                lease,
+                tools,
+                native.operator,
+                archive,
+                artifact.archive_digest,
+                artifact.fingerprint,
+            ) as prepared:
+                self.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_session, scope):
+                restored = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, restored)
+        with self.assertRaises(authority.DomainRecordAuthorityUnavailable):
+            read_domain_record(**arguments, record_id=saved.record_id)
+        reader = authority.CoreLocalRecordStorage(
+            self.home, provider=native.provider(restored), expected_history=restored
+        )
+        arguments["storage"] = reader
+        recovered = read_domain_record(**arguments, record_id=saved.record_id)
+        self.assertEqual(recovered.document, original.document)
+        self.assertEqual(recovered.record.record_id, saved.record_id)
+        with reader.snapshot() as session:
+            session.record_fields.require_prepared(request)
+            self.assertEqual(
+                session.record_fields.resolve_version(
+                    request=request,
+                    record_type_id="crm.contact.v2",
+                    record_id=contact_id,
+                    revision=1,
+                ),
+                source,
+            )
+            self.assertEqual(
+                session.record_fields.read(
+                    request=request, record_type_id="crm.contact.v2", version=source.key
+                )["full_name"],
+                recovered.document["rows"][0]["full_name"],
+            )
+        with open_connection(native.operator) as connection:
+            names = {
+                row["tablename"]
+                for row in connection.execute(
+                    "SELECT tablename FROM pg_tables WHERE schemaname=current_schema()"
+                )
+            }
+        self.assertFalse(names & later_tables)
+        with native.provider(restored).session(readonly=True) as session, session.read_snapshot():
+            # Opening the runtime session revalidates its exact grants, including
+            # removal of permissions for the later preparation.
+            session.record_fields.require_prepared(request)
+        self.assertEqual(reader.principal, old_reader.principal)

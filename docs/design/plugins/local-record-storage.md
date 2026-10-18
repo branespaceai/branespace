@@ -1214,3 +1214,57 @@ rewritten, and the new files remain below the limits. Permanent record deletion,
 remaining plugin-owner normalization, dynamic backup/restore and idle-service
 preparation coordination are still unfinished. No dev-home data, main checkout,
 release pin, public deployment or remote Supabase database changed.
+
+
+## Actual CRM report recovery checkpoint — 2026-10-18
+
+R&D only. The actual CRM worker's create/report/replace/tombstone scenario now
+also passes two focused recovery paths. The shared fixture keeps the existing
+command and report assertions unchanged.
+
+The stopped personal SQLite snapshot contains one database,
+`data/branespace.sqlite3`. Restoring into a separate disposable home preserves
+the saved report, its exact original contact revision, the prepared native
+field schema and the private principal. The original home is retained by this
+snapshot workflow; this does not claim in-place history fencing.
+
+Native PostgreSQL capture/restore preserves the same actual report and exact
+historical reference. The test prepares another plugin schema after capture,
+then restores the earlier archive and verifies that those later tables and
+runtime grants disappear. The prior history-bound reader is rejected; a newly
+bound reader resolves the original report and contact revision. The restoration
+transition uses the archive's event head, independent of the later preparation.
+This scenario has no external object payloads, and its captured object roster
+is empty. It proves the adapter recovery path, not the complete installed
+service's user-facing backup coordinator.
+
+Focused commands (both plugin-root variables select the isolated checkout):
+
+```sh
+BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. python -B -m unittest -q \
+  tests.integration.domain_records.test_selected_tool_service.SQLiteRecordToolTests.test_actual_crm_report_preserves_typed_query_and_exact_source_version
+# 1 passed, 11.935 seconds after extracting the shared scenario.
+
+BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py \
+  tests.integration.domain_records.test_selected_tool_service.PostgreSQLRecordToolTests.test_native_restore_preserves_report_history_and_removes_later_prepared_tables
+# 1 passed, 56.152 seconds; the runner removed its owned container.
+
+BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. python -B -m unittest -q \
+  tests.integration.domain_records.test_selected_tool_service.SQLiteRecordToolTests.test_personal_snapshot_restores_report_history_from_one_database
+# 1 passed, 12.837 seconds.
+```
+
+The first PostgreSQL attempt failed in the test's object-name enumeration after
+successful capture: the schema plan groups objects by layout. The corrected
+fixture enumerates those groups; no production change was needed. Ruff,
+formatting, the scoped directory structure check and `git diff --check` pass.
+No broader suite was rerun for these test-only changes. Native CRM recovery on
+Oracle, MySQL and SQL Server, full service orchestration, the complete disposable
+integrated rehearsal and release qualification remain unrun. Permanent deletion
+and idle-service schema preparation remain separate unfinished work.

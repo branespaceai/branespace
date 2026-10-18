@@ -74,6 +74,48 @@ class SelectedRecordToolFixture(ToolResultFixture):
                 if record.declaration.record_type_id == "crm.contact.v2"
             )
 
+    def capture_contact_report_history(self):
+        captured = []
+
+        def update():
+            (record,) = self.read_contacts().records
+            captured.append(record.record_id)
+            return dict(
+                operation="update",
+                record_type_id="crm.contact.v2",
+                record_id=record.record_id,
+                expected_revision=1,
+                document=insert_contact()["document"] | {"full_name": "Changed after report"},
+            )
+
+        def remove():
+            return dict(
+                operation="delete",
+                record_type_id="crm.contact.v2",
+                record_id=captured[0],
+                expected_revision=2,
+            )
+
+        turn = self.run_statements(
+            [
+                insert_contact(),
+                {
+                    "operation": "report",
+                    "title": "Captured contacts",
+                    "query_description": "The original contact names",
+                    "select": {
+                        "record_type_id": "crm.contact.v2",
+                        "limit": 5,
+                        "where": {"field": "full_name", "op": "contains", "value": "Selected"},
+                        "order_by": [{"field": "full_name", "direction": "asc"}],
+                    },
+                },
+                update,
+                remove,
+            ]
+        )
+        return turn, captured
+
     def prepare_fixture_record_schema(self, plugin_id):
         from branespace.app.runtime.plugins.sources import (
             discover_activation_manifest_candidates,
