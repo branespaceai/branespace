@@ -104,6 +104,18 @@ class LocalObjectStore:
 
         return StoredObject(object_id=object_id, size_bytes=len(content))
 
+    def export_to(self, object_id: ObjectId, destination) -> StoredObject:
+        """Stream one verified object into a backup member."""
+        from .transfer import export_object
+
+        return export_object(self, object_id, destination)
+
+    def import_from(self, object_id: ObjectId, source, *, size_bytes: int) -> StoredObject:
+        """Restore one verified backup member without overwriting existing content."""
+        from .transfer import import_object
+
+        return import_object(self, object_id, source, size_bytes=size_bytes)
+
     def get(self, object_id: ObjectId) -> bytes:
         with _open_object_parent_for_read(self._root, object_id) as custody:
             parent_descriptor = custody.prefix_descriptor

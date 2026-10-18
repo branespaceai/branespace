@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
@@ -24,7 +25,6 @@ from branespace.app.services.agents.sessions.lifecycle.private_storage import (
 from branespace.app.services.governance.managed_access.access_token import (
     ManagedAccessTokenVerifier,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     ManagedPendingInputCapture,
 )
@@ -153,8 +153,8 @@ class ManagedRestoreExclusionApplicationTests(unittest.TestCase):
             "/unused-test-transport",
         )
         self.assertEqual(backup["object_count"], 0)
-        archived_objects = LocalObjectStore(root=self.root / "backup" / "objects")
-        self.assertFalse(archived_objects.exists(self.doomed_body.object_id))
+        with ZipFile(self.root / "backup" / "objects.zip") as archived_objects:
+            self.assertNotIn(self.doomed_body.object_id.value, archived_objects.namelist())
         self.command("resume")
         with self.writer() as (session, scope):
             session.pending_inputs.update(

@@ -8245,3 +8245,65 @@ restoration, update integration and other adapters' personal capture remain pend
 No real home, dev Core, provider release pin, compatibility lock or public artifact
 was changed. Native tests used only an owned local PostgreSQL container and generated
 credentials, removed after verification. No release qualification was performed.
+
+
+### R&D checkpoint — standard ZIP64 physical-file backup, 2026-10-18
+
+Physical-file capture and restore now use Python's standard zipfile implementation,
+ZIP64 members and fixed 1 MiB transfer buffers. The former 1 MiB per-file and 64 MiB
+total-byte caps are removed, without replacement byte caps. File size affects I/O
+time and required disk space.
+
+The archive is objects.zip, with exact content bytes named by digest. Original names
+and business references remain in the selected database. ZIP's stored method avoids
+recompressing media. The existing digest-bound roster identifies expected members;
+object manifest schema 2 rejects the old private prototype layout. Capture creates a
+private ZIP exclusively and publishes roster metadata after closing/synchronizing it.
+Failure removes only its own incomplete ZIP and cannot publish a complete receipt.
+
+Restore verifies expected regular members, hashes and lengths, then publishes them
+through the existing content-addressed store. ZIP entries never choose destination
+paths. Corruption, unsafe links, duplicate/unexpected members and changed file identity
+fail explicitly. An exact existing file can settle lost file-publication acknowledgement;
+this never authorizes native database replacement replay. Newer files and permanent
+deletion exclusions retain their behavior.
+
+Focused commands used the repository Python 3.14 environment:
+
+- python -B -m unittest -v
+  tests.integration.substrate.restore.custody.test_backup_objects
+  tests.integration.substrate.restore.custody.test_backup_archive
+- python -B -m unittest -v
+  tests.integration.substrate.objects.test_object_transfer
+  tests.integration.substrate.objects.test_object_store.LocalObjectStoreTests
+  tests.architecture.application.test_backup_storage_boundary
+- python -B -m unittest -v tests.integration.substrate.objects.test_object_transfer
+- python -B -m unittest -v
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_bootstrap_does_not_import_app_data_layer_or_surfaces
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers
+
+**52 distinct focused cases passed** after correcting the ten new tests' missing
+source/target-directory fixture setup. This includes a real 1 GiB sparse-source to
+ZIP64 to restored-file round trip, verified by SHA-256 with peak Python allocation
+below 16 MiB and whole-file object APIs disabled. Other cases cover source mutation,
+partial writes, lost acknowledgement, empty files, corrupt/truncated/overlong members,
+concurrent identical publication and symlink/hardlink refusal. Logs are under
+/private/tmp/brane-zip64-{backup,transfer,transfer-repaired,boundaries}-20261018.log.
+Scoped Ruff/format, git diff --check and four directory-structure checks passed.
+The challenge pass checked incomplete publication, provenance, bounded memory and
+unchanged business-data ownership.
+
+This is not complete backup/recovery or release qualification. The PostgreSQL
+exclusion application fixture now inspects ZIP membership, but its native scenario
+was not rerun. Windows/Linux native file operations, required non-secret configuration
+capture, personal restore and update integration remain unfinished or untested.
+The pre-existing 10,000-reference roster limit remains a separate scalability task.
+No encryption or malicious same-user isolation is claimed.
+
+The owner's intended composition is native database backup/export through the chosen
+adapter, standard file archives and a small manifest coordinating consistency.
+PostgreSQL uses pg_dump/pg_restore; Oracle, MySQL and SQL Server currently still use
+custom Core logical exports. Replacing those with appropriate native tooling remains
+work; do not describe them as vendor-native backups. Actual dev homes, databases,
+running Core, release pins and public artifacts were untouched.

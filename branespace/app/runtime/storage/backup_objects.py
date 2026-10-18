@@ -1,13 +1,14 @@
-"""Exact text-profile object archive; no home tree or operational configuration copy."""
+"""Verified physical-file archive; no home tree or operational configuration copy."""
 
 import hashlib
 import json
 import os
 import stat
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from uuid import UUID
+from zipfile import ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.storage.files import _publish_bytes, _read_bytes
@@ -15,8 +16,6 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 MAX_REFERENCES = 10_000
-MAX_OBJECT_BYTES = 1_048_576
-MAX_TOTAL_BYTES = 67_108_864
 PAGE_SIZE = 100
 
 
@@ -49,7 +48,7 @@ def _uuid(value):
 
 def _roster(values):
     if type(values) not in {tuple, list} or len(values) > MAX_REFERENCES:
-        raise CoreStorageUnavailable("Backup exceeds its qualified object-reference limit.")
+        raise CoreStorageUnavailable("Backup exceeds its supported object-reference limit.")
     result = []
     for item in values:
         if type(item) not in {tuple, list} or len(item) != 2:
@@ -70,25 +69,26 @@ class ObjectArchiveManifest:
     object_count: int
     total_bytes: int
     excluded_resources: tuple[str, ...]
-    schema: int = 1
+    schema: int = 2
 
     def __post_init__(self):
         if (
             type(self.schema) is not int
-            or self.schema != 1
+            or self.schema != 2
             or type(self.page_digests) is not tuple
             or len(self.page_digests) > 100
             or type(self.excluded_resources) is not tuple
             or len(self.excluded_resources) > MAX_REFERENCES
         ):
             raise CoreStorageUnavailable("Backup object manifest is invalid.")
+        if type(self.total_bytes) is not int or self.total_bytes < 0:
+            raise CoreStorageUnavailable("Backup object manifest byte count is invalid.")
         for field, maximum in (
             (self.reference_count, MAX_REFERENCES),
             (self.object_count, MAX_REFERENCES),
-            (self.total_bytes, MAX_TOTAL_BYTES),
         ):
             if type(field) is not int or not 0 <= field <= maximum:
-                raise CoreStorageUnavailable("Backup object manifest exceeds its qualified limit.")
+                raise CoreStorageUnavailable("Backup object manifest exceeds its supported limit.")
         if len(self.page_digests) != (self.reference_count + PAGE_SIZE - 1) // PAGE_SIZE:
             raise CoreStorageUnavailable("Backup object manifest is incomplete.")
         for digest in self.page_digests:
@@ -124,33 +124,22 @@ def capture_objects(home: Path, directory: Path, roster, *, excluded_resources=(
     exclusions = tuple(sorted(set(excluded_resources)))
     for resource in exclusions:
         _uuid(resource)
-    source, target = (
-        LocalObjectStore(root=home / "objects"),
-        LocalObjectStore(root=directory / "objects"),
-    )
+    source = LocalObjectStore(root=home / "objects")
     total, count, pages = 0, 0, []
     with private_archive_directory(directory) as descriptor:
-        with suppress(FileExistsError):
-            os.mkdir("objects", mode=0o700, dir_fd=descriptor)
-        with private_archive_directory(directory / "objects") as object_directory:
-            os.fsync(object_directory)
-        os.fsync(descriptor)
-        for digest in _objects(roster, exclusions):
-            object_id = ObjectId(digest)
-            metadata = source.inspect_metadata(object_id)
-            if (
-                metadata.size_bytes > MAX_OBJECT_BYTES
-                or total + metadata.size_bytes > MAX_TOTAL_BYTES
-            ):
-                raise CoreStorageUnavailable("Backup exceeds its qualified content byte limits.")
-            content = source.get_bounded(object_id, max_bytes=MAX_OBJECT_BYTES)
-            if content is None or len(content) != metadata.size_bytes:
-                raise CoreStorageUnavailable("Backup content changed during capture.")
-            stored = target.put(content)
-            if stored.object_id != object_id:
-                raise CoreStorageUnavailable("Backup content publication differs.")
-            total += stored.size_bytes
-            count += 1
+        with _zip_archive(descriptor, create=True) as archive:
+            for digest in _objects(roster, exclusions):
+                object_id = ObjectId(digest)
+                metadata = source.inspect_metadata(object_id)
+                member = ZipInfo(digest)
+                member.file_size = metadata.size_bytes
+                member.external_attr = (stat.S_IFREG | 0o600) << 16
+                with archive.open(member, "w", force_zip64=True) as output:
+                    stored = source.export_to(object_id, output)
+                if stored.object_id != object_id or stored.size_bytes != metadata.size_bytes:
+                    raise CoreStorageUnavailable("Backup content publication differs.")
+                total += stored.size_bytes
+                count += 1
         for start in range(0, len(roster), PAGE_SIZE):
             raw = json.dumps(roster[start : start + PAGE_SIZE], separators=(",", ":")).encode()
             page = start // PAGE_SIZE
@@ -195,26 +184,78 @@ def restore_objects(
     if not set(manifest.excluded_resources).issubset(exclusions):
         raise CoreStorageUnavailable("Restoration cannot discard a prior permanent deletion.")
     roster = inspect_object_roster(directory, manifest)
-    source, target = (
-        LocalObjectStore(root=directory / "objects"),
-        LocalObjectStore(root=home / "objects"),
-    )
+    target = LocalObjectStore(root=home / "objects")
     required, total = _objects(roster, exclusions), 0
-    with private_archive_directory(directory):
+    with private_archive_directory(directory) as descriptor, _zip_archive(descriptor) as archive:
+        members = archive.infolist()
+        expected = set(_objects(roster, manifest.excluded_resources))
+        if (
+            len(members) != len(expected)
+            or {item.filename for item in members} != expected
+            or sum(item.file_size for item in members) != manifest.total_bytes
+            or any(
+                item.is_dir()
+                or item.flag_bits & 1
+                or item.compress_type != ZIP_STORED
+                or stat.S_IFMT(item.external_attr >> 16) != stat.S_IFREG
+                for item in members
+            )
+        ):
+            raise CoreStorageUnavailable("Backup ZIP contents differ from its manifest.")
         for digest in required:
-            object_id = ObjectId(digest)
-            metadata = source.inspect_metadata(object_id)
-            if (
-                metadata.size_bytes > MAX_OBJECT_BYTES
-                or total + metadata.size_bytes > MAX_TOTAL_BYTES
-            ):
-                raise CoreStorageUnavailable("Restored content exceeds its qualified byte limits.")
-            content = source.get_bounded(object_id, max_bytes=MAX_OBJECT_BYTES)
-            if content is None or len(content) != metadata.size_bytes:
-                raise CoreStorageUnavailable("Backup content changed during restoration.")
-            if target.put(content).object_id != object_id or target.inspect(
-                object_id
-            ).size_bytes != len(content):
-                raise CoreStorageUnavailable("Restored content readback differs.")
-            total += len(content)
+            member = archive.getinfo(digest)
+            with archive.open(member) as source:
+                stored = target.import_from(ObjectId(digest), source, size_bytes=member.file_size)
+            total += stored.size_bytes
     return len(required), total
+
+
+@contextmanager
+def _zip_archive(directory_descriptor, *, create=False):
+    flags = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+    flags |= os.O_RDWR | os.O_CREAT | os.O_EXCL if create else os.O_RDONLY
+    descriptor = os.open("objects.zip", flags, 0o600, dir_fd=directory_descriptor)
+    original = os.fstat(descriptor)
+    identity = original.st_dev, original.st_ino
+
+    def require_custody():
+        named = os.stat("objects.zip", dir_fd=directory_descriptor, follow_symlinks=False)
+        opened = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or not stat.S_ISREG(named.st_mode)
+            or opened.st_nlink != 1
+            or named.st_nlink != 1
+            or opened.st_uid != os.getuid()
+            or stat.S_IMODE(opened.st_mode) != 0o600
+            or (named.st_dev, named.st_ino) != identity
+            or not create
+            and (opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns)
+            != (original.st_size, original.st_mtime_ns, original.st_ctime_ns)
+        ):
+            raise CoreStorageUnavailable("Backup ZIP custody changed.")
+
+    try:
+        require_custody()
+        with os.fdopen(descriptor, "r+b" if create else "rb", closefd=False) as stream:
+            with ZipFile(stream, "w" if create else "r", allowZip64=True) as archive:
+                yield archive
+            if create:
+                stream.flush()
+                os.fsync(descriptor)
+                os.fsync(directory_descriptor)
+            require_custody()
+    except BaseException as error:
+        if create:
+            try:
+                named = os.stat("objects.zip", dir_fd=directory_descriptor, follow_symlinks=False)
+                if (named.st_dev, named.st_ino) == identity:
+                    os.unlink("objects.zip", dir_fd=directory_descriptor)
+                    os.fsync(directory_descriptor)
+            except FileNotFoundError:
+                pass
+        if isinstance(error, BadZipFile):
+            raise CoreStorageUnavailable("Backup ZIP is incomplete or corrupt.") from None
+        raise
+    finally:
+        os.close(descriptor)
