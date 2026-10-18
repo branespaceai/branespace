@@ -286,7 +286,18 @@ delegate compatible admission of the already selected storage provider and store
 Forward-maintenance scope and provider backup/recovery prerequisites precede file
 replacement; exclusion and canonical receipts remain mandatory. Other provider or
 destination choices, incompatible/unknown maintenance and uncertain completion
-retain guided recovery. Managed ADR-174 authority and restoration are unchanged.
+retain guided recovery. Managed ADR-174 authority remains unchanged.
+The owner-approved 2026-10-18 amendment extends same-instance backup and explicit
+restoration to personal native ownership without managed enrollment. The selected
+adapter captures the database; file/configuration archives remain separate and bound
+to the same manifest. Exclusive custody, independent history anchor, complete current
+tail, known-deletion exclusions, new-history admission and uncertainty rules remain.
+Updates may create the required recovery point, never restore it automatically.
+Personal remote update recovery is the concrete consumer; retained identity, ownership
+and recovery authority are durable. Managed conversion and deferral were the alternatives.
+This engine-independent choice fits ADR-175 with reciprocal ADR-162 metadata, not a new
+number or normative companion; no identity retires and LEGACY-MAP remains unchanged.
+Implementation and qualification are separate.
 
 The 2026-10-05 admission review found three independent decisions: person/resource
 authority, managed deployment ownership and startup persistence trust. Folding

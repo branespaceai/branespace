@@ -71,6 +71,7 @@ class PostgreSQLNativeToolsTests(fixture.PostgreSQLRestoreFixture):
             .joinpath("archive_profile.json")
             .read_text()
         )
+        expected.pop("personal", None)
         self.assertEqual(
             expected,
             {

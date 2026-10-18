@@ -1,5 +1,11 @@
 {
   "object_count": 1189,
+  "personal": {
+    "object_count": 1177,
+    "roster_digest": "3a75293b05de54759f1ddad73194f1c83ed3654df164629eb61b25ca0ab3e407",
+    "schema_version": 1,
+    "tool_version": "17.11"
+  },
   "roster_digest": "91a8d38827ec3f3643f0cfa6ab4c6a1c626a7dd857dfeda08c409f0e335c7621",
   "schema_version": 1,
   "tool_version": "17.11"

@@ -364,11 +364,14 @@ class PostgreSQLRestoreFixture(unittest.TestCase):
             expected_store_id=self.identity.store_id,
             expected_identity=self.identity,
         )
-        self.namespace.provision()
-        self.namespace.provision_runtime_access()
+        self.prepare_namespace()
         self.enrollment = CoreAnchorEnrollment(
             self.identity, str(uuid4()), digest("anchor descriptor")
         )
+
+    def prepare_namespace(self):
+        self.namespace.provision()
+        self.namespace.provision_runtime_access()
 
     def _cleanup(self):
         from psycopg import sql

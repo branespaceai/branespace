@@ -37,6 +37,54 @@ class BackupStorageBoundaryTests(unittest.TestCase):
         self.assertIn("PRAGMA foreign_key_check", source)
         self.assertIn("BEGIN EXCLUSIVE", source)
 
+    def test_personal_recovery_keeps_separate_native_ownership_and_restore_authority(self):
+        decisions = PACKAGE_ROOT.parent / "docs/adr/decisions"
+        storage = " ".join(
+            (decisions / "substrate/ADR-175-startup-selected-core-storage-adapters.md")
+            .read_text()
+            .split()
+        )
+        runtime = " ".join(
+            (
+                decisions
+                / "surfaces/ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Owner-approved 2026-10-18",
+            "personal instance's native owner",
+            "backup/recovery does not enroll a managed service",
+            "typed infrastructure ports",
+            "Separately capture referenced physical files",
+            "complete current tail, including ADR-143 deletion exclusions",
+            "restoration requires a separate owner action",
+            "schema/artifact recovery route must be demonstrated",
+        ):
+            self.assertIn(clause, storage)
+        self.assertIn("Amended by ADR-175 on 2026-10-18", runtime)
+        self.assertIn("It never delegates restoration or managed-service enrollment", runtime)
+
+    def test_personal_backup_contract_has_no_database_or_host_authority_implementation(self):
+        contract = PACKAGE_ROOT / "plugin_api/infrastructure/backup_v1.py"
+        forbidden = (
+            "branespace.data_layer",
+            "branespace.app",
+            "branespace.bootstrap",
+            "psycopg",
+            "sqlite3",
+        )
+        self.assertFalse(
+            any(
+                imports_forbidden_prefix(name, forbidden)
+                for name in imported_module_names(contract)
+            )
+        )
+        source = contract.read_text()
+        self.assertIn("class PersonalCoreStorageBackup(Protocol)", source)
+        self.assertIn("A yielded capture is database evidence", source)
+
 
 if __name__ == "__main__":
     unittest.main()

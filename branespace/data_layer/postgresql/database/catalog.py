@@ -204,7 +204,9 @@ def catalog_profile(catalog):
     }
 
 
-def require_catalog(connection):
+def require_catalog(connection, *, profile="managed"):
+    if profile not in {"managed", "personal"}:
+        raise CoreStorageUnavailable("Native snapshot ownership profile is invalid.")
     require_migration_history(connection, complete=True)
     catalog = read_catalog(connection)
     try:
@@ -215,6 +217,10 @@ def require_catalog(connection):
         )
     except OSError, ValueError:
         raise CoreStorageUnavailable("Native snapshot profile is unavailable.") from None
+    if profile == "personal":
+        expected = expected.get("personal")
+    else:
+        expected.pop("personal", None)
     if catalog_profile(catalog) != expected:
         raise CoreStorageUnavailable("Native schema differs from the admitted snapshot profile.")
     return catalog

@@ -1,5 +1,7 @@
 """Independent Core bootstrap and forward maintenance under trusted home custody."""
 
+from contextlib import contextmanager
+
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.database.migrations import (
     load_migrations,
@@ -136,3 +138,151 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             with connection.transaction():
                 grant_runtime_access(connection, self._runtime)
         return count
+
+
+class PostgreSQLPersonalCoreBackup:
+    """Database portion only; caller retains personal home and external anchor custody."""
+
+    def __init__(self, operator, runtime, revision):
+        self._operator, self._runtime, self._revision = operator, runtime, revision
+
+    def enroll_anchor(self, enrollment):
+        from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryStore
+        from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+        from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment
+
+        if (
+            type(enrollment) is not CoreAnchorEnrollment
+            or enrollment.identity != self._revision.identity
+        ):
+            raise CoreStorageUnavailable("Personal backup anchor belongs to another store.")
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.namespace),
+        ):
+            _require_personal_namespace(connection)
+            transactions = PostgreSQLUnitOfWork(connection)
+            with transactions.transaction() as scope:
+                require_selected_revision(connection, self._revision)
+                require_maintenance_privileges(connection, self._runtime)
+                return PostgreSQLHistoryStore(connection, transactions).enroll_anchor(
+                    enrollment, scope=scope
+                )
+
+    def capture(self, *, expected_history, native_tool_directory, archive_path, boundary=None):
+        return self._capture(expected_history, native_tool_directory, archive_path, boundary)
+
+    @staticmethod
+    def _tools(directory):
+        from pathlib import Path
+
+        from branespace.data_layer.postgresql.database.native_tools import PostgreSQLTools
+
+        if not isinstance(directory, Path) or not directory.is_absolute():
+            raise CoreStorageUnavailable("PostgreSQL backup requires its native tool directory.")
+        return PostgreSQLTools(directory / "pg_dump", directory / "pg_restore")
+
+    @contextmanager
+    def _capture(self, expected_history, native_tool_directory, archive_path, boundary):
+        from branespace.data_layer.postgresql.database.native_tools import export_core
+        from branespace.data_layer.postgresql.database.object_manifest import capture_object_roster
+        from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryReader
+        from branespace.data_layer.postgresql.runtime.retained import capture_retained_tail
+        from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+        from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+        from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
+
+        if (
+            type(expected_history) is not CoreHistoryAdmission
+            or expected_history.identity != self._revision.identity
+            or expected_history.anchor_id is None
+        ):
+            raise CoreStorageUnavailable("Personal backup requires its exact enrolled history.")
+        tools = self._tools(native_tool_directory)
+        with (
+            open_connection(self._operator) as control,
+            _initialization_lock(control, self._operator.namespace),
+            control.transaction(),
+        ):
+            control.execute("SET LOCAL idle_in_transaction_session_timeout = 300000")
+            _require_personal_namespace(control)
+            # Intersect the ordinary writer gate before observing history/catalogs.
+            # No managed lifecycle table or managed membership is created here.
+            row = control.execute(
+                "SELECT singleton FROM core_write_serialization WHERE singleton=1 FOR UPDATE NOWAIT"
+            ).fetchone()
+            if row is None:
+                raise CoreStorageUnavailable("Personal backup write exclusion is unavailable.")
+            require_selected_revision(control, self._revision)
+            require_maintenance_privileges(control, self._runtime)
+            PostgreSQLHistoryReader(control, PostgreSQLUnitOfWork(control)).require_current(
+                expected_history
+            )
+            # The writer row lock remains on control while the native utility
+            # imports a separate coherent read-only snapshot. Hold it through yield.
+            with open_connection(self._operator, readonly=True) as connection:
+                lease = _PersonalCaptureLease(self, control, connection, expected_history)
+                try:
+                    with lease.snapshot() as snapshot:
+                        artifact = export_core(snapshot, tools, self._operator, archive_path)
+                        fingerprint = artifact.fingerprint
+                        history, event, sequence = boundary or (
+                            fingerprint.history.history_id,
+                            fingerprint.event_id,
+                            fingerprint.event_sequence,
+                        )
+                        retention = capture_retained_tail(
+                            snapshot,
+                            backup_history_id=history,
+                            backup_event_id=event,
+                            backup_event_sequence=sequence,
+                        )
+                        yield CapturedCoreBackup(
+                            fingerprint,
+                            artifact.archive_digest,
+                            artifact.tool_version,
+                            retention,
+                            capture_object_roster(snapshot),
+                        )
+                        snapshot.require_active()
+                finally:
+                    lease.close()
+
+
+class _PersonalCaptureLease:
+    def __init__(self, owner, control, connection, history):
+        from threading import get_ident
+
+        self._namespace, self._control, self._connection = owner, control, connection
+        self._history, self._thread, self._closed = history, get_ident(), False
+
+    def _require_open(self):
+        from threading import get_ident
+
+        from psycopg.pq import TransactionStatus
+
+        if (
+            self._closed
+            or self._thread != get_ident()
+            or self._control.closed
+            or self._connection.closed
+            or self._control.info.transaction_status != TransactionStatus.INTRANS
+        ):
+            raise CoreStorageUnavailable("Personal backup custody is unavailable.")
+        self._control.execute("SELECT 1")
+
+    def snapshot(self):
+        from branespace.data_layer.postgresql.database.snapshot import native_snapshot
+
+        self._require_open()
+        return native_snapshot(
+            self,
+            self._connection,
+            self._history,
+            self._namespace._revision,
+            timeout=300,
+            profile="personal",
+        )
+
+    def close(self):
+        self._closed = True

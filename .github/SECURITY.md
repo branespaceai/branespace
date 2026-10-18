@@ -658,6 +658,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   effect receipts; it grants no cross-plugin SQL, model disclosure or replay.
   Database backups still do not include physical files, vaults or independent
   history-admission custody unless those domains are explicitly captured too.
+- The owner-approved personal recovery amendment (ADR-175/162, 2026-10-18) permits
+  selected-database backup and explicit same-instance restoration under personal
+  native ownership without managed enrollment. Database, referenced files and required
+  non-secret configuration are separately verified and bound. External plugin stores,
+  vaults and the independent recovery anchor retain separate custody. Exclusive
+  maintenance, complete current-tail/deletion preservation and exact new-history
+  publication remain mandatory; unknown replacement is never retried. A normal update
+  may capture its required recovery point but cannot restore it automatically.
 - ADR-175's bounded online vector provisioning exception uses only the selected
   trusted adapter and separate operator credentials. Ordinary runtime and feature
   plugins retain no DDL authority. Exact space/generation scope, adapter-chosen

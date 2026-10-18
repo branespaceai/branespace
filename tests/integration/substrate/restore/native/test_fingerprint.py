@@ -27,6 +27,7 @@ class PostgreSQLFingerprintTests(fixture.PostgreSQLRestoreFixture):
             .joinpath("fingerprint_profile.json")
             .read_text()
         )
+        expected.pop("personal", None)
         self.assertEqual(actual, expected)
         self.assertIn("core_history_deletion_exclusions", actual["tables"])
         self.assertIn("local_identity_bindings", actual["tables"])

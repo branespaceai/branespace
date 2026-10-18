@@ -59,11 +59,12 @@ def _value(value):
 class PostgreSQLSnapshot:
     """Lifetime-bound view; the owner retains all native exclusion locks."""
 
-    def __init__(self, owner, connection, history, revision, deadline):
+    def __init__(self, owner, connection, history, revision, deadline, *, profile="managed"):
         self._owner, self._connection = owner, connection
         self.history, self.revision = history, revision
         self._deadline, self._thread = deadline, get_ident()
         self._closed = False
+        self.profile = profile
 
     def require_open(self):
         self._owner._require_open()
@@ -105,7 +106,7 @@ class PostgreSQLSnapshot:
         ).require_current(self.history)
         if self.revision is not None:
             require_selected_revision(self._connection, self.revision)
-        catalog = require_catalog(self._connection)
+        catalog = require_catalog(self._connection, profile=self.profile)
         sequences = self._sequence_states(catalog)
         tables = sorted(row["name"] for row in catalog["relations"] if row["kind"] == "r")
         rows_digest = hashlib.sha256()
@@ -183,7 +184,7 @@ class PostgreSQLSnapshot:
 
 
 @contextmanager
-def native_snapshot(owner, connection, history, revision, *, timeout=60):
+def native_snapshot(owner, connection, history, revision, *, timeout=60, profile="managed"):
     if type(timeout) is not int or not 1 <= timeout <= 300:
         raise CoreStorageUnavailable("Native snapshot deadline is invalid.")
     owner._require_open()
@@ -197,7 +198,9 @@ def native_snapshot(owner, connection, history, revision, *, timeout=60):
                 sql.Literal(timeout * 1000)
             )
         )
-        snapshot = PostgreSQLSnapshot(owner, connection, history, revision, deadline)
+        snapshot = PostgreSQLSnapshot(
+            owner, connection, history, revision, deadline, profile=profile
+        )
         try:
             yield snapshot
         finally:

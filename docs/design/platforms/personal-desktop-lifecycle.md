@@ -8018,3 +8018,152 @@ The two owned disposable database containers and their generated credentials wer
 removed after the tests. The existing development Oracle remained running and
 healthy. No main-development home, binding, startup entry or running Core was
 changed.
+
+
+## Personal database recovery for normal updates — approved 2026-10-18
+
+**Status: owner-approved 2026-10-18; native PostgreSQL capture implemented in R&D; the complete workflow and qualification remain pending.**
+Architecture authority is the coordinated accepted ADR-175/162 amendment and register.
+ADR-162/175 already require a selected-provider recovery prerequisite before schema
+changes. The earlier recognized-restoration boundary covered only managed deployments. A home-only copy cannot meet this prerequisite for personal Oracle,
+PostgreSQL, SQL Server or MySQL installations. This proposal extends that existing
+restoration boundary to the independently owned personal instance; it does not
+convert the instance to a managed deployment.
+
+### One selected database and a separate file archive
+
+The user chooses **Back up** or an exact normal update requires a pre-migration
+backup. The selected trusted adapter captures the one instance database, including
+messages, plugin records, native vector layouts/vectors, events and migration
+receipts. Core separately captures referenced physical files and the necessary
+non-secret instance configuration. A manifest binds these domains, the exact
+selected provider/artifact, immutable store identity, current history/event head
+and each archive digest. Missing referenced files or an incomplete native archive
+make the backup incomplete; a successful database utility exit alone is not a
+verified recovery point.
+
+Database code, native tools and archive/schema validation stay inside the selected
+adapter behind a typed infrastructure interface. Ordinary feature plugins receive
+neither a database connection nor backup/restore authority. Explicitly external
+plugin databases retain their own owner/backup policy; this operation must report
+that scope instead of silently claiming to include them. Vault contents and the
+independent recovery anchor are not ordinary archived configuration.
+
+### Personal ownership and stopped-instance custody
+
+The instance's existing native owner authorizes backup and, separately, restoration.
+A normal update delegates capture of its exact recovery point, never restoration.
+No new account, managed membership or enrollment in a managed service is required.
+The coordinator settles active work and retains exclusive personal maintenance
+custody throughout capture, including private startup exclusion. The adapter uses
+its native exclusion and a coherent snapshot of the exact selected namespace.
+Maintenance credentials remain distinct from ordinary runtime credentials.
+Supported concurrent writers, online vector preparation and schema changes cannot
+cross that capture. A database administrator remains within the existing trusted
+host/database boundary; this is not protection from an administrator's direct writes.
+
+### Explicit recovery of the same instance
+
+A personal restore targets the same selected provider, destination and immutable
+store identity. A protected, bounded recovery anchor remains outside both the
+restored database and home archive. It holds restore custody and current-history
+admission, not an alternative relational data store. The same history transition,
+exact intent/readback and deletion-exclusion rules used by recognized managed
+restoration apply under personal native ownership instead of managed membership.
+Restore preserves the immutable initialization and publishes a new current history;
+it does not make an older backup appear to be today's database.
+
+Before replacement, retain the complete available current tail, including known
+permanent deletions and later/uncertain effect facts, and show the owner which work
+needs review. Old queued requests, schedules and effect attempts do not run merely
+because their rows reappear. Missing tail, conflicting anchor, an unavailable store
+or an uncertain replacement keeps recovery closed. Cloning, changing database
+provider/destination, missing-tail disaster recovery, schema downgrade and automatic
+rollback are outside this proposal. A schema-changing update cannot count a backup
+as sufficient unless the adapter has a demonstrated recovery route for that exact
+schema/artifact pair; retained old executables alone are insufficient.
+
+### What changes for the update workflow
+
+Check compatible forward scope, native tool availability, maintenance authority
+and the supported recovery route before disrupting service. Once idle work has
+settled, capture and validate the required recovery point before replacing files
+or running DDL. A verified compatible update can then continue through its existing
+admission, re-registration and restart workflow. Failure before mutation postpones
+the update; uncertain replacement/maintenance stays in explicit recovery. Successful
+updates do not request a second approval or a manual storage-maintain command.
+
+The approved ADR change is a bounded coordinated amendment to ADR-175 and its
+ADR-162 precedence metadata, not a new numbered decision. Personal and managed
+ownership remain distinct. The tradeoff is that destructive restoration remains
+an explicit owner workflow, and unavailable current-tail recovery will not be
+presented as an automatic rollback feature.
+
+### Smallest observable proof
+
+On disposable personal SQLite and PostgreSQL instances, capture messages, typed
+plugin records and references, vectors and one physical artifact; make a later
+permanent deletion; restore the selected backup to the same instance. Verify the
+new history, retained initialization, preserved deletion, file/database agreement
+and paused old work. Repeat the adapter contract on Oracle, MySQL and SQL Server,
+and exercise Windows custody independently. Inject incomplete capture and lost
+replacement/publication acknowledgements. Normal-update proof must additionally
+show capture precedes schema mutation and that an unavailable recovery route stops
+the update before replacement. These are focused R&D scenarios; qualification and
+public release need their existing separate entry gates.
+
+
+### R&D checkpoint — personal PostgreSQL native capture, 2026-10-18
+
+The selected storage factory now exposes an optional typed personal backup port.
+Its PostgreSQL implementation enrolls the exact host-staged anchor and captures
+under the personal namespace's writer and schema-maintenance exclusion. It creates
+no managed-service tables or membership. Native export, schema validation, object
+roster, retained-tail capture and credentials remain inside the adapter. The host
+must still retain independent personal maintenance and anchor custody.
+
+Personal schema and native archive profiles were derived from a fresh disposable
+PostgreSQL initializer. The existing managed profiles and ownership checks remain
+separate. Capture validates the exact revision/history before creating an archive,
+rejects existing output, and checks retained native exclusion again after the caller
+finishes its work. A lost connection leaves an incomplete artifact requiring explicit
+inspection; it does not establish a retained recovery point.
+
+Focused native verification used an owned loopback-only `pgvector/pgvector:0.8.7-pg17`
+container with PostgreSQL 17.11 and separate operator/runtime roles. These test names
+were run through `unittest.TextTestRunner` after loading the private fixture's
+`BRANESPACE_TEST_POSTGRES_*` environment:
+
+- `tests.integration.substrate.restore.custody.test_personal_database_backup`
+  (10 cases): exact personal profile, canonical event capture, writer/DDL exclusion,
+  wrong identity/revision/history, managed-namespace refusal, changed schema,
+  unchanged existing output, dead native custody, and real native readback of base
+  data, 768-dimensional vectors and plugin record versions.
+- `tests.integration.substrate.restore.native.test_fingerprint.PostgreSQLFingerprintTests.test_actual_initializer_reproduces_packaged_catalog_contract`
+- `tests.integration.substrate.restore.native.test_native_tools.PostgreSQLNativeToolsTests.test_actual_archive_reproduces_packaged_object_roster`
+- `tests.integration.substrate.restore.native.test_native_tools.PostgreSQLNativeToolsTests.test_real_native_replacement_exact_fingerprint_new_history_and_cohost_survival`
+
+All **13 native cases passed in 20.415 seconds**. The two existing managed native-tool
+checks used `VectorContainerTools` as their fixture transport, which verifies the
+exact Debian tool version in this already-present R&D image. This does not qualify
+host executable custody, TLS or release tools. Readback used a second owned disposable
+database, installed the declared extension, reapplied only envelope-recorded native
+grants and matched complete schema/data/sequence fingerprints. The vector case includes
+negative zero and a float32 subnormal; the record case creates and replaces a plugin
+record through its existing HTTP surface before capture. This synthetic readback is
+not a new product cloning or cross-destination restore feature.
+
+Architecture checks passed **18 cases**: the backup and desktop-service boundary
+modules, the ADR admission/reciprocal-spine, restoration-lineage and storage-semantics
+checks, and the data-layer import boundary. Scoped Ruff checks and formatting,
+`git diff --check`, and the structure checker passed for the six affected code/test
+directories. Review confirmed that managed restoration still uses its existing
+profile and that ordinary plugins receive neither native handles nor backup authority.
+
+This is database capture only. Personal startup does not yet propagate enrolled
+history, and no personal CLI/UI enrollment or capture action is exposed. The complete
+file/configuration archive, retained manifest coordination, explicit same-instance
+restoration, update integration and other adapters' personal capture remain pending.
+Do not enroll a user's home through this unfinished workflow. No real home, selected
+database, release pin, compatibility lock or published artifact was changed. The owned
+container and its generated credential file are removed after this focused run.

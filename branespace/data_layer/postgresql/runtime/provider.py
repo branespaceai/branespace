@@ -26,7 +26,10 @@ from branespace.data_layer.postgresql.models.native_vector_provisioning import (
 from branespace.data_layer.postgresql.runtime.initialization import PostgreSQLCoreStorageBootstrap
 from branespace.data_layer.postgresql.runtime.maintenance import PostgreSQLManagedStorageMaintenance
 from branespace.data_layer.postgresql.runtime.namespace import PostgreSQLManagedNamespace
-from branespace.data_layer.postgresql.runtime.personal import PostgreSQLPersonalCoreStorageBootstrap
+from branespace.data_layer.postgresql.runtime.personal import (
+    PostgreSQLPersonalCoreBackup,
+    PostgreSQLPersonalCoreStorageBootstrap,
+)
 from branespace.data_layer.postgresql.runtime.restoration import PostgreSQLManagedStorageRestoration
 from branespace.data_layer.postgresql.substrate.statistics import PostgreSQLNativeStatsRepository
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -68,6 +71,7 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
+        backup=PostgreSQLPersonalCoreBackup(operator, runtime, revision),
         record_schemas=PostgreSQLRecordSchemaMaintenance(operator, runtime, revision),
         native_vector_layouts=PostgreSQLNativeVectorLayoutProvisioner(operator, runtime, revision),
         memory_native_vector_layouts=PostgreSQLMemoryNativeVectorLayoutProvisioner(

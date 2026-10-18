@@ -269,7 +269,9 @@ def normalized_archive_roster(raw, namespace):
     return ordered
 
 
-def _require_roster(tools, stream, namespace, deadline, objects, records):
+def _require_roster(tools, stream, namespace, deadline, objects, records, *, profile="managed"):
+    if profile not in {"managed", "personal"}:
+        raise CoreStorageUnavailable("Native archive ownership profile is invalid.")
     stream.seek(0)
     raw = tools._run("pg_restore", ["--list"], source=stream, deadline=deadline)
     roster = normalized_archive_roster(raw, namespace)
@@ -283,6 +285,10 @@ def _require_roster(tools, stream, namespace, deadline, objects, records):
         )
     except OSError, ValueError:
         raise CoreStorageUnavailable("Native archive profile is unavailable.") from None
+    if profile == "personal":
+        expected = expected.get("personal")
+    else:
+        expected.pop("personal", None)
     if expected != {
         "schema_version": 1,
         "tool_version": TOOL_VERSION,
@@ -300,7 +306,7 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
     deadline = min(_deadline(timeout), snapshot._deadline)
     tools.qualify(deadline=deadline)
     fingerprint = snapshot.fingerprint()
-    catalog = require_catalog(snapshot._connection)
+    catalog = require_catalog(snapshot._connection, profile=snapshot.profile)
     objects, records = catalog.get("native_vectors", []), catalog.get("record_fields", [])
     with (
         _archive(archive_path, create=True) as archive,
@@ -320,7 +326,15 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
             output=native,
             deadline=deadline,
         )
-        _require_roster(tools, native, destination.namespace, deadline, objects, records)
+        _require_roster(
+            tools,
+            native,
+            destination.namespace,
+            deadline,
+            objects,
+            records,
+            profile=snapshot.profile,
+        )
         pack(native, archive, objects, deadline, records=records)
         archive.flush()
         os.fsync(archive.fileno())

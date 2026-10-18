@@ -5,31 +5,26 @@ Date: 2026-10-05
 ## Status
 
 Accepted
-Owner-approved 2026-10-05 amendments preserve initialization identity during
-replacement, add distinct native-authenticated OS-vault setup and same-deployment
-restoration with ADR-173/174. Ordinary Shell, vault upserts and DB-backed onboarding
-retain their authority; maintenance excludes runtime admission.
-Clarified on 2026-10-09: ADR-010 grants, ADR-121 Core Memory Job custody and
-ADR-122 direct computer execution use selected Core persistence. Existing private
-corpus custody, authority, lifecycle, effect ordering, exact reservation readback
-and uncertainty rules remain unchanged.
-Clarified on 2026-10-10: startup factories and inert setup fields use admitted
-infrastructure; host bootstrap, exact selection and credential custody stay private.
-Clarified on 2026-10-12: native setup inspection may exercise the selected
-adapter's credential probe with transient input before vault creation.
-Amended on 2026-10-12 by owner approval: explicit personal loopback TCP;
-verified TLS otherwise, with normal driver trust or an imported public CA.
-Owner-directed 2026-10-16 amendment: one selected database, at least 3NF, holds all
-instance relational data including plugin content/vectors; physical files remain
-separate and logical ownership is unchanged. Fresh databases and a dev reset
-replace backward compatibility/import work; JSON columns alone are insufficient.
-Owner-approved 2026-10-17 amendments: ADR-161 native vector preparation may run online
-under separate operator authority; ADR-013/150 native record preparation retains exclusive
-maintenance, historical references and schema custody. Ordinary runtime DDL remains forbidden.
-Optional external plugin databases retain ADR-154 authority selection, not hidden fallback.
-Owner-approved in-place amendment, 2026-10-16: ADR-162 normal updates delegate exact
-compatible-storage admission; separate confirmation remains for other maintenance.
-Owner authorized implementation on 2026-10-05. Acceptance qualifies no engine, artifact or deployment.
+Owner-approved 2026-10-05: preserve initialization during replacement; separate
+native-authenticated OS-vault setup and same-deployment restoration under ADR-173/174.
+Ordinary Shell, vault upserts and DB-backed onboarding retain their authority.
+Clarified 2026-10-09/10: ADR-010 grants, ADR-121 Memory Job custody and ADR-122
+computer execution use selected persistence without changing authority or uncertainty;
+startup factories receive admitted inputs, not private bootstrap/discovery authority.
+Clarified 2026-10-12: native setup may probe transient credentials before vault creation.
+Owner-approved 2026-10-12: personal loopback TCP; verified TLS otherwise, using normal
+trust or imported public CA bytes. Owner-directed 2026-10-16: one selected database,
+at least 3NF, holds instance relational data including plugin content/vectors; physical
+files remain separate. Fresh databases/dev reset replace legacy import work.
+Owner-approved 2026-10-17: ADR-161 online native vector preparation uses separate
+operator authority; ADR-013/150 native record preparation retains exclusive maintenance,
+historical references and schema custody. Runtime DDL remains forbidden; optional
+external plugin databases retain ADR-154 authority selection, not hidden fallback.
+Owner-approved in-place amendment, 2026-10-16: ADR-162 normal updates delegate exact compatible-storage
+admission; other maintenance retains separate confirmation.
+Owner-approved 2026-10-18: personal native ownership may authorize same-instance backup
+and explicit recovery without managed enrollment; updates delegate capture, never restore.
+Implementation authorized; acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162
 Builds on ADR-003, ADR-173 and ADR-174.
 
@@ -37,14 +32,12 @@ Builds on ADR-003, ADR-173 and ADR-174.
 
 - **Concrete pressure:** personal SQLite and server engines need equivalent Core behavior.
 - **Durability:** startup trust, namespace, atomicity, migration and replacement authority.
-- **Alternatives:** fixed adapters prevent replacement; ordinary activation creates a boot
-  cycle; a second local registry splits authority; deferral leaves no selection.
-- **Novelty:** ADR-001 owns SQLite migration mechanics and ADR-013 owns ordinary
-  plugin-private migrations. Neither can authorize code needed before Core opens.
-- **Stability:** the choice applies independently of engine, driver and onboarding
-  presentation. PostgreSQL is a proving implementation, not architecture.
-- **Ownership:** Core owns logical invariants; one selected trusted infrastructure
-  adapter owns physical persistence; host setup owns its independent boot proof.
+- **Alternatives:** fixed adapters prevent replacement; feature activation creates a boot
+  cycle; a second registry splits authority; deferral leaves no selection.
+- **Novelty:** ADR-001 SQLite mechanics and ADR-013 feature migrations cannot authorize boot.
+- **Stability:** independent of engine, driver and onboarding; PostgreSQL is a proving adapter.
+- **Ownership:** Core owns logical rules, the selected adapter physical persistence,
+  and host setup independent boot proof.
 
 ## Context
 
@@ -55,117 +48,104 @@ relational data in one normalized database, correcting existing split stores.
 
 ### Selection and trust before Core opens
 
-SQLite remains bundled and selected by default. Independent Core owners and
-managed administrators may select another admitted adapter; ADR-174 teammates
-select the service, not its DB credentials. Fresh development homes need no
-importer; future schema/provider upgrades still require recovery semantics.
+SQLite remains bundled and selected by default. Independent Core owners and managed administrators
+may select another admitted adapter; ADR-174 teammates select the service, not its DB credentials.
+Fresh development homes need no importer; future schema/provider upgrades still require recovery
+semantics.
 
-Storage packages are trusted host infrastructure under an independent startup
-lifecycle, not ordinary feature plugins. Inert discovery, verified artifacts and
-compatibility checks may be reused; DB-backed activation cannot authorize opening
-that database. No generic pre-Core plugin runtime or ambient DB handle follows.
-Bundled/packaged factories receive a verified revision, destination and read-only
-credential resolver. The contract owns storage, probes, initialization and maintenance.
-It does not consume private host bootstrap types or rediscover selection.
-Exposing its types grants no feature-plugin activation, credential or maintenance authority.
-Setup selects an exact provider artifact through bounded inert non-secret fields.
-Credential references and custody remain host-owned. TLS verifies server identity
-using driver/system trust or exact imported public CA bytes with a computed digest;
-private keys are rejected. Explicit personal TCP is limited to literal loopback or
-localhost pinned to loopback. Managed/network destinations require TLS without
+Storage packages are trusted host infrastructure under an independent startup lifecycle, not
+ordinary feature plugins. Inert discovery, verified artifacts and compatibility checks may be
+reused; DB-backed activation cannot authorize opening that database. No generic pre-Core plugin
+runtime or ambient DB handle follows. Bundled/packaged factories receive a verified revision,
+destination and read-only credential resolver. The contract owns storage, probes, initialization and
+maintenance. It does not consume private host bootstrap types or rediscover selection. Exposing its
+types grants no feature-plugin activation, credential or maintenance authority. Setup selects an
+exact provider artifact through bounded inert non-secret fields. Credential references and custody
+remain host-owned. TLS verifies server identity using driver/system trust or exact imported public
+CA bytes with a computed digest; private keys are rejected. Explicit personal TCP is limited to
+literal loopback or localhost pinned to loopback. Managed/network destinations require TLS without
 downgrade. Passwords remain ephemeral until explicit vault creation.
 
-The minimal private bootstrap binding contains exact provider/contract, destination,
-credential references, expected store identity and bounded setup/maintenance intent.
-It contains no conversation, permission, feature settings or Job ledger. The DB
-cannot attest its opener; boot credentials use an independent host vault path.
-Startup requires the selected compatible artifact and namespace; failure means
-explicit recovery, never an empty SQLite fallback. Immutable initialization and
-store identity survive artifact changes. Selection advances only through explicit
-operator intent, checksummed forward migration and a canonical admission receipt.
-Interrupted publication retains exact intent for settlement, never older-byte
-fallback or acceptance of arbitrary installed bytes. Restoration alone advances
-history through the transition below without rewriting initialization.
+The minimal private bootstrap binding contains exact provider/contract, destination, credential
+references, expected store identity and bounded setup/maintenance intent. It contains no
+conversation, permission, feature settings or Job ledger. The DB cannot attest its opener; boot
+credentials use an independent host vault path. Startup requires the selected compatible artifact
+and namespace; failure means explicit recovery, never an empty SQLite fallback. Immutable
+initialization and store identity survive artifact changes. Selection advances only through explicit
+operator intent, checksummed forward migration and a canonical admission receipt. Interrupted
+publication retains exact intent for settlement, never older-byte fallback or acceptance of
+arbitrary installed bytes. Restoration alone advances history through the transition below without
+rewriting initialization.
 
-Personal maintenance excludes every supported local runtime and command through
-initialization, shutdown and settlement; supervisor-only locking is insufficient.
-Managed maintenance retains ADR-174's explicit drain and transaction barrier
-under its independent operator. Bounded native vector provisioning below is the sole
-online exception, not application schema migration. These cooperative boundaries do not isolate
-administrators with direct DB/filesystem authority. Replacement requires controlled
-maintenance/restart, not hot switching or ordinary disable/uninstall. Infrastructure
-packages need exact host admission/integrity checks, which do not prove benign code
-or permit feature-plugin imports of private Core modules.
+Personal maintenance excludes every supported local runtime and command through initialization,
+shutdown and settlement; supervisor-only locking is insufficient. Managed maintenance retains
+ADR-174's explicit drain and transaction barrier under its independent operator. Bounded native
+vector provisioning below is the sole online exception, not application schema migration. These
+cooperative boundaries do not isolate administrators with direct DB/filesystem authority.
+Replacement requires controlled maintenance/restart, not hot switching or ordinary
+disable/uninstall. Infrastructure packages need exact host admission/integrity checks, which do not
+prove benign code or permit feature-plugin imports of private Core modules.
 
-Initialization rejects foreign/incompatible Core namespaces; a separate populated
-ID namespace is not itself a conflict. DB initialization and boot publication are
-not atomic: exact target intent and durable receipts reconcile them without treating
-missing acknowledgement as abort.
+Initialization rejects foreign/incompatible Core namespaces; a separate populated ID namespace is
+not itself a conflict. DB initialization and boot publication are not atomic: exact target intent
+and durable receipts reconcile them without treating missing acknowledgement as abort.
 
-Under ADR-162, one exact normal update action may delegate compatible admission
-for the already selected provider, destination, namespace and store identity.
-Bind old and verified candidate artifacts; determine forward-maintenance scope,
-compatibility and provider backup/recovery prerequisites before replacing files.
-Existing maintenance exclusion and canonical admission receipts still govern;
-routine compatible success needs no separate browser confirmation or Resume.
-Different providers or destinations, destructive/incompatible or unknown migration,
-missing maintenance authority and unavailable storage require guided recovery.
-No schema downgrade, restoration or uncertain maintenance replay is delegated.
+Under ADR-162, one exact normal update action may delegate compatible admission for the already
+selected provider, destination, namespace and store identity. Bind old and verified candidate
+artifacts; determine forward-maintenance scope, compatibility and provider backup/recovery
+prerequisites before replacing files. Existing maintenance exclusion and canonical admission
+receipts still govern; routine compatible success needs no separate browser confirmation or Resume.
+Different providers or destinations, destructive/incompatible or unknown migration, missing
+maintenance authority and unavailable storage require guided recovery. No schema downgrade,
+restoration or uncertain maintenance replay is delegated.
 
 ### Native-authenticated setup and boot credentials
 
-Pre-Core setup uses a verified Shell and same-origin proxy under distinct temporary
-authority. Explicit OS-user action issues a short-lived, process/home/Origin/purpose-bound
-one-use grant redeemed into memory. Ordinary Shell access, binding renewal, braneID,
-loopback and CORS grant none; ADR-042 handoff cannot inspect or mutate a home.
-Trusted composition fixes the home, admitted providers and operations: inspection,
-preparation, initialization, reconciliation and maintenance. Read-only probes use
-transient exact-reference credentials and write no vault, intent, selection or DB
-state. Native custody lasts through a correlated content-free settlement; a pass
-never authorizes creation or replaces creation-time checks.
-Authority verification precedes request-body parsing, destination disclosure and
-credential resolution. Setup cannot select arbitrary code, SQL or another home,
-enter ordinary Core/plugin/capability/account routes, and cannot be promoted into
-normal Shell authority. No durable browser credential registry is created outside
-the selected Core database.
+Pre-Core setup uses a verified Shell and same-origin proxy under distinct temporary authority.
+Explicit OS-user action issues a short-lived, process/home/Origin/purpose-bound one-use grant
+redeemed into memory. Ordinary Shell access, binding renewal, braneID, loopback and CORS grant none;
+ADR-042 handoff cannot inspect or mutate a home. Trusted composition fixes the home, admitted
+providers and operations: inspection, preparation, initialization, reconciliation and maintenance.
+Read-only probes use transient exact-reference credentials and write no vault, intent, selection or
+DB state. Native custody lasts through a correlated content-free settlement; a pass never authorizes
+creation or replaces creation-time checks. Authority verification precedes request-body parsing,
+destination disclosure and credential resolution. Setup cannot select arbitrary code, SQL or another
+home, enter ordinary Core/plugin/capability/account routes, and cannot be promoted into normal Shell
+authority. No durable browser credential registry is created outside the selected Core database.
 
-Each vault-creation attempt reserves unique host-generated `os:` references and
-a bounded non-secret intent binding reference, role and ownership before effects.
-Creation cannot replace an existing item; reads and cleanup reject ambiguous or
-foreign custody. Existing operator-provisioned references are never owned cleanup
-targets, and ordinary vault upserts remain unchanged. Passwords and derivatives
-stay in transient input/vault: no hashes, lengths, credential-bearing DSNs or
-secret-derived idempotency values enter durable records, logs or responses. There
-is no HTTP secret read, generic vault access, plaintext fallback or ID prerequisite.
-Vault custody does not isolate arbitrary same-user code or administrators.
+Each vault-creation attempt reserves unique host-generated `os:` references and a bounded non-secret
+intent binding reference, role and ownership before effects. Creation cannot replace an existing
+item; reads and cleanup reject ambiguous or foreign custody. Existing operator-provisioned
+references are never owned cleanup targets, and ordinary vault upserts remain unchanged. Passwords
+and derivatives stay in transient input/vault: no hashes, lengths, credential-bearing DSNs or
+secret-derived idempotency values enter durable records, logs or responses. There is no HTTP secret
+read, generic vault access, plaintext fallback or ID prerequisite. Vault custody does not isolate
+arbitrary same-user code or administrators.
 
-Vault and database publication are not atomic. Durable entry precedes each possible
-vault effect; uncertain writes need exact owned readback, never automatic replay.
-Absence alone does not prove an uncertain write never happened. Durable adoption
-precedes initialization dispatch/publication and retains credentials through
-interruption or unavailable storage. Explicit orphan cleanup requires never-adopted
-ownership, no live writer and no staged/current reference; it retains uncertainty.
-Abandonment cannot erase unresolved custody or reuse its references, permits no
-later adoption and waits for live owners. Bounded retention fails closed rather
-than evicting unresolved records. Canonical initialization/admission binds credential
-selection once Core is ready; bootstrap custody is no second event/permission/Job ledger.
+Vault and database publication are not atomic. Durable entry precedes each possible vault effect;
+uncertain writes need exact owned readback, never automatic replay. Absence alone does not prove an
+uncertain write never happened. Durable adoption precedes initialization dispatch/publication and
+retains credentials through interruption or unavailable storage. Explicit orphan cleanup requires
+never-adopted ownership, no live writer and no staged/current reference; it retains uncertainty.
+Abandonment cannot erase unresolved custody or reuse its references, permits no later adoption and
+waits for live owners. Bounded retention fails closed rather than evicting unresolved records.
+Canonical initialization/admission binds credential selection once Core is ready; bootstrap custody
+is no second event/permission/Job ledger.
 
-Setup precedes normal admission and holds full maintenance exclusion until settled
-or retained for recovery, including ADR-174's managed operator/drain barrier.
-Expiry, browser closure and HTTP cancellation do not cancel or release an
-already-dispatched native operation. Normal Core needs settled selection, ended
-setup and fresh Shell authority. Setup recovery does not admit a foreign database
-or define a restored-history transition.
+Setup precedes normal admission and holds full maintenance exclusion until settled or retained for
+recovery, including ADR-174's managed operator/drain barrier. Expiry, browser closure and HTTP
+cancellation do not cancel or release an already-dispatched native operation. Normal Core needs
+settled selection, ended setup and fresh Shell authority. Setup recovery does not admit a foreign
+database or define a restored-history transition.
 
 ### A coherent persistence session, not a driver handle
 
-Preserve domain/store ports; add contracts only for real consumers or security
-invariants. Replace coherent sessions with their repositories, transactions and
-snapshots; foreign-session/namespace stores cannot participate. Core owns logical
-invariants. Adapters own drivers, schema, queries, types, indexes, locks, isolation
-and migrations. Normalize stable facts with explicit derived projections; generic
-JSON/EAV is not portability. Engine-specific SQLite types remain appropriate inside
-its adapter. Observable behavior, not SQL dialect, must be equivalent.
+Preserve domain/store ports; add contracts only for real consumers or security invariants. Replace
+coherent sessions with their repositories, transactions and snapshots; foreign-session/namespace
+stores cannot participate. Core owns logical invariants. Adapters own drivers, schema, queries,
+types, indexes, locks, isolation and migrations. Normalize stable facts with explicit derived
+projections; generic JSON/EAV is not portability. Engine-specific SQLite types remain appropriate
+inside its adapter. Observable behavior, not SQL dialect, must be equivalent.
 
 Every admitted adapter preserves:
 
@@ -183,164 +163,165 @@ Every admitted adapter preserves:
 - checksummed schema history and recoverable interrupted migration under
   ADR-174's maintenance/transaction handoff for managed deployments.
 
-Sequence allocation alone is not commit order. The initial server-engine profile
-serializes Core write transactions with database-enforced exclusion acquired
-before authoritative reads and held through commit. This conservatively preserves
-current semantics; scalable concurrent writers require separate evidence and an
-explicit semantic decision if these guarantees change. No transaction spans a
-model, network, computer or other external effect.
+Sequence allocation alone is not commit order. The initial server-engine profile serializes Core
+write transactions with database-enforced exclusion acquired before authoritative reads and held
+through commit. This conservatively preserves current semantics; scalable concurrent writers require
+separate evidence and an explicit semantic decision if these guarantees change. No transaction spans
+a model, network, computer or other external effect.
 
 ### Bounded online native vector provisioning
 
-Explicit embedding/indexing configuration may prepare native storage/indexes online
-through the selected trusted adapter's closed port and separate operator credential.
-Ordinary runtime credentials retain no DDL authority; feature plugins receive no
-credentials, SQL executor, caller-chosen object names or DDL callback.
-Queries, discovery and ordinary activation cannot provision vector objects.
+Explicit embedding/indexing configuration may prepare native storage/indexes online through the
+selected trusted adapter's closed port and separate operator credential. Ordinary runtime
+credentials retain no DDL authority; feature plugins receive no credentials, SQL executor,
+caller-chosen object names or DDL callback. Queries, discovery and ordinary activation cannot
+provision vector objects.
 
-Bind verified instance/history, exact space, owner/generation and admitted index
-specification. The space includes model/revision, preprocessing, normalization and
-metric; equal dimensions are insufficient. Known dimensions/representation drive
-adapter-chosen identifiers and native variable-width storage with scoped indexes
-or fixed-width child tables. Native FKs preserve source/version/generation integrity.
-No canonical application table may be altered by this operation.
+Bind verified instance/history, exact space, owner/generation and admitted index specification. The
+space includes model/revision, preprocessing, normalization and metric; equal dimensions are
+insufficient. Known dimensions/representation drive adapter-chosen identifiers and native
+variable-width storage with scoped indexes or fixed-width child tables. Native FKs preserve
+source/version/generation integrity. No canonical application table may be altered by this
+operation.
 
-Job/event intent and normalized adapter records persist in the selected DB, with
-one maintenance owner per object set. DDL is separate from content publication
-transactions. Uncertain outcomes require reconciliation of retained intent with exact native
-catalog definitions; existence or lease expiry alone proves no success or replay authority.
-General migrations/replacement/restoration still exclude all work, including online
-provisioning; recovery includes dynamically created objects and unresolved provisioning intent.
+Job/event intent and normalized adapter records persist in the selected DB, with one maintenance
+owner per object set. DDL is separate from content publication transactions. Uncertain outcomes
+require reconciliation of retained intent with exact native catalog definitions; existence or lease
+expiry alone proves no success or replay authority. General migrations/replacement/restoration still
+exclude all work, including online provisioning; recovery includes dynamically created objects and
+unresolved provisioning intent.
 
 Provisioning changes no model/receipt/promotion authority. Existing promoted generations stay usable
 while replacement is prepared. Retirement waits for query/writer custody and preserves uncertainty.
 An incompatible model selection does not itself authorize re-embedding old data.
 
-Validate engine/version/edition, extensions, dimensions, metric, algorithm and resources
-before dispatch. Unsupported pairings fail visibly: no private DB, truncation,
-silent precision/algorithm change or unbounded exact-search fallback. ADR-161's pure
-planner consumes bounded host-validated capabilities and seals chosen index semantics
-in its descriptor. It receives no database or maintenance authority.
-This narrow exception avoids shutdown per model while retaining separate DDL authority;
-the cost is adapter catalog reconciliation and custody. It admits no extension,
-preview feature, engine profile or release by itself.
+Validate engine/version/edition, extensions, dimensions, metric, algorithm and resources before
+dispatch. Unsupported pairings fail visibly: no private DB, truncation, silent precision/algorithm
+change or unbounded exact-search fallback. ADR-161's pure planner consumes bounded host-validated
+capabilities and seals chosen index semantics in its descriptor. It receives no database or
+maintenance authority. This narrow exception avoids shutdown per model while retaining separate DDL
+authority; the cost is adapter catalog reconciliation and custody. It admits no extension, preview
+feature, engine profile or release by itself.
 
 ### Controlled preparation of plugin-declared record schemas
 
-The selected adapter prepares exact ADR-150 native fields, children and keys before
-activation succeeds. ADR-013 orchestrates or verifies preparation without plugin SQL,
-binding instance/history, artifact, declaration and compiler. Discovery stays inert;
-ordinary record sessions perform DML only. Separate operator authority and exclusive
-maintenance apply, not the online vector exception. Active work postpones preparation;
-a managed operator may prepare the same schema before activation.
+The selected adapter prepares exact ADR-150 native fields, children and keys before activation
+succeeds. ADR-013 orchestrates or verifies preparation without plugin SQL, binding instance/history,
+artifact, declaration and compiler. Discovery stays inert; ordinary record sessions perform DML
+only. Separate operator authority and exclusive maintenance apply, not the online vector exception.
+Active work postpones preparation; a managed operator may prepare the same schema before activation.
 
-Normalized intent, expected catalog objects and outcome reside in the selected DB.
-Partial DDL requires exact native catalog reconciliation before retry; object existence
-or expired leases alone prove neither completion nor replay authority. Failed preparation
-never creates a private fallback database. Historical declarations/tables survive
-uninstall. Recovery inventory and mutation guards include exact prepared objects and
-unresolved intent; a broad name prefix is not admission proof. Native fields and keys
-commit with canonical content, graph, events, current projection and idempotency.
-Per-declaration schema custody and deferred activation replace implicit runtime DDL;
-no generic shared JSON/EAV writer or engine/package qualification follows.
+Normalized intent, expected catalog objects and outcome reside in the selected DB. Partial DDL
+requires exact native catalog reconciliation before retry; object existence or expired leases alone
+prove neither completion nor replay authority. Failed preparation never creates a private fallback
+database. Historical declarations/tables survive uninstall. Recovery inventory and mutation guards
+include exact prepared objects and unresolved intent; a broad name prefix is not admission proof.
+Native fields and keys commit with canonical content, graph, events, current projection and
+idempotency. Per-declaration schema custody and deferred activation replace implicit runtime DDL; no
+generic shared JSON/EAV writer or engine/package qualification follows.
 
 ### Same-deployment restoration
 
-Restore initially targets the same managed deployment with a new current history;
-transfer, cloning and missing-tail disaster recovery are excluded. A protected
-admission anchor lives outside both the selected database and restored home payload.
-It is bounded restore custody; missing/conflicting state cannot be reconstructed
-from the candidate database. Independent maintenance closes admission under
-ADR-174 before replacement, binding exact backup, tail, target history and cutoff.
-Capture the complete current tail, including ADR-143 deletion exclusions, under
-that barrier; unavailable tail keeps recovery closed. Review newer/unresolved work
-without declaring effects undone. Verify Core database, object and configuration
-domains; restoration must not rewind a cohosted ID namespace.
+Restore targets the same selected provider, destination and immutable store identity, under managed
+ADR-174 maintenance or the personal instance's native owner. Personal backup/recovery does not
+enroll a managed service. Transfer, cloning, schema downgrade and missing-tail disaster recovery are
+excluded. A protected admission anchor lives outside both the selected database and restored home
+payload; it retains bounded restore custody, not business data; missing/conflicting state cannot be
+reconstructed from the candidate database.
 
-Append a canonical history transition retaining the original initialization,
-backup provenance and review/disposition references, then matching external anchor
-and boot admission. Runtime requires all three to agree. An uncertain restore stays
-closed; exact intent/receipt readback settles acknowledgements without repeating
-replacement or minting a new history. READY in the anchor alone is insufficient.
-Failed publication authorizes no rollback; ADR-173 reconfirmation remains required.
-This does not detect every out-of-band same-history rollback or joint replay of
-anchor and DB. Ordinary maintenance does not advance history; native pre-Core
-setup authority alone cannot authorize restoration.
+Capture requires settled work and retained exclusive maintenance custody. The adapter owns native
+exclusion, coherent database export and schema/archive validation through typed infrastructure
+ports. Separately capture referenced physical files and required non-secret configuration; bind all
+domains, exact selection/history and digests in the backup manifest. A database utility exit or
+home-only copy is insufficient. External plugin databases and vault/independent trust custody retain
+their declared separate scope.
+
+Explicit restoration closes admission and binds exact backup, tail, target history and cutoff.
+Capture the complete current tail, including ADR-143 deletion exclusions; unavailable tail keeps
+recovery closed. Review newer/unresolved work without declaring effects undone. Verify database,
+object and configuration domains; restoration must not rewind a cohosted ID namespace. Append a
+canonical history transition retaining the original initialization, backup provenance and
+review/disposition references, then matching external anchor and boot admission. Runtime requires
+all three to agree. An uncertain restore stays closed; exact intent/ receipt readback settles
+acknowledgement without repeating replacement or minting a new history. READY in the anchor alone is
+insufficient. Failed publication permits no rollback; ADR-173 reconfirmation remains required. Old
+queued work gains no replay authority.
+
+This does not detect every out-of-band same-history rollback or joint replay of anchor and DB.
+Ordinary maintenance does not advance history; native setup authority alone cannot authorize
+restoration. An exact normal update may capture its required recovery point automatically, but
+restoration requires a separate owner action. Its exact schema/artifact recovery route must be
+demonstrated before capture satisfies an update prerequisite; retained executables alone are
+insufficient.
 
 ### Engine and storage-owner independence
 
-SQLite, PostgreSQL, Oracle, SQL Server and MySQL each need demonstrated version,
-transaction, ordering, namespace, recovery and migration conformance before
-production eligibility. Driver connectivity is insufficient; shared SQL syntax
-and transactional multi-statement DDL are not assumed.
+SQLite, PostgreSQL, Oracle, SQL Server and MySQL each need demonstrated version, transaction,
+ordering, namespace, recovery and migration conformance before production eligibility. Driver
+connectivity is insufficient; shared SQL syntax and transactional multi-statement DDL are not
+assumed.
 
-ID and Core may cohost in one physical database only with separately owned
-namespaces, credentials, privileges and migration histories. The engine maps
-those boundaries to its schema/database/user facilities. Table-name prefixes
-alone are not isolation. ID retains its own authentication storage implementation;
-Core adapter support does not prove ID supports the same engine. OIDC remains the
+ID and Core may cohost in one physical database only with separately owned namespaces, credentials,
+privileges and migration histories. The engine maps those boundaries to its schema/database/user
+facilities. Table-name prefixes alone are not isolation. ID retains its own authentication storage
+implementation; Core adapter support does not prove ID supports the same engine. OIDC remains the
 application boundary, without cross-owner SQL joins, foreign keys or transactions.
 
 ### One instance database and a separate file store
 
-One selected database holds all instance-owned relational data: message bodies, structured
-business documents, Memory propositions/revisions, embedding vectors, index generations,
-tombstones, operation receipts, checkpoints and migration records.
-SQLite selection uses one instance database too.
-Plugin-private means logical ownership and scoped access, not a second database.
-This replaces separate-database custody in ADR-013/121/156/158/161 and filesystem
-structured-content placement in ADR-150. The selected adapter owns native schema,
-constraints, transactions and vector persistence/search through bounded owner contracts;
-plugins retain field meaning, retention, ranking and behavior.
-Physical co-location grants no raw Core SQL, cross-plugin read or generic shared writer.
-Legacy private-SQL facets must not be retargeted at Core. Native source/version, space,
-history and generation integrity is required; current authorization, deletion and
-projection freshness checks remain necessary. Co-location neither merges transactions
-nor changes model-dispatch, receipt, promotion or uncertain-outcome state machines.
+One selected database holds all instance-owned relational data: message bodies, structured business
+documents, Memory propositions/revisions, embedding vectors, index generations, tombstones,
+operation receipts, checkpoints and migration records. SQLite selection uses one instance database
+too. Plugin-private means logical ownership and scoped access, not a second database. This replaces
+separate-database custody in ADR-013/121/156/158/161 and filesystem structured-content placement in
+ADR-150. The selected adapter owns native schema, constraints, transactions and vector
+persistence/search through bounded owner contracts; plugins retain field meaning, retention, ranking
+and behavior. Physical co-location grants no raw Core SQL, cross-plugin read or generic shared
+writer. Legacy private-SQL facets must not be retargeted at Core. Native source/version, space,
+history and generation integrity is required; current authorization, deletion and projection
+freshness checks remain necessary. Co-location neither merges transactions nor changes
+model-dispatch, receipt, promotion or uncertain-outcome state machines.
 
-PDFs, images, videos, uploads and generated file bytes remain in a dedicated file store,
-with identities, metadata, relationships and lifecycle in the database. Current local
-directories may later have a separately selected remote implementation. File/DB effects
-still require reconciliation; no large-file BLOB or cloud implementation follows.
+PDFs, images, videos, uploads and generated file bytes remain in a dedicated file store, with
+identities, metadata, relationships and lifecycle in the database. Current local directories may
+later have a separately selected remote implementation. File/DB effects still require
+reconciliation; no large-file BLOB or cloud implementation follows.
 
-Instance-owned relational models use at least third normal form (3NF), with
-explicit candidate keys, typed relationships, foreign keys, uniqueness and domain
-constraints, equivalently enforced across the five engines. Independent entities and
-relationships cannot hide in serialized documents or generic key/value substitutes.
-Owner contracts still govern authority/effects; SQL custody moves no feature behavior.
-Immutable event envelopes, exact encodings and genuinely opaque values may retain their
-contracted representation. Such encodings do not replace relational entities or
-referential integrity. Durable events remain canonical and normalized projections remain
-rebuildable. Every deliberate denormalization names canonical inputs and rebuild semantics;
-JSON columns alone prove no correction. Each owner's fields, keys and relationships need review.
+Instance-owned relational models use at least third normal form (3NF), with explicit candidate keys,
+typed relationships, foreign keys, uniqueness and domain constraints, equivalently enforced across
+the five engines. Independent entities and relationships cannot hide in serialized documents or
+generic key/value substitutes. Owner contracts still govern authority/effects; SQL custody moves no
+feature behavior. Immutable event envelopes, exact encodings and genuinely opaque values may retain
+their contracted representation. Such encodings do not replace relational entities or referential
+integrity. Durable events remain canonical and normalized projections remain rebuildable. Every
+deliberate denormalization names canonical inputs and rebuild semantics; JSON columns alone prove no
+correction. Each owner's fields, keys and relationships need review.
 
-Bootstrap bindings, vaults, device keys, executables, locks and rebuildable caches retain
-separate infrastructure custody, with no hidden application record or effect ledger.
-Plugins may optionally use an external database of their choice for separately owned data.
-The single-database rule governs Branespace-managed state, not every plugin integration.
-External owner, connection and data location must be explicit under the applicable
-capability/connection contract; secrets remain references and effects require policy.
-Core selection neither dictates that external engine nor grants access, selects its
-business authority, mirrors data or authorizes additional model disclosure. ADR-154
+Bootstrap bindings, vaults, device keys, executables, locks and rebuildable caches retain separate
+infrastructure custody, with no hidden application record or effect ledger. Plugins may optionally
+use an external database of their choice for separately owned data. The single-database rule governs
+Branespace-managed state, not every plugin integration. External owner, connection and data location
+must be explicit under the applicable capability/connection contract; secrets remain references and
+effects require policy. Core selection neither dictates that external engine nor grants access,
+selects its business authority, mirrors data or authorizes additional model disclosure. ADR-154
 keeps record-authority switching separate, without hidden mirrors, fallback or cross-owner
-transactions. Calling managed state external cannot evade selected custody. External
-schema management remains its owner's responsibility; no external DDL or generic DB
-facade is granted here.
+transactions. Calling managed state external cannot evade selected custody. External schema
+management remains its owner's responsibility; no external DDL or generic DB facade is granted here.
 
-Each adapter proves its version/features; unavailable storage or vector support never
-permits a hidden SQLite fallback. Fresh databases and a dev reset when ready are approved.
-Legacy split-store import, compatibility shims and preservation of the old development
-data are not requirements; no other deployment may be wiped. Current-version backup/restore
-preserves identities, exact vectors, tombstones and uncertainty and does not replay or
-re-embed work. Backup identifies database, files and independent trust custody; recognized
-restored history stays fenced. Approval does not claim existing split stores conform.
+Each adapter proves its version/features; unavailable storage or vector support never permits a
+hidden SQLite fallback. Fresh databases and a dev reset when ready are approved. Legacy split-store
+import, compatibility shims and preservation of the old development data are not requirements; no
+other deployment may be wiped. Current-version backup/restore preserves identities, exact vectors,
+tombstones and uncertainty and does not replay or re-embed work. Backup identifies database, files
+and independent trust custody; recognized restored history stays fenced. Approval does not claim
+existing split stores conform.
 
 ### Package boundary and precedence
 
-The kernel owns engine-neutral primitives, ports and rules; application composition
-selects providers. Native DB code stays in `branespace.data_layer` or an explicitly
-admitted infrastructure provider, never kernel, surfaces or bootstrap. Bootstrap
-contains only narrow setup/binding/credential mechanisms, not provider integrations.
+The kernel owns engine-neutral primitives, ports and rules; application composition selects
+providers. Native DB code stays in `branespace.data_layer` or an explicitly admitted infrastructure
+provider, never kernel, surfaces or bootstrap. Bootstrap contains only narrow
+setup/binding/credential mechanisms, not provider integrations.
 
 - ADR-001's plain SQL, `BEGIN IMMEDIATE` and atomic forward migrations remain SQLite
   mechanics; other adapters own checksummed forward migration/recovery, without assumed DDL rollback.
@@ -358,4 +339,5 @@ contains only narrow setup/binding/credential mechanisms, not provider integrati
 
 ## Consequences
 
-One canonical Core store needs conformant engines, recoverable startup and privileged admission; no universal SQL.
+One canonical Core store needs conformant engines, recoverable startup and privileged admission; no
+universal SQL.
