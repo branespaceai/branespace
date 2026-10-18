@@ -1268,3 +1268,113 @@ No broader suite was rerun for these test-only changes. Native CRM recovery on
 Oracle, MySQL and SQL Server, full service orchestration, the complete disposable
 integrated rehearsal and release qualification remain unrun. Permanent deletion
 and idle-service schema preparation remain separate unfinished work.
+
+
+## Native declaration and actual-worker corrections — 2026-10-18
+
+R&D only. Extending the actual CRM worker scenario to Oracle and MySQL exposed
+two preparation defects which simpler record fixtures had not exercised. Saved
+events contain Core's frozen JSON arrays; historical reference paths now accept
+that existing inert representation under the same 1..16-component and field
+validation. The native layout compiler now consumes the same normalized schema
+used by the declaration digest. Reordering an enum therefore cannot change the
+SQL definition beneath an unchanged declaration/table identity. Regression
+checks cover equivalent definitions across all five compilers and raw/frozen
+preparation-event recovery on Oracle and MySQL.
+
+The MySQL worker then exposed a separate existing transaction-clock mismatch:
+`ConversationStorageSession.transaction_utc_timestamp` promises whole UTC
+seconds, but MySQL returned milliseconds. SQL Server had the same mismatch.
+Both implementations now match that port. Other stores' higher-precision update
+timestamps are unchanged. A shared native contract checks the returned value.
+
+The next MySQL attempt reached model execution and exposed unbound percent
+wildcards in two parameterized event queries. Personal run lookup and managed
+queue review now pass the event pattern as a bound value. The existing managed
+review scenario is reused to check that a running or unrelated turn cannot be
+acknowledged. Failure evidence used disposable data and content-free exception
+families/sites; no production diagnostic logging was added.
+
+Focused verification:
+
+```sh
+PYTHONPATH=. python -B -m unittest -q \
+  tests.unit.extensions.test_historical_record_references \
+  tests.unit.extensions.test_native_record_fields
+# 29 passed. Before correction, the three new cases failed with 7 subtest
+# failures and 3 errors, reproducing both declaration problems.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.unit.extensions.test_sqlserver_record_preparation \
+  tests.unit.extensions.test_sqlserver_record_fields \
+  tests.unit.extensions.test_sqlserver_record_recovery
+# 53 passed; these are adapter conformance checks, not a native SQL Server run.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+# 55 passed after the declaration fixes.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.integration.substrate.restore.native.test_history.SQLiteStorageHistoryTests.test_transaction_clock_returns_canonical_utc_seconds
+# 1 passed.
+```
+
+The following use both plugin-root variables shown in the preceding checkpoint,
+pointing to the isolated plugin checkout:
+
+```sh
+PYTHONPATH=. python -B /private/tmp/brane-run-oracle-worker-observed.py \
+  tests.integration.domain_records.test_selected_tool_service.OracleRecordToolTests.test_actual_crm_report_preserves_typed_query_and_exact_source_version
+# 1 passed, 103.420 seconds, including fresh schema/plugin setup and cleanup.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.integration.domain_records.test_selected_tool_service.SQLiteRecordToolTests.test_personal_snapshot_restores_report_history_from_one_database
+# 1 passed, 13.530 seconds after canonicalizing the layout input.
+
+PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py \
+  tests.integration.domain_records.test_selected_tool_service.PostgreSQLRecordToolTests.test_native_restore_preserves_report_history_and_removes_later_prepared_tables
+# 1 passed, 57.271 seconds after canonicalizing the layout input.
+```
+
+The MySQL command below passed the clock and actual CRM worker cases (88.214
+seconds for the initial three-case run), but exposed an incomplete synthetic
+terminal event in the reused managed-review fixture. The fixture now records
+the same four execution IDs as its projected turn. Its corrected review case
+passes on SQLite, PostgreSQL and MySQL. PostgreSQL's old HTTP fixture initially
+failed admission because its hand-written grants included newer maintenance
+tables; it now uses the adapter's existing `provision_runtime_access()` routine.
+Production authority checks were preserved throughout.
+
+```sh
+# With the two isolated plugin-root variables:
+PYTHONPATH=. python -B /private/tmp/brane-run-mysql-record-2g.py \
+  tests.integration.substrate.restore.mysql.test_core_storage.MySQLHistoryCompositionTests.test_transaction_clock_returns_canonical_utc_seconds \
+  tests.integration.substrate.restore.mysql.test_application_contracts.MySQLManagedQueueReviewTests.test_review_cannot_acknowledge_running_or_unrelated_future_turn \
+  tests.integration.domain_records.test_selected_tool_service.MySQLRecordToolTests.test_actual_crm_report_preserves_typed_query_and_exact_source_version
+# Clock and actual CRM scenario passed; review fixture failed as described above.
+
+PYTHONPATH=. python -B /private/tmp/brane-run-mysql-record-2g.py \
+  tests.integration.substrate.restore.mysql.test_application_contracts.MySQLManagedQueueReviewTests.test_review_cannot_acknowledge_running_or_unrelated_future_turn
+# Corrected fixture: 1 passed, 5.644 seconds.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.integration.agents.pending_inputs.test_managed_storage.SQLiteManagedQueueStorageTests.test_review_cannot_acknowledge_running_or_unrelated_future_turn
+# 1 passed, 0.807 seconds.
+
+PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py \
+  tests.integration.agents.pending_inputs.test_managed_storage.PostgreSQLManagedQueueStorageTests.test_review_cannot_acknowledge_running_or_unrelated_future_turn
+# Current runtime grants: 1 passed, 1.524 seconds.
+```
+
+Ruff, formatting, all eleven changed source/test directory structure checks and
+`git diff --check` pass. Native runners cleaned up their owned disposable
+resources. The main checkout, dev home, plugin coordinate, release artifacts
+and public deployments were not changed. Fresh schemas were used; no legacy
+conversion was added. The actual CRM flow now has selected-database evidence on
+SQLite, PostgreSQL, Oracle and MySQL. Complete CRM archive recovery on Oracle and
+MySQL remains unrun. SQL Server's corrected transaction clock and current native
+schema still need a native run: Jump Desktop's picture was available, but input
+returned `noWindowsAvailable`; the prior local emulated server had failed during
+startup, so it was not rerun unchanged. Full lifecycle integration, permanent
+record deletion and release qualification remain unfinished.

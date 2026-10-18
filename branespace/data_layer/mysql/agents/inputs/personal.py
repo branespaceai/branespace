@@ -760,10 +760,10 @@ class MySQLPersonalPendingInputStore:
                 f"SELECT turn_id FROM conversation_agent_turns WHERE run_id=%(run_id)s UNION "
                 f"SELECT "
                 f"{identity_key('turn_id')}"
-                f" FROM events WHERE event_type LIKE 'kernel.conversation.turn.%' AND "
+                f" FROM events WHERE event_type LIKE %(event_pattern)s AND "
                 f"{identity_match('run_id')}"
             ),
-            {"run_id": run_id},
+            {"run_id": run_id, "event_pattern": "kernel.conversation.turn.%"},
         )
         if len(rows) > 1:
             raise PendingInputConflict("Run has conflicting personal turns.")

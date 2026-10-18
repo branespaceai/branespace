@@ -1,7 +1,9 @@
-"""Installed CRM tools and an actual worker against either native Core store."""
+"""Installed CRM tools and an actual worker against the selected Core store."""
 
 import json
+import tempfile
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
@@ -28,6 +30,18 @@ from tests.integration.agents.function_tools.profiles import test_business_plugi
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN, TIME
 from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY
 from tests.integration.extensions.plugin_views.tool_result_fixture import ToolResultFixture
+
+
+def setup_selected_native_records(test, native_fixture):
+    from branespace.bootstrap.home.paths import ensure_home
+    from tests.integration.agents.function_tool_preparation.storage.fixture import arrange
+
+    test.native_records = native_fixture
+    test.addCleanup(native_fixture.doCleanups)
+    native_fixture.setUp()
+    test.home = ensure_home(Path(test.enterContext(tempfile.TemporaryDirectory())))
+    test.provider = test.reopen()
+    arrange(test)
 
 
 class SelectedRecordToolFixture(ToolResultFixture):

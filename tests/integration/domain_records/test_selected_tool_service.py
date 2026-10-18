@@ -414,16 +414,12 @@ class PostgreSQLRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
 
     @staticmethod
     def setup_native_records(test):
-        from branespace.bootstrap.home.paths import ensure_home
-        from tests.integration.agents.function_tool_preparation.storage.fixture import arrange
+        from tests.integration.domain_records.selected_tool_fixture import (
+            setup_selected_native_records,
+        )
         from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 
-        test.native_records = PostgreSQLRestoreFixture()
-        test.addCleanup(test.native_records.doCleanups)
-        test.native_records.setUp()
-        test.home = ensure_home(Path(test.enterContext(tempfile.TemporaryDirectory())))
-        test.provider = test.reopen()
-        arrange(test)
+        setup_selected_native_records(test, PostgreSQLRestoreFixture())
 
     def reopen(self):
         return self.native_records.provider()
@@ -566,3 +562,39 @@ class PostgreSQLRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
             # removal of permissions for the later preparation.
             session.record_fields.require_prepared(request)
         self.assertEqual(reader.principal, old_reader.principal)
+
+
+@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_ORACLE_FIXTURE"), "disposable Oracle required")
+class OracleRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_records(self.setup_native_records)
+
+    @staticmethod
+    def setup_native_records(test):
+        from tests.integration.domain_records.selected_tool_fixture import (
+            setup_selected_native_records,
+        )
+        from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+
+        setup_selected_native_records(test, OracleRestoreFixture())
+
+    def reopen(self):
+        return self.native_records.provider()
+
+
+@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_MYSQL_FIXTURE"), "disposable MySQL required")
+class MySQLRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_records(self.setup_native_records)
+
+    @staticmethod
+    def setup_native_records(test):
+        from tests.integration.domain_records.selected_tool_fixture import (
+            setup_selected_native_records,
+        )
+        from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+
+        setup_selected_native_records(test, MySQLRestoreFixture())
+
+    def reopen(self):
+        return self.native_records.provider()

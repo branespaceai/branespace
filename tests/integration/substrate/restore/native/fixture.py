@@ -26,6 +26,12 @@ def digest(value):
 class HistorySessionContract:
     """The same session, cursor and reporting behavior on independently native stores."""
 
+    def test_transaction_clock_returns_canonical_utc_seconds(self):
+        with self.provider().session() as session, session.transaction() as scope:
+            stamp = session.transaction_utc_timestamp(scope)
+            parsed = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+            self.assertEqual(parsed.strftime("%Y-%m-%dT%H:%M:%SZ"), stamp)
+
     def test_causality_recording_retains_explicitly_admitted_enrolled_history(self):
         import tempfile
 

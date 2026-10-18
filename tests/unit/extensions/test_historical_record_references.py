@@ -69,6 +69,77 @@ class HistoricalReferenceDeclarationTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(DomainRecordValidationError):
                 parse_reference(reference_manifest_value(reference) | change)
 
+    def test_frozen_event_paths_preserve_the_exact_declaration(self):
+        from branespace.kernel.domain.substrate.json_values import freeze_json_like
+
+        reference = report_declaration().record_references[0]
+        value = reference_manifest_value(reference)
+        self.assertEqual(parse_reference(freeze_json_like(value)), reference)
+        for path in ([], [None], ["captures"] * 17, "captures", {"field": "captures"}, [False]):
+            with self.subTest(path=path), self.assertRaises(DomainRecordValidationError):
+                parse_reference(freeze_json_like(value | {"record_id_path": path}))
+
+    def test_native_preparation_declarations_round_trip_through_saved_events(self):
+        from branespace.kernel.domain.extensions.domain_records import (
+            domain_record_declaration_manifest_value,
+        )
+        from branespace.kernel.domain.substrate.json_values import freeze_json_like
+
+        target = record_declaration("target")
+        shape = domain_record_declaration_manifest_value(target)["record_schema"]
+        shape["properties"]["label"]["enum"] = ["Zulu", "Alpha"]
+        request = RecordSchemaRequest(
+            PLUGIN,
+            "1.0.0",
+            "sha256:" + "a" * 64,
+            None,
+            (report_declaration(), replace(target, record_schema=shape)),
+        )
+        for provider in ("oracle", "mysql"):
+            native = importlib.import_module(
+                f"branespace.data_layer.{provider}.extensions.record_schema"
+            )
+            plan = native.schema_plan(request)
+            facts = native.preparation_facts(plan)
+            for form, value in (("raw", facts), ("event", freeze_json_like(facts))):
+                with self.subTest(provider=provider, form=form):
+                    recovered = native.plan_from_facts(value)
+                    self.assertEqual(recovered.facts, plan.facts)
+                    self.assertEqual(recovered.objects, plan.objects)
+
+    def test_equivalent_enum_order_preserves_all_native_definitions(self):
+        from branespace.data_layer.domain_record_fields.preparation import build_schema_plan
+        from branespace.kernel.domain.extensions.domain_records import (
+            domain_record_declaration_manifest_value,
+        )
+
+        declaration = record_declaration()
+        shape = domain_record_declaration_manifest_value(declaration)["record_schema"]
+        shape["properties"]["label"]["enum"] = ["Zulu", "Alpha"]
+        request = RecordSchemaRequest(
+            PLUGIN,
+            "1.0.0",
+            "sha256:" + "a" * 64,
+            None,
+            (replace(declaration, record_schema=shape),),
+        )
+        shape["properties"]["label"]["enum"] = ["Alpha", "Zulu"]
+        equivalent = replace(request, declarations=(replace(declaration, record_schema=shape),))
+        self.assertEqual(request.digest, equivalent.digest)
+        for module in (
+            "sqlite.extensions.domain_records.field_schema",
+            "postgresql.extensions.record_schema",
+            "oracle.extensions.record_schema",
+            "mysql.extensions.record_schema",
+            "sqlserver.extensions.record_schema",
+        ):
+            native = importlib.import_module(f"branespace.data_layer.{module}")
+            with self.subTest(module=module):
+                plan = build_schema_plan(request, native.record_schema_objects)
+                other = build_schema_plan(equivalent, native.record_schema_objects)
+                self.assertEqual(plan.facts, other.facts)
+                self.assertEqual(plan.objects, other.objects)
+
     def test_captures_preserve_repetitions_order_and_exact_revision(self):
         declaration = report_declaration()
         record_id = str(uuid4())

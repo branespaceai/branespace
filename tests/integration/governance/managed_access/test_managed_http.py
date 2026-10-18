@@ -334,29 +334,6 @@ class ManagedPostgreSQLHttpTests(ManagedHttpTests):
                     sql.Identifier(role), sql.Literal(credential)
                 )
             )
-            connection.execute(
-                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
-                    sql.Identifier(operator.namespace), sql.Identifier(role)
-                )
-            )
-            connection.execute(
-                sql.SQL(
-                    "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {} TO {}"
-                ).format(sql.Identifier(operator.namespace), sql.Identifier(role))
-            )
-            for table in (
-                "managed_namespace_history",
-                "managed_migration_steps",
-                "core_storage_identity",
-                "core_schema_migrations",
-                "core_storage_history_receipts",
-                "core_history_deletion_exclusions",
-            ):
-                connection.execute(
-                    sql.SQL("REVOKE INSERT, UPDATE, DELETE ON {} FROM {}").format(
-                        sql.Identifier(table), sql.Identifier(role)
-                    )
-                )
 
         def cleanup():
             with open_connection(operator, namespace_required=False) as connection:
@@ -366,6 +343,7 @@ class ManagedPostgreSQLHttpTests(ManagedHttpTests):
                 connection.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
 
         self.addCleanup(cleanup)
+        self.namespace.provision_runtime_access()
         self.provider = PostgreSQLConversationProofProvider(runtime, store_id)
 
 

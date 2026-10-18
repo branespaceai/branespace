@@ -522,7 +522,7 @@ class SQLServerConversationSession:
         self.require_participants(scope)
         return native_row(
             self._connection,
-            "SELECT CONVERT(nvarchar(23),CAST(SYSUTCDATETIME() AS datetime2(3)),126)+N'Z' AS value ",
+            "SELECT CONVERT(nvarchar(19),SYSUTCDATETIME(),126)+N'Z' AS value ",
         )["value"]
 
     def sequential_initialization_runtime(self, *, scope, job_id, run_id):

@@ -3,6 +3,7 @@
 import socket
 from unittest.mock import patch
 
+from tests.integration.agents.pending_inputs.test_managed_storage import ManagedQueueStorageContract
 from tests.integration.agents.pending_inputs.test_queue import PersonalPendingContract
 from tests.integration.agents.pending_inputs.test_scheduled_tasks import ScheduledDeletionContract
 from tests.integration.agents.runs.lifecycle.test_managed_execution_http import (
@@ -120,3 +121,12 @@ class MySQLScheduledDeletionTests(ScheduledDeletionContract, SelectedMySQLFixtur
     def setUp(self):
         super().setUp()
         self.prepare_deletion(self.storage)
+
+
+class MySQLManagedQueueReviewTests(MySQLRestoreFixture):
+    setUp = ManagedQueueStorageContract.setUp
+    prepare_storage = MySQLManagedContextualHttpTests.prepare_storage
+    transaction = ManagedQueueStorageContract.transaction
+    test_review_cannot_acknowledge_running_or_unrelated_future_turn = (
+        ManagedQueueStorageContract.test_review_cannot_acknowledge_running_or_unrelated_future_turn
+    )

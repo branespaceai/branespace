@@ -709,12 +709,16 @@ class MySQLPendingInputStore:
         last = native_row(
             self._connection,
             (
-                f"SELECT * FROM events WHERE event_type LIKE 'kernel.conversation.turn.%' AND "
+                f"SELECT * FROM events WHERE event_type LIKE %(event_pattern)s AND "
                 f"{identity_match('turn_id')}"
                 f" AND (%(before_sequence)s IS NULL OR sequence<%(before_sequence)s) ORDER BY "
                 f"sequence DESC LIMIT 1"
             ),
-            {"turn_id": turn_id, "before_sequence": before_sequence},
+            {
+                "turn_id": turn_id,
+                "before_sequence": before_sequence,
+                "event_pattern": "kernel.conversation.turn.%",
+            },
         )
         if row is None or accepted is None or last is None:
             raise PendingInputConflict("Managed queue reviewed turn is unavailable.")

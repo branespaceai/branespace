@@ -826,6 +826,10 @@ class ManagedQueueStorageContract:
                         turn_id=accepted.turn.turn_id,
                         conversation_id=self.conversation,
                         previous_revision=accepted.turn.revision,
+                        agent_run_invocation_id=self.arguments["operation_id"],
+                        job_id=accepted.lifecycle.job_id,
+                        run_id=accepted.lifecycle.run_id,
+                        move_id=accepted.lifecycle.move_id,
                     )
                 ),
             )

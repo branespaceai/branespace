@@ -468,7 +468,7 @@ class MySQLConversationSession:
         self.require_participants(scope)
         return native_row(
             self._connection,
-            "SELECT CONCAT(REPLACE(CAST(UTC_TIMESTAMP(3) AS CHAR), ' ', 'T'), 'Z') AS value FROM dual",
+            "SELECT CONCAT(REPLACE(CAST(UTC_TIMESTAMP(0) AS CHAR), ' ', 'T'), 'Z') AS value FROM dual",
         )["value"]
 
     def sequential_initialization_runtime(self, *, scope, job_id, run_id):

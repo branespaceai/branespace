@@ -16,7 +16,9 @@ from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordReferenceDeclaration,
     DomainRecordTypeDeclaration,
     domain_record_declaration_digest,
+    domain_record_declaration_manifest_value,
 )
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 COMPILER_ID = "branespace.native_record_fields.v1"
 MAX_LAYOUT_TABLES = 128
@@ -129,7 +131,12 @@ def compile_record_layout(plugin_id: str, declaration: DomainRecordTypeDeclarati
         by_path[path] = table
         return table
 
-    root = build(declaration.record_schema, (), None, ("version_id",))
+    # The declaration digest uses this canonical schema. Compile the same shape
+    # so equivalent enum order and persisted declarations produce identical DDL.
+    schema = freeze_json_like(
+        domain_record_declaration_manifest_value(declaration)["record_schema"]
+    )
+    root = build(schema, (), None, ("version_id",))
     references = []
     for reference in declaration.record_references:
         if type(reference) is DomainRecordReferenceDeclaration:

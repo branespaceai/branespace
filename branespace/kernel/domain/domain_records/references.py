@@ -13,6 +13,7 @@ from branespace.kernel.domain.extensions._domain_record_validation import (
     validate_domain_record_revision,
     validate_domain_record_uuid,
 )
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 
 def _identities(reference):
@@ -55,7 +56,7 @@ class DomainRecordVersionReferenceDeclaration:
     def __post_init__(self):
         for name in ("record_id_path", "revision_path"):
             value = getattr(self, name)
-            if type(value) not in (list, tuple) or not 1 <= len(value) <= 16:
+            if type(value) not in (list, tuple, FrozenJsonArray) or not 1 <= len(value) <= 16:
                 raise DomainRecordValidationError(
                     "Historical reference paths require 1..16 components."
                 )
