@@ -9370,3 +9370,57 @@ Scheduled task/occurrence recovery, historical deletion cleanup, other providers
 personal restoration, public recovery controls, Windows archive custody, normal
 update integration and the full installed rehearsal remain open. The real dev home,
 main checkout, official plugin sources and release pins were untouched.
+
+
+## R&D checkpoint: scheduled instructions in native backups (2026-10-18)
+
+The next personal-restoration rehearsal found that a saved schedule made capture
+fail with “Backup contains an unsupported object-reference contract.” Its
+`core.scheduled.content` relation identifies database-owned instructions, not a
+physical file. The backup roster now recognizes that contract in all five selected
+adapters. Native readers validate retained definition facts, private ownership,
+relations, normalized fields and the exact retained database encoding, including
+edited and deleted schedules. These instructions stay in the database archive and
+are excluded from the physical-file roster. Unknown object contracts still fail
+closed. No schema, plugin interface, runtime permission or restoration authority
+changed; this is implementation of the existing ADR-175 backup boundary.
+
+Focused verification in the isolated worktree:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.substrate.restore.schedules.test_sqlite \
+  tests.integration.substrate.restore.sqlite.test_personal_backup.SQLitePersonalBackupTests.test_selected_personal_capture_preserves_database_and_configuration \
+  tests.integration.substrate.restore.sqlite.test_personal_backup.SQLitePersonalBackupTests.test_physical_artifacts_are_archived_once_and_restore_exactly \
+  tests.architecture.application.test_backup_storage_boundary \
+  tests.architecture.repository.test_import_and_core_boundaries
+```
+
+**62 passed in 41.200 seconds**: eight SQLite schedule cases, two existing native
+archive cases, eight backup-boundary checks and 44 import-boundary checks. With a
+new disposable PostgreSQL 17 container and private synthetic fixture environment:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.integration.substrate.restore.schedules.test_native.PostgreSQLScheduleBackupTests \
+  tests.integration.substrate.restore.native.test_object_roster.PostgreSQLObjectRosterTests.test_message_and_input_content_are_verified_without_physical_file_roster \
+  tests.integration.substrate.restore.native.test_record_objects.PostgreSQLRecordObjectBackupTests.test_database_documents_do_not_enter_the_physical_file_archive
+```
+
+**9 passed in 11.842 seconds**. The schedule scenarios prove retained historical
+content, missing old definition/relationship rejection, normalized-field tampering
+rejection, private ownership and rejection of unsupported object references. Ruff,
+formatting, diff whitespace and six scoped structure checks passed. This is R&D
+conformance evidence, not release qualification. The new Oracle, MySQL and SQL
+Server scenarios have not yet run against live fixtures in this slice; their
+adapter changes must not be described as live-qualified.
+
+The original SQLite personal-recovery reproduction now passes capture and restore,
+then demonstrates the next open defect: a prior-history claimed occurrence remains
+in `occurrences(active=True)`. Recovery must preserve that receipt without giving
+it current dispatch or capacity. The reproduction and observed result are retained
+at `/private/tmp/branespace-schedule-recovery-rnd-20261018/`; restore its
+`test_personal_scheduled_recovery.py` to the SQLite restore test package when
+implementing the next slice. No scheduling-history eligibility or UI fix is claimed
+here. The main checkout, development home and existing Oracle container were not
+modified. Representative cold/warm Oracle performance measurement remains pending.

@@ -3,6 +3,7 @@
 import json
 from contextlib import closing
 
+from branespace.data_layer.mysql.agents.scheduling.backup import capture_schedule_object_relations
 from branespace.data_layer.mysql.database.statements import iter_rows
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows
@@ -318,6 +319,13 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         content_store=content_store,
         limit=MAX_OBJECT_REFERENCES,
     )
+    schedule_objects = capture_schedule_object_relations(
+        snapshot,
+        transactions=transactions,
+        content_store=content_store,
+        ownership=ownership,
+        limit=MAX_OBJECT_REFERENCES,
+    )
     artifact_objects = _capture_artifact_object_relations(
         snapshot,
         branes=branes,
@@ -338,12 +346,15 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         raise CoreStorageUnavailable("Backup exceeds its qualified object-reference limit.")
     roster, owners, messages, input_receipts = (set(), {}, set(), set())
     admitted_content, input_schemas = set(), {}
-    seen_record_relations, seen_artifact_relations = set(), set()
+    seen_record_relations, seen_artifact_relations, seen_schedule_relations = set(), set(), set()
     for row in rows:
         snapshot.require_active()
         if row["relation_id"] in artifact_objects:
             seen_artifact_relations.add(row["relation_id"])
             roster.add(artifact_objects[row["relation_id"]])
+            continue
+        if row["relation_id"] in schedule_objects:
+            seen_schedule_relations.add(row["relation_id"])
             continue
         if row["relation_id"] in record_objects:
             seen_record_relations.add(row["relation_id"])
@@ -552,6 +563,8 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         admitted_content.add((conversation_id, object_id))
     if seen_artifact_relations != set(artifact_objects):
         raise CoreStorageUnavailable("Backup artifact content relation is unavailable.")
+    if seen_schedule_relations != schedule_objects:
+        raise CoreStorageUnavailable("Backup schedule content relation is unavailable.")
     if seen_record_relations != set(record_objects):
         raise CoreStorageUnavailable("Backup record content relation is unavailable.")
     live_messages = native_rows(
