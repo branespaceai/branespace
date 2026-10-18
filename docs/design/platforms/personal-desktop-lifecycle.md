@@ -9514,3 +9514,68 @@ deletion exclusions. Other adapters were inspected for parity, not live-tested i
 this SQLite-only correction. Personal restoration for the four server adapters,
 public recovery controls, Windows custody, normal updates and the full installed
 rehearsal remain open. No main checkout, dev data or live database was changed.
+
+### R&D checkpoint: personal PostgreSQL native restoration (2026-10-18)
+
+The actual selected-provider/host workflow reproduced `Selected storage has no
+personal recovery route yet` in **2.117 seconds**. PostgreSQL now supplies that
+existing typed restoration port. It verifies the retained archive, exact target,
+current fingerprint and fixed restore intent before native replacement, publishes
+the new canonical history and permanent-deletion exclusions, and restores the
+ordinary runtime grants without granting schema maintenance. Physical-file recovery
+continues through the existing separate streamed archive path. No managed namespace
+is created. This implements ADR-175's approved personal recovery boundary.
+
+PostgreSQL ordinary write transactions now take a shared transaction advisory lock
+on the existing initialization/maintenance key before the writer row. The personal
+restore owner holds its exclusive session counterpart throughout `pg_restore` and
+history publication: replacing the writer table cannot release this exclusion.
+Commit/rollback release ordinary shared custody. The native archive helper retains
+the existing managed default and accepts the explicit personal catalog profile;
+database connections, SQL, credentials and native tools remain inside the adapter.
+
+Focused commands used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B`
+from this isolated worktree with `BRANESPACE_TEST_POSTGRES_ENV`,
+`BRANESPACE_TEST_POSTGRES_PORT` and `BRANESPACE_TEST_POSTGRES_CONTAINER` pointing only
+to a fresh loopback disposable container. Its PostgreSQL 17.11 / pgvector 0.8.7 tools
+ran through the existing test-only `VectorContainerTools` launcher. These are R&D
+checks, not admission of host executables or a production deployment profile.
+
+- `-m unittest -v tests.integration.substrate.restore.postgresql.test_personal_restore.PostgreSQLPersonalRestoreTests`:
+  the initial **8 tests passed in 40.465 seconds**. Coverage includes database and
+  physical-file recovery, fresh writes, runtime privilege limits, native exclusion
+  before/after replacement, active-writer exclusion, corruption, wrong review,
+  intervening writes, lost native acknowledgement, no replay and permanent deletion.
+  The normal restore scenario was also rerun after its explicit privilege assertions.
+- The four tests in `tests.integration.substrate.restore.native.test_native_tools.PostgreSQLNativeToolsTests`,
+  eight in `tests.integration.substrate.restore.custody.test_personal_database_backup.PersonalPostgreSQLBackupTests`,
+  and the repeated normal personal restore scenario all passed in a **26.190-second**
+  run. The test launcher replaced only `test_native_tools.DockerPostgreSQLTools` with
+  `VectorContainerTools`, then used `unittest.defaultTestLoader.loadTestsFromNames`
+  and `unittest.TextTestRunner(verbosity=2)`. The additional native vector recovery
+  case initially refused the fixture because its pgvector extension was missing.
+- After installing the extension only in that disposable database,
+  `tests.integration.substrate.restore.native_vectors.test_postgresql.PostgreSQLVectorRecoveryTests.test_native_memory_values_receipts_and_catalog_survive_actual_replacement`
+  passed. The separate readback fixture required its existing owner-controlled
+  `public` extension schema; aligning the disposable setup resolved that fixture
+  mismatch without a product-code change.
+- `-m unittest -v tests.integration.substrate.restore.postgresql.test_personal_restore.PostgreSQLPersonalRestoreTests.test_native_vector_search_survives_personal_database_restore tests.integration.substrate.restore.custody.test_personal_database_backup.PersonalPostgreSQLVectorBackupTests`:
+  **2 passed in 9.292 seconds**. Native vector search works before and after the
+  actual personal recovery workflow, and native float bytes survive separate readback.
+- `-m unittest -v tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **9 passed in 1.099 seconds**.
+- `-m unittest -v tests.integration.substrate.runtime.test_runtime_adapters.PostgreSQLRuntimeAdapterTests.test_independent_writers_allocate_one_ordered_move_and_event_each tests.integration.substrate.runtime.test_runtime_adapters.PostgreSQLRuntimeAdapterTests.test_event_failure_rolls_back_runtime_graph_and_all_prior_facts tests.integration.substrate.runtime.test_runtime_adapters.PostgreSQLRuntimeAdapterTests.test_lost_commit_acknowledgement_retains_one_canonical_job_without_replay tests.integration.substrate.persistence.test_authority_storage.PostgreSQLAuthorityStorageTests.test_mutations_require_exact_live_transaction_owner`:
+  **4 passed in 1.106 seconds**.
+
+There are **36 distinct passing focused checks**, including nine new personal
+restoration scenarios. Scoped Ruff, formatting, structure and diff checks passed.
+Archive copying remains streamed; no file-size or database-row limit was added.
+Review checked exact native archive custody, runtime grants, exclusion lifetime,
+uncertain outcomes and the unchanged application/storage boundary.
+
+Oracle, MySQL and SQL Server personal restoration, remaining historical-work
+guards across server adapters, public recovery controls, Windows custody and the
+complete installed-update rehearsal remain open. The existing bounded archive
+profiles/deadlines remain R&D limits. No exhaustive suite, canonical qualification,
+release repin, public deployment or Oracle performance benchmark ran. The user's
+Oracle instance and dev home were not touched.

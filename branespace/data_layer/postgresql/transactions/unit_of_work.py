@@ -42,6 +42,16 @@ class PostgreSQLUnitOfWork:
         self._scope = scope
         body_started = False
         try:
+            # A session-level exclusive owner retains this gate across native
+            # table replacement. The ordinary writer row cannot survive DROP.
+            # Transaction ownership releases this shared lock on every outcome.
+            admitted = self._connection.execute(
+                "SELECT pg_try_advisory_xact_lock_shared(hashtextextended("
+                "'branespace.core-initialization:' || current_schema(), 0)) AS admitted"
+            ).fetchone()
+            if admitted is None or not admitted["admitted"]:
+                error = TransactionAdmissionBusy if defer_unstarted else TransactionError
+                raise error("Core schema maintenance excludes writes.")
             # Acquired before any authoritative application read. Unlike a
             # process mutex, this serializes independent server connections.
             row = self._connection.execute(

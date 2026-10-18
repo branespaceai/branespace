@@ -467,29 +467,19 @@ class PreparedNativeReplacement:
 
 
 @contextmanager
-def prepare_replacement(
-    lease,
+def _verified_archive(
     tools,
     destination,
     archive_path,
     expected_archive_digest,
     expected_fingerprint,
     *,
-    timeout=60,
+    runtime_user,
+    deadline,
+    profile,
 ):
-    """Verify and retain exact native inputs before the application marks intent entered."""
-    _target(lease, destination)
-    deadline = _deadline(timeout)
-    tools.qualify(deadline=deadline)
     if type(expected_fingerprint) is not CoreStorageFingerprint:
-        raise CoreStorageUnavailable("Native replacement requires the admitted fingerprint.")
-    expected, current = expected_fingerprint.history, lease._candidate_history
-    if (expected.identity, expected.anchor_id, expected.anchor_digest) != (
-        current.identity,
-        current.anchor_id,
-        current.anchor_digest,
-    ):
-        raise CoreStorageUnavailable("Native replacement belongs to another deployment.")
+        raise CoreStorageUnavailable("Native archive requires its admitted fingerprint.")
     with (
         _archive(archive_path) as source,
         tempfile.TemporaryFile(buffering=0) as envelope,
@@ -504,17 +494,88 @@ def prepare_replacement(
         validate_manifest(
             objects,
             table_names=[name for name, _count in expected_fingerprint.table_counts],
-            runtime_user=lease._namespace._runtime.user,
+            runtime_user=runtime_user,
         )
         validate_record_manifest(
             records,
             table_names=[name for name, _count in expected_fingerprint.table_counts],
-            runtime_user=lease._namespace._runtime.user,
+            runtime_user=runtime_user,
         )
-        _require_roster(tools, archive, destination.namespace, deadline, objects, records)
+        _require_roster(
+            tools, archive, destination.namespace, deadline, objects, records, profile=profile
+        )
+        yield archive, objects, records
+
+
+def verify_core_archive(
+    tools,
+    destination,
+    archive_path,
+    expected_archive_digest,
+    expected_fingerprint,
+    *,
+    runtime_user,
+    profile="managed",
+    timeout=60,
+):
+    """Check authenticated archive bytes and native objects without changing the target.
+
+    The retained digest binds the snapshot captured at backup time. Actual native
+    rows and catalog are compared again after replacement, before admission.
+    """
+    deadline = _deadline(timeout)
+    tools.qualify(deadline=deadline)
+    with _verified_archive(
+        tools,
+        destination,
+        archive_path,
+        expected_archive_digest,
+        expected_fingerprint,
+        runtime_user=runtime_user,
+        deadline=deadline,
+        profile=profile,
+    ):
+        return expected_fingerprint
+
+
+@contextmanager
+def prepare_replacement(
+    lease,
+    tools,
+    destination,
+    archive_path,
+    expected_archive_digest,
+    expected_fingerprint,
+    *,
+    timeout=60,
+    profile="managed",
+):
+    """Verify and retain exact native inputs before the application marks intent entered."""
+    _target(lease, destination)
+    deadline = _deadline(timeout)
+    tools.qualify(deadline=deadline)
+    if type(expected_fingerprint) is not CoreStorageFingerprint:
+        raise CoreStorageUnavailable("Native replacement requires the admitted fingerprint.")
+    expected, current = expected_fingerprint.history, lease._candidate_history
+    if (expected.identity, expected.anchor_id, expected.anchor_digest) != (
+        current.identity,
+        current.anchor_id,
+        current.anchor_digest,
+    ):
+        raise CoreStorageUnavailable("Native replacement belongs to another deployment.")
+    with _verified_archive(
+        tools,
+        destination,
+        archive_path,
+        expected_archive_digest,
+        expected_fingerprint,
+        runtime_user=lease._namespace._runtime.user,
+        deadline=deadline,
+        profile=profile,
+    ) as (archive, objects, records):
         lease._require_open()
         with postgresql_read_snapshot(lease._connection):
-            current_catalog = require_catalog(lease._connection)
+            current_catalog = require_catalog(lease._connection, profile=profile)
             current_objects = current_catalog.get("native_vectors", [])
             current_records = current_catalog.get("record_fields", [])
             require_archive_environment(lease._connection, objects)

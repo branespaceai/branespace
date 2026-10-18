@@ -30,7 +30,10 @@ from branespace.data_layer.postgresql.runtime.personal import (
     PostgreSQLPersonalCoreBackup,
     PostgreSQLPersonalCoreStorageBootstrap,
 )
-from branespace.data_layer.postgresql.runtime.restoration import PostgreSQLManagedStorageRestoration
+from branespace.data_layer.postgresql.runtime.restoration import (
+    PostgreSQLManagedStorageRestoration,
+    PostgreSQLPersonalCoreRestoration,
+)
 from branespace.data_layer.postgresql.substrate.statistics import PostgreSQLNativeStatsRepository
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.plugin_api.infrastructure.core_storage_v1 import (
@@ -86,6 +89,7 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
         backup=PostgreSQLPersonalCoreBackup(operator, runtime, revision),
+        restoration=PostgreSQLPersonalCoreRestoration(operator, runtime, revision),
         record_schemas=PostgreSQLRecordSchemaMaintenance(
             operator, runtime, revision, expected_history=context.history
         ),

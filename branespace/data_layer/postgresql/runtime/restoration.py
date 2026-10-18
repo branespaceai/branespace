@@ -1,31 +1,53 @@
 """Selected PostgreSQL capture and replacement; independent host custody stays outside."""
 
+import time
 from contextlib import contextmanager
 from pathlib import Path
+from threading import get_ident
 
+from branespace.data_layer.postgresql.agents.composition.session import (
+    PostgreSQLConversationSession,
+)
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.database.native_tools import (
     TOOL_VERSION,
     PostgreSQLTools,
     export_core,
     prepare_replacement,
+    verify_core_archive,
 )
 from branespace.data_layer.postgresql.database.object_manifest import capture_object_roster
+from branespace.data_layer.postgresql.database.schema import _initialization_lock
+from branespace.data_layer.postgresql.database.snapshot import native_snapshot
 from branespace.data_layer.postgresql.runtime.exclusions import (
     current_exclusions,
     publish_exclusions,
 )
 from branespace.data_layer.postgresql.runtime.history import (
     PostgreSQLHistoryReader,
+    PostgreSQLHistoryStore,
     inspect_current_history,
 )
 from branespace.data_layer.postgresql.runtime.namespace import PostgreSQLManagedNamespace
+from branespace.data_layer.postgresql.runtime.personal import (
+    PostgreSQLPersonalCoreBackup,
+    _require_personal_namespace,
+)
+from branespace.data_layer.postgresql.runtime.privileges import (
+    grant_runtime_access,
+    require_maintenance_privileges,
+)
+from branespace.data_layer.postgresql.runtime.provider_selection import require_session_admission
 from branespace.data_layer.postgresql.runtime.retained import capture_retained_tail
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryTransition,
+    CoreStorageFingerprint,
+    CoreStorageUnavailable,
+)
 from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
 
 
@@ -152,3 +174,200 @@ class PostgreSQLManagedRestoreLease:
             admission = self._lease.publish_history(transition, scope=scope)
             publish_exclusions(session, scope, transition=transition, retention=retention)
         return admission
+
+
+class PostgreSQLPersonalCoreRestoration:
+    """Same-instance native recovery; no managed namespace or automatic replacement."""
+
+    def __init__(self, operator, runtime, revision):
+        self._operator, self._runtime, self._revision = operator, runtime, revision
+
+    _tools = staticmethod(PostgreSQLPersonalCoreBackup._tools)
+
+    def _selection(self, connection, history):
+        _require_personal_namespace(connection)
+        require_session_admission(
+            connection,
+            expected_store_id=self._revision.identity.store_id,
+            expected_revision=self._revision,
+            expected_history=history,
+        )
+
+    def verify_backup(
+        self, *, native_tool_directory, archive_path, archive_digest, fingerprint, tool_version
+    ):
+        if (
+            tool_version != TOOL_VERSION
+            or type(fingerprint) is not CoreStorageFingerprint
+            or fingerprint.history.identity != self._revision.identity
+        ):
+            raise CoreStorageUnavailable("PostgreSQL backup identity is unsupported.")
+        return verify_core_archive(
+            self._tools(native_tool_directory),
+            self._operator,
+            archive_path,
+            archive_digest,
+            fingerprint,
+            runtime_user=self._runtime.user,
+            profile="personal",
+        )
+
+    def current_history(self):
+        with (
+            open_connection(self._operator, readonly=True) as connection,
+            postgresql_read_snapshot(connection),
+        ):
+            history = inspect_current_history(
+                connection, expected_store_id=self._revision.identity.store_id
+            )
+            self._selection(connection, history)
+            return history
+
+    def verify_publication(self, admission, retention):
+        with (
+            open_connection(self._operator, readonly=True) as connection,
+            postgresql_read_snapshot(connection),
+        ):
+            self._selection(connection, admission)
+            if (
+                current_exclusions(connection, PostgreSQLUnitOfWork(connection))
+                != retention.exclusions
+            ):
+                raise CoreStorageUnavailable("Personal restoration exclusions differ from review.")
+
+    @contextmanager
+    def restoration(self, *, expected_fingerprint, transition):
+        if type(expected_fingerprint) is not CoreStorageFingerprint:
+            raise CoreStorageUnavailable("Personal restoration requires an exact current snapshot.")
+        expected = expected_fingerprint.history
+        if (
+            type(transition) is not CoreHistoryTransition
+            or transition.identity != self._revision.identity
+            or expected.identity != transition.identity
+            or expected.history_id
+            not in {transition.departed_history_id, transition.backup_history_id}
+            or (expected.anchor_id, expected.anchor_digest)
+            != (transition.anchor_id, transition.anchor_digest)
+            or transition.departed_generation != 0
+        ):
+            raise CoreStorageUnavailable("Personal restoration requires its exact fixed intent.")
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.namespace),
+        ):
+            # Ordinary transactions take the shared side of this same lock.
+            # Session custody survives pg_restore's replacement of every table.
+            self._selection(connection, expected)
+            require_maintenance_privileges(connection, self._runtime)
+            lease = PostgreSQLPersonalRestoreLease(self, connection, expected, transition)
+            try:
+                with lease.snapshot(expected) as snapshot:
+                    if snapshot.fingerprint() != expected_fingerprint:
+                        raise CoreStorageUnavailable(
+                            "Personal database changed after restore preparation."
+                        )
+                yield lease
+                lease._require_open()
+            finally:
+                lease._closed = True
+
+
+class PostgreSQLPersonalRestoreLease:
+    def __init__(self, owner, connection, history, transition):
+        self._namespace, self._connection, self._candidate_history = owner, connection, history
+        self._transition = transition
+        self._thread, self._deadline = get_ident(), time.monotonic() + 300
+        self._closed, self._unknown, self._confirmed = False, False, None
+
+    def _require_open(self):
+        if (
+            self._closed
+            or self._unknown
+            or self._connection.closed
+            or self._thread != get_ident()
+            or time.monotonic() >= self._deadline
+        ):
+            raise CoreStorageUnavailable("Personal PostgreSQL restoration custody is unavailable.")
+        self._connection.execute("SELECT 1")
+
+    def snapshot(self, history, *, timeout=60):
+        self._require_open()
+        remaining = min(timeout, int(self._deadline - time.monotonic()))
+        return native_snapshot(
+            self,
+            self._connection,
+            history,
+            self._namespace._revision,
+            timeout=remaining,
+            profile="personal",
+        )
+
+    def _require_fingerprint(self, expected):
+        if (
+            type(expected) is not CoreStorageFingerprint
+            or expected.digest != self._transition.fingerprint_digest
+            or expected.history.identity != self._transition.identity
+            or expected.history.history_id != self._transition.backup_history_id
+            or (expected.event_id, expected.event_sequence)
+            != (self._transition.backup_event_id, self._transition.backup_event_sequence)
+        ):
+            raise CoreStorageUnavailable("PostgreSQL replacement differs from its exact intent.")
+
+    def prepare_replacement(
+        self, *, native_tool_directory, archive_path, archive_digest, fingerprint, tool_version
+    ):
+        self._require_open()
+        self._require_fingerprint(fingerprint)
+        if tool_version != TOOL_VERSION or archive_digest != self._transition.backup_digest:
+            raise CoreStorageUnavailable("PostgreSQL replacement archive identity is unsupported.")
+        return prepare_replacement(
+            self,
+            tools=self._namespace._tools(native_tool_directory),
+            destination=self._namespace._operator,
+            archive_path=archive_path,
+            expected_archive_digest=archive_digest,
+            expected_fingerprint=fingerprint,
+            timeout=min(60, int(self._deadline - time.monotonic())),
+            profile="personal",
+        )
+
+    def confirm_replacement(self, expected, *, timeout=60):
+        self._require_open()
+        self._require_fingerprint(expected)
+        with self.snapshot(expected.history, timeout=timeout) as snapshot:
+            actual = snapshot.fingerprint()
+        if actual != expected:
+            raise CoreStorageUnavailable("PostgreSQL replacement differs from the fixed backup.")
+        self._candidate_history, self._confirmed = expected.history, expected
+        return actual
+
+    def publish_history(self, transition, retention):
+        self._require_open()
+        if transition != self._transition or self._confirmed is None:
+            raise CoreStorageUnavailable(
+                "PostgreSQL history publication lacks confirmed replacement."
+            )
+        session = PostgreSQLConversationSession(
+            self._connection,
+            self._namespace._revision.identity.store_id,
+            expected_revision=self._namespace._revision,
+            expected_history=self._candidate_history,
+        )
+        try:
+            with session.transactions.transaction() as scope:
+                session.require_participants(scope)
+                # Native export deliberately omits ACLs. Restore only the
+                # admitted runtime grants; protected tables remain read-only.
+                grant_runtime_access(self._connection, self._namespace._runtime)
+                admission = PostgreSQLHistoryStore(self._connection, session.transactions).publish(
+                    transition, scope=scope
+                )
+                session._expected_history = admission
+                publish_exclusions(session, scope, transition=transition, retention=retention)
+                session.require_participants(scope)
+                self._require_open()
+            self._candidate_history = admission
+            return admission
+        except BaseException:
+            self._unknown = True
+            raise
