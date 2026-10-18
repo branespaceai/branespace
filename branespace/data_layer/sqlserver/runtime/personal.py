@@ -29,6 +29,10 @@ from branespace.plugin_api.infrastructure.maintenance_v1 import (
     require_maintenance_transition,
 )
 
+# Only explicitly reviewed, exact native migration identities belong here.
+# An undeclared future migration requires recovery review before a normal update.
+APPROVED_NORMAL_UPDATE_MIGRATIONS: tuple[CoreStorageMigration, ...] = ()
+
 
 def _require_personal_namespace(connection):
     present = row(
@@ -83,7 +87,7 @@ class SQLServerPersonalCoreStorageBootstrap:
                 require_selected_revision(connection, revision, transactions=transactions)
 
     def require_maintenance_target(self, identity):
-        with open_connection(self._operator) as connection:
+        with open_connection(self._operator, maintenance=True) as connection:
             transactions = SQLServerUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
                 _require_personal_namespace(connection)
@@ -98,7 +102,7 @@ class SQLServerPersonalCoreStorageBootstrap:
 
     def inspect_maintenance(self, before, after) -> CoreStorageMaintenanceScope:
         require_maintenance_transition(before, after)
-        with open_connection(self._operator) as connection:
+        with open_connection(self._operator, maintenance=True) as connection:
             transactions = SQLServerUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
                 _require_personal_namespace(connection)
@@ -123,11 +127,12 @@ class SQLServerPersonalCoreStorageBootstrap:
                         for item in migrations
                     ),
                     len(migrations) - len(pending),
+                    approved_forward_migrations=APPROVED_NORMAL_UPDATE_MIGRATIONS,
                 )
 
     def maintain(self, before, after, migration_digest):
         with (
-            open_connection(self._operator) as connection,
+            open_connection(self._operator, maintenance=True) as connection,
             _initialization_lock(connection, self._operator.namespace) as lease,
         ):
             _require_personal_namespace(connection)

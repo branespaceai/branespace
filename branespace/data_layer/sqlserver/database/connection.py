@@ -271,7 +271,18 @@ def _value(value):
 
 
 @contextmanager
-def open_connection(destination, *, cleanup_receipt=None, namespace_required=True):
+def open_connection(
+    destination, *, cleanup_receipt=None, namespace_required=True, maintenance=False
+):
+    if (
+        type(namespace_required) is not bool
+        or type(maintenance) is not bool
+        or (maintenance and not namespace_required)
+    ):
+        raise ConversationStorageError("SQL Server maintenance namespace option is invalid.")
+    # Maintenance must read the owned original substrate before applying its
+    # exact pending migrations; candidate-only tables do not exist yet.
+    required_tables = _LEGACY_SUBSTRATE_TABLES if maintenance else _SUBSTRATE_TABLES
     connection = native = None
     if cleanup_receipt is not None:
         cleanup_receipt.confirmed = False
@@ -345,7 +356,7 @@ def open_connection(destination, *, cleanup_receipt=None, namespace_required=Tru
                 r["name"]
                 for r in rows(connection, "SELECT name FROM sys.tables WHERE schema_id=SCHEMA_ID()")
             }
-            if not present >= _SUBSTRATE_TABLES:
+            if not present >= required_tables:
                 raise ConversationStorageError("Selected SQL Server substrate is incomplete.")
         yield connection
     except pyodbc.Error, OSError:

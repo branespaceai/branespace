@@ -7880,3 +7880,76 @@ source/layout checks passed. Disposable database containers and their temporary
 credentials were removed after their tests. The existing development Oracle was
 confirmed running and healthy. This is focused R&D evidence; it is not a complete
 integrated update rehearsal or release qualification.
+
+
+### R&D checkpoint — exact forward review and additive maintenance (2026-10-18)
+
+The selected adapter's read-only maintenance scope now carries an explicit list
+of forward migrations reviewed by its trusted release owner. Each entry binds
+its native version, name and SQL checksum; the declaration must be an ordered,
+exact subset of that candidate's catalog. A changed checksum, duplicate, unknown
+identity or reordered declaration is rejected. Pending undeclared migrations
+require recovery review. The current adapters declare none: this is no blanket
+approval of historical SQL or an inference from SQL text. Already-applied entries
+are excluded from the pending compatibility decision.
+
+The scope reports that pending schema work requires a verified database recovery
+point. This reports a prerequisite; it does not capture or verify a backup, prove
+DDL authority, authorize migration execution, or complete normal updates.
+Code-only changes report no schema backup requirement. Artifact admission and
+application compatibility remain separate obligations.
+
+A real disposable MySQL rehearsal exposed an additive-upgrade bug: connection
+admission required every candidate table before its pending migration could
+create that table. MySQL, Oracle and SQL Server maintenance connections now
+require the fixed original owned substrate, then retain the existing canonical
+identity/history, exact prior admission and checksummed migration-prefix checks.
+They do not accept a namespace-free maintenance mode. Ordinary runtime admission
+still requires the full candidate table inventory; Oracle maintenance connections
+cannot enter its runtime read pool. PostgreSQL's connection check already tests
+namespace existence rather than the full candidate table inventory.
+
+The MySQL case now inspects the old schema, applies the exact new-table migration,
+refreshes runtime grants and admits the new revision. A second native case proves
+that replacing the owned identity table with a view remains rejected by inspection,
+target checking and maintenance. The uncertain started-DDL and stale-admission
+case also passes. Equivalent additive cases are present for Oracle and SQL Server
+but were not run without their native fixtures.
+
+Focused commands used `PYTHONPATH=.` and
+`/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B` in this isolated
+checkout. The database run additionally used `BRANESPACE_TEST_MYSQL_FIXTURE` for
+the dedicated disposable TLS fixture:
+
+```text
+-m unittest -q tests.integration.substrate.restore.custody.test_update_inspection
+-m unittest -q tests.unit.substrate.storage.test_oracle_read_reuse
+-m unittest -q
+  tests.architecture.application.test_desktop_service_boundary
+  tests.architecture.application.test_service_and_cli_layout_boundaries
+  tests.architecture.application.test_backup_storage_boundary
+```
+
+The update-scope module collected 24 cases in 71.836 seconds: 19 passed and five
+native PostgreSQL/Oracle/SQL Server cases were skipped. The Oracle read-owner
+checks passed (3 tests, 0.306 seconds), as did the architecture checks (27 tests,
+22.960 seconds). These are focused R&D checks, not a complete integrated update
+rehearsal or release qualification. Logs:
+
+- `/private/tmp/brane-storage-forward-mysql-before-20261018.log` — preserved failing additive scenario.
+- `/private/tmp/brane-storage-forward-review-final-20261018.log` — passing focused module.
+- `/private/tmp/brane-storage-forward-review-oracle-lease-20261018.log`
+- `/private/tmp/brane-storage-forward-review-boundaries-20261018.log`
+
+Ruff, diff whitespace and the structure checks for all ten affected source/test
+directories passed. The existing test-tier module assignment remains unchanged.
+The two pre-existing ADR assertions recorded in the preceding checkpoint were
+not rerun or weakened. Provider backup verification, maintenance-authority
+preflight, the actual normal-update coordinator, native custody transfer,
+registration/restart and package-manager hooks remain unfinished. The permanent
+plugin-record deletion gap is separate and remains open.
+
+After diagnostic wording cleanup, `MaintenanceScopeContractTests` passed again
+(4 tests, 0.085 seconds). The owned disposable MySQL container and its temporary
+credentials were removed; the existing development Oracle remained running and
+healthy.

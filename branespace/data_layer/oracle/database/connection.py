@@ -441,14 +441,23 @@ def open_connection(
     *,
     cleanup_receipt: OracleCleanupReceipt | None = None,
     namespace_required: bool = True,
+    maintenance: bool = False,
     read_pool: OracleReadConnectionPool | None = None,
 ) -> Iterator[oracledb.Connection]:
-    if type(namespace_required) is not bool:
-        raise ConversationStorageError("Oracle namespace admission option is invalid.")
+    if (
+        type(namespace_required) is not bool
+        or type(maintenance) is not bool
+        or (maintenance and not namespace_required)
+    ):
+        raise ConversationStorageError("Oracle maintenance namespace option is invalid.")
+    # Maintenance must read the owned original substrate before applying its
+    # exact pending migrations; candidate-only tables do not exist yet.
+    required_tables = _LEGACY_SUBSTRATE_TABLES if maintenance else _SUBSTRATE_TABLES
     if read_pool is not None and (
         type(read_pool) is not OracleReadConnectionPool
         or destination.user == destination.namespace
         or not namespace_required
+        or maintenance
         or cleanup_receipt is None
     ):
         raise ConversationStorageError("Oracle read pooling requires an exact runtime lease.")
@@ -499,7 +508,7 @@ def open_connection(
         }
         # CURRENT_SCHEMA alone also permits public-synonym resolution. Require
         # actual owned tables before any unqualified store query can execute.
-        if namespace_required and not present >= _SUBSTRATE_TABLES:
+        if namespace_required and not present >= required_tables:
             raise ConversationStorageError("Selected Oracle substrate is incomplete.")
         yield connection
     except oracledb.Error:

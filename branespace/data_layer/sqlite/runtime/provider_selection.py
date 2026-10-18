@@ -37,6 +37,10 @@ from branespace.plugin_api.infrastructure.maintenance_v1 import (
     require_maintenance_transition,
 )
 
+# Only explicitly reviewed, exact native migration identities belong here.
+# An undeclared future migration requires recovery review before a normal update.
+APPROVED_NORMAL_UPDATE_MIGRATIONS: tuple[CoreStorageMigration, ...] = ()
+
 
 def migration_manifest_digest() -> str:
     manifest = [(item.version, item.name, item.checksum) for item in load_migrations()]
@@ -116,6 +120,7 @@ def inspect_personal_maintenance(path: Path, before, after) -> CoreStorageMainte
                 CoreStorageMigration(item.version, item.name, item.checksum) for item in expected
             ),
             count,
+            approved_forward_migrations=APPROVED_NORMAL_UPDATE_MIGRATIONS,
         )
 
 

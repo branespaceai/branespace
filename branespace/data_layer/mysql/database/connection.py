@@ -301,8 +301,18 @@ def open_connection(
     *,
     cleanup_receipt: MySQLCleanupReceipt | None = None,
     namespace_required: bool = True,
+    maintenance: bool = False,
     select_database: bool = True,
 ) -> Iterator[pymysql.Connection]:
+    if (
+        type(namespace_required) is not bool
+        or type(maintenance) is not bool
+        or (maintenance and not namespace_required)
+    ):
+        raise ConversationStorageError("MySQL maintenance namespace option is invalid.")
+    # Maintenance must read the owned original substrate before applying its
+    # exact pending migrations; candidate-only tables do not exist yet.
+    required_tables = _LEGACY_SUBSTRATE_TABLES if maintenance else _SUBSTRATE_TABLES
     if type(select_database) is not bool or (not select_database and namespace_required):
         raise ConversationStorageError(
             "Unselected MySQL sessions are restricted to credential probing."
@@ -376,7 +386,7 @@ def open_connection(
                     ),
                 )
             }
-            if not present >= _SUBSTRATE_TABLES:
+            if not present >= required_tables:
                 raise ConversationStorageError("Selected MySQL substrate is incomplete.")
         yield connection
     except pymysql.Error:

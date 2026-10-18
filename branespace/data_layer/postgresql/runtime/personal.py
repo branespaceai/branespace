@@ -30,6 +30,10 @@ from branespace.plugin_api.infrastructure.maintenance_v1 import (
     require_maintenance_transition,
 )
 
+# Only explicitly reviewed, exact native migration identities belong here.
+# An undeclared future migration requires recovery review before a normal update.
+APPROVED_NORMAL_UPDATE_MIGRATIONS: tuple[CoreStorageMigration, ...] = ()
+
 
 def _require_personal_namespace(connection):
     if connection.execute("SELECT to_regclass('managed_namespace_history') AS name").fetchone()[
@@ -111,6 +115,7 @@ class PostgreSQLPersonalCoreStorageBootstrap:
                     for item in migrations
                 ),
                 len(migrations) - len(pending),
+                approved_forward_migrations=APPROVED_NORMAL_UPDATE_MIGRATIONS,
             )
 
     def maintain(self, before, after, migration_digest):
