@@ -8674,3 +8674,78 @@ affected test directories; `git diff --check` and the changed-file secret-patter
 check passed. No exhaustive suite ran. Both owned fixtures and their transient
 credentials were removed; the main development checkout and existing user database
 were left unchanged. All source changes remain on the private R&D branch.
+
+### R&D checkpoint — personal native capture composition (2026-10-18)
+
+This implements the next part of the already accepted ADR-175 personal recovery
+boundary; it is not release qualification or a finished Backup/Restore UI.
+`app/services/backups/personal.py` now composes the selected provider's typed
+`PersonalCoreStorageBackup` port with the physical-file ZIP64 archive and exact
+non-secret boot configuration. The native/update owner may supply its existing
+live maintenance custody, avoiding a nested runtime lock. The host does not import
+SQL, a driver or a concrete database adapter, select another database, stop a
+process or restore data. An unsupported adapter fails before anchor enrollment or
+output creation. The archive custody implementation remains POSIX-only; another
+host now receives an explicit unsupported result before enrollment.
+
+The first capture stages the existing independent history anchor and asks the
+selected adapter to acknowledge that exact enrollment. A lost enrollment
+acknowledgement reuses its original intent. Both native database exclusion and
+host maintenance remain held while the returned database snapshot, referenced
+physical files, deletion exclusions, retained history and configuration are bound
+into one manifest. The configuration artifact contains only the exact storage
+binding and its adapter-validated non-secret destination coordinates. It does not
+walk or copy arbitrary configuration, credential values, history-anchor state or
+runtime registrations. Connection credential references remain references.
+
+The shared archive helper now prepares a manifest separately from publishing it;
+managed backup uses the same unchanged capture checks. Manifest schema 2 binds an
+optional configuration artifact: personal capture requires one, whereas existing
+managed capture continues with its separate configuration custody. There is no
+legacy manifest migration. A personal manifest written while capture is active is
+only a candidate. The independent anchor retains its completion receipt only
+after the adapter's context exits successfully. A failed exit therefore cannot
+make that candidate a completed backup. If acknowledgement is lost after receipt
+publication, exact readback identifies the completed capture without recapturing
+or overwriting its path.
+
+Focused verification on the final source:
+
+- `python -B -m unittest -q tests.integration.substrate.restore.custody.test_backup_configuration tests.integration.substrate.restore.custody.test_personal_backup.PersonalBackupTests tests.integration.substrate.restore.custody.test_backup_archive tests.architecture.application.test_backup_storage_boundary`:
+  **26 passed in 0.190 seconds**. The host contract tests hold real maintenance and
+  anchor locks, archive and restore a 2.2 MB physical file, preserve exact selection,
+  reject changed configuration, missing files and inconsistent database evidence,
+  and exercise lost enrollment/receipt acknowledgements. They also reject active
+  runtimes, expired custody, unsupported hosts/adapters, linked or modified boot
+  artifacts, alternate anchors and reuse of an existing output directory. The
+  synthetic database port in those tests is not native database evidence.
+- `python -B -m unittest -v tests.integration.substrate.restore.custody.test_personal_backup.PostgreSQLPersonalBackupTests`:
+  **1 passed in 2.105 seconds** under the disposable PostgreSQL runner. This uses
+  real selected-provider initialization and composition, a real message stored in
+  the chosen database, PostgreSQL 17.11 native export, exact destination/configuration
+  binding, retained completion readback and subsequent ordinary history admission.
+  Only utility process transport is adapted to the owned container. No managed
+  namespace is created. Message bodies are database content, so this native case
+  has an empty physical-file roster; it does not establish native attachment coverage.
+  The earlier composition run passed in 2.531 seconds before the unsupported-host
+  check was added. Both owned fixtures and generated credentials were removed.
+
+The challenge pass covered partial publication, source changes, lock lifetime,
+credential/configuration scope, context-exit failure and unsupported hosts. It found
+that a linked configuration artifact exposed a raw filesystem error; that failure
+now becomes a typed unavailable result. It also added the early host-support guard.
+Scoped Ruff, formatting, structure and diff checks accompany this change. No
+exhaustive verifier, canonical profile, compatibility lock or release artifact was
+run or regenerated.
+
+Remaining work is material: the ordinary CLI still exposes its older SQLite-only
+snapshot workflow, and neither the UI nor normal updates invoke this new coordinator.
+Personal typed capture is wired only for PostgreSQL; the other native adapters still
+need that wrapper. PostgreSQL's native object-reference validator currently accepts
+its existing text/input/business-record contracts and refuses unsupported references;
+attachment/artifact coverage must be extended and exercised before a general user
+backup claim. Existing roster/count bounds and native operation deadlines also need
+scale treatment. Personal restore/configuration recovery, full disposable integrated
+rehearsal and Windows archive custody remain open. These tests do not demonstrate
+an automatic update recovery route. The real development home/database and main
+checkout were not changed.

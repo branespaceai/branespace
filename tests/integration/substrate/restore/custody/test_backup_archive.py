@@ -140,8 +140,12 @@ class BackupArchiveTests(unittest.TestCase):
             self.retention(2),
             (),
         )
-        selected = SimpleNamespace(history_binding=self.binding)
-        with patch.object(managed_restore, "capture_objects") as objects:
+        selected = SimpleNamespace(
+            home=self.home,
+            binding=SimpleNamespace(admitted_revision=manifest.revision),
+            history_binding=self.binding,
+        )
+        with patch.object(archive, "capture_objects") as objects:
             with self.assertRaises(CoreStorageUnavailable):
                 managed_restore._capture_archive(selected, captured, directory)
             objects.assert_not_called()

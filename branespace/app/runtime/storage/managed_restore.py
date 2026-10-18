@@ -1,6 +1,5 @@
 """Captain-owned same-deployment backup and restoration composition."""
 
-import os
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, replace
@@ -30,19 +29,18 @@ from branespace.bootstrap.storage.restore import (
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.namespace import (
-    CapturedCoreBackup,
     NamespaceAdmissionError,
     NamespaceStamp,
 )
 
 from .backup_archive import (
-    CoreBackupManifest,
+    create_archive_directory,
+    prepare_backup_manifest,
     publish_manifest,
     read_retained_manifest,
     read_retention,
-    write_retention,
 )
-from .backup_objects import capture_objects, private_archive_directory, restore_objects
+from .backup_objects import restore_objects
 from .managed import _compose, _managed_selection
 
 
@@ -62,32 +60,6 @@ def _captain(home, configuration_file, vault):
             home, binding, default_secret_vault_registry() if vault is None else vault
         )
         yield selected, custody
-
-
-def _new_archive(directory, home, anchor):
-    if (
-        not directory.is_absolute()
-        or directory in (home, anchor)
-        or directory.is_relative_to(home)
-        or home.is_relative_to(directory)
-        or directory.is_relative_to(anchor)
-        or anchor.is_relative_to(directory)
-        or directory.parent.resolve(strict=True) != directory.parent
-    ):
-        raise CoreStorageUnavailable(
-            "Backup archive must be a separate absolute private directory."
-        )
-    try:
-        directory.mkdir(mode=0o700)
-    except FileExistsError:
-        raise CoreStorageUnavailable("Backup requires a new archive directory.") from None
-    with private_archive_directory(directory) as descriptor:
-        os.fsync(descriptor)
-    parent = os.open(directory.parent, os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(parent)
-    finally:
-        os.close(parent)
 
 
 def _drained(namespace):
@@ -138,35 +110,13 @@ def _enroll(selected, custody, admission_directory):
 
 
 def _capture_archive(selected, captured, directory, *, boundary=None):
-    if type(captured) is not CapturedCoreBackup:
-        raise CoreStorageUnavailable("Storage capture did not return its declared contract.")
-    fingerprint, retention = captured.fingerprint, captured.retention
-    expected_boundary = boundary or (
-        fingerprint.history.history_id,
-        fingerprint.event_id,
-        fingerprint.event_sequence,
-    )
-    if (
-        fingerprint.history != selected.history_binding.admission
-        or retention.history != fingerprint.history
-        or (retention.head_event_id, retention.head_sequence)
-        != (fingerprint.event_id, fingerprint.event_sequence)
-        or (retention.backup_history_id, retention.backup_event_id, retention.backup_event_sequence)
-        != expected_boundary
-    ):
-        raise CoreStorageUnavailable("Storage capture differs from its exact history boundary.")
-    exclusions = tuple(item.deletion.conversation_id for item in retention.exclusions)
-    objects = capture_objects(
-        selected.home, directory, captured.object_roster, excluded_resources=exclusions
-    )
-    manifest = CoreBackupManifest(
-        str(uuid4()),
-        selected.binding.admitted_revision,
-        fingerprint,
-        captured.archive_digest,
-        captured.tool_version,
-        objects,
-        write_retention(directory, retention),
+    manifest, retention = prepare_backup_manifest(
+        home=selected.home,
+        revision=selected.binding.admitted_revision,
+        history=selected.history_binding.admission,
+        captured=captured,
+        directory=directory,
+        boundary=boundary,
     )
     publish_manifest(directory, manifest)
     return manifest, retention
@@ -187,7 +137,7 @@ def create_managed_backup(
         with exclusive_history(selected.home, custody=custody, binding=binding) as anchor:
             namespace = selected.restoration_storage()
             departed = _drained(namespace)
-            _new_archive(directory, selected.home, Path(binding.descriptor.directory))
+            create_archive_directory(directory, selected.home, Path(binding.descriptor.directory))
             with namespace.capture(
                 expected_history=binding.admission,
                 departed=departed,
@@ -315,7 +265,9 @@ def prepare_managed_restore(
                 )
             namespace = selected.restoration_storage()
             departed = _drained(namespace)
-            _new_archive(safety_directory, selected.home, Path(binding.descriptor.directory))
+            create_archive_directory(
+                safety_directory, selected.home, Path(binding.descriptor.directory)
+            )
             boundary = (
                 backup.fingerprint.history.history_id,
                 backup.fingerprint.event_id,

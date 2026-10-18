@@ -28,6 +28,21 @@ class BackupStorageBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_personal_capture_composition_does_not_import_concrete_database_implementations(self):
+        paths = (
+            PACKAGE_ROOT / "app/services/backups/personal.py",
+            PACKAGE_ROOT / "app/runtime/storage/backup_configuration.py",
+            PACKAGE_ROOT / "app/runtime/storage/backup_archive.py",
+        )
+        forbidden = ("branespace.data_layer", "sqlite3", "psycopg", "oracledb", "pyodbc", "pymysql")
+        offenders = [
+            f"{path.relative_to(PACKAGE_ROOT)} imports {name}"
+            for path in paths
+            for name in imported_module_names(path)
+            if imports_forbidden_prefix(name, forbidden)
+        ]
+        self.assertEqual(offenders, [])
+
     def test_backup_sqlite_adapter_is_owned_by_the_data_layer(self) -> None:
         adapter = PACKAGE_ROOT / "data_layer" / "sqlite" / "database" / "snapshot_inspection.py"
         source = adapter.read_text(encoding="utf-8")
