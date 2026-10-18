@@ -1,16 +1,14 @@
+"""Native-owner commands for the selected personal database and physical files."""
+
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from branespace.app.services.backups.commands import (
-    create_node_snapshot,
-    restore_node_snapshot,
-)
-from branespace.app.services.backups.dtos import NodeSnapshotError
-from branespace.app.services.backups.queries import verify_node_snapshot
+from branespace.app.services.backups import personal, personal_restore
 from branespace.bootstrap.home.paths import resolve_home
 
 CommandHandler = Callable[[argparse.Namespace], int]
@@ -25,116 +23,182 @@ def register_backup_parsers(
     run_backup_verify: CommandHandler,
     run_backup_restore: CommandHandler,
 ) -> None:
-    backup_parser = subcommands.add_parser(
-        "backup",
-        help="Create, verify, or restore a stopped personal SQLite home.",
+    backup = subcommands.add_parser(
+        "backup", help="Back up or recover this instance's selected database and physical files."
     )
-    backup_subcommands = backup_parser.add_subparsers(dest="backup_command", required=True)
+    actions = backup.add_subparsers(dest="backup_command", required=True)
+    create = actions.add_parser("create", help="Capture a stopped personal instance.")
+    add_home_argument(create)
+    create.add_argument("--destination", type=Path, required=True, help="New backup directory.")
+    create.add_argument(
+        "--admission-directory",
+        type=Path,
+        help="Independent private recovery directory; required for this instance's first backup.",
+    )
+    _tools(create)
+    create.set_defaults(func=run_backup_create)
 
-    create_parser = backup_subcommands.add_parser(
-        "create",
-        help="Create a private snapshot after every node process is stopped.",
+    verify = actions.add_parser(
+        "verify", help="Verify a retained backup against the same stopped instance."
     )
-    add_home_argument(create_parser)
-    create_parser.add_argument(
-        "--destination",
-        type=Path,
-        required=True,
-        help="Absent output directory to publish atomically.",
-    )
-    create_parser.add_argument(
-        "--confirm-stopped",
-        action="store_true",
-        required=True,
-        help=(
-            "Confirm that every Branespace node process using this home is stopped. "
-            "Unsupported external database clients cannot always be detected mechanically."
-        ),
-    )
-    create_parser.add_argument(
-        "--compatibility-lock",
-        type=Path,
-        default=None,
-        help="Optional exact release compatibility lock to bind by SHA-256.",
-    )
-    create_parser.set_defaults(func=run_backup_create)
+    add_home_argument(verify)
+    verify.add_argument("--snapshot", type=Path, required=True, help="Retained backup directory.")
+    _tools(verify)
+    verify.set_defaults(func=run_backup_verify)
 
-    verify_parser = backup_subcommands.add_parser(
-        "verify",
-        help="Verify a snapshot manifest, inventory, databases, and objects.",
-    )
-    verify_parser.add_argument(
-        "--snapshot",
-        type=Path,
-        required=True,
-        help="Snapshot directory to verify without modifying it.",
-    )
-    verify_parser.set_defaults(func=run_backup_verify)
+    restore = actions.add_parser("restore", help="Review and explicitly recover this instance.")
+    restores = restore.add_subparsers(dest="restore_action", required=True)
+    descriptions = {
+        "prepare": "Preserve newer work and close startup admission for review; do not replace data.",
+        "inspect": "Inspect saved recovery attempts or one attempt's paginated review.",
+        "apply": "Acknowledge an exact review and replace data once.",
+        "reconcile": "Observe an earlier replacement without repeating it.",
+    }
+    for action, description in descriptions.items():
+        command = restores.add_parser(action, help=description, description=description)
+        add_home_argument(command)
+        if action in {"prepare", "apply"}:
+            _tools(command)
+        if action == "prepare":
+            command.add_argument("--snapshot", type=Path, required=True)
+            command.add_argument(
+                "--safety-directory",
+                type=Path,
+                required=True,
+                help="New backup for the current state.",
+            )
+        else:
+            command.add_argument("--intent", required=action != "inspect")
+        if action == "inspect":
+            command.add_argument("--offset", type=int, default=0)
+            command.add_argument("--limit", type=int, default=100)
+        if action == "apply":
+            command.add_argument("--review-digest", required=True)
+        command.set_defaults(func=run_backup_restore)
 
-    restore_parser = backup_subcommands.add_parser(
-        "restore",
-        help="Restore a verified snapshot into an absent home.",
-    )
-    restore_parser.add_argument(
-        "--snapshot",
+
+def _tools(command):
+    command.add_argument(
+        "--native-tool-directory",
         type=Path,
-        required=True,
-        help="Snapshot directory to verify and restore.",
+        help="Native utility directory, when required by the selected storage adapter.",
     )
-    add_home_argument(restore_parser)
-    restore_parser.set_defaults(func=run_backup_restore)
+
+
+def _absolute(path):
+    return None if path is None else path.absolute()
+
+
+def _write(value):
+    print(json.dumps(value, sort_keys=True))
+
+
+def _backup_result(manifest, *, status):
+    return {
+        "backup_id": manifest.backup_id,
+        "store_id": manifest.revision.identity.store_id,
+        "history_id": manifest.fingerprint.history.history_id,
+        "archive_digest": manifest.archive_digest,
+        "manifest_digest": manifest.receipt().manifest_digest,
+        "native_tool_version": manifest.tool_version,
+        "object_count": manifest.objects.object_count,
+        "object_bytes": manifest.objects.total_bytes,
+        "status": status,
+        "separate_custody": [
+            "external plugin databases",
+            "secrets",
+            "recovery admission directory",
+        ],
+    }
 
 
 def run_backup_create(args: argparse.Namespace) -> int:
     try:
-        result = create_node_snapshot(
-            app_home=resolve_home(args.home),
-            destination=args.destination,
-            node_is_stopped=args.confirm_stopped,
-            compatibility_lock_path=args.compatibility_lock,
+        manifest = personal.create_personal_backup(
+            home=resolve_home(args.home),
+            directory=args.destination.absolute(),
+            admission_directory=_absolute(args.admission_directory),
+            native_tool_directory=_absolute(args.native_tool_directory),
         )
-    except NodeSnapshotError as exc:
-        print(f"Stopped-node snapshot creation failed: {exc}", file=sys.stderr)
+        _write(_backup_result(manifest, status="retained"))
+        return 0
+    except Exception:
+        # Provider/native exception text may contain credentials or private data.
+        print(
+            "Backup was not confirmed. Stop this instance and check its storage maintenance "
+            "credentials and native tools. The first backup needs --admission-directory outside "
+            "the home and backup. An incomplete directory is not a recovery point.",
+            file=sys.stderr,
+        )
         return 1
-    print(f"Stopped-node snapshot created at {result.snapshot_path}")
-    print(f"Files: {result.file_count}")
-    print(f"SQLite databases: {result.database_count}")
-    print(f"Payload bytes: {result.total_bytes}")
-    print("Excluded content: logs, runs, secrets")
-    print("Reprovision separately: plugin sources and Keychain/environment secret values")
-    return 0
 
 
 def run_backup_verify(args: argparse.Namespace) -> int:
     try:
-        inspection = verify_node_snapshot(args.snapshot)
-    except NodeSnapshotError as exc:
-        print(f"Stopped-node snapshot verification failed: {exc}", file=sys.stderr)
+        manifest = personal_restore.verify_personal_backup(
+            home=resolve_home(args.home),
+            backup_directory=args.snapshot.absolute(),
+            native_tool_directory=_absolute(args.native_tool_directory),
+        )
+        _write(_backup_result(manifest, status="verified"))
+        return 0
+    except Exception:
+        print(
+            "Backup verification failed. Use the same stopped instance, selected storage and "
+            "retained recovery directory, with its maintenance credentials and native tools.",
+            file=sys.stderr,
+        )
         return 1
-    print(f"Stopped-node snapshot verified at {inspection.snapshot_path}")
-    print("Format: branespace.offline_node_snapshot.v1")
-    print(f"Core version: {inspection.core_version}")
-    print(f"Files: {len(inspection.files)}")
-    print(f"SQLite databases: {len(inspection.databases)}")
-    print(f"Payload bytes: {inspection.total_bytes}")
-    return 0
 
 
 def run_backup_restore(args: argparse.Namespace) -> int:
     try:
-        result = restore_node_snapshot(
-            snapshot_path=args.snapshot,
-            app_home=resolve_home(args.home),
+        common = {"home": resolve_home(args.home)}
+        action = args.restore_action
+        if action == "prepare":
+            result = personal_restore.prepare_personal_restore(
+                **common,
+                backup_directory=args.snapshot.absolute(),
+                safety_directory=args.safety_directory.absolute(),
+                native_tool_directory=_absolute(args.native_tool_directory),
+            )
+        elif action == "inspect":
+            _write(
+                personal_restore.inspect_personal_restore(
+                    **common, restore_id=args.intent, offset=args.offset, limit=args.limit
+                )
+            )
+            return 0
+        elif action == "apply":
+            result = personal_restore.apply_personal_restore(
+                **common,
+                restore_id=args.intent,
+                review_digest=args.review_digest,
+                native_tool_directory=_absolute(args.native_tool_directory),
+            )
+        elif action == "reconcile":
+            result = personal_restore.reconcile_personal_restore(**common, restore_id=args.intent)
+        else:
+            raise ValueError("Unknown restore action.")
+        _write(
+            {
+                "restore_id": result.intent.restore_id,
+                "phase": result.phase,
+                "departed_history_id": result.intent.departed.history_id,
+                "new_history_id": result.intent.history_id,
+                "review_digest": result.intent.review_ack_digest,
+                "review_meaning": "Acknowledges retained evidence; earlier effects are not undone or retried.",
+            }
         )
-    except NodeSnapshotError as exc:
-        print(f"Stopped-node snapshot restore failed: {exc}", file=sys.stderr)
+        return 0
+    except Exception:
+        print(
+            "Recovery was not confirmed. Use backup restore inspect to find the saved attempt. "
+            "Review a prepared attempt before apply; use reconcile for an entered replacement. "
+            "An uncertain replacement is never repeated automatically.",
+            file=sys.stderr,
+        )
         return 1
-    print(f"Stopped-node snapshot restored at {result.home_path}")
-    print(f"Files: {result.file_count}")
-    print(f"SQLite databases: {result.database_count}")
-    print(f"Payload bytes: {result.total_bytes}")
-    print("Reprovision plugin sources and Keychain/environment secret values before startup")
-    return 0
 
 
 __all__ = [

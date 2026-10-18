@@ -120,7 +120,8 @@ can:
   inference with local, self-hosted, or organization-plugin embeddings;
 - operate the authenticated local HTTP surface and its Web Shell integration
   contract; and
-- create, independently verify, and restore stopped-node snapshots.
+- create and verify selected-database backups, and explicitly recover the same
+  stopped personal instance with its physical files.
 
 The top-level `plugins/` catalog contains inert Core contract stewards and the
 source-only remote-tool catalog caller admitted by ADR-159.
@@ -427,33 +428,70 @@ plugin lifecycle changes can apply through a controlled replacement and browser
 reconnection on the same ports. Vite remains separately owned; plain `serve`
 without a Shell URL does not supervise runtime replacement.
 
-### Create and verify a stopped-node snapshot
+### Back up and recover a personal instance
 
-For the bundled personal SQLite profile, stop every process that uses the home
-and choose a destination that does not already exist:
+The R&D backup commands use the instance's selected database adapter for SQLite,
+PostgreSQL, Oracle, MySQL or SQL Server. Referenced physical files are streamed
+into a separate ZIP64 archive. The current host archive implementation requires
+macOS or Linux; Windows custody and release qualification remain pending.
+
+Stop every Branespace process using the instance. For its first backup, choose a
+new private recovery directory outside both the instance home and backup. Keep
+that directory for future backups and restoration; it holds independent recovery
+admission and is not part of the backup itself. Use durable private locations for
+real data; these example paths are disposable:
 
 ```sh
 branespace backup create \
   --home "$BRANESPACE_DEMO_HOME" \
-  --destination /tmp/branespace-demo-snapshot \
-  --confirm-stopped
+  --destination "$HOME/branespace-demo-snapshot" \
+  --admission-directory "$HOME/branespace-demo-recovery"
 
-branespace backup verify --snapshot /tmp/branespace-demo-snapshot
+branespace backup verify \
+  --home "$BRANESPACE_DEMO_HOME" \
+  --snapshot "$HOME/branespace-demo-snapshot"
 ```
 
-This local-file format requires exactly one selected instance database, checks
-its canonical identity and excludes supported Core runtimes throughout capture.
-Legacy plugin-private databases and split-store snapshots are rejected; this is
-not an import path for the old layout. Physical artifact files remain included.
-It cannot back up a remote database by copying the home. Managed deployments use
-the separate
-[captain backup and restore workflow](docs/design/platforms/managed-core-restore-rd.md);
-Branespace-coordinated backup/restore for personal remote Core is deferred from
-the current delivery. The local-file command rejects that unsupported configuration.
-Snapshots deliberately exclude secret values, logs, and ephemeral run
-coordination. Read the [backup, restore, and rollback
-runbook](docs/release/runbooks/0.1.0rc1-backup-restore-rollback.md) before using this for
-non-disposable data.
+Later backups omit `--admission-directory` and use a new `--destination`. The
+selected adapter needs its configured maintenance authority and native utilities;
+use `--native-tool-directory` when those utilities are outside its normal lookup.
+The manifest binds the database, physical files and required non-secret boot
+configuration. Separate plugin-owned external databases, secret vaults and the
+recovery directory require their own custody. This does not import old split-store
+snapshots or clone an instance into a new home.
+
+Recovery targets the same selected database and instance. Preparing it captures a
+safety backup of the current state and closes startup admission without replacing
+data. Inspect the returned attempt and all review pages before applying it:
+
+```sh
+branespace backup restore prepare \
+  --home "$BRANESPACE_DEMO_HOME" \
+  --snapshot "$HOME/branespace-demo-snapshot" \
+  --safety-directory "$HOME/branespace-demo-before-restore"
+
+branespace backup restore inspect \
+  --home "$BRANESPACE_DEMO_HOME" --intent '<restore-id>'
+
+branespace backup restore apply \
+  --home "$BRANESPACE_DEMO_HOME" --intent '<restore-id>' \
+  --review-digest '<review-digest>'
+```
+
+`inspect` without `--intent` lists saved attempts. Follow `next_offset` using
+`--offset` to read further review pages. The digest acknowledges the complete
+review; it does not declare earlier external effects undone or authorize replay.
+Successful restoration preserves known permanent deletions and creates a new
+history. Old work stays historical, and the browser needs fresh native pairing.
+If replacement was entered but its result was not confirmed, use
+`branespace backup restore reconcile --home "$BRANESPACE_DEMO_HOME" --intent '<restore-id>'`.
+This observes the saved attempt without repeating database replacement. An
+unconfirmed replacement keeps startup closed for recovery.
+
+Managed deployments retain the separate
+[captain backup and restore workflow](docs/design/platforms/managed-core-restore-rd.md).
+These commands have focused disposable R&D evidence; they are not a qualified
+disaster-recovery service or a route for changing the selected database provider.
 
 ## Architecture in one screen
 

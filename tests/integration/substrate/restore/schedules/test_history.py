@@ -147,11 +147,23 @@ class PostgreSQLScheduleHistoryTests(NativeScheduleHistoryContract, PostgreSQLRe
 
 
 class OracleScheduleHistoryTests(NativeScheduleHistoryContract, OracleRestoreFixture):
-    pass
+    def setUp(self):
+        from tests.integration.substrate.restore.oracle.test_record_lifecycle import (
+            disposable_profile,
+        )
+
+        super().setUp()
+        disposable_profile(self)
 
 
 class MySQLScheduleHistoryTests(NativeScheduleHistoryContract, MySQLRestoreFixture):
-    pass
+    def setUp(self):
+        from tests.integration.substrate.restore.mysql.test_record_lifecycle import (
+            disposable_profile,
+        )
+
+        super().setUp()
+        disposable_profile(self)
 
 
 class SQLServerScheduleHistoryTests(NativeScheduleHistoryContract, SQLServerRestoreFixture):

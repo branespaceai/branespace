@@ -14,6 +14,7 @@ class BackupStorageBoundaryTests(unittest.TestCase):
         application_paths = (
             *(PACKAGE_ROOT / "app" / "services" / "backups").glob("*.py"),
             PACKAGE_ROOT / "app" / "cli" / "main" / "__init__.py",
+            PACKAGE_ROOT / "app" / "cli" / "main" / "backups.py",
         )
         forbidden_sql = ("PRAGMA ", "SELECT ", "BEGIN ", "ROLLBACK", "sqlite3.connect")
         offenders = []
@@ -30,6 +31,7 @@ class BackupStorageBoundaryTests(unittest.TestCase):
 
     def test_personal_capture_composition_does_not_import_concrete_database_implementations(self):
         paths = (
+            PACKAGE_ROOT / "app/cli/main/backups.py",
             PACKAGE_ROOT / "app/services/backups/personal.py",
             PACKAGE_ROOT / "app/services/backups/personal_restore.py",
             PACKAGE_ROOT / "app/services/backups/restore_evidence.py",

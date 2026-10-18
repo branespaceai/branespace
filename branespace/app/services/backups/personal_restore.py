@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
-from branespace.app.runtime.storage.backup_archive import read_retained_manifest
+from branespace.app.runtime.storage.backup_archive import read_retained_manifest, read_retention
 from branespace.app.runtime.storage.backup_configuration import (
     current_configuration,
     verify_configuration,
@@ -62,6 +62,7 @@ def _verify(home, selected, restoration, directory, manifest, native_tool_direct
         directory, manifest.configuration, manifest.revision
     ) != current_configuration(home, selected):
         raise CoreStorageUnavailable("Restore configuration differs from this instance.")
+    read_retention(directory, manifest.retention)
     if (
         restoration.verify_backup(
             native_tool_directory=native_tool_directory,
@@ -74,6 +75,16 @@ def _verify(home, selected, restoration, directory, manifest, native_tool_direct
     ):
         raise CoreStorageUnavailable("Native backup verification differs from its manifest.")
     verify_objects(directory, manifest.objects)
+
+
+def verify_personal_backup(*, home, backup_directory, native_tool_directory=None, vault=None):
+    """Verify a retained recovery point against this instance without replacing data."""
+    with _owner(home, vault) as (home, selected, services, _, anchor):
+        manifest = read_retained_manifest(backup_directory, anchor)
+        _verify(
+            home, selected, services.restoration, backup_directory, manifest, native_tool_directory
+        )
+        return manifest
 
 
 def prepare_personal_restore(

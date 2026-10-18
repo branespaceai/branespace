@@ -10022,3 +10022,69 @@ server history checks, public backup/recovery controls, Windows archive custody,
 normal update integration and the installed rehearsal. No performance benchmark,
 exhaustive suite, compatibility repin, public deployment or user database change
 was performed; the main checkout and development home remain untouched.
+
+### R&D checkpoint: remaining server schedule history and public backup commands (2026-10-19)
+
+The remaining Oracle and MySQL scheduled-history checks now use the same disposable
+current-catalog technique as the SQL Server check. Canonical compatibility profiles
+were not changed. The three existing contract methods on each engine passed:
+historical claims cannot dispatch or block fresh manual input, do not consume current
+capacity, and remain inspectable while explicit resumption captures new intent.
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B
+  /private/tmp/brane-run-mysql-record-2g.py
+  tests.integration.substrate.restore.schedules.test_history.MySQLScheduleHistoryTests
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B
+  /private/tmp/brane-run-oracle-personal-backup.py
+  tests.integration.substrate.restore.schedules.test_history.OracleScheduleHistoryTests
+```
+
+Results: MySQL **3 passed in 23.516 seconds**; Oracle **3 passed in 66.853 seconds**
+on **23.26.3.0.0**. Both disposable fixtures were removed. The user's existing
+Oracle container was neither selected nor modified. These are correctness checks,
+not performance measurements.
+
+The ordinary `backup create` and `backup verify` commands now use the selected
+personal database and separate physical-file archive. `backup restore` exposes the
+existing prepare, paginated inspect, explicit apply and observation-only reconcile
+services. Verification checks retained manifest custody, configuration, native
+archive, physical files and retained review parts without replacement. A damaged
+review fails before preparation captures a safety backup or closes admission.
+Errors do not print provider exceptions, and command results identify domains with
+separate custody. The CLI imports no concrete database adapter or driver. This is
+surface exposure of the accepted ADR-175/162 service semantics, not a new decision.
+
+The obsolete whole-home snapshot CLI was replaced, without an import or compatibility
+branch. Its internal service regression cases still check that service directly.
+README examples now describe the current workflow; the earlier release runbook is
+explicitly marked historical. The first backup still requires an independent private
+admission directory, and a personal instance must be stopped for these commands.
+
+The public process-entrypoint round trip first passed in **14.327 seconds**. The
+four negative CLI cases, nine internal snapshot-service regressions and eight
+architecture checks passed together: **21 passed in 22.073 seconds**. After review
+added verification of retained review parts, the final command passed **6 tests in
+33.782 seconds**:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v
+  tests.integration.substrate.restore.sqlite.test_personal_cli.PersonalBackupCLITests
+```
+
+Those six cases cover independent command processes for backup/verify/review/apply/
+reconcile, exact same-instance identity and file restoration, wrong review refusal,
+no replacement replay, active-runtime exclusion, foreign-instance rejection,
+damaged database/review archives and suppression of private provider error text.
+The earlier local batch selected the four corresponding negative methods plus
+`tests.integration.substrate.restore.custody.test_application.PersonalSnapshotAdmissionTests`
+and `tests.architecture.application.test_backup_storage_boundary`. There are
+**23 distinct local checks** and **6 native server history checks** in this slice.
+Scoped Ruff, formatting, structure and diff checks passed; final review checked
+authority delegation, verification coverage, exception output and documentation.
+
+The public CLI workflow was exercised on disposable SQLite; server adapters have
+their separate native service evidence, not a new five-engine CLI qualification.
+Windows archive custody, native/UI backup controls, normal-update integration and
+the complete installed rehearsal remain. No performance benchmark, exhaustive
+suite, release repin, qualification, public deployment or dev-home modification ran.

@@ -38,6 +38,9 @@ from branespace.app.services.agents.runs.managed.turns import brane_registry, no
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
     create_private_conversation_in_transaction,
 )
+from branespace.app.services.backups.commands import create_node_snapshot, restore_node_snapshot
+from branespace.app.services.backups.dtos import NodeSnapshotError
+from branespace.app.services.backups.queries import verify_node_snapshot
 from branespace.app.services.governance.managed_access.access_token import (
     ManagedAccessTokenVerifier,
 )
@@ -87,17 +90,11 @@ class PersonalSnapshotAdmissionTests(unittest.TestCase):
         return result
 
     def create(self):
-        return self.cli(
-            "backup",
-            "create",
-            "--home",
-            self.home,
-            "--destination",
-            self.snapshot,
-            "--confirm-stopped",
+        return create_node_snapshot(
+            app_home=self.home, destination=self.snapshot, node_is_stopped=True
         )
 
-    def test_public_round_trip_retains_selected_storage_and_offline_identity(self):
+    def test_snapshot_service_round_trip_retains_selected_storage_and_offline_identity(self):
         from branespace.app.runtime.storage.selection import select_core_storage
         from branespace.bootstrap.storage.files import read_bindings
 
@@ -105,9 +102,9 @@ class PersonalSnapshotAdmissionTests(unittest.TestCase):
             principal = store.local_identity.read()
         before = read_bindings(self.home)
         self.create()
-        self.cli("backup", "verify", "--snapshot", self.snapshot)
+        verify_node_snapshot(self.snapshot)
         restored = self.root / "restored"
-        self.cli("backup", "restore", "--snapshot", self.snapshot, "--home", restored)
+        restore_node_snapshot(snapshot_path=self.snapshot, app_home=restored)
         self.assertEqual(read_bindings(restored), before)
         with select_core_storage(restored).conversation_storage().session(readonly=True) as store:
             self.assertEqual(store.local_identity.read(), principal)
@@ -117,17 +114,8 @@ class PersonalSnapshotAdmissionTests(unittest.TestCase):
         from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
         with personal_storage_runtime(self.home):
-            result = self.cli(
-                "backup",
-                "create",
-                "--home",
-                self.home,
-                "--destination",
-                self.snapshot,
-                "--confirm-stopped",
-                expected=1,
-            )
-            self.assertIn("runtime or maintenance is active", result.stderr)
+            with self.assertRaisesRegex(NodeSnapshotError, "runtime or maintenance is active"):
+                self.create()
             self.assertFalse(self.snapshot.exists())
         self.create()
 
@@ -157,17 +145,8 @@ class PersonalSnapshotAdmissionTests(unittest.TestCase):
         other = self.root / "other"
         initialize_selected_core(other)
         shutil.copy2(other / "data/branespace.sqlite3", self.home / "data/branespace.sqlite3")
-        result = self.cli(
-            "backup",
-            "create",
-            "--home",
-            self.home,
-            "--destination",
-            self.snapshot,
-            "--confirm-stopped",
-            expected=1,
-        )
-        self.assertIn("node database custody", result.stderr)
+        with self.assertRaisesRegex(NodeSnapshotError, "node database custody"):
+            self.create()
         self.assertFalse(self.snapshot.exists())
 
     def test_source_without_runtime_custody_is_rejected_without_creating_a_lock(self):
@@ -175,16 +154,8 @@ class PersonalSnapshotAdmissionTests(unittest.TestCase):
 
         lock = self.home / "config" / RUNTIME_LOCK_FILENAME
         lock.unlink()
-        self.cli(
-            "backup",
-            "create",
-            "--home",
-            self.home,
-            "--destination",
-            self.snapshot,
-            "--confirm-stopped",
-            expected=1,
-        )
+        with self.assertRaises(NodeSnapshotError):
+            self.create()
         self.assertFalse(lock.exists())
         self.assertFalse(self.snapshot.exists())
 
@@ -225,26 +196,19 @@ class PersonalSnapshotAdmissionTests(unittest.TestCase):
         with personal_storage_maintenance(self.home):
             stage_maintenance(self.home, intent)
         rejected = self.root / "unsettled"
-        result = self.cli(
-            "backup",
-            "create",
-            "--home",
-            self.home,
-            "--destination",
-            rejected,
-            "--confirm-stopped",
-            expected=1,
-        )
-        self.assertIn("requires a settled Core storage selection", result.stderr)
+        with self.assertRaisesRegex(NodeSnapshotError, "requires a settled Core storage selection"):
+            create_node_snapshot(app_home=self.home, destination=rejected, node_is_stopped=True)
         self.assertFalse(rejected.exists())
         shutil.copy2(
             self.home / "config" / MAINTENANCE_FILENAME,
             self.snapshot / "home/config" / MAINTENANCE_FILENAME,
         )
         self._rehash(self.snapshot)
-        self.cli("backup", "verify", "--snapshot", self.snapshot, expected=1)
+        with self.assertRaises(NodeSnapshotError):
+            verify_node_snapshot(self.snapshot)
         restored = self.root / "restored"
-        self.cli("backup", "restore", "--snapshot", self.snapshot, "--home", restored, expected=1)
+        with self.assertRaises(NodeSnapshotError):
+            restore_node_snapshot(snapshot_path=self.snapshot, app_home=restored)
         self.assertFalse(restored.exists())
 
     def test_inert_payload_must_prove_its_exact_settled_selection(self):
@@ -298,9 +262,11 @@ class PersonalSnapshotAdmissionTests(unittest.TestCase):
                 else:
                     path.write_bytes(selected.to_bytes())
                 self._rehash(candidate)
-                self.cli("backup", "verify", "--snapshot", candidate, expected=1)
+                with self.assertRaises(NodeSnapshotError):
+                    verify_node_snapshot(candidate)
                 target = self.root / ("restored-" + name)
-                self.cli("backup", "restore", "--snapshot", candidate, "--home", target, expected=1)
+                with self.assertRaises(NodeSnapshotError):
+                    restore_node_snapshot(snapshot_path=candidate, app_home=target)
                 self.assertFalse(target.exists())
 
     def test_verification_preserves_archive_bytes_and_file_metadata(self):
@@ -319,7 +285,7 @@ class PersonalSnapshotAdmissionTests(unittest.TestCase):
             }
 
         before = inventory()
-        self.cli("backup", "verify", "--snapshot", self.snapshot)
+        verify_node_snapshot(self.snapshot)
         self.assertEqual(inventory(), before)
 
     def _rehash(self, snapshot):
