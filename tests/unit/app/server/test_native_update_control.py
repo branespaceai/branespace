@@ -1,13 +1,16 @@
 """Closed, generation-bound native update commands and retained preparation."""
 
 import asyncio
+import tempfile
 import threading
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.app.runtime.custody.updates import InstanceUpdateGroup
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
     WebShellUpdateRequest,
@@ -361,3 +364,236 @@ class NativeUpdateValidationTests(unittest.TestCase):
         with self.assertRaises(WebShellControlError):
             session._exchange_core_control(self.request())
         self.assertIsNone(child.control)
+
+
+class InstanceUpdateCoordinationTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.homes = (root / "first", root / "second")
+        for home in self.homes:
+            home.mkdir()
+        self.generations = {home: str(uuid4()) for home in self.homes}
+        self.states = dict.fromkeys(self.homes, "idle")
+        self.attempts = {}
+        self.calls = []
+        self.after = lambda home, request: None
+        self.busy = set()
+        self.fail_stop = set()
+        self.fail_cancel = set()
+        self.enterContext(
+            patch(
+                "branespace.app.runtime.custody.updates.request_installed_runtime_control",
+                side_effect=self.control,
+            )
+        )
+        self.group = InstanceUpdateGroup(
+            self.homes, update_id=str(uuid4()), selection_digest="f" * 64
+        )
+
+    def control(self, home, request, *, timeout_seconds):
+        self.assertGreater(timeout_seconds, 0)
+        self.assertLessEqual(timeout_seconds, 2)
+        self.calls.append((home, request))
+        if not request.update_id:
+            if self.states[home] == "idle":
+                return WebShellUpdateResult.for_request(
+                    request, generation_id=self.generations[home], state="idle"
+                )
+            previous = self.attempts[home]
+            return WebShellUpdateResult(
+                request.request_id,
+                request.operation,
+                self.generations[home],
+                previous.update_id,
+                previous.selection_digest,
+                self.states[home],
+            )
+        if request.generation_id != self.generations[home]:
+            return WebShellUpdateResult.for_request(
+                request, generation_id=self.generations[home], state="unavailable"
+            )
+        if request.operation == "prepare_update":
+            self.attempts[home] = request
+            self.states[home] = "postponed" if home in self.busy else "ready"
+        elif request.operation == "cancel_update":
+            self.states[home] = "unavailable" if home in self.fail_cancel else "cancelled"
+        elif request.operation == "stop_update":
+            if home not in self.fail_stop:
+                self.states[home] = "stopped"
+            else:
+                raise WebShellControlError("uncertain stop")
+        self.after(home, request)
+        return WebShellUpdateResult.for_request(
+            request, generation_id=self.generations[home], state=self.states[home]
+        )
+
+    def operations(self, home=None):
+        return [
+            request.operation for target, request in self.calls if home is None or target == home
+        ]
+
+    def test_all_generations_are_inspected_before_any_preparation_and_shutdown(self):
+        self.assertEqual(self.group.prepare(), "ready")
+        self.assertEqual(self.operations()[:2], ["inspect_update", "inspect_update"])
+        self.assertEqual(self.group.stop(), "stopped")
+        self.assertEqual(self.group.inspect(), "stopped")
+        self.assertEqual(self.group.stop(), "stopped")
+        for home in self.homes:
+            self.assertEqual(self.operations(home).count("prepare_update"), 1)
+            self.assertEqual(self.operations(home).count("stop_update"), 1)
+        self.assertEqual({value.state for value in self.group.observations}, {"stopped"})
+
+    def test_busy_consumer_postpones_and_releases_every_acquired_hold(self):
+        self.busy.add(self.homes[1])
+        self.assertEqual(self.group.prepare(), "postponed")
+        self.assertEqual(self.states[self.homes[0]], "cancelled")
+        self.assertNotIn("stop_update", self.operations())
+        self.assertEqual(self.operations(self.homes[0]).count("cancel_update"), 1)
+        self.assertNotIn("cancel_update", self.operations(self.homes[1]))
+
+    def test_existing_other_attempt_is_not_touched(self):
+        home = self.homes[1]
+        self.states[home] = "ready"
+        self.attempts[home] = WebShellUpdateRequest(
+            str(uuid4()), "prepare_update", self.generations[home], str(uuid4()), "a" * 64
+        )
+        self.assertEqual(self.group.prepare(), "postponed")
+        self.assertEqual(set(self.operations()), {"inspect_update"})
+        self.assertEqual(self.states[home], "ready")
+
+    def test_unreachable_preflight_acquires_no_other_holds(self):
+        original = self.control
+
+        def missing(home, request, **kwargs):
+            if home == self.homes[1]:
+                raise WebShellControlError("unavailable")
+            return original(home, request, **kwargs)
+
+        with patch(
+            "branespace.app.runtime.custody.updates.request_installed_runtime_control",
+            side_effect=missing,
+        ):
+            self.assertEqual(self.group.prepare(), "postponed")
+        self.assertNotIn("prepare_update", self.operations())
+
+    def test_lost_prepare_reply_is_inspected_without_replaying_it(self):
+        def lost(home, request):
+            if home == self.homes[0] and request.operation == "prepare_update":
+                raise WebShellControlError("reply lost after acceptance")
+
+        self.after = lost
+        self.assertEqual(self.group.prepare(), "ready")
+        self.assertEqual(self.operations(self.homes[0]).count("prepare_update"), 1)
+        self.assertEqual(self.group.cancel(), "postponed")
+
+    def test_lost_stop_reply_reconciles_actual_completion_without_replay(self):
+        self.assertEqual(self.group.prepare(), "ready")
+
+        def lost(home, request):
+            if home == self.homes[0] and request.operation == "stop_update":
+                raise WebShellControlError("reply lost after exit")
+
+        self.after = lost
+        self.assertEqual(self.group.stop(), "stopped")
+        self.assertEqual(self.operations(self.homes[0]).count("stop_update"), 1)
+        with self.assertRaises(RuntimeError):
+            self.group.cancel()
+
+    def test_uncertain_stop_never_retries_or_reopens_an_instance(self):
+        self.assertEqual(self.group.prepare(), "ready")
+        self.fail_stop.add(self.homes[0])
+        self.assertEqual(self.group.stop(), "unavailable")
+        self.assertEqual(self.group.stop(), "unavailable")
+        self.assertEqual(self.operations(self.homes[0]).count("stop_update"), 1)
+        self.assertNotIn("cancel_update", self.operations())
+        with self.assertRaises(RuntimeError):
+            self.group.cancel()
+        self.states[self.homes[0]] = "stopped"
+        self.assertEqual(self.group.inspect(), "stopped")
+
+    def test_lost_cancellation_retains_uncertainty_until_inspected(self):
+        self.busy.add(self.homes[1])
+        self.fail_cancel.add(self.homes[0])
+        self.assertEqual(self.group.prepare(timeout_seconds=0.08), "unavailable")
+        self.assertEqual(self.group.cancel(timeout_seconds=0.08), "unavailable")
+        self.assertEqual(self.operations(self.homes[0]).count("cancel_update"), 1)
+        self.states[self.homes[0]] = "cancelled"
+        self.assertEqual(self.group.inspect(), "postponed")
+        self.assertNotIn("stop_update", self.operations())
+
+    def test_generation_change_never_prepares_or_cancels_the_new_owner(self):
+        first, second = self.homes
+        initial = self.generations[second]
+
+        def changed(home, request):
+            if home == first and request.operation == "prepare_update":
+                self.generations[second] = str(uuid4())
+
+        self.after = changed
+        self.assertEqual(self.group.prepare(timeout_seconds=0.08), "unavailable")
+        self.assertEqual(self.states[first], "cancelled")
+        self.assertEqual(self.states[second], "idle")
+        for home, request in self.calls:
+            if home == second and request.update_id:
+                self.assertEqual(request.generation_id, initial)
+        self.assertNotIn("stop_update", self.operations())
+
+    def test_lost_readiness_before_shutdown_cancels_every_prepared_owner(self):
+        self.assertEqual(self.group.prepare(), "ready")
+        self.states[self.homes[1]] = "unavailable"
+        self.assertEqual(self.group.stop(), "postponed")
+        self.assertEqual(set(self.states.values()), {"cancelled"})
+        self.assertNotIn("stop_update", self.operations())
+
+    def test_repeated_preparation_and_invalid_inventory_have_no_effect(self):
+        self.assertEqual(self.group.prepare(), "ready")
+        before = len(self.calls)
+        with self.assertRaises(RuntimeError):
+            self.group.prepare()
+        self.assertEqual(len(self.calls), before)
+        for homes in ((), (self.homes[0], self.homes[0]), (Path("relative"),)):
+            with self.subTest(homes=homes), self.assertRaises(ValueError):
+                InstanceUpdateGroup(homes, update_id=str(uuid4()), selection_digest="f" * 64)
+        for timeout in (0, float("nan"), float("inf"), True, 31):
+            with self.subTest(timeout=timeout), self.assertRaises(ValueError):
+                self.group.inspect(timeout_seconds=timeout)
+
+    def test_other_threads_cannot_dispatch_or_interleave_update_mutations(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            for method in (
+                self.group.prepare,
+                self.group.stop,
+                self.group.cancel,
+                self.group.inspect,
+            ):
+                with self.subTest(method=method.__name__):
+                    self.assertIsInstance(
+                        executor.submit(method).exception(timeout=1), RuntimeError
+                    )
+        self.assertEqual(self.calls, [])
+
+    def test_unaccepted_prepare_reconciles_same_generation_idle_without_replay(self):
+        original = self.control
+
+        def not_received(home, request, **kwargs):
+            if home == self.homes[0] and request.update_id:
+                self.calls.append((home, request))
+                if request.operation == "prepare_update":
+                    raise WebShellControlError("request did not reach its owner")
+                return WebShellUpdateResult.for_request(
+                    request, generation_id=self.generations[home], state="unavailable"
+                )
+            return original(home, request, **kwargs)
+
+        with patch(
+            "branespace.app.runtime.custody.updates.request_installed_runtime_control",
+            side_effect=not_received,
+        ):
+            self.assertEqual(self.group.prepare(timeout_seconds=0.08), "postponed")
+        self.assertEqual(self.states[self.homes[0]], "idle")
+        self.assertEqual(self.states[self.homes[1]], "cancelled")
+        self.assertEqual(self.operations(self.homes[0]).count("prepare_update"), 1)
+        self.assertEqual(self.operations(self.homes[0]).count("cancel_update"), 1)
+        self.assertNotIn("stop_update", self.operations())

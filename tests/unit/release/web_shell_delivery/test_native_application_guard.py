@@ -397,16 +397,11 @@ class NativeApplicationGuardTests(unittest.TestCase):
         self.reject_guard(application=str(alias))
         self.assertFalse(self.marker.exists())
 
-    def test_real_core_handoff_retains_private_custody_across_installer_exit(self):
+    def test_coordinated_core_handoffs_retain_custody_across_installer_exit(self):
         import fcntl
         import time
-        from dataclasses import replace
 
-        from branespace.app.runtime.web_shell.control import (
-            WebShellControlUnavailableError,
-            WebShellUpdateRequest,
-            request_installed_runtime_control,
-        )
+        from branespace.app.runtime.custody.updates import InstanceUpdateGroup
         from branespace.bootstrap.storage.runtime import personal_storage_maintenance
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
@@ -426,69 +421,72 @@ class NativeApplicationGuardTests(unittest.TestCase):
             " session.wait()\n"
         )
         self.request["previous_sha256"] = bundles.fingerprint(self.app)
-        owner = subprocess.Popen(
-            [str(self.binaries / "BranespaceCLI")],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        self.addCleanup(self.settle, owner)
-        ready, _, _ = select.select([owner.stdout], [], [], 15)
-        self.assertTrue(ready)
-        raw = owner.stdout.readline()
-        if not raw:
-            _, error = owner.communicate(timeout=5)
-            self.fail("Core fixture failed: " + error.decode(errors="replace")[-1000:])
-        home = Path(json.loads(raw)["home"])
-        self.assertTrue(home.is_relative_to(homes))
-        self.reject_guard()  # Live Core retains application custody.
+        owners, running = [], []
+        for _ in range(2):
+            owner = subprocess.Popen(
+                [str(self.binaries / "BranespaceCLI")],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.addCleanup(self.settle, owner)
+            ready, _, _ = select.select([owner.stdout], [], [], 15)
+            self.assertTrue(ready)
+            raw = owner.stdout.readline()
+            if not raw:
+                _, error = owner.communicate(timeout=5)
+                self.fail("Core fixture failed: " + error.decode(errors="replace")[-1000:])
+            home = Path(json.loads(raw)["home"])
+            self.assertTrue(home.is_relative_to(homes))
+            owners.append(owner)
+            running.append(home)
+        self.reject_guard()  # Both live Cores retain application custody.
         self.assertFalse(self.marker.exists())
-        current = request_installed_runtime_control(
-            home, WebShellUpdateRequest(str(uuid4()), "inspect_update")
+        group = InstanceUpdateGroup(
+            tuple(running),
+            update_id=self.request["update_id"],
+            selection_digest=self.request["candidate_sha256"],
         )
-        prepare = WebShellUpdateRequest(
-            str(uuid4()),
-            "prepare_update",
-            current.generation_id,
-            self.request["update_id"],
-            self.request["candidate_sha256"],
+        self.assertEqual(group.prepare(timeout_seconds=10), "ready")
+        self.assertEqual(len(group.observations), 2)
+        self.reject_guard()  # Prepared is not permission to replace running bytes.
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(group.cancel(timeout_seconds=10), "postponed")
+        self.assertTrue(all(owner.poll() is None for owner in owners))
+        self.request["update_id"] = str(uuid4())
+        group = InstanceUpdateGroup(
+            tuple(running),
+            update_id=self.request["update_id"],
+            selection_digest=self.request["candidate_sha256"],
         )
-        request_installed_runtime_control(home, prepare)
-        inspect = replace(prepare, operation="inspect_update")
-        deadline = time.monotonic() + 10
-        while request_installed_runtime_control(home, inspect).state != "ready":
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.02)
-        request_installed_runtime_control(home, replace(prepare, operation="stop_update"))
+        self.assertEqual(group.prepare(timeout_seconds=10), "ready")
+        self.assertEqual(group.stop(timeout_seconds=15), "stopped")
         deadline = time.monotonic() + 15
         with (self.binaries / "BranespaceCLI").open("rb") as image:
             while True:
-                self.assertIsNone(owner.poll())
+                self.assertTrue(all(owner.poll() is None for owner in owners))
                 try:
                     fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(0.02)
-        while True:
-            try:
-                state = request_installed_runtime_control(home, inspect, timeout_seconds=0.5)
-                break
-            except WebShellControlUnavailableError:
-                self.assertLess(time.monotonic(), deadline)
-                time.sleep(0.02)
-        self.assertEqual(state.state, "stopped")
+        while group.inspect(timeout_seconds=0.5) != "stopped":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
         guard = self.start_guard()
         old = self.root / "Retained.app"
         self.app.rename(old)
         shutil.copytree(self.candidate, self.app)
         self.assert_entry_held()
+        self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
         self.close_guard(guard)
         self.assert_entry_held()
-        self.assertEqual(request_installed_runtime_control(home, inspect).state, "stopped")
-        self.assertIsNone(owner.poll())
-        with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
-            self.fail("installer loss released the instance's private storage custody")
+        self.assertEqual(group.inspect(), "stopped")
+        for home, owner in zip(running, owners, strict=True):
+            self.assertIsNone(owner.poll())
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
+                self.fail("installer loss released the instance's private storage custody")
         resumed = self.start_guard(mode="resume")
         self.close_guard(resumed)
         self.assert_entry_held()

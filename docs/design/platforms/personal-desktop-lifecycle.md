@@ -7625,3 +7625,70 @@ The native mode deliberately has no clearing operation yet. Manager wiring,
 verified owner transfer, recovery presentation and the Linux/Windows equivalents
 remain open; the previously recorded architecture and qualification obligations
 are unchanged.
+
+
+## Coordinated running-instance update checkpoint — 2026-10-18
+
+R&D only. `app/runtime/custody/updates.py` composes the existing protected
+native controls into one same-user running-instance update attempt. It captures
+all runtime generations before preparation, binds each request to the same exact
+update/selection, verifies all holds before shutdown, and waits for actual
+supervisor-reported settlement. A stopped group still requires exclusive native
+application custody; an acknowledgement or idle observation cannot replace it.
+
+Busy or unreachable consumers postpone before shutdown. Acquired holds are
+cancelled through their original generation/update binding. Lost replies are
+reconciled through read-only inspection; prepare, cancel and stop mutations are
+never automatically resent. Once shutdown dispatch begins, cancellation cannot
+reopen intake. Partial or unknown shutdown remains unavailable with private
+custody retained. The coordinator enforces one owning thread and bounded calls;
+its observations are transient composition state, not new durable receipts.
+
+A review regression proved that an unaccepted preparation could leave an
+unnecessary recovery warning. After cancellation cannot find that attempt, only
+fresh native inspection showing **idle in the same generation** proves that no
+hold remains. A different generation, another active attempt or unavailable
+inspection cannot supply that proof. The failing reproduction is retained in
+`/private/tmp/brane-coordinated-update-unaccepted-before-20261018.log`.
+
+The integrated native check now runs two actual disposable Core supervisors
+sharing one application, with minimal Shell fixtures. It cancels preparation,
+starts a fresh exact attempt, waits for both native handoffs, acquires the app
+guard, verifies replacement bytes and loses/reacquires the installer guard.
+Both private storage gates remain excluded throughout. Prepared-but-running
+instances still prevent application replacement. The fixture's explicit runtime
+list is not proof of a complete shared installation inventory.
+
+Verification:
+
+```text
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.app.server.test_native_update_control
+  tests.unit.release.web_shell_delivery.test_native_application_guard
+  tests.integration.onboarding.test_server_update_preparation
+53 passed, no skips; 28.894 seconds.
+Log: /private/tmp/brane-coordinated-native-update-final-20261018.log
+
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.architecture.application.test_desktop_service_boundary
+  tests.architecture.shell.test_runtime_restart_boundary
+  tests.architecture.application.test_service_and_cli_layout_boundaries
+27 passed; 20.348 seconds.
+Log: /private/tmp/brane-coordinated-update-boundaries-20261018.log
+```
+
+The 13 focused coordination cases also passed independently. They cover busy or
+unreachable consumers, another update, lost prepare/stop/cancel replies,
+changed generations, lost readiness, invalid inventory/budgets and foreign
+threads. Ruff, formatting, diff and three affected structure checks passed.
+
+The updater must run outside the installation being replaced. Before using this
+coordinator it must authenticate/preflight the candidate and storage transition,
+and prove the complete consumer inventory, including dormant/cross-user
+registrations. That caller integration, protected inventory, native owner
+transfer, compatible storage admission, completion receipts and automatic
+registration/restart remain unfinished. No public Update command is claimed by
+this internal component. The existing standalone replacement helper has not
+been substituted for the approved normal update. Dev homes/startup services,
+release artifacts, deployment and qualification remain untouched; the complete
+five-part goal remains open.
