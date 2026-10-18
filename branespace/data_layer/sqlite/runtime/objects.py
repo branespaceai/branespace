@@ -1,0 +1,449 @@
+"""Database content and physical artifact references in one native snapshot."""
+
+import json
+from contextlib import closing
+
+from branespace.data_layer.sqlite.extensions.domain_records.backup import (
+    capture_record_object_relations,
+)
+from branespace.data_layer.sqlite.runtime.artifact_objects import capture_artifact_object_relations
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.content.store import SQLiteStructuredContentStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import event_from_row as _event
+from branespace.data_layer.sqlite.substrate.identity.ownership import (
+    SQLiteResourceOwnershipStore,
+)
+from branespace.data_layer.sqlite.substrate.identity.store import (
+    SQLiteLocalIdentityStore,
+)
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
+from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
+from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
+from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
+    CAPTURE_EVENT,
+    input_relation_id,
+    require_input_change,
+    require_managed_input_record,
+)
+from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    INPUT_BRANE,
+    INPUT_EVENT,
+    INPUT_SOURCE,
+    MANAGED_INPUT_CONTENT_SCHEMA_ID,
+    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+    PendingInput,
+    PendingInputConflict,
+    require_personal_input_change,
+)
+from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
+from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.message_content import (
+    MESSAGE_CONTENT_SCHEMA_ID,
+    message_content_payload_from_bytes,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.services.branes.identity_facts import (
+    require_brane_fact,
+    require_relation_fact,
+)
+
+MAX_OBJECT_REFERENCES = 10_000
+_MESSAGE_CONTENT = "core.message.has_content_object"
+_INPUT_CONTENT = "core.conversation.pending_input.content"
+
+
+def _participant(role, target, kind, position):
+    return RelationParticipant(role, kind, target, position)
+
+
+def _require_input_relation(
+    relation, record, identity_role, target_role, target_type, target, event
+):
+    relation_type = (
+        _INPUT_CONTENT
+        if target_type is RelationTargetType.OBJECT
+        else "core.conversation.pending_input." + identity_role
+    )
+    if (
+        relation is None
+        or relation.id != input_relation_id(record.input_id, identity_role)
+        or relation.source_event_id != event.id
+        or relation.relation_type != relation_type
+        or relation.schema_version != 1
+        or relation.weight != 1.0
+        or relation.participants
+        != (
+            _participant("input", record.input_id, RelationTargetType.BRANE, 1),
+            _participant(target_role, target, target_type, 2),
+        )
+    ):
+        raise CoreStorageUnavailable("Backup input relation contradicts its canonical facts.")
+
+
+def _input_schema(connection, transactions, record, event, owner):
+    if event.actor_id == owner.principal_id:
+        return MANAGED_INPUT_CONTENT_SCHEMA_ID
+    if event.actor_id != "local.node.operator":
+        raise CoreStorageUnavailable("Backup input content belongs to another authority.")
+    # A local actor label alone is not ownership. Require the canonical local
+    # binding and reject managed lineage before accepting its distinct contract.
+    try:
+        identity = SQLiteLocalIdentityStore(connection, transactions=transactions).read()
+    except ValueError:
+        raise CoreStorageUnavailable("Backup local input identity is unavailable.") from None
+    if identity is None or (identity.principal_id, identity.private_space_id) != (
+        owner.principal_id,
+        owner.private_space_id,
+    ):
+        raise CoreStorageUnavailable("Backup input content differs from the local owner.")
+    origin = connection.execute(
+        "SELECT input_id FROM managed_pending_input_origins WHERE input_id=? "
+        "UNION SELECT json_extract(payload_json, '$.input_id') FROM events "
+        "WHERE event_type=? AND json_extract(payload_json, '$.input_id')=? LIMIT 1",
+        (record.input_id, CAPTURE_EVENT, record.input_id),
+    ).fetchone()
+    if origin is not None:
+        raise CoreStorageUnavailable("Backup local input has conflicting managed lineage.")
+    return PERSONAL_INPUT_CONTENT_SCHEMA_ID
+
+
+def _require_input_revisions(snapshot, admitted, owners, schemas):
+    """Every body-changing canonical revision requires its exact retained relation."""
+    connection = snapshot._connection
+    live = connection.execute(
+        "SELECT id FROM branes WHERE brane_type=? ORDER BY id LIMIT ?",
+        (INPUT_BRANE, MAX_OBJECT_REFERENCES + 1),
+    ).fetchall()
+    if len(live) > MAX_OBJECT_REFERENCES:
+        raise CoreStorageUnavailable("Backup exceeds its live-input reference bound.")
+    previous, required = {}, set()
+    with closing(connection.cursor()) as cursor:
+        cursor.execute(
+            "SELECT e.* FROM events e JOIN branes b ON b.id="
+            "json_extract(e.payload_json, '$.input_id') "
+            "WHERE e.event_type=? AND b.brane_type=? ORDER BY e.sequence",
+            (INPUT_EVENT, INPUT_BRANE),
+        )
+        for row in cursor:
+            snapshot.require_active()
+            event = _event(row)
+            record = PendingInput(**dict(event.payload))
+            owner = owners.get(record.session_id)
+            if (
+                event.source != INPUT_SOURCE
+                or owner is None
+                or event.actor_id
+                != (
+                    "local.node.operator"
+                    if schemas.get(record.input_id) == PERSONAL_INPUT_CONTENT_SCHEMA_ID
+                    else owner.principal_id
+                )
+            ):
+                raise CoreStorageUnavailable("Backup input revision has inconsistent authority.")
+            prior = previous.get(record.input_id)
+            try:
+                if schemas.get(record.input_id) == PERSONAL_INPUT_CONTENT_SCHEMA_ID:
+                    require_personal_input_change(record, prior)
+                elif prior is None:
+                    require_managed_input_record(record)
+                    if record.revision != 1 or record.state != "pending":
+                        raise PendingInputConflict("Invalid initial managed input.")
+                else:
+                    require_input_change(record, prior)
+            except PendingInputConflict:
+                raise CoreStorageUnavailable("Backup input revision history is invalid.") from None
+            if prior is None or record.command_object_id != prior.command_object_id:
+                required.add((record.input_id, event.id))
+                if len(required) > MAX_OBJECT_REFERENCES:
+                    raise CoreStorageUnavailable(
+                        "Backup input revision references exceed its bound."
+                    )
+            previous[record.input_id] = record
+    if {row["id"] for row in live} != set(previous) or required != admitted:
+        raise CoreStorageUnavailable("Backup historical input content graph is incomplete.")
+
+
+def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
+    """Return (private resource, content digest), never a general filesystem inventory.
+
+    Every object relation is accounted for or backup is unavailable. Canonical
+    private ownership is verified even for excluded resources; the application
+    excludes their sole-reference bodies before copying any object bytes.
+    """
+    snapshot.require_active()
+    connection = snapshot._connection
+    transactions = SQLiteUnitOfWork(connection)
+    branes = SQLiteBraneStore(connection)
+    events = SQLiteEventStore(connection)
+    relations = SQLiteRelationStore(connection)
+    ownership = SQLiteResourceOwnershipStore(connection, transactions=transactions)
+    content_store = SQLiteStructuredContentStore(
+        connection, transactions, require_readable=snapshot.require_active
+    )
+    record_objects = capture_record_object_relations(
+        snapshot,
+        branes=branes,
+        events=events,
+        relations=relations,
+        ownership=ownership,
+        content_store=content_store,
+        limit=MAX_OBJECT_REFERENCES,
+    )
+    artifact_objects = capture_artifact_object_relations(
+        snapshot,
+        branes=branes,
+        events=events,
+        relations=relations,
+        ownership=ownership,
+        limit=MAX_OBJECT_REFERENCES,
+    )
+    rows = connection.execute(
+        "SELECT DISTINCT relation_id FROM relation_participants WHERE target_type='object' "
+        "ORDER BY relation_id LIMIT ?",
+        (MAX_OBJECT_REFERENCES + 1,),
+    ).fetchall()
+    if len(rows) > MAX_OBJECT_REFERENCES:
+        raise CoreStorageUnavailable("Backup exceeds its qualified object-reference limit.")
+    roster, owners, messages, input_receipts = set(), {}, set(), set()
+    admitted_content, input_schemas = set(), {}
+    seen_record_relations, seen_artifact_relations = set(), set()
+    for row in rows:
+        snapshot.require_active()
+        if row["relation_id"] in artifact_objects:
+            seen_artifact_relations.add(row["relation_id"])
+            roster.add(artifact_objects[row["relation_id"]])
+            continue
+        if row["relation_id"] in record_objects:
+            seen_record_relations.add(row["relation_id"])
+            # Exact structured bytes are already part of the database archive.
+            # Their verified relation must not make the physical-file copier run.
+            continue
+        relation = relations.get_relation(row["relation_id"])
+        if relation is None or relation.relation_type not in {_MESSAGE_CONTENT, _INPUT_CONTENT}:
+            raise CoreStorageUnavailable(
+                "Backup contains an unsupported object-reference contract."
+            )
+        participants = relation.participants
+        if len(participants) != 2:
+            raise CoreStorageUnavailable("Backup content relation is invalid.")
+        parent, content = participants
+        if (
+            content.role != "content"
+            or content.target_type is not RelationTargetType.OBJECT
+            or content.position != 2
+        ):
+            raise CoreStorageUnavailable("Backup content reference is invalid.")
+        object_id = ObjectId(content.target_id).value
+        event = events.get_event(relation.source_event_id)
+        if relation.relation_type == _MESSAGE_CONTENT:
+            if (
+                parent.role != "message"
+                or parent.target_type is not RelationTargetType.BRANE
+                or parent.position != 1
+            ):
+                raise CoreStorageUnavailable("Backup message reference is invalid.")
+            message = branes.get_brane(parent.target_id)
+            require_brane_fact(
+                message,
+                None if message is None else events.get_event(message.source_event_id),
+                brane_type="core.message",
+            )
+            require_relation_fact(
+                relation, event, relation_type=_MESSAGE_CONTENT, participants=(parent, content)
+            )
+            if message.id in messages:
+                raise CoreStorageUnavailable("Backup message content ownership is ambiguous.")
+            messages.add(message.id)
+            parent_rows = connection.execute(
+                "SELECT r.id FROM relations r JOIN relation_participants m ON m.relation_id=r.id "
+                "WHERE r.relation_type='core.conversation.has_message' AND m.role='message' "
+                "AND m.position=2 AND m.target_type='brane' AND m.target_id=? LIMIT 2",
+                (message.id,),
+            ).fetchall()
+            if len(parent_rows) != 1:
+                raise CoreStorageUnavailable("Backup message private context is ambiguous.")
+            parent_relation = relations.get_relation(parent_rows[0]["id"])
+            if parent_relation is None or len(parent_relation.participants) != 2:
+                raise CoreStorageUnavailable("Backup conversation relation is invalid.")
+            conversation_id = parent_relation.participants[0].target_id
+            require_relation_fact(
+                parent_relation,
+                events.get_event(parent_relation.source_event_id),
+                relation_type="core.conversation.has_message",
+                participants=(
+                    _participant("conversation", conversation_id, RelationTargetType.BRANE, 1),
+                    _participant("message", message.id, RelationTargetType.BRANE, 2),
+                ),
+            )
+        else:
+            if (
+                parent.role != "input"
+                or parent.target_type is not RelationTargetType.BRANE
+                or parent.position != 1
+            ):
+                raise CoreStorageUnavailable("Backup input reference is invalid.")
+            if event is None or event.source != INPUT_SOURCE or event.event_type != INPUT_EVENT:
+                raise CoreStorageUnavailable("Backup input content has no canonical source.")
+            record = PendingInput(**dict(event.payload))
+            input_brane = branes.get_brane(record.input_id)
+            first = None if input_brane is None else events.get_event(input_brane.source_event_id)
+            if (
+                record.input_id != parent.target_id
+                or record.command_object_id != object_id
+                or input_brane is None
+                or input_brane.brane_type != INPUT_BRANE
+                or first is None
+                or first.source != INPUT_SOURCE
+                or first.event_type != INPUT_EVENT
+                or first.payload.get("input_id") != record.input_id
+                or first.payload.get("session_id") != record.session_id
+                or first.payload.get("revision") != 1
+                or first.sequence > event.sequence
+                or first.actor_id != event.actor_id
+            ):
+                raise CoreStorageUnavailable("Backup input content provenance is invalid.")
+            initial = PendingInput(**dict(first.payload))
+            if (
+                initial.revision != 1
+                or initial.state != "pending"
+                or initial.turn_id is not None
+                or any(
+                    getattr(initial, field) != getattr(record, field)
+                    for field in (
+                        "input_id",
+                        "session_id",
+                        "mode",
+                        "request_digest",
+                        "target_turn_id",
+                    )
+                )
+            ):
+                raise CoreStorageUnavailable("Backup input immutable provenance differs.")
+            _require_input_relation(
+                relation,
+                record,
+                "content:" + str(record.revision),
+                "content",
+                RelationTargetType.OBJECT,
+                object_id,
+                event,
+            )
+            _require_input_relation(
+                relations.get_relation(input_relation_id(record.input_id, "conversation")),
+                record,
+                "conversation",
+                "conversation",
+                RelationTargetType.BRANE,
+                record.session_id,
+                first,
+            )
+            input_receipts.add((record.input_id, event.id))
+            conversation_id = record.session_id
+        if conversation_id not in owners:
+            owner_row = connection.execute(
+                "SELECT * FROM resource_ownerships WHERE resource_id=?", (conversation_id,)
+            ).fetchone()
+            if owner_row is None:
+                raise CoreStorageUnavailable("Backup content has no private owner.")
+            owner = ResourceOwnership(**dict(owner_row))
+            ownership.require_private_scope(
+                PrincipalScope(owner.principal_id, owner.private_space_id)
+            )
+            ownership._require_ownership_fact(owner)
+            conversation = branes.get_brane(conversation_id)
+            if conversation is None or conversation.brane_type != "core.conversation":
+                raise CoreStorageUnavailable(
+                    "Backup content is outside the qualified conversation profile."
+                )
+            owners[conversation_id] = owner
+        if relation.relation_type == _INPUT_CONTENT:
+            schema = _input_schema(connection, transactions, record, event, owners[conversation_id])
+            if input_schemas.setdefault(record.input_id, schema) != schema:
+                raise CoreStorageUnavailable("Backup input changes its ownership contract.")
+            if (
+                record.mode == "steer"
+                and connection.execute(
+                    "SELECT 1 FROM conversation_agent_turns WHERE turn_id=? AND conversation_id=?",
+                    (record.target_turn_id, conversation_id),
+                ).fetchone()
+                is None
+            ):
+                raise CoreStorageUnavailable("Backup steering target is outside its conversation.")
+        if relation.relation_type == _MESSAGE_CONTENT:
+            try:
+                raw = content_store.read(
+                    brane_id=message.id,
+                    schema_id=MESSAGE_CONTENT_SCHEMA_ID,
+                    object_id=ObjectId(object_id),
+                    max_bytes=2**31 - 1,
+                )
+                if raw is None:
+                    raise ValueError
+                message_content_payload_from_bytes(raw)
+            except OSError, ValueError:
+                raise CoreStorageUnavailable(
+                    "Backup message database content is unavailable."
+                ) from None
+        else:
+            try:
+                raw = content_store.read(
+                    brane_id=record.input_id,
+                    schema_id=schema,
+                    object_id=ObjectId(object_id),
+                    max_bytes=2_000_000,
+                )
+                if raw is None:
+                    raise ValueError
+                if schema == PERSONAL_INPUT_CONTENT_SCHEMA_ID:
+                    if record.mode == "steer":
+                        SteeringInputCommand.from_bytes(raw)
+                    else:
+                        kind = command_kind(json.loads(raw))
+                        parser = {
+                            "ordinary_text": OrdinaryCommand,
+                            "ordinary": OrdinaryCommand,
+                            "function_tools": FunctionToolCommand,
+                            "routing": RoutingCommand,
+                        }[kind]
+                        parser.from_bytes(raw)
+            except OSError, ValueError:
+                raise CoreStorageUnavailable(
+                    "Backup input database content is unavailable."
+                ) from None
+        admitted_content.add((conversation_id, object_id))
+    if seen_artifact_relations != set(artifact_objects):
+        raise CoreStorageUnavailable("Backup artifact content relation is unavailable.")
+    if seen_record_relations != set(record_objects):
+        raise CoreStorageUnavailable("Backup record content relation is unavailable.")
+    live_messages = connection.execute(
+        "SELECT id FROM branes WHERE brane_type='core.message' ORDER BY id LIMIT ?",
+        (MAX_OBJECT_REFERENCES + 1,),
+    ).fetchall()
+    if (
+        len(live_messages) > MAX_OBJECT_REFERENCES
+        or {row["id"] for row in live_messages} != messages
+    ):
+        raise CoreStorageUnavailable("Backup live message is missing its canonical content graph.")
+    _require_input_revisions(snapshot, input_receipts, owners, input_schemas)
+    required = connection.execute(
+        "SELECT conversation_id,submitted_content_object_id AS object_id FROM conversation_agent_turns "
+        "UNION SELECT conversation_id,output_content_object_id FROM conversation_agent_turns "
+        "WHERE output_content_object_id IS NOT NULL "
+        "UNION SELECT session_id,command_object_id FROM conversation_pending_inputs "
+        "ORDER BY 1,2 LIMIT ?",
+        (MAX_OBJECT_REFERENCES + 1,),
+    ).fetchall()
+    if len(required) > MAX_OBJECT_REFERENCES or any(
+        (row["conversation_id"], ObjectId(row["object_id"]).value) not in admitted_content
+        for row in required
+    ):
+        raise CoreStorageUnavailable(
+            "Backup content projection lacks its canonical object relation."
+        )
+    snapshot.require_active()
+    return tuple(sorted(roster))

@@ -8879,3 +8879,59 @@ were not exercised. The current 300-second snapshot budget and inherited
 claim of unrestricted database-scale support. The real dev home and selected
 database were not used or modified. No release artifacts, compatibility locks
 or canonical evidence were regenerated.
+
+
+### R&D checkpoint — selected SQLite personal capture (2026-10-18)
+
+The selected SQLite factory now exposes `PersonalCoreStorageBackup`. The existing
+personal coordinator captures the native database archive, referenced physical
+files in streaming ZIP64, non-secret configuration and retained review through
+that port. The adapter retains native exclusion until capture exits; the host
+retains its completed manifest receipt only afterward. Repeated backups reuse the
+same enrolled history and capture a new event head. This implements the approved
+capture boundary without introducing a second data store or loading plugin code.
+
+The SQLite file roster now recognizes independently owned artifact versions as
+physical files. Messages, pending command bodies and plugin business documents
+remain in the native database archive. Shared physical content is copied once
+while preserving both resource references. Metadata must name the exact canonical
+artifact version; matching only its artifact and digest was insufficient. A
+challenge test demonstrated that omission before the version check was corrected.
+A missing physical file prevents completion instead of silently omitting it.
+
+Personal queued, function-tool, routing and steering content use their existing
+contracts. The real hosted worker rehearsal exposed an inherited queue-only
+assumption that rejected a held steering message. The correction uses the current
+personal transition validator and steering parser, including the exact target
+conversation. The rehearsal now preserves both a completed steering input and a
+held later input without replaying either. Initial fixture errors (uninitialized
+restore objects directory and the wrong hosted fixture shutdown owner) were fixed
+before treating those scenarios as implementation evidence.
+
+Retained review captures unresolved work and content-free deletion facts. The
+SQLite exclusion projection has native foreign keys and append-only triggers;
+canonical publication, idempotent readback and later capture preserve its exact
+history. Missing projection rows are rejected. This tests the adapter's continuity
+primitive, not a completed personal restore or restored-runtime read path.
+
+Focused evidence, using only disposable homes:
+
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_backup tests.integration.substrate.restore.sqlite.test_steering_backup tests.integration.substrate.restore.sqlite.test_archive tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`
+  passed **31 tests in 21.659 seconds**: 10 personal capture scenarios, one real
+  hosted worker/steering scenario, 13 native archive scenarios and seven architecture
+  checks. The physical-file scenario round-tripped 4 MiB + 256 bytes, with two
+  owners and one archived object. It is not a new multi-gigabyte scale rehearsal.
+- Scoped `ruff format --no-cache` and `ruff check --no-cache` passed for the nine
+  affected Python files. The skill's read-only structure checker passed separately
+  for SQLite runtime (14 source files), domain records (9), governance migrations
+  (12), and SQLite restore tests (4), with interpreter caches excluded by its
+  existing default policy. `git diff --check` passed.
+
+The public personal backup/recovery CLI and UI, explicit restore composition and
+update integration remain unfinished. Oracle and SQL Server still need their
+personal capture wrappers. Windows archive custody and broad scale qualification
+remain open. The inherited 10,000-reference/retention, 256-table and 300-second
+bounds are still R&D limitations. The ordinary artifact import path also retains
+its separate 16 MiB limit; a streaming backup does not by itself remove that
+upstream ingestion limit. No live dev data, main-checkout files, release artifacts,
+compatibility locks or canonical release evidence were changed.
