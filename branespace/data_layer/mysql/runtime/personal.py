@@ -1,5 +1,7 @@
 """Personal MySQL bootstrap and maintenance under the host's independent custody."""
 
+from contextlib import contextmanager
+
 from branespace.data_layer.mysql.database.connection import open_connection
 from branespace.data_layer.mysql.database.migrations import (
     load_migrations,
@@ -165,3 +167,127 @@ class MySQLPersonalCoreStorageBootstrap:
             )
             grant_runtime_access(connection, self._runtime)
             return applied
+
+
+class MySQLPersonalCoreBackup:
+    """Native database capture while the host owns maintenance and recovery admission."""
+
+    def __init__(self, operator, runtime, revision):
+        self._operator, self._runtime, self._revision = operator, runtime, revision
+
+    def enroll_anchor(self, enrollment):
+        from branespace.data_layer.mysql.runtime.history import MySQLHistoryStore
+        from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment
+
+        if (
+            type(enrollment) is not CoreAnchorEnrollment
+            or enrollment.identity != self._revision.identity
+        ):
+            raise CoreStorageUnavailable("Personal backup anchor belongs to another store.")
+        with (
+            open_connection(self._operator, maintenance=True) as connection,
+            _initialization_lock(connection, self._operator.database),
+        ):
+            _require_personal_namespace(connection)
+            transactions = MySQLUnitOfWork(connection)
+            with transactions.transaction(defer_unstarted=True) as scope:
+                require_selected_revision(connection, self._revision, transactions=transactions)
+                require_maintenance_privileges(connection, self._runtime)
+                return MySQLHistoryStore(connection, transactions).enroll_anchor(
+                    enrollment, scope=scope
+                )
+
+    def capture(self, *, expected_history, native_tool_directory, archive_path, boundary=None):
+        return self._capture(expected_history, native_tool_directory, archive_path, boundary)
+
+    @contextmanager
+    def _capture(self, expected_history, native_tool_directory, archive_path, boundary):
+        from branespace.data_layer.mysql.runtime.archive import export_core
+        from branespace.data_layer.mysql.runtime.history import MySQLHistoryReader
+        from branespace.data_layer.mysql.runtime.objects import capture_object_roster
+        from branespace.data_layer.mysql.runtime.retained import capture_retained_tail
+        from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+        from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
+
+        if (
+            type(expected_history) is not CoreHistoryAdmission
+            or expected_history.identity != self._revision.identity
+            or expected_history.anchor_id is None
+        ):
+            raise CoreStorageUnavailable("Personal backup requires its exact enrolled history.")
+        with (
+            open_connection(self._operator, maintenance=True) as control,
+            _initialization_lock(control, self._operator.database) as ddl_lock,
+        ):
+            _require_personal_namespace(control)
+            transactions = MySQLUnitOfWork(control)
+            # The ordinary writer gate permits coherent native readers on other
+            # connections. It remains held until every host archive domain is done.
+            with transactions.transaction(defer_unstarted=True) as scope:
+                require_selected_revision(control, self._revision, transactions=transactions)
+                require_maintenance_privileges(control, self._runtime)
+                MySQLHistoryReader(control, transactions).require_current(expected_history)
+                with open_connection(self._operator, maintenance=True) as connection:
+                    lease = _PersonalCaptureLease(
+                        self, connection, expected_history, ddl_lock, transactions, scope
+                    )
+                    try:
+                        with lease.snapshot() as snapshot:
+                            artifact = export_core(
+                                snapshot, archive_path, native_tool_directory=native_tool_directory
+                            )
+                            fingerprint = artifact.fingerprint
+                            history, event, sequence = boundary or (
+                                fingerprint.history.history_id,
+                                fingerprint.event_id,
+                                fingerprint.event_sequence,
+                            )
+                            retention = capture_retained_tail(
+                                snapshot,
+                                backup_history_id=history,
+                                backup_event_id=event,
+                                backup_event_sequence=sequence,
+                            )
+                            yield CapturedCoreBackup(
+                                fingerprint,
+                                artifact.archive_digest,
+                                artifact.tool_version,
+                                retention,
+                                capture_object_roster(snapshot),
+                            )
+                            snapshot.require_active()
+                    finally:
+                        lease.close()
+
+
+class _PersonalCaptureLease:
+    def __init__(self, owner, connection, history, ddl_lock, transactions, scope):
+        from threading import get_ident
+
+        self._namespace, self._connection, self._history = owner, connection, history
+        self._ddl_lock, self._transactions, self._scope = ddl_lock, transactions, scope
+        self._thread, self._closed = get_ident(), False
+
+    def _require_open(self):
+        from threading import get_ident
+
+        from branespace.kernel.ports.substrate.transactions import TransactionError
+
+        if self._closed or self._thread != get_ident():
+            raise CoreStorageUnavailable("Personal backup custody is unavailable.")
+        self._ddl_lock.require_held()
+        try:
+            self._transactions.require_active(self._scope)
+        except TransactionError:
+            raise CoreStorageUnavailable("Personal backup writer exclusion was lost.") from None
+
+    def snapshot(self):
+        from branespace.data_layer.mysql.database.snapshot import native_snapshot
+
+        self._require_open()
+        return native_snapshot(
+            self, self._connection, self._history, self._namespace._revision, timeout=300
+        )
+
+    def close(self):
+        self._closed = True

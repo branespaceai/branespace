@@ -1,0 +1,308 @@
+"""Personal selected MySQL backup through real native export and host archive custody."""
+
+import hashlib
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.runtime.storage.backup_archive import read_retained_manifest
+from branespace.app.runtime.storage.backup_configuration import verify_configuration
+from branespace.app.runtime.storage.selection import (
+    _initialize_admitted_core,
+    admitted_provider,
+    select_core_storage,
+)
+from branespace.app.services.agents.conversations import create_text_message
+from branespace.app.services.backups import personal
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.storage.history import exclusive_history, read_history_binding
+from branespace.bootstrap.storage.runtime import (
+    personal_storage_maintenance,
+    personal_storage_runtime,
+)
+from branespace.data_layer.mysql.database.connection import open_connection
+from branespace.data_layer.mysql.database.destination import MySQLCoreDestination
+from branespace.data_layer.mysql.database.schema import _initialization_lock
+from branespace.data_layer.mysql.database.statements import row
+from branespace.data_layer.mysql.runtime import archive
+from branespace.data_layer.mysql.runtime import personal as adapter
+from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionError,
+)
+from tests.integration.substrate.restore.mysql.test_native_tools import (
+    NATIVE_AVAILABLE,
+    native_fixture,
+)
+from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.mysql import initialize_fixture
+
+
+@unittest.skipUnless(NATIVE_AVAILABLE, "requires disposable TLS MySQL and native utilities")
+class MySQLPersonalBackupTests(unittest.TestCase):
+    def setUp(self):
+        self.native = initialize_fixture(self, initialize=False)
+        self.operator, self.runtime = self.native.owner, self.native.runtime
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = ensure_home(self.root / "home")
+        self.target = MySQLCoreDestination(
+            host=self.operator.host,
+            port=self.operator.port,
+            database=self.operator.database,
+            runtime_user=self.runtime.user,
+            operator_user=self.operator.user,
+            runtime_account_host="%",
+            operator_account_host="%",
+            runtime_secret_ref="env:TEST_RUNTIME",
+            operator_secret_ref="env:TEST_OPERATOR",
+            tls_root_certificate=str(self.operator.tls_root_certificate),
+            tls_root_sha256=self.operator.tls_root_sha256,
+        )
+        passwords = {"TEST_RUNTIME": self.runtime.password, "TEST_OPERATOR": self.operator.password}
+        self.vault = SimpleNamespace(
+            require_home=lambda home: self.assertEqual(home, self.home),
+            read_secret=lambda ref: SimpleNamespace(reveal=passwords[ref.name]),
+        )
+        with personal_storage_runtime(self.home):
+            _initialize_admitted_core(
+                self.home,
+                admitted_provider(engine="mysql"),
+                destination=self.target.to_bytes(),
+                vault=self.vault,
+            )
+        self.selected = select_core_storage(self.home, vault=self.vault)
+        self.message = create_text_message(
+            home=self.home,
+            storage_provider=self.selected.conversation_storage(),
+            plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+            text="Synthetic personal MySQL message",
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        self.directory, self.external = self.root / "archive", self.root / "admission"
+        native_fixture(self)
+
+    def create(self):
+        return personal.create_personal_backup(
+            home=self.home,
+            directory=self.directory,
+            admission_directory=self.external,
+            native_tool_directory=Path("/native/tools"),
+            vault=self.vault,
+        )
+
+    def verify_completion(self, manifest):
+        binding = read_history_binding(self.home, self.selected.binding.identity)
+        with (
+            personal_storage_maintenance(self.home) as custody,
+            exclusive_history(self.home, custody=custody, binding=binding) as anchor,
+        ):
+            self.assertEqual(read_retained_manifest(self.directory, anchor), manifest)
+        configuration = verify_configuration(
+            self.directory, manifest.configuration, manifest.revision
+        )
+        self.assertEqual(configuration.destination, self.target.to_bytes())
+        self.assertEqual(configuration.binding, self.selected.binding)
+        with (self.directory / "core.dump").open("rb") as stream:
+            self.assertEqual(
+                hashlib.file_digest(stream, "sha256").hexdigest(), manifest.archive_digest
+            )
+        current = select_core_storage(self.home, vault=self.vault)
+        with (
+            current.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.admitted_history, manifest.fingerprint.history)
+        with open_connection(self.operator) as connection:
+            self.assertEqual(
+                row(connection, "SELECT COUNT(*) AS n FROM managed_namespace_history")["n"], 0
+            )
+        return current
+
+    def test_capture_excludes_writers_and_schema_changes_and_retains_native_archive(self):
+        export = archive.export_core
+
+        def inspected(snapshot, *args, **kwargs):
+            with (
+                open_connection(self.runtime) as connection,
+                self.assertRaises(TransactionAdmissionBusy),
+                MySQLUnitOfWork(connection).transaction(defer_unstarted=True),
+            ):
+                self.fail("Native writer crossed backup custody.")
+            with (
+                open_connection(self.operator) as connection,
+                self.assertRaises(CoreStorageUnavailable),
+                _initialization_lock(connection, self.operator.database),
+            ):
+                self.fail("Schema maintenance crossed backup custody.")
+            return export(snapshot, *args, **kwargs)
+
+        with patch.object(archive, "export_core", side_effect=inspected):
+            manifest = self.create()
+        self.verify_completion(manifest)
+        self.assertEqual(manifest.objects.reference_count, 0)
+        raw = (self.directory / "core.dump").read_bytes()
+        self.assertIn(b"MySQL", raw[:10000])
+        self.assertFalse(
+            any(
+                secret().encode() in raw
+                for secret in (self.operator.password, self.runtime.password)
+            ),
+            "Database archive exposed a credential value.",
+        )
+
+    def test_capture_failure_publishes_no_completion_and_releases_native_exclusion(self):
+        with (
+            patch.object(
+                archive,
+                "export_core",
+                side_effect=CoreStorageUnavailable("Synthetic export failure."),
+            ),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            self.create()
+        self.assertFalse((self.directory / "manifest.json").exists())
+        selected = select_core_storage(self.home, vault=self.vault)
+        with selected.conversation_storage().session() as session, session.transaction():
+            session.events.append(
+                event_type="test.backup.after_failure", source="test", actor_id=None, payload={}
+            )
+
+    def test_writer_custody_loss_after_capture_cannot_publish_completion(self):
+        observed = []
+        require_open = adapter._PersonalCaptureLease._require_open
+        capture_configuration = personal.capture_configuration
+
+        def inspect(lease):
+            observed[:] = [lease]
+            return require_open(lease)
+
+        def lose_writer(*args, **kwargs):
+            result = capture_configuration(*args, **kwargs)
+            observed[0]._transactions._connection.rollback()
+            return result
+
+        with (
+            patch.object(adapter._PersonalCaptureLease, "_require_open", inspect),
+            patch.object(personal, "capture_configuration", side_effect=lose_writer),
+            self.assertRaises((CoreStorageUnavailable, TransactionError)),
+        ):
+            self.create()
+        binding = read_history_binding(self.home, self.selected.binding.identity)
+        with (
+            personal_storage_maintenance(self.home) as custody,
+            exclusive_history(self.home, custody=custody, binding=binding) as anchor,
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            read_retained_manifest(self.directory, anchor)
+
+    def test_changed_history_revision_or_managed_namespace_refuses_personal_capture(self):
+        from branespace.data_layer.mysql.runtime.namespace import MySQLManagedNamespace
+        from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment
+
+        backup = self.selected._services.backup
+        history = backup.enroll_anchor(
+            CoreAnchorEnrollment(self.selected.binding.identity, str(uuid4()), "a" * 64)
+        )
+
+        def capture(expected):
+            return backup.capture(
+                expected_history=expected,
+                native_tool_directory=Path("/native/tools"),
+                archive_path=self.directory,
+            )
+
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            capture(replace(history, anchor_digest="b" * 64)),
+        ):
+            self.fail("Foreign history was admitted.")
+        with (
+            patch.object(backup, "_revision", replace(backup._revision, revision=2)),
+            self.assertRaises(CoreStorageUnavailable),
+            capture(history),
+        ):
+            self.fail("Foreign selection revision was admitted.")
+        namespace = MySQLManagedNamespace(
+            self.operator,
+            self.runtime,
+            expected_store_id=self.selected.binding.store_id,
+            expected_identity=self.selected.binding.identity,
+            expected_revision=self.selected.binding.admitted_revision,
+            expected_history=history,
+        )
+        namespace.provision()
+        with self.assertRaisesRegex(CoreStorageUnavailable, "Managed Core"), capture(history):
+            self.fail("Personal capture bypassed managed lifecycle.")
+        self.assertFalse(self.directory.exists())
+
+    def pending_command(self):
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from tests.support.substrate.structured_content import create_managed_command
+
+        provider = self.selected.conversation_storage()
+        with provider.session() as session, session.transaction() as scope:
+            profile = create_managed_command(session, scope)
+        queue = PendingInputs(self.home, execution=PersonalExecutionStorage(provider))
+        command = {
+            "family": "ordinary",
+            "submission": {
+                "preset_id": profile.preset_id,
+                "preset_revision": profile.preset_revision,
+                "goal": [{"type": "text", "text": "Held command before backup"}],
+            },
+        }
+        first = queue.enqueue(
+            session_id=self.message.conversation_id,
+            input_id=str(uuid4()),
+            mode="queue",
+            command=command,
+        )
+        edited = queue.edit(
+            session_id=first.session_id,
+            input_id=first.input_id,
+            revision=first.revision,
+            action="edit",
+            text="Edited held command 🧠",
+        )
+        return queue, first, edited, queue.command(edited)
+
+    def test_pending_personal_commands_and_edits_are_captured_without_replay(self):
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+
+        _queue, first, edited, expected = self.pending_command()
+        current = self.verify_completion(self.create())
+        reopened = PendingInputs(
+            self.home, execution=PersonalExecutionStorage(current.conversation_storage())
+        )
+        self.assertEqual(reopened.command(edited), expected)
+        with reopened.transaction() as store:
+            retained = store.get(first.input_id)
+        self.assertEqual(retained.state, "pending")
+
+    def test_personal_command_with_managed_lineage_cannot_publish_backup(self):
+        from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
+
+        _queue, _first, edited, _expected = self.pending_command()
+        with self.selected.conversation_storage().session() as session, session.transaction():
+            session.events.append(
+                event_type=CAPTURE_EVENT,
+                source="test.conflicting.capture",
+                actor_id=None,
+                payload={"input_id": edited.input_id},
+            )
+        with self.assertRaisesRegex(CoreStorageUnavailable, "conflicting managed lineage"):
+            self.create()
+        self.assertFalse((self.directory / "manifest.json").exists())

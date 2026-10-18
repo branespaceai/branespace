@@ -8749,3 +8749,70 @@ scale treatment. Personal restore/configuration recovery, full disposable integr
 rehearsal and Windows archive custody remain open. These tests do not demonstrate
 an automatic update recovery route. The real development home/database and main
 checkout were not changed.
+
+### R&D checkpoint — selected MySQL personal backup (2026-10-18)
+
+The selected MySQL factory now exposes the existing `PersonalCoreStorageBackup`
+port. Its personal wrapper uses the existing native `mysqldump` export, catalog
+verification and history/object capture. All SQL, native tools and credentials
+remain in the MySQL adapter. It enrolls the exact host-staged anchor under the
+initialization lock and the normal transactional writer gate, verifies the
+selected provider revision and ordinary runtime privileges, and refuses an
+already enrolled managed namespace.
+
+Capture holds the initialization/DDL lock and the same gate used by ordinary
+writers on a separate control connection. Native export reads a coherent snapshot
+while those locks remain held through the host's configuration, physical-file and
+manifest capture. The lease checks its original thread, initialization lock and
+transaction scope during capture and again after the host finishes. An exit failure
+cannot reach the coordinator's completion receipt. It neither changes database
+choice nor gives personal backup authority over a managed-service lifecycle.
+
+The first real edited-command rehearsal found an existing gap: the MySQL backup
+validator only admitted managed queued-command ownership and rejected a valid
+personal command with `Backup input content belongs to another authority.`
+The validator now follows the existing personal command contract too. It requires
+the canonical local identity to match the private conversation owner, rejects
+conflicting managed origin records or captured-origin events, reads the correct
+selected-database content schema, and checks each historical revision using its
+owner's existing transition rules. A local actor label alone is insufficient.
+No command is dispatched, granted access, retried or replayed by this change.
+
+Observed focused commands and results in disposable TLS MySQL fixtures:
+
+- Initial reproduction:
+  `python -B -m unittest -v tests.integration.substrate.restore.mysql.test_personal_backup.MySQLPersonalBackupTests.test_capture_excludes_writers_and_schema_changes_and_retains_native_archive tests.integration.substrate.restore.mysql.test_personal_backup.MySQLPersonalBackupTests.test_pending_personal_commands_and_edits_are_captured_without_replay`:
+  **one passed and one failed in 16.343 seconds**, establishing the personal
+  command ownership gap above. The native export and database/DDL exclusion case passed.
+- After correction, the five then-present tests in
+  `tests.integration.substrate.restore.mysql.test_personal_backup.MySQLPersonalBackupTests`:
+  **5 passed in 35.154 seconds**. These exercise actual selected-provider setup,
+  real native export and matching host configuration, excluded concurrent writers
+  and schema maintenance, wrong revision/history and managed-namespace rejection,
+  interrupted export with released locks, edited queued commands remaining pending,
+  and actual loss of the control transaction preventing a completion receipt.
+- After the final challenge case was added:
+  `python -B -m unittest -v tests.integration.substrate.restore.mysql.test_personal_backup.MySQLPersonalBackupTests.test_pending_personal_commands_and_edits_are_captured_without_replay tests.integration.substrate.restore.mysql.test_personal_backup.MySQLPersonalBackupTests.test_personal_command_with_managed_lineage_cannot_publish_backup`:
+  **2 passed in 16.668 seconds**. The latter adds a conflicting managed-origin event
+  to the disposable database and confirms the backup is refused before manifest
+  publication. These runs cover six distinct native scenarios; one success case
+  was repeated after extracting its shared fixture.
+- `python -B -m unittest -q tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **7 passed**. Scoped Ruff, formatting, directory/line structure, changed-file
+  secret-pattern and `git diff --check` checks also passed.
+
+The native fixtures use existing test-only Docker utility transport and a disposable
+catalog profile, without repinning canonical release profiles. Their generated
+databases, users, containers and credentials are removed by the runner. The challenge
+pass covered control/DDL exclusion, transaction-loss publication, selected history,
+personal versus managed command ownership and failure cleanup. No exhaustive suite,
+release artifact, qualification or public deployment ran; the real development home
+and main checkout were not changed.
+
+This adds MySQL to PostgreSQL's personal capture path. SQLite, Oracle and SQL Server
+still need their personal wrappers; this checkpoint does not make a generic backup
+CLI/UI or personal restoration available. Native attachment/artifact reference
+coverage, scale/deadline treatment, Windows archive custody and normal-update
+integration remain open as recorded above. Existing native restoration tests were
+not rerun here: the new work captures a backup and does not implement personal
+replacement or demonstrate its complete recovery route.

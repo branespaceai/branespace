@@ -55,7 +55,10 @@ def compose_core_storage(context):
     from branespace.data_layer.mysql.governance.identity.browser_bindings import (
         MySQLLocalShellBrowserBindingStore,
     )
-    from branespace.data_layer.mysql.runtime.personal import MySQLPersonalCoreStorageBootstrap
+    from branespace.data_layer.mysql.runtime.personal import (
+        MySQLPersonalCoreBackup,
+        MySQLPersonalCoreStorageBootstrap,
+    )
     from branespace.data_layer.mysql.runtime.privileges import probe_initialization_credentials
     from branespace.data_layer.mysql.substrate.statistics import MySQLNativeStatsRepository
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -104,6 +107,7 @@ def compose_core_storage(context):
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
+        backup=MySQLPersonalCoreBackup(operator, runtime, revision),
         record_schemas=MySQLRecordSchemaMaintenance(
             operator, runtime, revision, expected_history=context.history
         ),
