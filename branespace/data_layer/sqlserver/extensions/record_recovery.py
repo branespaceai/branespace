@@ -9,6 +9,7 @@ from branespace.data_layer.domain_record_fields.preparation import (
     digest,
     layout_facts,
 )
+from branespace.data_layer.sqlserver.database.statements import execute
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
@@ -22,7 +23,7 @@ from branespace.kernel.domain.domain_records.storage import (
     RecordSchemaUnavailable,
 )
 
-from .record_schema import schema_plan
+from .record_schema import identifier, qualified, schema_plan
 
 
 def type_key(plugin_id, record_type_id, compiler_id):
@@ -415,3 +416,63 @@ def fixed_catalog(catalog):
         result[key] = [row for row in catalog[key] if row["table_name"] not in tables]
     result["programs"] = [row for row in catalog["programs"] if row["name"] not in triggers]
     return result
+
+
+def archive_record_catalog(catalog, current):
+    """Admit an exact historical subset of currently authenticated native layouts.
+
+    Tables survive plugin uninstall. Ordinary later preparation therefore adds
+    immutable layouts without changing the shapes retained by an earlier backup.
+    This route does not reconstruct missing tables or execute archived SQL.
+    """
+    require(type(catalog) is dict and set(catalog) == set(current))
+    records = validate_manifest(catalog["record_fields"])
+    admitted = {item["layout_digest"]: item for item in validate_manifest(current["record_fields"])}
+    require(all(item == admitted.get(item["layout_digest"]) for item in records))
+    retained = {item["layout_digest"] for item in records}
+    removed = [item for key, item in admitted.items() if key not in retained]
+    tables = {name for item in removed for name in item["tables"]}
+    triggers = {pair[1] for item in removed for pair in item["triggers"]}
+    expected = {**current, "record_fields": records}
+    for key in ("tables", "columns", "defaults", "checks", "foreign", "indexes", "identities"):
+        expected[key] = [row for row in current[key] if row["table_name"] not in tables]
+    expected["programs"] = [row for row in current["programs"] if row["name"] not in triggers]
+    require(canonical_json_bytes(catalog) == canonical_json_bytes(expected))
+    return catalog
+
+
+def drop_later_record_tables(connection, current, restored, *, require_current):
+    """Remove only authenticated later objects inside the replacement transaction."""
+    require(in_transaction(connection))
+    archive_record_catalog(restored, current)
+    retained = {item["layout_digest"] for item in restored["record_fields"]}
+    tables = {
+        name
+        for item in current["record_fields"]
+        if item["layout_digest"] not in retained
+        for name in item["tables"]
+    }
+    if not tables:
+        return
+    # Disabled foreign keys still prevent DROP TABLE. Remove only constraints
+    # attached to the exact tables being removed; other owners stay untouched.
+    foreign = native_rows(
+        connection,
+        "SELECT t.name AS table_name,f.name AS constraint_name "
+        "FROM sys.foreign_keys f JOIN sys.tables t ON t.object_id=f.parent_object_id "
+        "WHERE t.schema_id=SCHEMA_ID() ORDER BY t.name,f.name",
+    )
+    for item in foreign:
+        if item["table_name"] in tables:
+            require_current()
+            execute(
+                connection,
+                "ALTER TABLE "
+                + qualified(item["table_name"])
+                + " DROP CONSTRAINT "
+                + identifier(item["constraint_name"]),
+            )
+    for table in sorted(tables):
+        require_current()
+        # SQL Server drops the table's triggers, indexes and object grants too.
+        execute(connection, "DROP TABLE " + qualified(table))

@@ -9894,3 +9894,70 @@ normal updates remain before the complete installed rehearsal. No exhaustive sui
 release qualification, compatibility-lock rebuild, public deployment or Semantic
 Space performance benchmark ran. The main checkout, dev home and user's databases
 were not changed.
+
+### R&D checkpoint: SQL Server recovery after later plugin preparation (2026-10-19)
+
+Personal recovery now accepts an earlier backup when later plugin preparation has
+added native record layouts. The adapter verifies that every archived layout is an
+exact authenticated subset of the current catalog, including table definitions,
+guards, constraints and runtime ownership. Fixed Core schema facts must still match.
+Replacement removes only the later admitted record tables under existing native
+exclusion, then restores the earlier rows and verifies the exact backup fingerprint
+before publishing history. It does not interpret archived SQL or admit objects by a
+name prefix. The host recovery contract and ADR-175/150 authority are unchanged.
+
+The removal uses SQL Server's transactional DDL. Only foreign keys attached to the
+exact tables being removed are dropped first; foreign schemas are untouched.
+[SQL Server's table removal semantics](https://learn.microsoft.com/en-us/sql/t-sql/statements/drop-table-transact-sql?view=sql-server-ver17)
+also remove those tables' triggers, indexes and object grants. A failure during
+removal rolls back that transaction and retains entered/closed host custody; it
+does not authorize another replacement attempt.
+
+The initial disposable container exited during startup with native reason
+`0x00000002`, before tests began, without an OOM indication. Cleanup completed;
+the next fixture started with SQL Server **17.0.5005.3** and verified TLS. The real
+scenario then reproduced the original catalog rejection in **27.423 seconds**,
+before any replacement. After the fix, the same runner used in the preceding
+checkpoint passed these batches:
+
+- **3 passed in 117.755 seconds**: personal
+  `test_restore_removes_only_later_plugin_tables_and_their_grants`, plus native
+  `test_native_plugin_fields_restore_without_plugin_sources` and
+  `test_native_restore_preserves_an_unrelated_schema`.
+- **4 passed in 138.734 seconds**: personal
+  `test_archive_subset_rejects_changed_schema_or_forged_layout_ownership`,
+  `test_failed_table_removal_rolls_back_and_cannot_be_replayed`,
+  `test_lost_native_ack_reconciles_without_replacement_replay`, and
+  `test_writer_exclusion_survives_native_table_replacement`.
+
+The personal methods are in
+`tests.integration.substrate.restore.sqlserver.test_personal_restore.SQLServerPersonalRestoreTests`;
+the native methods are in
+`tests.integration.substrate.restore.sqlserver.test_native_tools.SQLServerNativeToolRecoveryTests`.
+Each runner invocation used the previous checkpoint's disposable command with
+those fully qualified method names. The first scenario also verifies restored
+preparation receipts, retained foreign-key layouts, removed grants and fresh writes.
+The interrupted-removal case verifies the original catalog and message survived
+rollback, and forbids replacement during both repeated apply and reconciliation.
+
+The focused local command passed **15 tests in 1.509 seconds**:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v
+  tests.integration.substrate.restore.sqlserver.test_native_tools.NativeSQLServerProcessTests
+  tests.architecture.application.test_backup_storage_boundary
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces
+```
+
+Scoped Ruff, formatting, repository structure and diff checks passed. The challenge
+review checked exact catalog membership, DDL rollback, ownership, current-writer
+exclusion and uncertain-effect handling. This remains R&D: rebuilding a historical
+SQL Server layout that is absent from the current schema is still refused before
+replacement and needs its own demonstrated reconstruction route. Other remaining
+server history checks, public recovery controls, Windows archive custody and normal
+update integration remain before the installed rehearsal. No release qualification,
+compatibility repin, public deployment or user database modification was performed.
+
+The owner will evaluate performance during subsequent product testing. Agent-run
+database/Semantic Space benchmarking is no longer a completion gate; remaining work
+prioritizes database correctness and recovery, then the approved lifecycle goal.

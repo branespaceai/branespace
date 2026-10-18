@@ -151,6 +151,161 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
         self.assertEqual(observations, [1, 1, 1])
         self.later_message()
 
+    def prepare_record_schema(self, declarations):
+        from branespace.data_layer.sqlserver.extensions.record_preparation import (
+            prepare_under_custody,
+        )
+        from branespace.data_layer.sqlserver.runtime.identity import inspect_core_identity
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from tests.unit.extensions.test_native_record_fields import PLUGIN
+
+        request = RecordSchemaRequest(
+            PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, tuple(declarations)
+        )
+        with (
+            open_connection(self.operator) as connection,
+            _initialization_lock(connection, self.operator.namespace) as custody,
+        ):
+
+            def require_current(transactions):
+                custody.require_held()
+                self.assertEqual(
+                    inspect_core_identity(
+                        connection,
+                        transactions,
+                        expected_store_id=self.selected.binding.identity.store_id,
+                    ),
+                    self.selected.binding.identity,
+                )
+
+            receipt = prepare_under_custody(connection, self.runtime, request, require_current)
+        return request, receipt
+
+    def test_restore_removes_only_later_plugin_tables_and_their_grants(self):
+        from branespace.data_layer.sqlserver.database.catalog import require_catalog
+        from branespace.data_layer.sqlserver.database.statements import rows
+        from branespace.data_layer.sqlserver.extensions.record_schema import schema_plan
+        from tests.unit.extensions.test_native_record_fields import record_declaration
+
+        target = record_declaration("target")
+        retained, receipt = self.prepare_record_schema((record_declaration(reference=True), target))
+        with open_connection(self.operator) as connection:
+            before = require_catalog(connection)
+        self.create()
+        later, _ = self.prepare_record_schema((record_declaration("later", reference=True), target))
+        later_tables = {
+            obj.name for group in schema_plan(later).objects for obj in group if obj.kind == "table"
+        } - {item["table_name"] for item in before["tables"]}
+        self.assertTrue(later_tables)
+        record = self.prepare()
+        self.assertEqual(self.apply(record).phase, "settled")
+        self.selected = self.select()
+        with (
+            self.selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.record_fields.require_prepared(retained), receipt)
+            self.assertIsNotNone(session.branes.get_brane(self.message.message_id))
+        with open_connection(self.operator) as connection:
+            self.assertEqual(require_catalog(connection), before)
+            objects = rows(connection, "SELECT name FROM sys.objects WHERE schema_id=SCHEMA_ID()")
+            self.assertFalse(later_tables & {item["name"] for item in objects})
+            self.assertFalse(
+                rows(
+                    connection,
+                    "SELECT p.major_id FROM sys.database_permissions p "
+                    "WHERE p.class=1 AND OBJECT_NAME(p.major_id) IS NULL",
+                )
+            )
+        with open_connection(self.runtime) as connection:
+            require_runtime_privileges(connection, self.runtime)
+        self.later_message()
+
+    def test_archive_subset_rejects_changed_schema_or_forged_layout_ownership(self):
+        from copy import deepcopy
+
+        from branespace.data_layer.sqlserver.database.catalog import require_catalog
+        from branespace.data_layer.sqlserver.extensions.record_recovery import (
+            archive_record_catalog,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+        from tests.unit.extensions.test_native_record_fields import record_declaration
+
+        self.prepare_record_schema((record_declaration(),))
+        with open_connection(self.operator) as connection:
+            before = require_catalog(connection)
+        self.prepare_record_schema((record_declaration("later"),))
+        with open_connection(self.operator) as connection:
+            current = require_catalog(connection)
+        self.assertEqual(archive_record_catalog(before, current), before)
+        changed_column = deepcopy(before)
+        changed_column["columns"][0]["is_nullable"] ^= 1
+        changed_guard = deepcopy(before)
+        changed_guard["programs"][0]["definition"] += " "
+        changed_owner = deepcopy(before)
+        changed_owner["record_fields"][0]["runtime_user"] = "unowned_runtime"
+        missing_object = deepcopy(before)
+        missing_object["tables"].pop()
+        unknown_layout = deepcopy(before)
+        unknown_layout["record_fields"][0]["layout_digest"] = "sha256:" + "0" * 64
+        for name, candidate in (
+            ("changed column", changed_column),
+            ("changed guard", changed_guard),
+            ("changed owner", changed_owner),
+            ("missing object", missing_object),
+            ("unknown layout", unknown_layout),
+        ):
+            with self.subTest(name=name), self.assertRaises(RecordSchemaUnavailable):
+                archive_record_catalog(candidate, current)
+        # Missing historical tables require a different demonstrated recovery
+        # route; this subset operation must refuse before replacement can enter.
+        with self.assertRaises(RecordSchemaUnavailable):
+            archive_record_catalog(current, before)
+
+    def test_failed_table_removal_rolls_back_and_cannot_be_replayed(self):
+        from branespace.data_layer.sqlserver.database.catalog import require_catalog
+        from branespace.data_layer.sqlserver.extensions import record_recovery
+        from tests.unit.extensions.test_native_record_fields import record_declaration
+
+        self.create()
+        self.prepare_record_schema((record_declaration(),))
+        with open_connection(self.operator) as connection:
+            before = require_catalog(connection)
+        record = self.prepare()
+        execute = record_recovery.execute
+        removed = []
+
+        def interrupted(connection, statement, *args, **kwargs):
+            result = execute(connection, statement, *args, **kwargs)
+            if statement.startswith("DROP TABLE "):
+                removed.append(statement)
+                raise OSError("Synthetic interruption after native table removal.")
+            return result
+
+        with (
+            patch.object(record_recovery, "execute", side_effect=interrupted),
+            patch.object(archive.SQLServerTools, "transfer", side_effect=AssertionError("import")),
+            self.assertRaises(archive.NativeRestoreOutcomeUnknown),
+        ):
+            self.apply(record)
+        self.assertEqual(len(removed), 1)
+        with open_connection(self.operator) as connection:
+            self.assertEqual(require_catalog(connection), before)
+            self.assertIsNotNone(
+                row(connection, "SELECT id FROM branes WHERE id=%(1)s", (self.message.message_id,))
+            )
+        self.assert_phase(record, "entered")
+        with patch.object(
+            archive.PreparedNativeReplacement,
+            "replace",
+            side_effect=AssertionError("replacement replay"),
+        ):
+            with self.assertRaises(CoreStorageUnavailable):
+                self.apply(record)
+            with self.assertRaises(CoreStorageUnavailable):
+                self.reconcile(record)
+        self.assert_phase(record, "entered")
+
     def test_partial_native_import_stays_closed_without_replay(self):
         self.create()
         self.later_message()

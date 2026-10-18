@@ -21,6 +21,10 @@ from branespace.data_layer.sqlserver.database.catalog import (
     sequence_states,
 )
 from branespace.data_layer.sqlserver.database.statements import execute
+from branespace.data_layer.sqlserver.extensions.record_recovery import (
+    archive_record_catalog,
+    drop_later_record_tables,
+)
 from branespace.data_layer.sqlserver.transactions.unit_of_work import (
     SQLServerUnitOfWork,
     in_transaction,
@@ -338,16 +342,23 @@ def _header(packed, fingerprint, catalog, version):
         or header["format"] != TOOL_VERSION
         or header["native_version"] != version
         or header["fingerprint"] != json.loads(json.dumps(fingerprint.to_payload()))
-        or header["catalog"] != json.loads(json.dumps(catalog))
         or storage_payload_digest(header["catalog"]) != fingerprint.schema_digest
         or storage_payload_digest(header["sequences"]) != fingerprint.sequences_digest
     ):
+        raise CoreStorageUnavailable("SQL Server backup differs from retained provenance.")
+    try:
+        restored_catalog = archive_record_catalog(header["catalog"], catalog)
+    except KeyError, TypeError, ValueError, RuntimeError:
         raise CoreStorageUnavailable(
-            "SQL Server backup differs from retained provenance or current schema."
-        )
+            "SQL Server backup requires exact retained native table definitions."
+        ) from None
+    if sorted(item["table_name"] for item in restored_catalog["tables"]) != [
+        name for name, _count in fingerprint.table_counts
+    ]:
+        raise CoreStorageUnavailable("SQL Server backup table roster differs.")
     sequences = header["sequences"]
     expected_sequences = [
-        (item["table_name"], item["column_name"]) for item in catalog["identities"]
+        (item["table_name"], item["column_name"]) for item in restored_catalog["identities"]
     ]
     if (
         type(sequences) is not list
@@ -362,14 +373,17 @@ def _header(packed, fingerprint, catalog, version):
         != sorted(expected_sequences)
     ):
         raise CoreStorageUnavailable("SQL Server identity sequence roster differs.")
-    return sequences
+    return restored_catalog, sequences
 
 
 class PreparedNativeReplacement:
-    def __init__(self, lease, fingerprint, catalog, sequences, deadline, tools, directory):
+    def __init__(
+        self, lease, fingerprint, catalog, sequences, deadline, tools, directory, current_catalog
+    ):
         self._lease, self._fingerprint, self._catalog = lease, fingerprint, catalog
         self._sequences, self._deadline = sequences, deadline
         self._tools, self._directory = tools, directory
+        self._current_catalog = current_catalog
         self._closed = self._entered = False
 
     def _require_open(self):
@@ -383,13 +397,19 @@ class PreparedNativeReplacement:
         if self._entered:
             raise CoreStorageUnavailable("SQL Server replacement cannot be dispatched again.")
         connection = self._lease._connection
-        if in_transaction(connection) or require_catalog(connection) != self._catalog:
+        if in_transaction(connection) or require_catalog(connection) != self._current_catalog:
             raise CoreStorageUnavailable("SQL Server replacement target changed after preparation.")
         self._entered = True
         try:
             namespace = identifier(connection.destination.namespace)
             execute(connection, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             execute(connection, "BEGIN TRANSACTION")
+            drop_later_record_tables(
+                connection,
+                self._current_catalog,
+                self._catalog,
+                require_current=self._require_open,
+            )
             for table, _count in self._fingerprint.table_counts:
                 self._require_open()
                 name = namespace + "." + identifier(table)
@@ -477,13 +497,13 @@ def _verified_archive(archive_path, archive_digest, fingerprint, catalog, versio
         try:
             try:
                 packed = zipfile.ZipFile(held, "r")
-                sequences = _header(packed, fingerprint, catalog, version)
+                restored_catalog, sequences = _header(packed, fingerprint, catalog, version)
                 for table, count in fingerprint.table_counts:
                     if count and packed.getinfo(_member(table)).file_size == 0:
                         raise CoreStorageUnavailable("Native SQL Server table export is empty.")
             except zipfile.BadZipFile, EOFError, RuntimeError:
                 raise CoreStorageUnavailable("Native SQL Server archive is invalid.") from None
-            yield packed, sequences
+            yield packed, restored_catalog, sequences
         finally:
             if packed is not None:
                 packed.close()
@@ -536,7 +556,7 @@ def prepare_replacement(
     with (
         _verified_archive(
             archive_path, expected_archive_digest, expected_fingerprint, catalog, version, deadline
-        ) as (packed, sequences),
+        ) as (packed, restored_catalog, sequences),
         tempfile.TemporaryDirectory(prefix="brane-bcp-held-") as folder,
     ):
         directory = Path(folder).resolve()
@@ -557,7 +577,14 @@ def prepare_replacement(
         except zipfile.BadZipFile, EOFError, RuntimeError:
             raise CoreStorageUnavailable("Native SQL Server archive is invalid.") from None
         prepared = PreparedNativeReplacement(
-            lease, expected_fingerprint, catalog, sequences, deadline, tools, directory
+            lease,
+            expected_fingerprint,
+            restored_catalog,
+            sequences,
+            deadline,
+            tools,
+            directory,
+            catalog,
         )
         try:
             yield prepared
