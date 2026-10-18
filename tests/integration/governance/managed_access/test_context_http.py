@@ -815,3 +815,155 @@ class ManagedHumanSessionTests(unittest.IsolatedAsyncioTestCase):
                     (await self.sessions.complete(attempt_id=attempt))["state"], "cancelled"
                 )
                 await self.assert_signed_out()
+
+
+class ManagedUpdateOwnerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_native_start_remains_busy_for_both_identity_owners(self):
+        for family, closing in (
+            ("session", False),
+            ("join", False),
+            ("session", True),
+            ("join", True),
+        ):
+            with self.subTest(family=family, closing=closing):
+                entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+                def native(*args, entered=entered, release=release, finished=finished, **kwargs):
+                    entered.set()
+                    try:
+                        if not release.wait(4):
+                            raise AssertionError("native identity call was not released")
+                    finally:
+                        finished.set()
+
+                if family == "session":
+                    owner = ManagedHumanSessions(home=None, storage_provider=object())
+                    start = dict(
+                        attempt_id=str(uuid4()), context_id=str(uuid4()), expected_revision=1
+                    )
+                    patcher = patch.object(owner, "_capture", native)
+                else:
+                    owner = context_join.ManagedContextJoin(home=None, storage_provider=object())
+                    start = dict(
+                        attempt_id=str(uuid4()),
+                        action="rejoin",
+                        context_id=str(uuid4()),
+                        expected_revision=1,
+                        configuration_digest="sha256:" + "a" * 64,
+                    )
+                    patcher = patch.object(context_join, "prepare_managed_context", native)
+                with patcher:
+                    pending = asyncio.create_task(owner.start(**start))
+                    try:
+                        self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                        hold = owner.pause_for_update()
+                        pending.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await pending
+                        self.assertFalse(finished.is_set())
+                        self.assertFalse(owner.update_pause_settled(hold))
+                        with self.assertRaises(
+                            (ManagedHumanSessionError, LocalManagedContextError)
+                        ):
+                            await owner.start(**{**start, "attempt_id": str(uuid4())})
+                        if closing:
+                            closed = asyncio.create_task(owner.close())
+                            await asyncio.sleep(0.01)
+                            self.assertFalse(closed.done())
+                            release.set()
+                            await asyncio.wait_for(closed, 2)
+                            self.assertTrue(finished.is_set())
+                            with self.assertRaises(RuntimeError):
+                                owner.update_pause_settled(hold)
+                            continue
+                        release.set()
+                        self.assertTrue(await asyncio.to_thread(finished.wait, 2))
+                        deadline = asyncio.get_running_loop().time() + 2
+                        while not owner.update_pause_settled(hold):
+                            self.assertLess(asyncio.get_running_loop().time(), deadline)
+                            await asyncio.sleep(0.005)
+                        self.assertEqual(owner._attempts, {})
+                        owner.resume_after_update(hold)
+                    finally:
+                        release.set()
+                        if not pending.done():
+                            pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
+                        await owner.close()
+
+    async def test_update_handles_and_live_ceremonies_are_checked_by_their_owner(self):
+        from types import SimpleNamespace
+
+        for owner in (
+            ManagedHumanSessions(home=None, storage_provider=object()),
+            context_join.ManagedContextJoin(home=None, storage_provider=object()),
+        ):
+            hold = owner.pause_for_update()
+            self.assertTrue(owner.update_pause_settled(hold))
+            owner._attempts["synthetic"] = SimpleNamespace(
+                state="ready", task=None, login=None, settlement=None
+            )
+            self.assertFalse(owner.update_pause_settled(hold))
+            owner._attempts.clear()
+            async with owner._gate:
+                self.assertFalse(owner.update_pause_settled(hold))
+            self.assertTrue(owner.update_pause_settled(hold))
+            with self.assertRaises(RuntimeError):
+                owner.pause_for_update()
+            for invalid in (None, object()):
+                with self.assertRaises(RuntimeError):
+                    owner.update_pause_settled(invalid)
+                with self.assertRaises(RuntimeError):
+                    owner.resume_after_update(invalid)
+
+            async def foreign_loop(owner=owner, hold=hold):
+                with self.assertRaises(RuntimeError):
+                    owner.resume_after_update(hold)
+
+            await asyncio.to_thread(lambda: asyncio.run(foreign_loop()))
+            owner.resume_after_update(hold)
+            with self.assertRaises(RuntimeError):
+                owner.resume_after_update(hold)
+            await owner.close()
+            if isinstance(owner, ManagedHumanSessions):
+                state = await owner.state(context_id=str(uuid4()))
+                self.assertEqual(state["state"], "signed_out")
+            with self.assertRaises(RuntimeError):
+                owner.pause_for_update()
+
+    async def test_cancelled_context_read_is_retained_by_the_composed_hold(self):
+        from branespace.app.server.features.governance.local_access import contexts
+        from branespace.app.server.features.governance.local_access.managed_composition import (
+            LocalManagedServices,
+        )
+
+        entered, release = threading.Event(), threading.Event()
+        endpoint = AppManagedContextEndpoint(
+            home=None, shell_origin=None, sessions=object(), storage_provider=object()
+        )
+        services = LocalManagedServices(endpoint, None, None)
+
+        def inspect(**kwargs):
+            entered.set()
+            if not release.wait(4):
+                raise AssertionError("context read was not released")
+            return ()
+
+        with patch.object(contexts, "inspect_managed_contexts", inspect):
+            pending = asyncio.create_task(endpoint.list_contexts())
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                hold = services.pause_for_update()
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+                self.assertFalse(services.update_pause_settled(hold))
+                release.set()
+                deadline = asyncio.get_running_loop().time() + 2
+                while not services.update_pause_settled(hold):
+                    self.assertLess(asyncio.get_running_loop().time(), deadline)
+                    await asyncio.sleep(0.005)
+                services.resume_after_update(hold)
+            finally:
+                release.set()
+                await services.close()

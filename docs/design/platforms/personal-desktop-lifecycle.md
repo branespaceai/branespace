@@ -6882,3 +6882,68 @@ login/session work and all other runtime owners before stopping Core and
 acquiring selected-storage maintenance custody. Native remote-database update
 rehearsals, package replacement and release qualification were not run. The
 live development instance, public services and release pins were untouched.
+
+
+## Composed managed-client update custody — R&D 2026-10-18
+
+`LocalManagedServices` now combines queue, direct-send, human-session, context-join
+and context-endpoint holds. New sends and sign-in ceremonies are fenced; admitted
+work can complete. Live authenticated leases and nonterminal ceremonies prevent
+readiness. Context reads, leave operations, identity checks, login operations and
+sends retain their native-call custody after an HTTP observer is cancelled. Native
+calls are awaited during ordinary owner closure; cancellation is not evidence that
+a thread stopped. These are application lifecycle controls, not new permissions.
+
+A shared helper serves the four concrete managed-client owners. The composed hold
+retains partial acquisition and release progress. A failed child acquisition yields
+a non-ready handle that the coordinator can release when postponing. Release stops
+readiness before releasing any child; a failed release keeps the remaining exact
+handles, and retry does not release successful children twice. The first version's
+partial-release readiness defect was reproduced in
+`/private/tmp/brane-managed-clients-partial-release-before-20261018.log` and corrected.
+Review also reproduced and corrected a post-close session-state regression;
+closed sessions continue to report signed out. Its failure evidence is in
+`/private/tmp/brane-managed-client-closed-session-before-20261018.log`.
+
+Verification:
+
+```sh
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.integration.governance.managed_service.test_local_conversations \
+  tests.integration.governance.managed_access.test_context_http.ManagedUpdateOwnerTests \
+  tests.integration.agents.pending_inputs.test_managed_queue_owner.ManagedQueueOwnerTests \
+  tests.integration.agents.pending_inputs.test_managed_queue_owner.ManagedClientUpdateCompositionTests
+# 44 passed, 2.447 seconds.
+
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.integration.agents.pending_inputs.test_managed_queue_execution.SQLiteManagedQueueExecutionTests.test_local_http_queue_uses_selected_origin_and_requires_resume_after_login \
+  tests.integration.agents.pending_inputs.test_managed_queue_owner.ManagedContextUpdateWorkflowTests
+# 2 passed, 24.214 seconds; disposable local TLS listeners.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries
+# 44 passed, 32.382 seconds during implementation.
+```
+
+The TLS scenarios use disposable selected-SQLite homes and a protocol issuer.
+The composed hold keeps a resumed queued input pending without a model call;
+release completes it once. An already admitted context join reaches ready while
+the update waits, then publishes one context through the selected adapter on
+explicit completion. Repeated completion returns the same result. The independent
+Better Auth application and native remote-database updates are not qualified by
+these scenarios.
+
+Logs are `/private/tmp/brane-managed-clients-update-final-20261018.log`,
+`/private/tmp/brane-managed-clients-update-native-final-20261018.log` and
+`/private/tmp/brane-managed-clients-update-boundaries-20261018.log`. Ruff, formatting,
+five affected directory structure checks and `git diff --check` pass. The final
+focused checks also cover cancelled context reads, interrupted native identity
+preparation, native cleanup on close, live leases, stale/cross-loop handles,
+retained sends after browser cancellation and partial hold failures.
+
+The full server update coordinator still must combine this owner with HTTP,
+conversation, scheduling, channel, Memory, relevance, plugin-lifecycle and effect
+owners, then stop Core and obtain exclusive selected-storage maintenance custody.
+Automatic schema preparation, package replacement and release qualification remain
+unfinished. No live home, public environment or release pin was changed.

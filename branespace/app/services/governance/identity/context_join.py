@@ -27,7 +27,7 @@ from .contexts import (
     prepare_managed_context,
     service_configuration,
 )
-from .settlement import await_owned
+from .settlement import ManagedUpdateCustody, await_owned
 from .storage import select_origin_storage
 
 _TERMINAL = frozenset({"completed", "cancelled", "failed", "outcome_unknown"})
@@ -74,6 +74,28 @@ class ManagedContextJoin:
         self._gate = asyncio.Lock()
         self._closed = False
         self._closing: asyncio.Task | None = None
+        self._updates = ManagedUpdateCustody(
+            busy=self._update_is_busy,
+            closing=lambda: self._closed or self._closing is not None,
+        )
+
+    def pause_for_update(self) -> object:
+        return self._updates.pause_for_update()
+
+    def update_pause_settled(self, hold: object) -> bool:
+        return self._updates.update_pause_settled(hold)
+
+    def resume_after_update(self, hold: object) -> None:
+        self._updates.resume_after_update(hold)
+
+    def _update_is_busy(self):
+        return self._gate.locked() or any(
+            item.state not in _TERMINAL
+            or item.login is not None
+            or (item.task is not None and not item.task.done())
+            or (item.settlement is not None and not item.settlement.done())
+            for item in self._attempts.values()
+        )
 
     async def start(
         self,
@@ -114,6 +136,10 @@ class ManagedContextJoin:
                 ):
                     raise LocalManagedContextError("Context attempt changed.")
                 return old.view()
+            try:
+                self._updates.require_new_work()
+            except RuntimeError:
+                raise LocalManagedContextError("Managed context setup is paused.") from None
             if any(
                 item.state not in _TERMINAL or (item.task is not None and not item.task.done())
                 for item in self._attempts.values()
@@ -125,7 +151,7 @@ class ManagedContextJoin:
             }
             if len(self._attempts) >= _MAX_RETAINED:
                 raise LocalManagedContextError("Managed context setup capacity is unavailable.")
-            prepared = await asyncio.to_thread(
+            prepared = await self._updates.run_native(
                 prepare_managed_context,
                 home=self._home,
                 storage_provider=self._storage_provider,
@@ -168,8 +194,8 @@ class ManagedContextJoin:
                 # Bind the fixed local callback before scheduling browser work.
                 login.__enter__()
                 attempt.state = "signing_in"
-                await asyncio.to_thread(login.open_browser, self._opener)
-                result = await asyncio.to_thread(login.wait)
+                await self._updates.run_native(login.open_browser, self._opener)
+                result = await self._updates.run_native(login.wait)
                 attempt.client = ManagedMetadataClient(configuration, result)
                 await attempt.client.profile()
                 authenticated = True
@@ -180,7 +206,7 @@ class ManagedContextJoin:
             attempt.state, attempt.reason = "failed", "sign_in_unavailable"
         finally:
             if attempt.login is not None:
-                await asyncio.to_thread(attempt.login.close)
+                await self._updates.run_native(attempt.login.close)
                 attempt.login = None
             if authenticated and attempt.state not in _TERMINAL:
                 attempt.state = "ready"
@@ -215,7 +241,7 @@ class ManagedContextJoin:
                     return
                 if time.monotonic() >= attempt.deadline:
                     raise LocalManagedContextError("Managed sign-in expired.")
-                attempt.result = await asyncio.to_thread(
+                attempt.result = await self._updates.run_native(
                     complete_managed_context,
                     home=self._home,
                     prepared=attempt.prepared,
@@ -277,3 +303,4 @@ class ManagedContextJoin:
             attempts = tuple(self._attempts.values())
         for attempt in attempts:
             await self.cancel(attempt_id=attempt.attempt_id)
+        await self._updates.close()

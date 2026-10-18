@@ -1,10 +1,7 @@
-"""Origin coordinator races with bounded owner doubles, not an Engine proof.
-
-Native queue/identity/transport and actual Engine behavior have separate tests.
-These scenarios isolate the ordering that must hold across those real owners.
-"""
+"""Managed-client ownership races and an explicit local TLS context-join rehearsal."""
 
 import asyncio
+import os
 import threading
 import unittest
 from contextlib import asynccontextmanager
@@ -375,3 +372,123 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.prepares, self.promotions, self.finishes), (0, 0, 0))
         self.assertFalse(self.owner._arms)
         self.assertFalse(self.sessions.armed)
+
+
+class ManagedClientUpdateCompositionTests(unittest.TestCase):
+    def test_partial_pause_can_be_released_without_claiming_full_readiness(self):
+        from branespace.app.server.features.governance.local_access.managed_composition import (
+            LocalManagedServices,
+        )
+
+        class Owner:
+            def __init__(self):
+                self.hold = None
+                self.fail_pause = self.fail_release = False
+                self.releases = 0
+
+            def pause_for_update(self):
+                if self.fail_pause:
+                    raise RuntimeError("synthetic owner unavailable")
+                assert self.hold is None
+                self.hold = object()
+                return self.hold
+
+            def update_pause_settled(self, hold):
+                assert hold is self.hold
+                return True
+
+            def resume_after_update(self, hold):
+                assert hold is self.hold
+                if self.fail_release:
+                    raise RuntimeError("synthetic release unconfirmed")
+                self.hold = None
+                self.releases += 1
+
+        queue, sends, sessions, joins = Owner(), Owner(), Owner(), Owner()
+        contexts = SimpleNamespace(update_owners=lambda: (joins,))
+        services = LocalManagedServices(contexts, sends, sessions, queue)
+        sessions.fail_pause = True
+        partial = services.pause_for_update()
+        self.assertFalse(services.update_pause_settled(partial))
+        self.assertIsNone(joins.hold)
+        sends.fail_release = True
+        with self.assertRaises(RuntimeError):
+            services.resume_after_update(partial)
+        self.assertIsNotNone(queue.hold)
+        self.assertEqual(queue.releases, 0)
+        sends.fail_release = False
+        services.resume_after_update(partial)
+        self.assertEqual((queue.releases, sends.releases), (1, 1))
+        sessions.fail_pause = False
+        complete = services.pause_for_update()
+        self.assertTrue(services.update_pause_settled(complete))
+        sends.fail_release = True
+        with self.assertRaises(RuntimeError):
+            services.resume_after_update(complete)
+        self.assertEqual((joins.releases, sessions.releases), (1, 1))
+        self.assertFalse(services.update_pause_settled(complete))
+        sends.fail_release = False
+        services.resume_after_update(complete)
+        self.assertEqual((joins.releases, sessions.releases), (1, 1))
+        self.assertEqual((queue.releases, sends.releases), (2, 2))
+        with self.assertRaises(RuntimeError):
+            services.update_pause_settled(complete)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_ENGINE_ROOT"), "explicit Engine source not supplied"
+)
+class ManagedContextUpdateWorkflowTests(unittest.TestCase):
+    def test_native_context_join_publishes_once_while_an_update_hold_waits(self):
+        import tempfile
+        from pathlib import Path
+        from uuid import uuid4
+
+        from branespace.app.services.governance.identity.context_join import ManagedContextJoin
+        from branespace.app.services.governance.identity.contexts import inspect_managed_contexts
+        from tests.integration.agents.pending_inputs import (
+            test_managed_queue_execution as execution,
+        )
+        from tests.support.plugins.lifecycle import initialized_home
+        from tests.support.substrate.home import sqlite_storage_provider
+
+        fixture = execution.SQLiteManagedQueueExecutionTests()
+        fixture.addCleanup = self.addCleanup
+        fixture.setUp()
+        home = initialized_home(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        storage = sqlite_storage_provider(home)
+        owner = ManagedContextJoin(
+            home=home, storage_provider=storage, opener=fixture.open_login_browser
+        )
+
+        async def scenario():
+            try:
+                attempt = str(uuid4())
+                await owner.start(
+                    attempt_id=attempt,
+                    action="join",
+                    configuration=fixture.context.configuration,
+                    configuration_digest=fixture.context.configuration.digest,
+                )
+                hold = owner.pause_for_update()
+                self.assertFalse(owner.update_pause_settled(hold))
+                deadline = asyncio.get_running_loop().time() + 15
+                while owner.inspect(attempt_id=attempt)["state"] not in {"ready", "failed"}:
+                    self.assertLess(asyncio.get_running_loop().time(), deadline)
+                    await asyncio.sleep(0.01)
+                self.assertEqual(owner.inspect(attempt_id=attempt)["state"], "ready")
+                self.assertFalse(owner.update_pause_settled(hold))
+                result = await owner.complete(attempt_id=attempt)
+                self.assertEqual(result["state"], "completed")
+                self.assertTrue(owner.update_pause_settled(hold))
+                saved = inspect_managed_contexts(
+                    home=home, storage_provider=storage, command_origin="local.cli"
+                )
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0].payload(), result["context"])
+                self.assertEqual(await owner.complete(attempt_id=attempt), result)
+                owner.resume_after_update(hold)
+            finally:
+                await owner.close()
+
+        asyncio.run(scenario())

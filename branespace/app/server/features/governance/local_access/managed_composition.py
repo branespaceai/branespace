@@ -1,6 +1,6 @@
 """Optional managed client composition; offline personal startup needs no issuer library."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.util import find_spec
 
 
@@ -10,8 +10,53 @@ class LocalManagedServices:
     conversations: object | None
     sessions: object | None
     queue: object | None = None
+    _closing: bool = field(default=False, init=False)
+    _update_hold: object | None = field(default=None, init=False, repr=False)
+    _update_holds: list = field(default_factory=list, init=False, repr=False)
+    _update_incomplete: bool = field(default=False, init=False)
+
+    def pause_for_update(self) -> object:
+        if self._closing or self._update_hold is not None:
+            raise RuntimeError("Managed client update pause is unavailable.")
+        owners = (self.queue, self.conversations, self.sessions)
+        if self.contexts is not None:
+            owners += self.contexts.update_owners()
+        self._update_hold = hold = object()
+        self._update_incomplete = True
+        for owner in owners:
+            if owner is not None:
+                try:
+                    child_hold = owner.pause_for_update()
+                except Exception:
+                    # Retain partial custody behind a non-ready handle so the
+                    # coordinator can explicitly release it when postponing.
+                    return hold
+                self._update_holds.append((owner, child_hold))
+        self._update_incomplete = False
+        return hold
+
+    def _require_update_hold(self, hold):
+        if self._closing or hold is None or hold is not self._update_hold:
+            raise RuntimeError("Managed client update pause is unavailable.")
+
+    def update_pause_settled(self, hold: object) -> bool:
+        self._require_update_hold(hold)
+        return not self._update_incomplete and all(
+            owner.update_pause_settled(child) for owner, child in self._update_holds
+        )
+
+    def resume_after_update(self, hold: object) -> None:
+        self._require_update_hold(hold)
+        self._update_incomplete = True
+        while self._update_holds:
+            owner, child = self._update_holds[-1]
+            owner.resume_after_update(child)
+            self._update_holds.pop()
+        self._update_hold = None
+        self._update_incomplete = False
 
     async def close(self):
+        self._closing = True
         # Retained effects settle before losing the authentication/session owner.
         # AppServerLifespan shields this complete sequence from cancellation.
         if self.queue is not None:

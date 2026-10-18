@@ -25,7 +25,7 @@ from .session_arms import (
     ManagedQueueBinding,
     ManagedQueueClaim,
 )
-from .settlement import await_owned
+from .settlement import ManagedUpdateCustody, await_owned
 from .storage import origin_identity_session, select_origin_storage
 
 _TERMINAL = frozenset({"completed", "cancelled", "failed"})
@@ -98,8 +98,34 @@ class ManagedHumanSessions:
         self._gate = asyncio.Lock()
         self._closed = False
         self._closing: asyncio.Task | None = None
+        self._updates = ManagedUpdateCustody(
+            busy=self._update_is_busy,
+            closing=lambda: self._closed or self._closing is not None,
+        )
         self._queue_arms: dict[tuple[str, str], _ArmedQueue] = {}
         self._queue_claims: set[tuple[str, str]] = set()
+
+    def pause_for_update(self) -> object:
+        return self._updates.pause_for_update()
+
+    def update_pause_settled(self, hold: object) -> bool:
+        return self._updates.update_pause_settled(hold)
+
+    def resume_after_update(self, hold: object) -> None:
+        self._updates.resume_after_update(hold)
+
+    def _update_is_busy(self):
+        return (
+            bool(self._queue_claims)
+            or self._gate.locked()
+            or any(
+                item.state not in _TERMINAL
+                or item.login is not None
+                or (item.task is not None and not item.task.done())
+                or (item.settlement is not None and not item.settlement.done())
+                for item in self._attempts.values()
+            )
+        )
 
     @staticmethod
     def _uuid(value):
@@ -171,6 +197,10 @@ class ManagedHumanSessions:
                 ):
                     raise ManagedHumanSessionError
                 return existing.view()
+            try:
+                self._updates.require_new_work()
+            except RuntimeError:
+                raise ManagedHumanSessionError from None
             # Explicit replacement ends the previous session even when the new
             # authentication fails; no fallback to an earlier person's bearer.
             self._drop(context_id)
@@ -185,7 +215,7 @@ class ManagedHumanSessions:
                 self._attempts.pop(next(iter(self._attempts)))
             deadline = time.monotonic() + 300
             try:
-                context, identity = await asyncio.to_thread(
+                context, identity = await self._updates.run_native(
                     self._capture, context_id, expected_revision
                 )
             except Exception:
@@ -218,8 +248,8 @@ class ManagedHumanSessions:
                 attempt.login = login
                 login.__enter__()
                 attempt.state = "signing_in"
-                await asyncio.to_thread(login.open_browser, self._opener)
-                result = await asyncio.to_thread(login.wait)
+                await self._updates.run_native(login.open_browser, self._opener)
+                result = await self._updates.run_native(login.wait)
                 attempt.session = _Session(
                     attempt.context,
                     attempt.personal_identity,
@@ -233,7 +263,7 @@ class ManagedHumanSessions:
             attempt.state = "failed"
         finally:
             if attempt.login is not None:
-                await asyncio.to_thread(attempt.login.close)
+                await self._updates.run_native(attempt.login.close)
                 attempt.login = None
             if attempt.state not in _TERMINAL and not self._closed:
                 attempt.state = "ready"
@@ -346,7 +376,7 @@ class ManagedHumanSessions:
         context_id = session.context.context_id
         if retained and self._sessions.get(context_id) is not session:
             raise ManagedHumanSessionError
-        await asyncio.to_thread(self._read, session.context, session.personal_identity)
+        await self._updates.run_native(self._read, session.context, session.personal_identity)
         profile = await session.client.profile()
         scope = session.context.remote_scope
         if (
@@ -354,7 +384,7 @@ class ManagedHumanSessions:
             or profile.private_space_id != scope.private_space_id
         ):
             raise ManagedHumanSessionError
-        await asyncio.to_thread(self._read, session.context, session.personal_identity)
+        await self._updates.run_native(self._read, session.context, session.personal_identity)
         if (
             self._closed
             or time.time() >= session.expires_at
@@ -365,28 +395,31 @@ class ManagedHumanSessions:
     @asynccontextmanager
     async def lease(self, context_id):
         self._uuid(context_id)
-        session = self._sessions.get(context_id)
-        if session is None:
+        if self._closed:
             raise ManagedHumanSessionError
-        try:
-            await self._validate(session)
-        except Exception:
-            self._drop(context_id, session)
-            raise ManagedHumanSessionError from None
-        proof = _LeaseProof(self, session)
-        try:
-            yield ManagedHumanLease(session.context, session.client, proof)
-        except BaseException:
-            # Preserve the original operation's outcome_unknown/cancellation;
-            # an exceptional operation has no successful value to disclose.
-            raise
-        else:
+        with self._updates.continuation():
+            session = self._sessions.get(context_id)
+            if session is None:
+                raise ManagedHumanSessionError
             try:
                 await self._validate(session)
-                proof.completed = True
             except Exception:
                 self._drop(context_id, session)
                 raise ManagedHumanSessionError from None
+            proof = _LeaseProof(self, session)
+            try:
+                yield ManagedHumanLease(session.context, session.client, proof)
+            except BaseException:
+                # Preserve the original operation's outcome_unknown/cancellation;
+                # an exceptional operation has no successful value to disclose.
+                raise
+            else:
+                try:
+                    await self._validate(session)
+                    proof.completed = True
+                except Exception:
+                    self._drop(context_id, session)
+                    raise ManagedHumanSessionError from None
 
     def _current_session(self, session):
         return (
@@ -539,3 +572,4 @@ class ManagedHumanSessions:
         # still closing. Shutdown owns that settlement too.
         for attempt in attempts:
             await self._settle_cancel(attempt)
+        await self._updates.close()

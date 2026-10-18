@@ -778,3 +778,71 @@ class LocalManagedConversationTests(unittest.IsolatedAsyncioTestCase):
             sender.assert_called_once()
             self.assertEqual(sender.call_args.kwargs["text_blocks"], tuple(body["text_blocks"]))
             self.assertEqual(sender.call_args.kwargs["preset_revision"], body["preset_revision"])
+
+    async def test_update_hold_retains_a_sender_after_its_browser_disconnects(self):
+        sender, entered, release, calls, settled = self.held_sender()
+        with patch(_SENDER, side_effect=sender):
+            pending = asyncio.create_task(
+                self.request(f"/{self.conversation_id}/turns", self.send_body())
+            )
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            hold = self.endpoint.pause_for_update()
+            pending.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await pending
+            self.assertFalse(self.endpoint.update_pause_settled(hold))
+            busy = await self.request(f"/{self.conversation_id}/turns", self.send_body())
+            self.assertEqual(busy.status_code, 409)
+            self.assertEqual(len(calls), 1)
+            release.set()
+            deadline = asyncio.get_running_loop().time() + 2
+            while not self.endpoint.update_pause_settled(hold):
+                self.assertLess(asyncio.get_running_loop().time(), deadline)
+                await asyncio.sleep(0.005)
+            self.assertEqual(settled, [self.operation_id])
+            self.endpoint.resume_after_update(hold)
+            with self.assertRaises(RuntimeError):
+                self.endpoint.update_pause_settled(hold)
+            resumed = await self.request(
+                f"/{self.conversation_id}/turns",
+                {**self.send_body(), "operation_id": str(uuid4())},
+            )
+            self.assertEqual(resumed.status_code, 200)
+            self.assertEqual(len(calls), 2)
+
+
+class ManagedLeaseUpdateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_update_waits_for_a_live_authenticated_lease(self):
+        from branespace.app.services.governance.identity.human_sessions import ManagedHumanSessions
+
+        sessions = ManagedHumanSessions(home=None, storage_provider=object())
+        context_id = str(uuid4())
+        sessions._sessions[context_id] = SimpleNamespace(
+            context=SimpleNamespace(context_id=context_id),
+            client=SimpleNamespace(sign_out=lambda: None),
+            expiry=None,
+        )
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def validate(session, **kwargs):
+            entered.set()
+            await release.wait()
+
+        async def read():
+            async with sessions.lease(context_id):
+                pass
+
+        with patch.object(sessions, "_validate", validate):
+            task = asyncio.create_task(read())
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                hold = sessions.pause_for_update()
+                self.assertFalse(sessions.update_pause_settled(hold))
+                release.set()
+                await asyncio.wait_for(task, 1)
+                self.assertTrue(sessions.update_pause_settled(hold))
+                sessions.resume_after_update(hold)
+            finally:
+                release.set()
+                await asyncio.gather(task, return_exceptions=True)
+                await sessions.close()

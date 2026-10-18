@@ -3,6 +3,7 @@
 import asyncio
 
 from branespace.app.services.governance.identity.local_nodes import read_active_local_node_binding
+from branespace.app.services.governance.identity.settlement import ManagedUpdateCustody
 from branespace.app.services.governance.identity.storage import select_origin_storage
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnAttachment
@@ -32,6 +33,18 @@ class AppManagedConversationEndpoint:
         self._tasks = set()
         self._active_contexts = set()
         self._closed = False
+        self._updates = ManagedUpdateCustody(
+            busy=lambda: bool(self._tasks), closing=lambda: self._closed
+        )
+
+    def pause_for_update(self) -> object:
+        return self._updates.pause_for_update()
+
+    def update_pause_settled(self, hold: object) -> bool:
+        return self._updates.update_pause_settled(hold)
+
+    def resume_after_update(self, hold: object) -> None:
+        self._updates.resume_after_update(hold)
 
     def accepts_origin(self, origin):
         return self._origin is not None and origin == self._origin
@@ -164,7 +177,7 @@ class AppManagedConversationEndpoint:
 
         self._open()
         try:
-            record = await asyncio.to_thread(
+            record = await self._updates.run_native(
                 inspect_managed_operation,
                 home=self._home,
                 storage_provider=self._storage_provider,
@@ -221,6 +234,10 @@ class AppManagedConversationEndpoint:
         from branespace.app.services.agents.runs.managed.local_send import send_managed_turn
 
         self._open()
+        try:
+            self._updates.require_new_work()
+        except RuntimeError:
+            raise LocalManagedConversationError("busy") from None
         if context_id in self._active_contexts:
             raise LocalManagedConversationError("busy")
         self._active_contexts.add(context_id)
@@ -270,7 +287,7 @@ class AppManagedConversationEndpoint:
         try:
             async with self._sessions.lease(context_id) as lease:
                 context = lease.context
-                node = await asyncio.to_thread(
+                node = await self._updates.run_native(
                     read_active_local_node_binding,
                     home=self._home,
                     context=context,
@@ -281,7 +298,7 @@ class AppManagedConversationEndpoint:
                 # Mark before scheduling, not inside the worker: a queued sender
                 # may still enter after the human session becomes unavailable.
                 sender_scheduled = True
-                summary, custody = await asyncio.to_thread(
+                summary, custody = await self._updates.run_native(
                     sender,
                     home=self._home,
                     storage_provider=self._storage_provider,
@@ -324,3 +341,4 @@ class AppManagedConversationEndpoint:
         # death remains represented by the origin's unresolved durable custody.
         if self._tasks:
             await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
+        await self._updates.close()
