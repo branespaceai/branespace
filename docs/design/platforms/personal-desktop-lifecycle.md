@@ -8479,3 +8479,82 @@ large-database duration/storage qualification remain pending. Oracle still uses 
 custom logical database export. Actual homes, user databases, running Core, release
 pins and public/staging artifacts were untouched. Owned fixture containers and their
 generated credentials were removed.
+
+### R&D checkpoint — Oracle native Data Pump feasibility, 2026-10-18
+
+The native database export plus separate streaming ZIP64 file archive remains the
+approved shape. Oracle's last custom database row codec is not yet replaced. This
+checkpoint establishes the vendor mechanism before connecting it to Core's exact
+history, native exclusion, dynamic catalog and personal recovery interfaces.
+
+The new opt-in `tests.integration.substrate.restore.oracle.test_data_pump_feasibility`
+uses `DBMS_DATAPUMP` in table mode, with an exact schema/table filter and one captured
+SCN. It requires a DBA-provisioned Oracle DIRECTORY and separate generated owner and
+runtime users. The owner receives its own-schema DDL permissions, scoped directory
+READ/WRITE and execution of `DBMS_FLASHBACK`; neither full-database Data Pump roles
+nor `CREATE ANY DIRECTORY` are granted. The ordinary runtime has no backup-directory
+permission. Database administrator access only creates/removes the disposable fixture.
+
+The scenario exports native float32 vectors (including signed zero/subnormal stored
+values), an IVF index, foreign keys, exact decimals, Unicode, identity counters and a
+2 MiB synthetic BLOB. It streams the native dump out through BFILE reads and back
+through a connection-owned UTL_FILE handle. Native file transfer neither creates a
+business-data BLOB row nor stores an open file handle in process-global package state.
+The 32,767-byte UTL_FILE write size is a native per-call buffer bound, not an archive
+size limit. Physical application files remain in their separate ZIP64 archive.
+
+The test distinguishes job completion from client lifetime. A completed export can
+be reattached and inspected; a detached import continues on the server. Reconnecting
+observes that same job without a second START_JOB or incrementing its restart count.
+The future adapter must retain exact native job identity and establish terminal state
+before cleanup, catalog verification or reopening runtime. A terminated local client
+alone cannot establish that a server-side replacement stopped.
+
+Failure evidence informed the probe. The image's prebuilt memory settings exceeded a
+2 GiB container limit; a newly owned fixture with reduced SGA/PGA settings ran without
+changing the existing `oracle-free` container. Directly binding the synthetic 2 MiB
+BLOB closed the thin-driver connection; chunked native LOB writes succeeded. This is
+an isolated driver/fixture observation, not a general fix or a new application limit.
+Oracle's verification-only operation can remove its master table despite KEEP_MASTER.
+VERIFY_ONLY and VERIFY_CHECKSUM are mutually exclusive. A COMPLETED state and zero
+job error count did not by themselves reject the altered-dump probe. The passing
+scenario explicitly selects SHA-256 and retains both work-in-progress and error
+diagnostics. Core's retained archive digest remains required independently of any
+native utility's success status.
+
+Commands and outcomes:
+
+- `/private/tmp/brane-run-oracle-data-pump-test.py` invoked
+  `python -B -m unittest -v tests.integration.substrate.restore.oracle.test_data_pump_feasibility`
+  with a fresh disposable Oracle 26ai Free container (server 23.26.3.0.0),
+  Python 3.14 and python-oracledb 26.0.1: **1 integrated native scenario passed**
+  in 137.021 seconds. The corrected scenario includes the altered-dump rejection,
+  exact restore, preserved IVF index/identity counters, separate-schema sentinel,
+  no runtime directory grant and reconnect without native job restart.
+- Earlier direct API probes established the native round trip. Two later
+  corruption probes failed their expected rejection assertion with incomplete
+  status/parameter handling; they are not counted as passing. Their local logs
+  remain under `/private/tmp/brane-oracle-data-pump-test-20261018.log` and
+  `/private/tmp/brane-oracle-data-pump-test-status-20261018.log`. The passing run is
+  `/private/tmp/brane-oracle-data-pump-test-wip-20261018.log`.
+- Scoped `ruff check --no-cache`, `ruff format --check --no-cache`, the skill's
+  structure checker for `tests/integration/substrate/restore/oracle`, and
+  `git diff --check` passed. No product or qualification suite was run.
+
+The fixture published a random loopback-only port; it did not use network
+isolation. Its test-only memory changes affected only the newly created container.
+Owned containers, generated accounts and transient credentials were removed.
+
+The challenge pass reviewed native job survival, corruption before replacement,
+ordinary runtime grants, a cohosted namespace sentinel, exact scalar/vector/sequence
+readback and transfer buffering. No Core storage adapter, schema profile, application
+runtime, actual home/database, release pin or staging/public artifact changed here.
+This is vendor feasibility evidence, not the complete Oracle adapter or release
+qualification. Next work is the controlled Data Pump adapter integration, including
+unknown-job reconciliation, dynamic plugin/vector catalog restoration and directory
+configuration. Personal backup coordination, non-secret configuration capture,
+restoration and normal-update integration remain unfinished.
+
+Primary references: [Oracle DBMS_DATAPUMP](https://docs.oracle.com/en/database/oracle/oracle-database/26/arpls/DBMS_DATAPUMP.html),
+[Oracle import verification parameters](https://docs.oracle.com/en/database/oracle/oracle-database/26/sutil/parameters-available-command-line-mode-import-oracle-data-pump.html),
+and [python-oracledb LOB semantics](https://python-oracledb.readthedocs.io/en/latest/api_manual/lob.html).
