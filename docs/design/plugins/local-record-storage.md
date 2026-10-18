@@ -1112,3 +1112,105 @@ reference model is the next feature slice. Plugin-owner normalization review,
 idle-service preparation coordination, backup/restore integration and the
 permanent-deletion contract remain unfinished. The dev home, official plugin
 source checkout, release artifacts and public deployments were not changed.
+
+## Typed CRM report and cache checkpoint — 2026-10-18
+
+R&D only. The real CRM plugin now declares `crm.query_report.v2` with bounded
+query conditions, typed scalar operands and ordered sort fields. It no longer
+stores `query_json`. The input query still has its existing 4-KiB bound, and the
+saved report retains the 24-KiB/50-row bounds. Boolean expressions use ordered
+postfix terms; there are no unbound parent IDs. Finite floating-point operands
+use exact binary64 sign/coefficient/exponent fields within the current native
+integer vocabulary. Unsupported structured operands fail before selection or
+write; ordinary SELECT syntax is unchanged.
+
+`crm.contact.summary.v1` names the captured row projection. Each row explicitly
+references the captured contact ID/revision through the historical declaration.
+The actual installed CRM worker can create a contact and report, replace the
+contact, tombstone it, and still read the original report and exact source
+revision through selected storage. The report view validates the typed query
+and does not execute it. The general DML contract advances to
+`crm.records.dml.v4`; the development package coordinate remains 0.7.0, with
+manifest/contract/artifact digests identifying these unqualified sources.
+
+The actual rehearsal exposed an unrelated but consequential metadata-cache
+regression: the newly admitted historical-reference declaration was absent
+from the cache's explicit inert-type vocabulary. That forced a cold Profile
+metadata rebuild on each currentness check. The fix adds only that existing
+Core declaration type. It changes no lease, history, permission or invalidation
+rule. The integration scenario fails if the cold fallback occurs. One local
+SQLite observation fell from about 52 seconds before the fix to about 12 seconds
+after it; this is an R&D observation, not a performance qualification.
+
+The plugin's optional external Supabase authority remains separate and singular.
+Its explicit generation-3 schema adds a private child table with composite
+foreign keys to exact retained contact versions. An invoker trigger creates
+those references atomically with each report write. The existing service role
+keeps read/insert-only access to immutable versions; native FK enforcement
+provides referential locking without granting UPDATE. No public RPC or Core
+mirror was added. A new summary facet retains old facet/generation identities.
+The schema refuses an authority containing old v1 reports; no importer or
+reinterpretation is supplied. This plugin-owned external database keeps its
+existing canonical document representation, independent of Core's normalized
+native field layout.
+
+Focused verification commands and outcomes:
+
+```sh
+# In the Core worktree; both plugin-root variables name the isolated plugin checkout.
+BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. python -B -m unittest -q \
+  tests.integration.domain_records.test_selected_tool_service.SQLiteRecordToolTests.test_actual_crm_report_preserves_typed_query_and_exact_source_version
+# 1 passed against the final plugin manifest.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.integration.agents.function_tool_preparation.profiles.test_profile_configuration
+# 15 passed. Its fixture now uses its bound selected storage, without a raw connection.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+# 55 passed; the last run's output was saved after an earlier output was lost.
+
+# In crm.simple; prepend the isolated Core checkout to sys.path before runpy
+# when using -I, since isolated Python ignores PYTHONPATH.
+python -I -B scripts/verify.py --ruff /path/to/ruff
+# 114 passed; Ruff and formatting passed for all 27 Python files.
+
+python -I -B scripts/rehearse_report_authority.py
+# Passed on an owned disposable PostgreSQL 17/pgvector container, then removed it.
+# Exercises RPC create/replay/replace/tombstone; unchanged historical labels;
+# exact native FK refusal; missing/wrong-type revision rollback; repeated/empty
+# captures; idempotent schema reapply; and anon/authenticated access refusal.
+
+# In crm.simple/ui:
+npm run typecheck
+npm test -- tests/query_report.test.tsx
+npm run build
+# Typecheck and 30 view cases passed. Only the query-report runtime bundle changed.
+```
+
+The existing PostgreSQL selected-store runner also passed the real installed
+worker scenario against the final plugin manifest (one case, 51.607 seconds),
+separate from the optional external-authority SQL rehearsal. The command was:
+
+```sh
+BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py \
+  tests.integration.domain_records.test_selected_tool_service.PostgreSQLRecordToolTests.test_actual_crm_report_preserves_typed_query_and_exact_source_version
+```
+
+Native Oracle, MySQL and SQL Server execution of this complete CRM report flow
+remains unrun; the preceding checkpoint covers the generic historical-reference
+constraints on Oracle and MySQL. Hosted Supabase/PostgREST/Edge Function delivery,
+full integrated rehearsal and release qualification remain unrun.
+
+Seven scoped structure checks passed. Two existing scopes remain noncompliant:
+CRM's tests directory has 18 entries, and its unchanged baseline SQL files have
+1,759 and 2,332 lines. No exception was invented, no existing migration was
+rewritten, and the new files remain below the limits. Permanent record deletion,
+remaining plugin-owner normalization, dynamic backup/restore and idle-service
+preparation coordination are still unfinished. No dev-home data, main checkout,
+release pin, public deployment or remote Supabase database changed.

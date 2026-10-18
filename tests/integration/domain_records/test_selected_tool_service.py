@@ -135,6 +135,111 @@ class SelectedRecordToolContract(SelectedRecordToolFixture):
         with self.records.snapshot() as reopened:
             self.assertEqual(reopened.record_fields.resolve_version(**arguments, revision=1), first)
 
+    def test_actual_crm_report_preserves_typed_query_and_exact_source_version(self):
+        from branespace.app.services.agents.tools.preparation.profile import (
+            _UncachedProfileMetadata,
+        )
+        from branespace.app.services.extensions.domain_records.queries import (
+            query_domain_records,
+            read_domain_record,
+        )
+        from branespace.kernel.domain.extensions.domain_records import (
+            domain_record_declaration_digest,
+        )
+
+        captured = []
+
+        def update():
+            (record,) = self.read_contacts().records
+            captured.append(record.record_id)
+            return dict(
+                operation="update",
+                record_type_id="crm.contact.v2",
+                record_id=record.record_id,
+                expected_revision=1,
+                document=insert_contact()["document"] | {"full_name": "Changed after report"},
+            )
+
+        def remove():
+            return dict(
+                operation="delete",
+                record_type_id="crm.contact.v2",
+                record_id=captured[0],
+                expected_revision=2,
+            )
+
+        with patch.object(
+            _UncachedProfileMetadata,
+            "materialize",
+            side_effect=AssertionError(
+                "Historical references unexpectedly bypassed the metadata cache"
+            ),
+        ):
+            turn = self.run_statements(
+                [
+                    insert_contact(),
+                    {
+                        "operation": "report",
+                        "title": "Captured contacts",
+                        "query_description": "The original contact names",
+                        "select": {
+                            "record_type_id": "crm.contact.v2",
+                            "limit": 5,
+                            "where": {"field": "full_name", "op": "contains", "value": "Selected"},
+                            "order_by": [{"field": "full_name", "direction": "asc"}],
+                        },
+                    },
+                    update,
+                    remove,
+                ]
+            )
+        self.assertEqual(turn.state.value, "completed")
+        self.assertEqual(
+            [e.payload["effect_certainty"] for e in self.tool_settlements()],
+            ["confirmed", "confirmed", "confirmed", "confirmed"],
+        )
+        self.assertEqual(self.read_contacts().records, ())
+        declaration = next(
+            item
+            for item in self.record_type.schema_request.declarations
+            if item.record_type_id == "crm.query_report.v2"
+        )
+        arguments = self.record_arguments() | {
+            "record_type_id": declaration.record_type_id,
+            "declaration_digest": domain_record_declaration_digest(
+                self.record_type.declaring_plugin_id, declaration
+            ),
+        }
+        (saved,) = query_domain_records(**arguments, limit=50, cursor=None).records
+        report = read_domain_record(**arguments, record_id=saved.record_id)
+        document = report.document
+        self.assertEqual(document["schema_version"], 2)
+        self.assertNotIn("query_json", document)
+        self.assertEqual(document["row_projection"], "crm.contact.summary.v1")
+        self.assertEqual(document["rows"][0]["record_id"], captured[0])
+        self.assertEqual(document["rows"][0]["revision"], 1)
+        self.assertEqual(document["rows"][0]["full_name"], "Selected private contact")
+        predicate = document["query"]["conditions"][0]
+        self.assertEqual(predicate["field"], "full_name")
+        self.assertEqual(predicate["values"][0]["string_value"], "Selected")
+        self.assertEqual(document["query"]["order_by"][0]["direction"], "asc")
+        with self.records.snapshot() as session:
+            source = session.record_fields.resolve_version(
+                request=self.record_type.schema_request,
+                record_type_id="crm.contact.v2",
+                record_id=captured[0],
+                revision=1,
+            )
+            self.assertIsNotNone(source)
+            self.assertEqual(
+                session.record_fields.read(
+                    request=self.record_type.schema_request,
+                    record_type_id="crm.contact.v2",
+                    version=source.key,
+                )["full_name"],
+                document["rows"][0]["full_name"],
+            )
+
     def test_denied_tool_never_enters_record_commands(self):
         with patch.object(
             tool_service, "create_domain_record", side_effect=AssertionError("Unapproved mutation")

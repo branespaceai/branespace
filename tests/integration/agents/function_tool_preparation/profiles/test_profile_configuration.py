@@ -204,7 +204,6 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         }
         harness.bound = _BoundFunctionToolModel(**arguments)
         harness.moves = FunctionToolModelMoves(
-            connection=harness.connection,
             bound=harness.bound,
             deadline=harness.deadline,
             utc_now=lambda: harness.now,
