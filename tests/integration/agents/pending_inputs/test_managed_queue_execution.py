@@ -420,10 +420,25 @@ class ManagedQueueExecutionContract:
                     self.assertEqual(page["inputs"][0]["state"], "pending")
                     self.assertIsNone(page["inputs"][0]["local_custody"])
                     self.assertFalse(self.calls.exists())
+                    hold = services.queue.pause_for_update()
                     await request(
                         "control",
                         {"expected_revision": page["control"]["revision"], "paused": False},
                     )
+                    deadline = time.monotonic() + 3
+                    while (
+                        not services.queue.update_pause_settled(hold)
+                        and time.monotonic() < deadline
+                    ):
+                        await asyncio.sleep(0.01)
+                    self.assertTrue(services.queue.update_pause_settled(hold))
+                    await asyncio.sleep(0.05)
+                    held = await request("query")
+                    self.assertTrue(held["runtime"]["armed"])
+                    self.assertEqual(held["inputs"][0]["state"], "pending")
+                    self.assertIsNone(held["inputs"][0]["local_custody"])
+                    self.assertFalse(self.calls.exists())
+                    services.queue.resume_after_update(hold)
                     deadline = time.monotonic() + 20
                     while time.monotonic() < deadline:
                         page = await request("query")

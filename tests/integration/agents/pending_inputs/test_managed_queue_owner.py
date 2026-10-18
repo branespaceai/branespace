@@ -78,6 +78,7 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
         self.error = None
         self.after_promote = lambda: None
         self.entered, self.release = threading.Event(), threading.Event()
+        self.finished = threading.Event()
         self.block_finish = False
         self.finish_state = "completed"
         self.list_error_after_finish = None
@@ -101,6 +102,7 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
                 if owner.block_finish and not owner.release.wait(5):
                     raise AssertionError("Synthetic accepted effect never released")
                 owner.page.inputs = []
+                owner.finished.set()
                 return {"state": owner.finish_state}, object()
 
         class Client:
@@ -257,3 +259,119 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ManagedClientError):
             await task
         self.assertEqual((self.prepares, self.promotions, self.finishes), (0, 0, 0))
+
+    async def wait_until(self, condition):
+        async def wait():
+            while not condition():
+                await asyncio.sleep(0.005)
+
+        await asyncio.wait_for(wait(), 3)
+
+    async def test_update_hold_drains_issued_engine_and_preserves_resumed_queue(self):
+        self.block_finish = True
+        self.owner._start(self.key)
+        self.assertTrue(await asyncio.to_thread(self.entered.wait, 2))
+        hold = self.owner.pause_for_update()
+        self.assertFalse(self.owner.update_pause_settled(hold))
+        self.release.set()
+        await self.wait_until(lambda: self.owner.update_pause_settled(hold))
+        self.assertTrue(self.sessions.armed)
+        self.assertEqual((self.prepares, self.promotions, self.finishes), (1, 1, 1))
+        claimed = self.sessions.claimed
+        self.page.inputs = [self.head]
+        await asyncio.sleep(0.55)
+        self.assertEqual(self.sessions.claimed, claimed)
+        self.assertEqual(self.promotions, 1)
+        self.owner.resume_after_update(hold)
+        await self.wait_until(lambda: self.finishes == 2)
+        self.assertEqual((self.prepares, self.promotions, self.finishes), (2, 2, 2))
+
+    async def test_update_hold_fences_a_worker_waiting_for_capacity(self):
+        for _ in range(4):
+            await self.owner._capacity.acquire()
+        self.owner._start(self.key)
+        await asyncio.sleep(0)
+        hold = self.owner.pause_for_update()
+        for _ in range(4):
+            self.owner._capacity.release()
+        await asyncio.sleep(0.02)
+        self.assertTrue(self.owner.update_pause_settled(hold))
+        self.assertEqual(self.sessions.claimed, 0)
+        self.assertTrue(self.sessions.armed)
+        self.owner.resume_after_update(hold)
+        await self.wait_until(lambda: self.finishes == 1)
+
+    async def test_immediate_repause_does_not_issue_a_claim_from_the_prior_wake(self):
+        first = self.owner.pause_for_update()
+        self.owner._start(self.key)
+        await asyncio.sleep(0)
+        self.owner.resume_after_update(first)
+        second = self.owner.pause_for_update()
+        await asyncio.sleep(0.02)
+        self.assertTrue(self.owner.update_pause_settled(second))
+        self.assertEqual(self.sessions.claimed, 0)
+        with self.assertRaises(RuntimeError):
+            self.owner.resume_after_update(first)
+        self.owner.resume_after_update(second)
+        await self.wait_until(lambda: self.finishes == 1)
+
+    async def test_update_handles_require_the_live_owner_and_owning_loop(self):
+        hold = self.owner.pause_for_update()
+        with self.assertRaises(RuntimeError):
+            self.owner.pause_for_update()
+        for invalid in (None, object()):
+            with self.assertRaises(RuntimeError):
+                self.owner.update_pause_settled(invalid)
+            with self.assertRaises(RuntimeError):
+                self.owner.resume_after_update(invalid)
+
+        async def foreign_loop():
+            with self.assertRaises(RuntimeError):
+                self.owner.update_pause_settled(hold)
+            with self.assertRaises(RuntimeError):
+                self.owner.resume_after_update(hold)
+
+        await asyncio.to_thread(lambda: asyncio.run(foreign_loop()))
+        self.owner._start(self.key)
+        await asyncio.sleep(0)
+        await asyncio.wait_for(self.owner.close(), 1)
+        self.assertEqual(self.sessions.claimed, 0)
+        for operation in (
+            self.owner.pause_for_update,
+            lambda: self.owner.update_pause_settled(hold),
+            lambda: self.owner.resume_after_update(hold),
+        ):
+            with self.assertRaises(RuntimeError):
+                operation()
+
+    async def test_cancelled_worker_cannot_prove_native_work_has_finished(self):
+        self.block_finish = True
+        self.owner._start(self.key)
+        self.assertTrue(await asyncio.to_thread(self.entered.wait, 2))
+        hold = self.owner.pause_for_update()
+        worker = self.owner._workers[self.key]
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+        self.assertFalse(self.finished.is_set())
+        for operation in (
+            self.owner.pause_for_update,
+            lambda: self.owner.update_pause_settled(hold),
+            lambda: self.owner.resume_after_update(hold),
+        ):
+            with self.assertRaises(RuntimeError):
+                operation()
+        self.release.set()
+        self.assertTrue(await asyncio.to_thread(self.finished.wait, 2))
+        self.assertEqual((self.prepares, self.promotions, self.finishes), (1, 1, 1))
+
+    async def test_release_does_not_restore_an_arm_revoked_during_the_hold(self):
+        hold = self.owner.pause_for_update()
+        self.owner._start(self.key)
+        await asyncio.sleep(0)
+        self.sessions.disarm_queue(self.arm)
+        self.assertTrue(self.owner.update_pause_settled(hold))
+        self.owner.resume_after_update(hold)
+        await self.wait_until(lambda: not self.owner._workers)
+        self.assertEqual((self.prepares, self.promotions, self.finishes), (0, 0, 0))
+        self.assertFalse(self.owner._arms)
+        self.assertFalse(self.sessions.armed)

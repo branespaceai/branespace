@@ -48,6 +48,54 @@ class AppManagedQueueEndpoint:
         self._arms, self._workers = {}, {}
         self._capacity = asyncio.Semaphore(4)
         self._closed = False
+        self._event_loop = None
+        self._update_hold: object | None = None
+        self._update_failed = False
+        self._active_claims = 0
+        self._claims_enabled = asyncio.Event()
+        self._claims_enabled.set()
+
+    def pause_for_update(self) -> object:
+        """Fence local claims while issued steps finish; preserve explicit Resume arms."""
+        self._require_update_owner()
+        if self._update_hold is not None:
+            raise RuntimeError("Managed queue already has an update pause.")
+        self._update_hold = hold = object()
+        self._claims_enabled.clear()
+        return hold
+
+    def update_pause_settled(self, hold: object) -> bool:
+        self._require_update_hold(hold)
+        return self._active_claims == 0
+
+    def resume_after_update(self, hold: object) -> None:
+        self._require_update_hold(hold)
+        self._update_hold = None
+        self._claims_enabled.set()
+
+    def _bind_loop(self):
+        loop = asyncio.get_running_loop()
+        if self._event_loop is None:
+            self._event_loop = loop
+        if loop is not self._event_loop:
+            raise RuntimeError("Managed queue update pause is unavailable.")
+
+    def _require_update_owner(self):
+        self._bind_loop()
+        if (
+            self._closed
+            or self._update_failed
+            or any(
+                task.cancelled() or (task.done() and task.exception() is not None)
+                for task in self._workers.values()
+            )
+        ):
+            raise RuntimeError("Managed queue update pause is unavailable.")
+
+    def _require_update_hold(self, hold):
+        self._require_update_owner()
+        if hold is None or hold is not self._update_hold:
+            raise RuntimeError("Managed queue update pause is unavailable.")
 
     def accepts_origin(self, origin):
         return self._origin is not None and origin == self._origin
@@ -253,6 +301,7 @@ class AppManagedQueueEndpoint:
     def _start(self, key):
         if self._closed or key in self._workers or key not in self._arms:
             return
+        self._bind_loop()
         arm = self._arms[key]
         if not self._sessions.is_armed(arm):
             self._disarm(key, arm)
@@ -263,8 +312,9 @@ class AppManagedQueueEndpoint:
         def settled(done):
             if self._workers.get(key) is done:
                 self._workers.pop(key)
-            if not done.cancelled():
-                done.exception()  # No request or credential enters a task traceback log.
+            # A cancelled task may leave native work alive after roster removal.
+            if done.cancelled() or done.exception() is not None:
+                self._update_failed = True
             if self._arms.get(key) is not arm:
                 self._start(key)  # An explicit replacement Resume owns its own arm.
 
@@ -273,17 +323,28 @@ class AppManagedQueueEndpoint:
     async def _run(self, key, arm):
         try:
             while not self._closed and self._arms.get(key) is arm and self._sessions.is_armed(arm):
+                await self._claims_enabled.wait()
                 async with self._capacity:
                     if self._closed or self._arms.get(key) is not arm:
                         break
-                    async with self._sessions.claim_queue(arm) as claim:
-                        await self._step(key, arm, claim)
+                    # Both waits can yield across a newer hold.
+                    if self._update_hold is not None:
+                        continue
+                    self._active_claims += 1
+                    try:
+                        async with self._sessions.claim_queue(arm) as claim:
+                            await self._step(key, arm, claim)
+                    finally:
+                        self._active_claims -= 1
                 if self._arms.get(key) is arm:
                     await asyncio.sleep(0.5)
         except Exception:
             # Exact operation custody is inspected through the protected local
             # route; background failures never log the request or its secrets.
             self._disarm(key, arm)
+        except BaseException:
+            self._update_failed = True
+            raise
         finally:
             self._disarm(key, arm)
 
@@ -394,6 +455,7 @@ class AppManagedQueueEndpoint:
 
     async def close(self):
         self._closed = True
+        self._claims_enabled.set()
         for key in tuple(self._arms):
             self._disarm(key)
         if self._workers:

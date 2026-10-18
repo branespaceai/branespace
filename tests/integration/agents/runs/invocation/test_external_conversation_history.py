@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 import uuid
@@ -68,7 +69,9 @@ from tests.support.plugins.lifecycle import (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[5]
 CORE_PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
-EXTERNAL_PLUGIN_SOURCE_ROOT = PROJECT_ROOT.parent / "branespace_plugins"
+EXTERNAL_PLUGIN_SOURCE_ROOT = Path(
+    os.environ.get("BRANESPACE_TEST_ENGINE_ROOT", PROJECT_ROOT.parent / "branespace_plugins")
+)
 EXTERNAL_AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
 EXTERNAL_AGENT_PROVIDER_ID = f"{EXTERNAL_AGENT_PLUGIN_ID}.agent_run"
 EXTERNAL_SEQUENTIAL_AGENT_PROVIDER_ID = f"{EXTERNAL_AGENT_PROVIDER_ID}.sequential_trusted_host"

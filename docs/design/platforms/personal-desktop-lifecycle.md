@@ -6822,3 +6822,63 @@ stop Core and obtain exclusive selected-storage maintenance custody. Automatic
 record-schema preparation and complete package replacement remain unfinished.
 No live development instance, release artifact, package pin or public environment
 was changed.
+
+
+## Managed queue update hold — R&D 2026-10-18
+
+The local managed-queue dispatcher now supports the reversible update-hold
+interface. A hold fences new claims without changing the remote queue control
+revision or revoking the user's existing Resume arm. Issued claims include
+head inspection, preparation, promotion, Engine completion and claim cleanup;
+readiness remains false until that work settles. Explicit release permits new
+claims only under the still-valid arm. Sign-out during a hold cannot be undone
+by releasing it.
+
+Event and capacity waits both recheck the current hold before issuing a claim,
+including immediate release/re-pause races. Handles belong to one live owner
+and event loop. Shutdown wakes paused workers and drains issued work. A failed
+or cancelled worker cannot prove update readiness: its native thread may still
+be running after the asyncio task disappears from the roster. Updates do not
+cancel that work or replay an uncertain operation.
+
+The real local HTTP workflow used a disposable selected-SQLite origin, local TLS
+managed service, protocol login issuer and registered Engine with a deterministic
+model. Resume during a hold kept the input pending, preserved the live arm and
+created no operation custody or model call. Release ran the input once and left
+settled origin custody with canonical execution owned by the managed service.
+The original scenario reproduced the missing interface in
+`/private/tmp/brane-managed-queue-update-before-sources-20261018.log`. The shared
+Engine fixture now accepts the existing explicit `BRANESPACE_TEST_ENGINE_ROOT`
+setting instead of requiring a sibling checkout. Its default is unchanged.
+
+Focused verification:
+
+```sh
+BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017 \
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.integration.agents.pending_inputs.test_managed_queue_execution.SQLiteManagedQueueExecutionTests.test_local_http_queue_uses_selected_origin_and_requires_resume_after_login
+# 1 passed, 18.288 seconds; local TLS fixture requires loopback listener access.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.integration.agents.pending_inputs.test_managed_queue_owner
+# 17 passed, 2.184 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries
+# 44 passed, 32.820 seconds.
+```
+
+Final logs are `/private/tmp/brane-managed-queue-update-after-20261018.log`,
+`/private/tmp/brane-managed-queue-update-owner-final-20261018.log` and
+`/private/tmp/brane-managed-queue-update-boundaries-20261018.log`. Ruff, formatting,
+three affected directory structure checks and `git diff --check` pass. The
+controlled owner cases cover native completion during a hold, retained pending
+work, capacity and immediate re-pause races, stale/foreign/cross-loop handles,
+shutdown, cancelled native work and revocation during a hold.
+
+This is a component hold, not the complete normal-update coordinator. The
+coordinator must still fence HTTP intake and retain other managed-client sends,
+login/session work and all other runtime owners before stopping Core and
+acquiring selected-storage maintenance custody. Native remote-database update
+rehearsals, package replacement and release qualification were not run. The
+live development instance, public services and release pins were untouched.
