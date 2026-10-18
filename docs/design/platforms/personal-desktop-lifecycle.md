@@ -9579,3 +9579,79 @@ complete installed-update rehearsal remain open. The existing bounded archive
 profiles/deadlines remain R&D limits. No exhaustive suite, canonical qualification,
 release repin, public deployment or Oracle performance benchmark ran. The user's
 Oracle instance and dev home were not touched.
+
+### R&D checkpoint: personal MySQL native restoration (2026-10-18)
+
+The selected-provider/host workflow first reproduced `Selected storage has no
+personal recovery route yet` in **9.681 seconds**. MySQL now supplies the existing
+typed personal restoration port. It verifies the native archive, current selected
+database, fingerprint and fixed restore intent before replacement, then publishes
+the new history and permanent-deletion exclusions. Physical files use the separate
+streamed archive path. This implements ADR-175's approved personal recovery boundary;
+it creates neither a managed enrollment nor a new application/storage contract.
+
+The restore owner holds MySQL's existing initialization session lock through native
+DDL and history publication. It first drains or refuses the ordinary writer row;
+subsequent ordinary writers check the session-lock owner after acquiring that row.
+Replacing the writer table therefore cannot release exclusion. The same owner can
+publish the new history. The native SQL archive restores exact runtime procedure
+and dynamic-record grants, without granting ordinary runtime schema maintenance.
+Archive verification and replacement share the existing private streamed copy/hash
+checks. SQL, connections, credentials and native utilities stay inside the adapter.
+
+Focused checks used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B`
+in this worktree. `BRANESPACE_TEST_MYSQL_FIXTURE`,
+`BRANESPACE_TEST_MYSQL_CONTAINER` and `BRANESPACE_TEST_DOCKER_HOST` identified only
+an owned loopback MySQL 8.4.11 container with verified TLS and native `mysql`/
+`mysqldump`. The test-only `ContainerMySQLTools` and disposable catalog profile
+were used; no canonical profile was regenerated. The launcher loaded the named
+tests through `unittest.defaultTestLoader.loadTestsFromNames` and ran
+`unittest.TextTestRunner(verbosity=2, failfast=True)`.
+
+- All **8** scenarios in
+  `tests.integration.substrate.restore.mysql.test_personal_restore.MySQLPersonalRestoreTests`
+  passed across focused runs. Normal database/file restoration and fresh writes
+  passed in **20.585 seconds**. Intervening writes and retained permanent deletion
+  passed before the original fixture failed. The completed-restore/lost-acknowledgement
+  case passed in **22.660 seconds** on the corrected fixture. Writer exclusion
+  before/after native replacement passed; the active-writer assertion initially
+  expected a generic storage error instead of the actual pre-entry
+  `TransactionAdmissionBusy`. After tightening that assertion, active-writer
+  refusal/release, unconfirmed replacement and wrong-review/corrupt-archive cases
+  all passed in **62.172 seconds**. Replacement remains unentered on contention;
+  an entered uncertain outcome cannot be retried.
+- The following **8 existing regressions passed in 110.214 seconds**: the three
+  `MySQLNativeToolRecoveryTests` methods
+  `test_native_restore_preserves_unrelated_database`,
+  `test_corrupt_archive_fails_before_replacement_and_correct_archive_is_held_once`,
+  `test_completed_native_restore_with_lost_ack_is_inspected_without_replay`;
+  the two `MySQLPersonalBackupTests` methods
+  `test_capture_excludes_writers_and_schema_changes_and_retains_native_archive`,
+  `test_writer_custody_loss_after_capture_cannot_publish_completion`;
+  the two `MySQLNativeToolRecordTests` methods
+  `test_completed_restore_with_lost_ack_preserves_record_permissions`,
+  `test_backup_restore_preserves_native_fields_without_plugin_sources`; and
+  `MySQLNativeRecordFieldTests.test_child_failure_rolls_back_graph_encoding_and_native_rows`.
+  The native classes are in `tests.integration.substrate.restore.mysql.test_native_tools`;
+  backup and record-field classes are in the adjacent `test_personal_backup` and
+  `test_record_fields` modules.
+- `-m unittest -v tests.integration.substrate.restore.mysql.test_native_tools.NativeMySQLProcessTests tests.integration.substrate.restore.mysql.test_native_tools.NativeMySQLCatalogTests tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **16 passed in 1.603 seconds**.
+
+The initial full new-test run had **2 passes** before fixture failures prevented
+completion. Docker confirmed an out-of-memory kill (exit 137) at its 1.5 GiB limit;
+the first interruption was during read-only archive verification, before replacement.
+Recreating only that disposable server with smaller table caches and disabled
+performance instrumentation resolved the resource failure. Its required TLS
+certificate extensions and documented trigger-creation setting were also corrected
+during setup; verification and runtime permissions were not relaxed.
+
+There are **32 distinct passing focused checks**. Scoped Ruff, formatting,
+structure and diff checks passed. Review covered exact destination/archive custody,
+writer ordering across implicit commits, restored grants, uncertain outcomes and
+the unchanged typed boundary. No new file-size limit was introduced. The existing
+bounded native archive profiles/deadlines remain R&D limits. Oracle and SQL Server
+personal restoration, remaining server history guards, public recovery controls,
+Windows custody and integrated normal updates remain open. No exhaustive suite,
+release qualification, repin, public deployment or Oracle performance benchmark ran.
+The main checkout, dev home and user's Oracle instance were not changed.

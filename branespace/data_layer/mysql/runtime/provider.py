@@ -60,6 +60,7 @@ def compose_core_storage(context):
         MySQLPersonalCoreStorageBootstrap,
     )
     from branespace.data_layer.mysql.runtime.privileges import probe_initialization_credentials
+    from branespace.data_layer.mysql.runtime.restoration import MySQLPersonalCoreRestoration
     from branespace.data_layer.mysql.substrate.statistics import MySQLNativeStatsRepository
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
     from branespace.plugin_api.infrastructure.core_storage_v1 import (
@@ -108,6 +109,7 @@ def compose_core_storage(context):
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
         backup=MySQLPersonalCoreBackup(operator, runtime, revision),
+        restoration=MySQLPersonalCoreRestoration(operator, runtime, revision),
         record_schemas=MySQLRecordSchemaMaintenance(
             operator, runtime, revision, expected_history=context.history
         ),

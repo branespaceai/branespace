@@ -451,6 +451,59 @@ class PreparedNativeReplacement:
 
 
 @contextmanager
+def _verified_archive(
+    *,
+    archive_path,
+    expected_archive_digest,
+    expected_fingerprint,
+    current_catalog,
+    runtime_account,
+    version,
+    deadline,
+):
+    with _archive(archive_path) as source, tempfile.TemporaryFile(buffering=0) as archive:
+        # Retain private verified bytes: the original archive path may change later.
+        while chunk := source.read(_CHUNK_BYTES):
+            _deadline(deadline)
+            archive.write(chunk)
+        archive.flush()
+        digest, _size = _hash(archive, deadline)
+        if type(expected_archive_digest) is not str or digest != expected_archive_digest:
+            raise CoreStorageUnavailable("MySQL archive differs from retained provenance.")
+        header, sql_offset = _header(archive, expected_fingerprint, deadline)
+        if header["native_version"] != version:
+            raise CoreStorageUnavailable("MySQL restore tools differ from the captured version.")
+        catalog = _archive_catalog(header, current_catalog, runtime_account)
+        yield archive, catalog, sql_offset
+
+
+def verify_core_archive(
+    *,
+    archive_path,
+    archive_digest,
+    fingerprint,
+    current_catalog,
+    runtime,
+    native_tool_directory=None,
+):
+    """Verify retained native bytes/header/schema without entering replacement."""
+    if type(fingerprint) is not CoreStorageFingerprint:
+        raise CoreStorageUnavailable("MySQL archive requires its exact retained fingerprint.")
+    deadline = time.monotonic() + 300
+    version = _tools(native_tool_directory).version(deadline=deadline)
+    with _verified_archive(
+        archive_path=archive_path,
+        expected_archive_digest=archive_digest,
+        expected_fingerprint=fingerprint,
+        current_catalog=current_catalog,
+        runtime_account=runtime.user + "@" + runtime.account_host,
+        version=version,
+        deadline=deadline,
+    ):
+        return fingerprint
+
+
+@contextmanager
 def prepare_replacement(
     lease,
     *,
@@ -478,35 +531,31 @@ def prepare_replacement(
     current_catalog = require_catalog(lease._connection, runtime=lease._namespace._runtime)
     tools = _tools(native_tool_directory)
     version = tools.version(deadline=deadline)
-    with _archive(archive_path) as source, tempfile.TemporaryFile(buffering=0) as archive:
-        # Retain private verified bytes: the original archive path may change later.
-        while chunk := source.read(_CHUNK_BYTES):
-            _deadline(deadline)
-            archive.write(chunk)
-        archive.flush()
-        digest, _size = _hash(archive, deadline)
-        if type(expected_archive_digest) is not str or digest != expected_archive_digest:
-            raise CoreStorageUnavailable("MySQL archive differs from retained provenance.")
-        header, sql_offset = _header(archive, expected_fingerprint, deadline)
-        if header["native_version"] != version:
-            raise CoreStorageUnavailable("MySQL restore tools differ from the captured version.")
-        runtime = lease._namespace._runtime
-        catalog = _archive_catalog(
-            header, current_catalog, runtime.user + "@" + runtime.account_host
+    runtime = lease._namespace._runtime
+    with (
+        _verified_archive(
+            archive_path=archive_path,
+            expected_archive_digest=expected_archive_digest,
+            expected_fingerprint=expected_fingerprint,
+            current_catalog=current_catalog,
+            runtime_account=runtime.user + "@" + runtime.account_host,
+            version=version,
+            deadline=deadline,
+        ) as (archive, catalog, sql_offset),
+        _configuration(lease._namespace._operator) as arguments,
+    ):
+        prepared = PreparedNativeReplacement(
+            lease,
+            archive,
+            expected_fingerprint,
+            catalog,
+            deadline,
+            current_catalog,
+            tools,
+            arguments,
+            sql_offset,
         )
-        with _configuration(lease._namespace._operator) as arguments:
-            prepared = PreparedNativeReplacement(
-                lease,
-                archive,
-                expected_fingerprint,
-                catalog,
-                deadline,
-                current_catalog,
-                tools,
-                arguments,
-                sql_offset,
-            )
-            try:
-                yield prepared
-            finally:
-                prepared.close()
+        try:
+            yield prepared
+        finally:
+            prepared.close()

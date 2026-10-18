@@ -86,6 +86,17 @@ class MySQLUnitOfWork:
             )
             if record is None:
                 raise TransactionError("Core write serialization is unavailable.")
+            # A native restore owner first takes the initialization session lock
+            # and then drains this row gate. Check after acquiring the row so
+            # neither a racing old writer nor table replacement can bypass it.
+            custody = row(
+                self._connection,
+                "SELECT IS_USED_LOCK(SHA2(CONCAT('branespace:',DATABASE(),':initialization'),256)) "
+                "AS owner,CONNECTION_ID() AS current",
+            )
+            if custody["owner"] is not None and custody["owner"] != custody["current"]:
+                error = TransactionAdmissionBusy if defer_unstarted else TransactionError
+                raise error("Core schema maintenance excludes writes.")
             entered = True
             self._write_generation += 1
             self._admission_step = self._native_step()
