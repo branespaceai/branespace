@@ -67,7 +67,7 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         import subprocess
         from types import SimpleNamespace
 
-        from branespace.app.runtime.web_shell import supervisor
+        from branespace.app.runtime.web_shell import processes
 
         for timeout in (False, True):
             with self.subTest(timeout=timeout):
@@ -76,10 +76,10 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
                 if timeout:
                     child.process.wait.side_effect = [subprocess.TimeoutExpired("fixture", 0.1), 1]
                 with (
-                    patch.object(supervisor, "os", SimpleNamespace(name="nt")),
-                    patch.object(supervisor, "_signal_group") as signal_group,
+                    patch.object(processes, "os", SimpleNamespace(name="nt")),
+                    patch.object(processes, "_signal_group") as signal_group,
                 ):
-                    supervisor._settle_child(child, grace_seconds=0.1)
+                    processes._settle_child(child, grace_seconds=0.1)
                 signal_group.assert_not_called()
                 self.assertEqual(child.process.kill.call_count, int(timeout))
                 self.assertEqual(child.process.wait.call_args_list[0].kwargs, {"timeout": 0.1})
@@ -148,11 +148,11 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
                     patch("branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame"),
                     patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
                     patch(
-                        "branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS",
+                        "branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS",
                         0.1,
                     ),
                     patch(
-                        "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                        "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
                         0.1,
                     ),
                 ):
@@ -170,11 +170,11 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
             finally:
                 with (
                     patch(
-                        "branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS",
+                        "branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS",
                         0.1,
                     ),
                     patch(
-                        "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                        "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
                         0.1,
                     ),
                 ):
@@ -586,6 +586,7 @@ class WebShellStorageSetupTransitionTests(unittest.TestCase):
 
 def _restart_session(children: list[object]) -> WebShellSession:
     session = object.__new__(WebShellSession)
+    session._update_shutdown = None
     session._shutdown_requested = threading.Event()
     session._lock = threading.Lock()
     session._lifecycle_lock = threading.Lock()

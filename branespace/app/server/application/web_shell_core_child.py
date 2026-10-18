@@ -30,11 +30,12 @@ class WebShellCoreChildError(RuntimeError):
 class SupervisedRuntimeRolloverLatch:
     """Coalesce concurrent rollover requests for one supervised Core generation."""
 
-    __slots__ = ("_armed", "_operator_restart", "_lock")
+    __slots__ = ("_armed", "_operator_restart", "_update_stop", "_lock")
 
     def __init__(self) -> None:
         self._armed = False
         self._operator_restart = False
+        self._update_stop = False
         self._lock = threading.Lock()
 
     @property
@@ -59,10 +60,24 @@ class SupervisedRuntimeRolloverLatch:
     def request_operator_restart(self) -> bool:
         """Coalesce confirmations; upgrade an already planned plugin rollover."""
         with self._lock:
+            if self._update_stop:
+                return False
             first = not self._operator_restart
             self._operator_restart = True
             self._armed = True
             return first
+
+    @property
+    def update_stop(self) -> bool:
+        with self._lock:
+            return self._update_stop
+
+    def request_update_stop(self) -> bool:
+        with self._lock:
+            if self._armed:
+                return False
+            self._armed = self._update_stop = True
+            return True
 
 
 def serve_web_shell_core_child(

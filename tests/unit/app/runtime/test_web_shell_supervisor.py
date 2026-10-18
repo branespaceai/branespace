@@ -42,6 +42,7 @@ from branespace.app.runtime.web_shell.installed_endpoints import (
 from branespace.app.runtime.web_shell.processes import (
     _BoundedTail,
     _child,
+    _settle_child,
 )
 from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
@@ -52,7 +53,6 @@ from branespace.app.runtime.web_shell.supervisor import (
     WEB_SHELL_CHILD_RESTART_LIMIT,
     WebShellLaunchError,
     WebShellSession,
-    _settle_child,
     _shutdown_children,
     start_web_shell,
 )
@@ -121,7 +121,9 @@ class WebShellSupervisorTests(unittest.TestCase):
         listener.getsockname.return_value = ("127.0.0.1", 49153)
         control = Mock()
         control_thread = Mock()
-        app = SimpleNamespace(state=SimpleNamespace(begin_request_drain=Mock()))
+        app = SimpleNamespace(
+            state=SimpleNamespace(begin_request_drain=Mock(), update_preparation=Mock())
+        )
         request_runtime_rollover = None
 
         def create_app(**kwargs):
@@ -198,7 +200,9 @@ class WebShellSupervisorTests(unittest.TestCase):
         listener.getsockname.return_value = ("127.0.0.1", 49153)
         control = Mock()
         control_thread = Mock()
-        app = SimpleNamespace(state=SimpleNamespace(begin_request_drain=Mock()))
+        app = SimpleNamespace(
+            state=SimpleNamespace(begin_request_drain=Mock(), update_preparation=Mock())
+        )
         request_runtime_rollover = None
 
         def create_app(**kwargs):
@@ -423,9 +427,9 @@ class WebShellSupervisorTests(unittest.TestCase):
                     "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
                 patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
+                patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
-                    "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                    "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
             ):
@@ -499,9 +503,9 @@ class WebShellSupervisorTests(unittest.TestCase):
                     "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
                 patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
+                patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
-                    "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                    "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
             ):
@@ -586,9 +590,9 @@ class WebShellSupervisorTests(unittest.TestCase):
                     "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
                 patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
+                patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
-                    "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                    "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
             ):
@@ -659,6 +663,7 @@ class WebShellSupervisorTests(unittest.TestCase):
             ).mark_initial_pairing_issued()
             persist_installed_runtime_metadata(spec.app_home, metadata)
             session = object.__new__(WebShellSession)
+            session._update_shutdown = None
             session._spec = spec
             session._installation_id = metadata.installation_id
             session._shell_origin = metadata.shell_origin
@@ -696,6 +701,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         for role, status, expected_exemption in cases:
             with self.subTest(role=role, status=status):
                 session = object.__new__(WebShellSession)
+                session._update_shutdown = None
                 session._shutdown_requested = threading.Event()
                 session._lock = threading.Lock()
                 session._closed = False
@@ -732,6 +738,7 @@ class WebShellSupervisorTests(unittest.TestCase):
 
     def test_failed_planned_restart_uses_ordinary_budget_after_free_attempt(self) -> None:
         session = object.__new__(WebShellSession)
+        session._update_shutdown = None
         session._shutdown_requested = threading.Event()
         session._lock = threading.Lock()
         session._closed = False
@@ -762,6 +769,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         self,
     ) -> None:
         session = object.__new__(WebShellSession)
+        session._update_shutdown = None
         session._shutdown_requested = threading.Event()
         session._lock = threading.Lock()
         session._closed = False
@@ -793,6 +801,7 @@ class WebShellSupervisorTests(unittest.TestCase):
 
     def test_failed_child_replacements_use_the_full_bounded_retry_budget(self) -> None:
         session = object.__new__(WebShellSession)
+        session._update_shutdown = None
         session._shutdown_requested = threading.Event()
         session._lock = threading.Lock()
         session._closed = False
@@ -817,6 +826,7 @@ class WebShellSupervisorTests(unittest.TestCase):
 
     def test_failed_child_replacements_stop_at_the_bounded_retry_limit(self) -> None:
         session = object.__new__(WebShellSession)
+        session._update_shutdown = None
         session._shutdown_requested = threading.Event()
         session._lock = threading.Lock()
         session._closed = False
@@ -889,9 +899,9 @@ class WebShellSupervisorTests(unittest.TestCase):
                     "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
                 patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
+                patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
-                    "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                    "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
                 self.assertRaises(WebShellLaunchError) as raised,
@@ -941,9 +951,9 @@ class WebShellSupervisorTests(unittest.TestCase):
         core.errors = Mock()
         failure = WebShellLaunchError("Shell cleanup is incomplete.")
         with (
-            patch("branespace.app.runtime.web_shell.supervisor._close_quietly") as close,
+            patch("branespace.app.runtime.web_shell.processes._close_quietly") as close,
             patch(
-                "branespace.app.runtime.web_shell.supervisor._settle_child",
+                "branespace.app.runtime.web_shell.processes._settle_child",
                 side_effect=(failure, None),
             ) as settle,
             self.assertRaisesRegex(WebShellLaunchError, "Shell cleanup"),

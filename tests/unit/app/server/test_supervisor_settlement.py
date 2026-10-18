@@ -121,7 +121,7 @@ class SupervisorSettlementCustodyTests(unittest.TestCase):
             channel = Mock()
             child.control = channel
             with patch(
-                "branespace.app.runtime.web_shell.supervisor._settle_child",
+                "branespace.app.runtime.web_shell.processes._settle_child",
                 side_effect=WebShellLaunchError("still active"),
             ):
                 with self.assertRaises(WebShellLaunchError):
@@ -149,7 +149,189 @@ class SupervisorSettlementCustodyTests(unittest.TestCase):
 
         with (
             self.running() as (_owner, child, _home),
-            patch("branespace.app.runtime.web_shell.supervisor._settle_child"),
+            patch("branespace.app.runtime.web_shell.processes._settle_child"),
             self.assertRaises(WebShellLaunchError),
         ):
             _shutdown_children([child])
+
+
+@unittest.skipUnless(os.name == "posix", "Disposable native child handles")
+class PreparedUpdateShutdownTests(unittest.TestCase):
+    @contextmanager
+    def children(self, core_code=77, shell_code=0):
+        children = []
+        try:
+            for role, code in (("Core", core_code), ("Shell", shell_code)):
+                read_fd, write_fd = os.pipe()
+                try:
+                    process = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-B",
+                            "-c",
+                            "import sys; sys.stdin.buffer.read(); sys.exit(int(sys.argv[1]))",
+                            str(code),
+                        ],
+                        stdin=read_fd,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                finally:
+                    os.close(read_fd)
+                children.append(_Child(role, process, write_fd, Mock(), Mock()))
+            yield children
+        finally:
+            for child in children:
+                if child.process.poll() is None:
+                    child.process.kill()
+                child.process.wait(timeout=2)
+                with suppress(OSError):
+                    os.close(child.parent_liveness_descriptor)
+
+    def test_lost_ack_is_reconciled_only_by_exact_native_exit_and_shell_settlement(self):
+        from dataclasses import replace
+        from uuid import uuid4
+
+        from branespace.app.runtime.web_shell.control import WebShellUpdateRequest
+        from branespace.app.runtime.web_shell.processes import PreparedUpdateShutdown
+
+        request = WebShellUpdateRequest(
+            str(uuid4()), "stop_update", str(uuid4()), str(uuid4()), "a" * 64
+        )
+        with self.children() as children:
+            update = PreparedUpdateShutdown(request, children)
+            self.assertEqual(update.result().state, "unavailable")
+            core, shell = children
+            os.close(core.parent_liveness_descriptor)
+            core.parent_liveness_descriptor = -1
+            core.process.wait(timeout=2)
+            wrong = update.result(replace(request, selection_digest="b" * 64))
+            self.assertEqual(wrong.state, "unavailable")
+            os.fstat(shell.parent_liveness_descriptor)
+            self.assertIn(update.result().state, {"stopping", "stopped"})
+            shell.process.wait(timeout=2)
+            self.assertEqual(update.result().state, "stopped")
+            self.assertEqual(update.result().state, "stopped")
+            self.assertEqual(
+                update.result(replace(request, operation="cancel_update")).state, "unavailable"
+            )
+
+    def test_crash_ordinary_exit_or_shell_failure_never_proves_update_settlement(self):
+        from uuid import uuid4
+
+        from branespace.app.runtime.web_shell.control import WebShellUpdateRequest
+        from branespace.app.runtime.web_shell.processes import PreparedUpdateShutdown
+
+        for core_code, shell_code in ((0, 0), (1, 0), (75, 0), (76, 0), (77, 1)):
+            with (
+                self.subTest(core=core_code, shell=shell_code),
+                self.children(core_code, shell_code) as children,
+            ):
+                request = WebShellUpdateRequest(
+                    str(uuid4()), "stop_update", str(uuid4()), str(uuid4()), "a" * 64
+                )
+                update = PreparedUpdateShutdown(request, children)
+                core, shell = children
+                os.close(core.parent_liveness_descriptor)
+                core.parent_liveness_descriptor = -1
+                core.process.wait(timeout=2)
+                result = update.result()
+                if core_code == 77:
+                    shell.process.wait(timeout=2)
+                    result = update.result()
+                else:
+                    os.fstat(shell.parent_liveness_descriptor)
+                self.assertEqual(result.state, "unavailable")
+
+    def session(self, children):
+        session = object.__new__(WebShellSession)
+        session._children = children
+        session._lifecycle_lock, session._lock = threading.Lock(), threading.Lock()
+        session._closed = False
+        session._shutdown_requested = threading.Event()
+        session._update_shutdown = None
+        return session
+
+    def test_stop_and_automatic_restart_are_serialized_against_the_same_children(self):
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError
+        from uuid import uuid4
+
+        from branespace.app.runtime.web_shell.control import (
+            WebShellUpdateRequest,
+            WebShellUpdateResult,
+        )
+
+        request = WebShellUpdateRequest(
+            str(uuid4()), "stop_update", str(uuid4()), str(uuid4()), "a" * 64
+        )
+        entered, release = threading.Event(), threading.Event()
+
+        def exchange(_session, command):
+            state = "ready"
+            if command.operation == "stop_update":
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError("Disposable stop was not released")
+                state = "stopping"
+            return WebShellUpdateResult.for_request(
+                command, generation_id=request.generation_id, state=state
+            )
+
+        with self.children() as children, ThreadPoolExecutor(max_workers=2) as pool:
+            session = self.session(children)
+            with patch.object(WebShellSession, "_exchange_core_control", exchange):
+                pending = pool.submit(session._handle_control, request)
+                try:
+                    self.assertTrue(entered.wait(1))
+                    restart = pool.submit(session._restart_children)
+                    with self.assertRaises(TimeoutError):
+                        restart.result(timeout=0.02)
+                finally:
+                    release.set()
+                self.assertEqual(pending.result(timeout=2).state, "stopping")
+                self.assertFalse(restart.result(timeout=2))
+            self.assertIsNotNone(session._update_shutdown)
+            self.assertEqual(session._children, children)
+            self.assertTrue(all(child.process.poll() is None for child in children))
+
+    def test_only_fresh_exact_ready_after_stop_refusal_releases_supervisor_attempt(self):
+        from uuid import uuid4
+
+        from branespace.app.runtime.web_shell.control import (
+            WebShellControlError,
+            WebShellUpdateRequest,
+            WebShellUpdateResult,
+        )
+
+        request = WebShellUpdateRequest(
+            str(uuid4()), "stop_update", str(uuid4()), str(uuid4()), "a" * 64
+        )
+        for definite in (True, False):
+            with self.subTest(definite=definite), self.children() as children:
+                session = self.session(children)
+                operations = []
+
+                def exchange(_session, command, *, operations=operations, definite=definite):
+                    operations.append(command.operation)
+                    state = "ready"
+                    if command.operation == "stop_update":
+                        state = "unavailable"
+                        if not definite:
+                            raise WebShellControlError("Lost response")
+                    return WebShellUpdateResult.for_request(
+                        command, generation_id=request.generation_id, state=state
+                    )
+
+                with patch.object(WebShellSession, "_exchange_core_control", exchange):
+                    self.assertEqual(session._handle_control(request).state, "unavailable")
+                    if definite:
+                        self.assertIsNone(session._update_shutdown)
+                        self.assertEqual(
+                            operations, ["inspect_update", "stop_update", "inspect_update"]
+                        )
+                    else:
+                        self.assertIsNotNone(session._update_shutdown)
+                        self.assertEqual(session._handle_control(request).state, "unavailable")
+                        self.assertEqual(operations, ["inspect_update", "stop_update"])
+                self.assertTrue(all(child.process.poll() is None for child in children))

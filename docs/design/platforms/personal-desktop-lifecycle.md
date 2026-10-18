@@ -7155,3 +7155,80 @@ process death, retain shared application custody through descendants, or impleme
 the exact prepared shutdown/installer-intent/replacement/restart workflow. Those
 normal-update requirements remain open. Native Windows settlement is unverified.
 The development instance, main checkout and public environments were not changed.
+
+
+## Exact prepared Core shutdown checkpoint — 2026-10-18
+
+R&D only. The protected native update protocol now includes `stop_update`, bound
+to the retained preparation's generation, update ID and selection digest. Core
+rechecks the same sealed hold before requesting its existing graceful HTTP and
+lifespan shutdown. A definite latch refusal leaves preparation reversible. Once
+shutdown dispatch may have succeeded, cancellation and direct hold release cannot
+reopen intake; a missing response or malformed callback result remains uncertain.
+The shutdown latch cannot be upgraded into an operator or plugin restart.
+
+Only completion of Core's existing planned graceful shutdown returns the dedicated
+update exit status. The supervisor retains the exact Core/Shell process handles
+before dispatch, serializes this transition with restart, and suppresses automatic
+replacement of that generation. After observing the expected Core exit, it requests
+Shell exit through its retained parent-liveness pipe. Both observed child exits are
+required for `stopped`; acknowledgement alone, ordinary exit, crash, restart status
+or Shell cleanup failure are insufficient. Repeated exact inspection reconciles a
+lost reply without issuing shutdown again. A fresh exact `ready` result after a
+definite refusal is the only path that releases the tentative supervisor attempt.
+Ordinary child-settlement helpers now live alongside process ownership in
+`web_shell/processes.py`; their forceful ordinary-cleanup behavior is not used to
+establish update settlement.
+
+The supervisor remains alive holding its runtime lock, selected-storage gate,
+listeners and application materialization after child settlement. This is an
+inspectable handoff, not permission to replace files. The installation owner's
+protected pending record and exclusive application/storage custody must still be
+connected before releasing that supervisor and entering replacement/maintenance.
+
+The disposable integration rehearsal starts the actual assembled Core subprocess
+against a fresh selected SQLite home, uses the production native control handlers
+and supervisor wait loop, discards the outer stop acknowledgement, and observes
+Core's clean update exit. A small owned subprocess models the Shell's parent-EOF
+exit; this is not a packaged Shell rehearsal. Both real runtime and storage locks
+remain held after child exit, wrong-generation/cancellation requests cannot clear
+the handoff, and the supervisor does not restart the pair. Separate owned-process
+checks cover a lost Core acknowledgement, other exit statuses and Shell failure.
+A concurrent restart test verifies it cannot replace the retained children while
+shutdown dispatch is underway. The challenge pass also verifies that an unknown
+latch return cannot be treated as a definite refusal and reopen intake.
+
+```sh
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.unit.app.server.test_native_update_control \
+  tests.unit.app.server.test_update_preparation \
+  tests.unit.app.server.test_web_shell_core_child \
+  tests.unit.app.server.test_supervisor_settlement \
+  tests.unit.app.runtime.test_web_shell_supervisor \
+  tests.unit.app.runtime.test_web_shell_supervisor_restart_safety \
+  tests.integration.onboarding.test_server_update_preparation \
+  tests.unit.app.runtime.test_web_shell_control \
+  tests.system.computer.executions.test_server_lifespan_shutdown.ServerLifespanFailClosedShutdownTests
+# 140 collected: 128 passed, 12 native Windows checks skipped; 18.357 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries
+# 44 passed; 32.418 seconds.
+```
+
+The standalone real-Core rehearsal passed in 4.508 seconds. Logs are
+`/private/tmp/brane-update-stop-core-rehearsal-20261018.log`,
+`/private/tmp/brane-update-stop-final-20261018.log` and
+`/private/tmp/brane-update-stop-boundaries-final-20261018.log`. The first architecture
+attempt lacked permission to create its disposable source fixtures; the approved
+rerun above passed. Ruff, formatting, five affected-directory structure checks and
+`git diff --check` pass. No final release artifacts, compatibility locks or global
+test-inventory digests were generated.
+
+This handoff is process-local and does not survive supervisor death. Durable
+installer intent, descendant-retained shared application custody, file replacement,
+compatible selected-database maintenance, registration reconciliation, restart and
+complete package-manager updates remain unfinished. Native Windows shutdown,
+remote-provider update rehearsal, automatic record-schema activation and release
+qualification remain open. Main, the live development home and public deployments
+were not changed.

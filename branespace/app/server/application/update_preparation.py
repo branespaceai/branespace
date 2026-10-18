@@ -26,6 +26,7 @@ class _NativeAttempt:
     hold: object | None
     state: str = "preparing"
     cancel_requested: bool = False
+    stop_requested: bool = False
     task: asyncio.Task | None = None
 
 
@@ -54,6 +55,7 @@ class ServerUpdatePreparation:
         ):
             raise ValueError("Server update generation is invalid.")
         self._native_attempts = {}
+        self._native_stop_requester = None
         self._native_active_id = None
         self._settlement_wait_seconds = settlement_wait_seconds
         self._http = http
@@ -73,6 +75,17 @@ class ServerUpdatePreparation:
         if self._loop is not None or self._closed:
             raise ServerUpdatePreparationUnavailable()
         self._loop = asyncio.get_running_loop()
+
+    def bind_native_stop_requester(self, requester):
+        """Installed composition supplies one native planned-exit latch."""
+        if (
+            not callable(requester)
+            or self._native_stop_requester is not None
+            or self._hold is not None
+            or self._closed
+        ):
+            raise ServerUpdatePreparationUnavailable()
+        self._native_stop_requester = requester
 
     def _require_owner(self):
         if self._closed or asyncio.get_running_loop() is not self._loop:
@@ -198,7 +211,8 @@ class ServerUpdatePreparation:
 
     def resume_after_update(self, hold):
         self._require_hold(hold)
-        if self._preparing is not None:
+        active = self._native_attempts.get(self._native_active_id)
+        if self._preparing is not None or (active is not None and active.stop_requested):
             raise ServerUpdatePreparationUnavailable()
         self._ready = False
         self._incomplete = True
@@ -267,6 +281,27 @@ class ServerUpdatePreparation:
                 )
             self._native_attempts[request.update_id] = attempt
         if attempt is None:
+            return unavailable
+        if request.operation == "stop_update":
+            if attempt.stop_requested:
+                return self._native_result(request, attempt)
+            if attempt.state != "ready" or not self.update_pause_settled(attempt.hold):
+                return unavailable
+            if self._native_stop_requester is None:
+                return unavailable
+            # Once dispatched, cancellation cannot reopen intake while exit is
+            # possible. An exception is uncertain, never proof of no effect.
+            attempt.stop_requested = True
+            attempt.state = "unavailable"
+            accepted = self._native_stop_requester()
+            if accepted is True:
+                attempt.state = "stopping"
+            else:
+                if accepted is False:
+                    attempt.stop_requested = False
+                    attempt.state = "ready"
+                return unavailable
+        if request.operation == "cancel_update" and attempt.stop_requested:
             return unavailable
         if request.operation == "cancel_update" and attempt.state not in {"cancelled", "postponed"}:
             attempt.cancel_requested = True

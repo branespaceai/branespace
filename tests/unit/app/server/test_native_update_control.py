@@ -190,6 +190,95 @@ class NativeUpdatePreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observed.state, "cancelled")
         self.assert_intake_open()
 
+    async def test_exact_ready_stop_is_once_only_and_cannot_reopen_intake(self):
+        from branespace.app.server.application.update_preparation import (
+            ServerUpdatePreparationUnavailable,
+        )
+
+        owner = self.make_owner()
+        stop = Mock(return_value=True)
+        owner.bind_native_stop_requester(stop)
+        request = self.request()
+        await owner.native_update_request(request)
+        await owner._native_attempts[request.update_id].task
+        command = replace(request, operation="stop_update")
+        wrong = await owner.native_update_request(replace(command, selection_digest="b" * 64))
+        self.assertEqual(wrong.state, "unavailable")
+        stop.assert_not_called()
+        self.assertEqual((await owner.native_update_request(command)).state, "stopping")
+        self.assertEqual((await owner.native_update_request(command)).state, "stopping")
+        self.assertEqual(
+            (await owner.native_update_request(replace(request, operation="cancel_update"))).state,
+            "unavailable",
+        )
+        stop.assert_called_once_with()
+        with self.assertRaises(ServerUpdatePreparationUnavailable):
+            owner.resume_after_update(owner._hold)
+        self.assertEqual(self.first.releases, 0)
+
+    async def test_stop_requires_ready_hold_and_rechecks_actual_work(self):
+        owner = self.make_owner()
+        stop = Mock(return_value=True)
+        owner.bind_native_stop_requester(stop)
+        request = self.request()
+        command = replace(request, operation="stop_update")
+        self.assertEqual((await owner.native_update_request(command)).state, "unavailable")
+        await owner.native_update_request(request)
+        self.assertEqual((await owner.native_update_request(command)).state, "unavailable")
+        await owner._native_attempts[request.update_id].task
+        self.computer_busy = True
+        self.assertEqual((await owner.native_update_request(command)).state, "unavailable")
+        stop.assert_not_called()
+        self.computer_busy = False
+        await owner.native_update_request(replace(request, operation="cancel_update"))
+        self.assert_intake_open()
+
+    async def test_unknown_latch_return_cannot_become_reversible_refusal(self):
+        owner = self.make_owner()
+        owner.bind_native_stop_requester(lambda: None)
+        request = self.request()
+        await owner.native_update_request(request)
+        await owner._native_attempts[request.update_id].task
+        self.assertEqual(
+            (await owner.native_update_request(replace(request, operation="stop_update"))).state,
+            "unavailable",
+        )
+        self.assertEqual(
+            (await owner.native_update_request(replace(request, operation="cancel_update"))).state,
+            "unavailable",
+        )
+        self.assertIsNotNone(owner._hold)
+
+    async def test_definite_latch_refusal_remains_reversible_but_uncertain_dispatch_does_not(self):
+        for raises in (False, True):
+            with self.subTest(raises=raises):
+                owner = self.make_owner()
+                stop = Mock(
+                    side_effect=RuntimeError("uncertain") if raises else None, return_value=False
+                )
+                owner.bind_native_stop_requester(stop)
+                request = self.request()
+                await owner.native_update_request(request)
+                await owner._native_attempts[request.update_id].task
+                command = replace(request, operation="stop_update")
+                if raises:
+                    with self.assertRaises(RuntimeError):
+                        await owner.native_update_request(command)
+                else:
+                    self.assertEqual(
+                        (await owner.native_update_request(command)).state, "unavailable"
+                    )
+                inspection = await owner.native_update_request(
+                    replace(request, operation="inspect_update")
+                )
+                self.assertEqual(inspection.state, "unavailable" if raises else "ready")
+                cancelled = await owner.native_update_request(
+                    replace(request, operation="cancel_update")
+                )
+                self.assertEqual(cancelled.state, "unavailable" if raises else "cancelled")
+                if not raises:
+                    self.assert_intake_open()
+
 
 class NativeUpdateValidationTests(unittest.TestCase):
     def request(self):
@@ -224,6 +313,14 @@ class NativeUpdateValidationTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaises(WebShellControlError):
                 replace(result, **changes).require_response_to(request)
+
+    def test_shutdown_response_cannot_assert_preparation_or_cancellation(self):
+        request = replace(self.request(), operation="stop_update")
+        for state in ("idle", "preparing", "ready", "postponed", "cancelling", "cancelled"):
+            with self.subTest(state=state), self.assertRaises(WebShellControlError):
+                WebShellUpdateResult.for_request(
+                    request, generation_id=request.generation_id, state=state
+                )
 
     def test_cancel_response_cannot_assert_update_readiness(self):
         request = replace(self.request(), operation="cancel_update")

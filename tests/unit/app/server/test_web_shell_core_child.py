@@ -33,6 +33,19 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         # child processes below independently select their native accept adapter.
         self.enterContext(patch.object(web_shell_core_child, "_WINDOWS_RETAINED_LISTENER", False))
 
+    def test_update_stop_cannot_be_upgraded_into_restart_or_replace_an_armed_restart(self):
+        latch = SupervisedRuntimeRolloverLatch()
+        self.assertTrue(latch.request_update_stop())
+        self.assertTrue(latch.update_stop)
+        self.assertFalse(latch.request())
+        self.assertFalse(latch.request_operator_restart())
+        self.assertFalse(latch.request_update_stop())
+        self.assertFalse(latch.operator_restart)
+        other = SupervisedRuntimeRolloverLatch()
+        self.assertTrue(other.request_operator_restart())
+        self.assertFalse(other.request_update_stop())
+        self.assertFalse(other.update_stop)
+
     def test_runtime_rollover_latch_is_single_flight_under_concurrency(self) -> None:
         latch = SupervisedRuntimeRolloverLatch()
         barrier = threading.Barrier(8)

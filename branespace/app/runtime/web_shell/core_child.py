@@ -38,6 +38,7 @@ from branespace.app.server.application.web_shell_core_child import (
 from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
 from .processes import (
+    CORE_UPDATE_STOP_EXIT_CODE,
     _adopt_windows_child_pipes,
     _close_quietly,
 )
@@ -98,6 +99,9 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
             if launch_url is not None:
                 raise WebShellCoreChildError("unexpected trusted Web Shell launch was issued.")
             initial_launch = None
+        app.state.update_preparation.bind_native_stop_requester(
+            runtime_rollover_latch.request_update_stop
+        )
         control_thread = _start_core_control_server(control, app=app)
 
         def publish_ready() -> None:
@@ -122,6 +126,8 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
         )
         if not runtime_rollover_completed:
             return 0
+        if runtime_rollover_latch.update_stop:
+            return CORE_UPDATE_STOP_EXIT_CODE
         return (
             _CORE_OPERATOR_RESTART_EXIT_CODE
             if runtime_rollover_latch.operator_restart

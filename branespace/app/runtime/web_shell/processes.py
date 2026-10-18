@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -13,7 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from .control import WebShellControlError, WebShellUpdateResult
+
 WEB_SHELL_PROCESS_POLL_SECONDS = 0.1
+CORE_UPDATE_STOP_EXIT_CODE = 77
+CORE_SHUTDOWN_SECONDS = 210.0
+WEB_SHELL_SHUTDOWN_SECONDS = 3.0
+FORCED_PROCESS_EXIT_SECONDS = 2.0
 
 MAX_CHILD_DIAGNOSTIC_TAIL_BYTES = 64 * 1024
 _SPAWN_LOCK = threading.Lock()
@@ -316,3 +323,132 @@ def _shell_environment(runtime_root: Path) -> dict[str, str]:
 def _close_quietly(descriptor: int) -> None:
     with suppress(OSError):
         os.close(descriptor)
+
+
+def _shutdown_children(children: list[_Child]) -> None:
+    by_role = {child.role: child for child in children}
+    ordered = [by_role[role] for role in ("Shell", "Core") if role in by_role]
+    for child in ordered:
+        descriptor, child.parent_liveness_descriptor = child.parent_liveness_descriptor, -1
+        _close_quietly(descriptor)
+        channel, child.control = child.control, None
+        if channel is not None:
+            with suppress(OSError):
+                channel.close()
+    failure: BaseException | None = None
+    for child in ordered:
+        grace = CORE_SHUTDOWN_SECONDS if child.role == "Core" else WEB_SHELL_SHUTDOWN_SECONDS
+        try:
+            _settle_child(child, grace_seconds=grace)
+        except BaseException as exc:
+            if failure is None:
+                failure = exc
+    for child in ordered:
+        if child.process.poll() is not None:
+            child.output.join()
+            child.errors.join()
+        elif failure is None:
+            failure = WebShellLaunchError("Web Shell child settlement is incomplete.")
+    if failure is not None:
+        raise failure
+
+
+def _settle_child(child: _Child, *, grace_seconds: float) -> None:
+    process = child.process
+    if process.poll() is not None:
+        return
+    if os.name != "nt":
+        _signal_group(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=grace_seconds)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    if os.name == "nt":
+        # Parent-liveness EOF requested graceful exit. Escalate only against
+        # this retained child handle after the existing settlement deadline.
+        process.kill()
+    else:
+        _signal_group(process.pid, signal.SIGKILL)
+    try:
+        process.wait(timeout=FORCED_PROCESS_EXIT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise WebShellLaunchError(f"{child.role} process cleanup is incomplete.") from exc
+
+
+def _signal_group(pid: int, signal_number: int) -> None:
+    with suppress(ProcessLookupError):
+        os.killpg(pid, signal_number)
+
+
+class PreparedUpdateShutdown:
+    """Retain one exact update and its child handles through observed exit.
+
+    This is process settlement only. The live supervisor retains its home and
+    storage custody; no installer intent or file-replacement authority is issued.
+    """
+
+    def __init__(self, request, children):
+        by_role = {child.role: child for child in children}
+        if len(children) != 2 or set(by_role) != {"Core", "Shell"}:
+            raise WebShellControlError("Update child custody is unavailable.")
+        if any(child.process.poll() is not None for child in children):
+            raise WebShellControlError("Update child custody changed.")
+        self.request = request
+        self.core, self.shell = by_role["Core"], by_role["Shell"]
+        self._lock = threading.Lock()
+        self._acknowledged = self._shell_requested = self._failed = False
+
+    def acknowledge(self, result):
+        result.require_response_to(self.request)
+        with self._lock:
+            self._acknowledged = result.state == "stopping"
+
+    def result(self, request=None):
+        request = self.request if request is None else request
+        with self._lock:
+            matching = not request.update_id or (
+                request.generation_id == self.request.generation_id
+                and request.update_id == self.request.update_id
+                and request.selection_digest == self.request.selection_digest
+            )
+            if not matching or request.operation == "cancel_update":
+                return WebShellUpdateResult.for_request(request, state="unavailable")
+            state = self._observe()
+            return WebShellUpdateResult(
+                request.request_id,
+                request.operation,
+                self.request.generation_id,
+                self.request.update_id,
+                self.request.selection_digest,
+                state,
+            )
+
+    def _observe(self):
+        if self._failed:
+            return "unavailable"
+        code = self.core.process.poll()
+        if code is None:
+            return "stopping" if self._acknowledged else "unavailable"
+        if code != CORE_UPDATE_STOP_EXIT_CODE:
+            self._failed = True
+            return "unavailable"
+        if not self._shell_requested:
+            if self.shell.process.poll() is not None:
+                self._failed = True
+                return "unavailable"
+            descriptor = self.shell.parent_liveness_descriptor
+            self.shell.parent_liveness_descriptor = -1
+            try:
+                os.close(descriptor)
+            except OSError:
+                self._failed = True
+                return "unavailable"
+            self._shell_requested = True
+        code = self.shell.process.poll()
+        if code is None:
+            return "stopping"
+        if code != 0:
+            self._failed = True
+            return "unavailable"
+        return "stopped"

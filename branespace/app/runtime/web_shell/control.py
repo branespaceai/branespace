@@ -384,12 +384,14 @@ _UPDATE_FIELDS = frozenset(
         "selection_digest",
     )
 )
-_UPDATE_OPERATIONS = frozenset(("inspect_update", "prepare_update", "cancel_update"))
+_UPDATE_OPERATIONS = frozenset(("inspect_update", "prepare_update", "cancel_update", "stop_update"))
 _UPDATE_STATES = frozenset(
     (
         "idle",
         "preparing",
         "ready",
+        "stopping",
+        "stopped",
         "postponed",
         "cancelling",
         "cancelled",
@@ -466,6 +468,12 @@ class WebShellUpdateResult:
             "unavailable",
         }:
             raise WebShellControlError("Update cancellation response is invalid.")
+        if self.operation == "stop_update" and self.state not in {
+            "stopping",
+            "stopped",
+            "unavailable",
+        }:
+            raise WebShellControlError("Update shutdown response is invalid.")
         if self.generation_id or self.state != "unavailable":
             _uuid(self.generation_id)
         if self.state == "idle":

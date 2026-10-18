@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import os
-import signal
 import socket
-import subprocess
 import sys
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from contextlib import AbstractContextManager, ExitStack, suppress
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -71,8 +70,11 @@ from .installed_endpoints import (
     _reserve_loopback_listener,
 )
 from .processes import (
+    CORE_SHUTDOWN_SECONDS,
     WEB_SHELL_PROCESS_POLL_SECONDS,
+    WEB_SHELL_SHUTDOWN_SECONDS,
     CoreLaunchSpec,
+    PreparedUpdateShutdown,
     _Child,
     _child,
     _close_quietly,
@@ -81,6 +83,7 @@ from .processes import (
     _popen,
     _private_pipe,
     _shell_environment,
+    _shutdown_children,
 )
 from .processes import (
     WebShellLaunchError as WebShellLaunchError,
@@ -91,15 +94,6 @@ from .processes import (
 from .processes import (
     WebShellRuntimeAlreadyActiveError as WebShellRuntimeAlreadyActiveError,
 )
-
-WEB_SHELL_SHUTDOWN_SECONDS = 3.0
-
-
-CORE_SHUTDOWN_SECONDS = 210.0
-
-
-FORCED_PROCESS_EXIT_SECONDS = 2.0
-
 
 WEB_SHELL_CHILD_RESTART_LIMIT = 3
 
@@ -138,6 +132,7 @@ class WebShellSession:
         "_supervisor_lifetime_id",
         "_shutdown_requested",
         "_storage_runtime_gate",
+        "_update_shutdown",
     )
 
     def __init__(
@@ -158,6 +153,7 @@ class WebShellSession:
         storage_runtime_gate: AbstractContextManager[None],
     ) -> None:
         self._children = children
+        self._update_shutdown = None
         self._materialized = materialized
         self._runtime_parent = runtime_parent
         self._core_listener = core_listener
@@ -198,6 +194,11 @@ class WebShellSession:
                     if self._closed:
                         raise WebShellLaunchError("Web Shell session is already closed.")
                     children = list(self._children)
+                    update = self._update_shutdown
+                if update is not None:
+                    update.result()
+                    self._shutdown_requested.wait(WEB_SHELL_PROCESS_POLL_SECONDS)
+                    continue
                 for child in children:
                     status = child.process.poll()
                     if status is not None:
@@ -216,7 +217,7 @@ class WebShellSession:
                             if planned_rollover
                             else self._restart_children_until_ready()
                         )
-                        if restarted:
+                        if restarted or self._update_shutdown is not None:
                             break
                         return 1
                 else:
@@ -279,6 +280,8 @@ class WebShellSession:
                     self._children = children
                 raise
 
+        if self._update_shutdown is not None:
+            return False
         if consume_restart_budget:
             if self._restart_limit_reached():
                 return False
@@ -412,7 +415,7 @@ class WebShellSession:
     ) -> WebShellControlResult | WebShellUpdateResult:
         if type(request) is WebShellUpdateRequest:
             try:
-                return self._exchange_core_control(request)
+                return self._handle_update_control(request)
             except WebShellControlError:
                 return WebShellUpdateResult.for_request(request, state="unavailable")
         if request.operation in {"open", "status"}:
@@ -485,6 +488,43 @@ class WebShellSession:
                 )
             self._shutdown_requested.set()
         return result
+
+    def _handle_update_control(self, request):
+        with self._lifecycle_lock:
+            if self._closed or self._shutdown_requested.is_set():
+                raise WebShellControlError("Runtime shutdown has already begun.")
+            if self._update_shutdown is not None:
+                return self._update_shutdown.result(request)
+            if request.operation != "stop_update":
+                return self._exchange_core_control(request)
+            inspected = self._exchange_core_control(replace(request, operation="inspect_update"))
+            if inspected.state != "ready":
+                return WebShellUpdateResult.for_request(request, state="unavailable")
+            with self._lock:
+                update = PreparedUpdateShutdown(request, self._children)
+                self._update_shutdown = update
+            # Retain the exact child handles before sending. A missing reply
+            # cannot restart this generation or become replacement readiness.
+            try:
+                result = self._exchange_core_control(request)
+            except WebShellControlError:
+                pass
+            else:
+                update.acknowledge(result)
+                if result.state == "unavailable":
+                    # Only a fresh exact ready result proves exit was not
+                    # committed. An uncertain exchange keeps custody retained.
+                    try:
+                        fresh = self._exchange_core_control(
+                            replace(request, operation="inspect_update")
+                        )
+                    except WebShellControlError:
+                        pass
+                    else:
+                        if fresh.state == "ready":
+                            self._update_shutdown = None
+                            return result
+            return update.result(request)
 
     def _exchange_core_control(
         self,
@@ -898,62 +938,6 @@ def _spawn_shell(
     _close_quietly(parent_death_read)
     del release  # The child receives only the verified materialization and exact coordinates.
     return _child("Shell", process, parent_death_write), ready_read
-
-
-def _shutdown_children(children: list[_Child]) -> None:
-    by_role = {child.role: child for child in children}
-    ordered = [by_role[role] for role in ("Shell", "Core") if role in by_role]
-    for child in ordered:
-        descriptor, child.parent_liveness_descriptor = child.parent_liveness_descriptor, -1
-        _close_quietly(descriptor)
-        channel, child.control = child.control, None
-        if channel is not None:
-            with suppress(OSError):
-                channel.close()
-    failure: BaseException | None = None
-    for child in ordered:
-        grace = CORE_SHUTDOWN_SECONDS if child.role == "Core" else WEB_SHELL_SHUTDOWN_SECONDS
-        try:
-            _settle_child(child, grace_seconds=grace)
-        except BaseException as exc:
-            if failure is None:
-                failure = exc
-    for child in ordered:
-        if child.process.poll() is not None:
-            child.output.join()
-            child.errors.join()
-        elif failure is None:
-            failure = WebShellLaunchError("Web Shell child settlement is incomplete.")
-    if failure is not None:
-        raise failure
-
-
-def _settle_child(child: _Child, *, grace_seconds: float) -> None:
-    process = child.process
-    if process.poll() is not None:
-        return
-    if os.name != "nt":
-        _signal_group(process.pid, signal.SIGTERM)
-    try:
-        process.wait(timeout=grace_seconds)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    if os.name == "nt":
-        # Parent-liveness EOF requested graceful exit. Escalate only against
-        # this retained child handle after the existing settlement deadline.
-        process.kill()
-    else:
-        _signal_group(process.pid, signal.SIGKILL)
-    try:
-        process.wait(timeout=FORCED_PROCESS_EXIT_SECONDS)
-    except subprocess.TimeoutExpired as exc:
-        raise WebShellLaunchError(f"{child.role} process cleanup is incomplete.") from exc
-
-
-def _signal_group(pid: int, signal_number: int) -> None:
-    with suppress(ProcessLookupError):
-        os.killpg(pid, signal_number)
 
 
 def _validate_launch_spec(spec: WebShellLaunchSpec) -> None:
