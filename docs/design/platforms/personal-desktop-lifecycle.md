@@ -8816,3 +8816,66 @@ coverage, scale/deadline treatment, Windows archive custody and normal-update
 integration remain open as recorded above. Existing native restoration tests were
 not rerun here: the new work captures a backup and does not implement personal
 replacement or demonstrate its complete recovery route.
+
+### R&D checkpoint — native SQLite database archive (2026-10-18)
+
+The SQLite adapter now has a native database-copy primitive and inert archive
+verification, using Python's SQLite backup API. A separate `BEGIN IMMEDIATE`
+control transaction excludes ordinary writers and DDL while the read connection
+supplies a coherent native copy. Capture retains that exclusion through the
+caller's context; source replacement, lost transaction custody, expired deadlines
+or failed exit cannot be reported as a completed snapshot. Opening this path
+observes the existing DELETE journal policy without silently converting a WAL
+source. The host remains responsible for personal process maintenance and the
+independent history anchor; this primitive does not admit a managed namespace.
+
+The source and copy must have the exact selected identity/history, current
+migration ledger and shipped native schema. Plugin record tables are accepted by
+canonical preparation receipts and their exact definition digests, including
+retained pending preparation; a name prefix grants nothing. Native integrity and
+foreign-key checks, streamed row fingerprints, event head and the actual
+`sqlite_sequence` high-water values bind the copied database. The implementation
+builds the fixed catalog from the shipped migrations in an isolated in-memory
+schema; it never executes archive-supplied SQL or loads a plugin to verify it.
+
+Database pages are copied through the native API. File hashing uses bounded
+1 MiB buffers; there is no database-file size cap in this primitive. Private,
+exclusive archive creation, held descriptors, source/destination identity checks,
+readback and file/directory synchronization precede success. Existing files,
+symlinks and hardlinks are not overwritten. FIFO input is rejected without
+waiting for a writer. Cancellation may leave an owned partial native file, but
+no successful artifact or completion manifest is returned from the failing call.
+
+Focused evidence in disposable homes only:
+
+- Initial native-copy scenario completed export and matching fingerprint readback,
+  then exposed a test-fixture mistake: `events` does not use SQLite AUTOINCREMENT.
+  The corrected scenario uses the real `memory_corpus_retentions` allocator with
+  a high-water value above its existing rows; no implementation change was needed
+  for native counter preservation.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_archive`
+  passed the first **8 tests in 4.939 seconds**, then the expanded **11 tests in
+  7.174 seconds**. These runs covered actual backup, competing writer/DDL
+  exclusion, changed bytes/history/schema, plugin table preparation, existing
+  paths, cancellation, source-lock loss, deadlines, destination replacement and
+  directory privacy loss.
+- After the journal-policy and special-file review corrections,
+  `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_archive tests.integration.substrate.restore.native.test_history.SQLiteStorageHistoryTests`
+  passed **42 tests in 24.890 seconds** (13 native archive and 29 existing history
+  scenarios). The FIFO check uses a three-second subprocess timeout, so a
+  regression cannot indefinitely hang this check.
+- `python -B -m unittest -q tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`
+  passed **7 tests in 0.914 seconds**. Scoped Ruff and directory/source-line
+  structure checks passed for both affected adapter directories and the new
+  test directory.
+
+This is an adapter foundation, not a completed user backup/recovery workflow.
+SQLite still needs the `PersonalCoreStorageBackup` composition, exact physical
+object roster, retained review/deletion continuity, and explicit restoration
+integration. The existing CLI/UI still uses the earlier local snapshot path.
+Windows archive custody, general large-database timing and release qualification
+were not exercised. The current 300-second snapshot budget and inherited
+256-table fingerprint roster remain bounded R&D profile limits; neither is a
+claim of unrestricted database-scale support. The real dev home and selected
+database were not used or modified. No release artifacts, compatibility locks
+or canonical evidence were regenerated.
