@@ -566,6 +566,16 @@ class PostgreSQLRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("BRANESPACE_TEST_ORACLE_FIXTURE"), "disposable Oracle required")
 class OracleRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
+    def test_native_archive_restores_report_and_exact_contact_history(self):
+        from branespace.data_layer.oracle.runtime import archive
+        from tests.integration.substrate.restore.oracle.test_record_lifecycle import (
+            disposable_profile,
+        )
+
+        # R&D capture from this fresh schema; the release profile stays unchanged.
+        disposable_profile(self.native_records)
+        self.assert_native_archive_preserves_report(archive)
+
     def setUp(self):
         self.setup_records(self.setup_native_records)
 
@@ -584,6 +594,16 @@ class OracleRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("BRANESPACE_TEST_MYSQL_FIXTURE"), "disposable MySQL required")
 class MySQLRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
+    def test_native_archive_restores_report_and_exact_contact_history(self):
+        from branespace.data_layer.mysql.runtime import archive
+        from tests.integration.substrate.restore.mysql.test_record_lifecycle import (
+            disposable_profile,
+        )
+
+        # R&D capture from this fresh schema; the release profile stays unchanged.
+        disposable_profile(self.native_records)
+        self.assert_native_archive_preserves_report(archive)
+
     def setUp(self):
         self.setup_records(self.setup_native_records)
 

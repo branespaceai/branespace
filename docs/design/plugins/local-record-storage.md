@@ -5,34 +5,41 @@ databases. ADR-150/175 and coordinated ADR-013/154 metadata record the accepted
 boundary. This design remains non-authoritative implementation material, not
 release qualification.
 
-## Concrete remaining gap
+## Current implementation and remaining gaps
 
-SQLite, PostgreSQL, Oracle and MySQL ordinary record writes and reads now use
-prepared native fields through a typed selected-session port. Create/replace
-publish fields atomically with the canonical graph and retained encoding; reads
-no longer decode that encoding. SQL Server now has selected-session field and
-operator-preparation wiring, but the fresh native database workflow has not run.
-Its admitted catalog fingerprint still predates the unified schema; complete
-native recovery and changing-catalog backup/restore remain unfinished. It has no
-serialized fallback. The
-existing `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
-projection, separate from complete native business fields. Running-service
-maintenance orchestration and the report/reference correction below also remain.
+SQLite, PostgreSQL, Oracle and MySQL record writes and reads use prepared native
+fields through a typed selected-session port. The actual CRM worker now creates
+contacts, saves a typed query report, replaces its source and tombstones it while
+preserving the report's exact historical references on each of those providers.
+Create/replace publish fields atomically with the canonical graph and retained
+encoding; reads no longer decode that encoding. SQLite, PostgreSQL, Oracle and
+MySQL also have actual CRM recovery evidence from disposable rehearsals. The native archive
+checks use fresh-schema test profiles; release fingerprints remain unchanged.
 
-Source inspection of official plugin commit `95e152f568246b74e8f56c3da6d28b28c5bc6c6c`
-found these current consumers:
+SQL Server has selected-session field and operator-preparation wiring, but its
+fresh native database workflow has not run. Its admitted catalog fingerprint
+still predates the unified schema; complete native recovery and changing-catalog
+backup/restore remain unfinished. It has no serialized fallback. The existing
+`DomainRecordProjectionStore` remains an identity, lifecycle and derived display
+projection, separate from complete native business fields. Automatic idle-service
+schema preparation, plugin-owner normalization review, permanent record deletion
+and the complete disposable installation/update/recovery workflow remain open.
+
+The initial audit of official plugin commit
+`95e152f568246b74e8f56c3da6d28b28c5bc6c6c` found these consumers:
 
 | Plugin | Record types | Top-level scalar fields | Array fields | Declared references |
 | --- | ---: | ---: | ---: | ---: |
 | Simple CRM | 6 | 54 | 5 | 8 |
 | Simple ERP | 8 | 69 | 3 | 9 |
 
-The fields are declared in each plugin's inert `plugin.json`. Most arrays contain
-ordered tags. CRM also has a saved contact report with selected-field names and
-up to fifty historical result rows. Those rows contain record ID and revision
-values but currently have no declared historical reference. Its `query_json`
-string encodes a plugin-owned query structure. Treating those values as opaque
-would hide further relationships rather than complete the owner's correction.
+Each plugin owns its inert `plugin.json` field declarations. Most arrays contain
+ordered tags. The audit also identified CRM's serialized query and undeclared
+historical report references. Plugin commit `17d5b3e` replaces those with
+`crm.query_report.v2`: typed query conditions and ordered result rows with exact
+historical references. The checkpoints below preserve the implementation and
+verification history. Native field compilation alone does not prove every
+plugin's model satisfies its business normalization requirements.
 
 The two real consumers justify shared schema handling. Copying their field names
 into Core would break ADR-150's plugin ownership; using a generic EAV or JSON
@@ -1378,3 +1385,53 @@ schema still need a native run: Jump Desktop's picture was available, but input
 returned `noWindowsAvailable`; the prior local emulated server had failed during
 startup, so it was not rerun unchanged. Full lifecycle integration, permanent
 record deletion and release qualification remain unfinished.
+
+
+## Actual CRM archive recovery on Oracle and MySQL — 2026-10-18
+
+R&D only. Two focused integration cases now run the installed CRM worker through
+contact creation, a saved typed query report, source replacement and logical
+deletion, followed by the selected adapter's native archive and restore. They
+verify the original report and its exact retained contact revision, prepared
+native fields, private owner, and rejection of a provider bound to the departed
+database history. The historical reference remains valid after its source leaves
+active use. These checks exercise logical deletion; permanent deletion remains
+the separate gap documented above.
+
+The initial runs reached archive capture and refused the checked-in recovery
+fingerprints, which predate the fresh unified schema. Failure evidence is retained
+in `/private/tmp/brane-crm-oracle-archive-20261018.log` and
+`/private/tmp/brane-crm-mysql-archive-20261018.log`. The tests now use the existing
+provider-specific `disposable_profile` fixture, captured from a newly created
+schema before the worker scenario. Catalog checks and native-object validation
+remain active. No runtime implementation or release fingerprint changed.
+
+Both corrected scenarios passed:
+
+```sh
+export BRANESPACE_TEST_BUSINESS_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017
+export BRANESPACE_TEST_ENGINE_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-worker-observed.py \
+  tests.integration.domain_records.test_selected_tool_service.OracleRecordToolTests.test_native_archive_restores_report_and_exact_contact_history
+# 1 passed, 139.908 seconds.
+
+PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-mysql-record-2g.py \
+  tests.integration.domain_records.test_selected_tool_service.MySQLRecordToolTests.test_native_archive_restores_report_and_exact_contact_history
+# 1 passed, 106.836 seconds.
+```
+
+The corrected outputs are retained in
+`/private/tmp/brane-crm-oracle-archive-profile-20261018.log` and
+`/private/tmp/brane-crm-mysql-archive-profile-20261018.log`. Both disposable runners
+completed successfully, including their owned-resource cleanup paths. Ruff,
+formatting, the affected test-directory structure check and `git diff --check`
+passed. No exhaustive suite or release qualification was run for this test-only
+change.
+
+SQL Server's fresh native schema and recovery remain unverified. Jump Desktop
+returned `cgWindowNotFound` on this turn's access check; no remote action ran.
+The complete installation/update/recovery workflow, automatic idle schema
+preparation, plugin-owner normalization review and permanent deletion remain
+open. These focused archive results do not establish complete release readiness.

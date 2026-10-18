@@ -1,5 +1,6 @@
 """Installed CRM tools and an actual worker against the selected Core store."""
 
+import asyncio
 import json
 import tempfile
 from dataclasses import replace
@@ -129,6 +130,103 @@ class SelectedRecordToolFixture(ToolResultFixture):
             ]
         )
         return turn, captured
+
+    def assert_native_archive_preserves_report(self, archive_api):
+        from branespace.kernel.domain.extensions.domain_records import (
+            domain_record_declaration_digest,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        turn, (contact_id,) = self.capture_contact_report_history()
+        self.assertEqual(turn.state.value, "completed")
+        request = self.record_type.schema_request
+        declaration = next(
+            item for item in request.declarations if item.record_type_id == "crm.query_report.v2"
+        )
+        arguments = self.record_arguments() | {
+            "record_type_id": declaration.record_type_id,
+            "declaration_digest": domain_record_declaration_digest(request.plugin_id, declaration),
+        }
+        (saved,) = query_domain_records(**arguments, limit=50, cursor=None).records
+        original = read_domain_record(**arguments, record_id=saved.record_id)
+        with self.records.snapshot() as session:
+            source = session.record_fields.resolve_version(
+                request=request, record_type_id="crm.contact.v2", record_id=contact_id, revision=1
+            )
+        self.assertEqual(original.document["rows"][0]["revision"], 1)
+        self.assertEqual(self.read_contacts().records, ())
+        asyncio.run(self.mounted.stop())
+
+        native = self.native_records
+        history = native.enroll()
+        old_provider = native.provider(history)
+        old_reader = CoreLocalRecordStorage(
+            self.home, provider=old_provider, expected_history=history
+        )
+        arguments["storage"] = old_reader
+        self.assertEqual(
+            read_domain_record(**arguments, record_id=saved.record_id).document, original.document
+        )
+        namespace = native.bound_namespace(history)
+        departed = namespace.drain()
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        archive = directory / "crm.archive"
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            artifact = archive_api.export_core(snapshot, archive)
+        self.assertTrue(
+            any(name.lower().startswith("dr_") for name, _ in artifact.fingerprint.table_counts)
+        )
+        transition = replace(
+            native.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+            backup_event_id=artifact.fingerprint.event_id,
+            backup_event_sequence=artifact.fingerprint.event_sequence,
+        )
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with archive_api.prepare_replacement(
+                lease,
+                archive_path=archive,
+                expected_archive_digest=artifact.archive_digest,
+                expected_fingerprint=artifact.fingerprint,
+            ) as prepared:
+                self.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_session, scope):
+                restored = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, restored)
+        with (
+            self.assertRaisesRegex(CoreStorageUnavailable, "history differs"),
+            old_provider.session(),
+        ):
+            self.fail("The prior history reader admitted the replacement.")
+        reader = CoreLocalRecordStorage(
+            self.home, provider=native.provider(restored), expected_history=restored
+        )
+        arguments["storage"] = reader
+        recovered = read_domain_record(**arguments, record_id=saved.record_id)
+        self.assertEqual(recovered.document, original.document)
+        self.assertEqual(recovered.record.record_id, saved.record_id)
+        with reader.snapshot() as session:
+            session.record_fields.require_prepared(request)
+            self.assertEqual(
+                session.record_fields.resolve_version(
+                    request=request,
+                    record_type_id="crm.contact.v2",
+                    record_id=contact_id,
+                    revision=1,
+                ),
+                source,
+            )
+            self.assertEqual(
+                session.record_fields.read(
+                    request=request, record_type_id="crm.contact.v2", version=source.key
+                )["full_name"],
+                recovered.document["rows"][0]["full_name"],
+            )
+        self.assertEqual(reader.principal, old_reader.principal)
 
     def prepare_fixture_record_schema(self, plugin_id):
         from branespace.app.runtime.plugins.sources import (
