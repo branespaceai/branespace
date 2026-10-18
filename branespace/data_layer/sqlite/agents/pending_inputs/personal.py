@@ -759,12 +759,12 @@ class SQLitePersonalPendingInputStore:
             raise PendingInputConflict("Personal route projection is unavailable.")
         events = tuple(event_from_row(item) for item in rows)
         current = _route_facts(events)
-        self._history.fact_history(
+        history = self._history.fact_history(
             events[0].sequence, last_sequence=events[-1].sequence, scope=self._scope
         )
         self._owner(current.session_id)
         brane = self._branes.get_brane(attempt_id)
-        self._route_projection(row, current, events[-1].id)
+        self._route_projection(row, current, events[-1].id, history)
         if (
             brane is None
             or brane.brane_type != ROUTING_ATTEMPT_BRANE
@@ -779,7 +779,7 @@ class SQLitePersonalPendingInputStore:
             self._require_relation(attempt_id, "turn", current.turn_id, events[-1].id, routing=True)
         return current, events[-1].sequence
 
-    def _route_projection(self, row, current, event_id):
+    def _route_projection(self, row, current, event_id, history):
         if row is None or row["attempt_id"] is None:
             raise PendingInputConflict("Personal route projection is unavailable.")
         normalized = dict(row)
@@ -793,6 +793,7 @@ class SQLitePersonalPendingInputStore:
             turn_id=current.turn_id,
             latest_event_id=event_id,
             payload_json=current.payload(),
+            history_transition_id=history.transition_event_id,
         )
         if normalized != expected:
             raise PendingInputConflict("Personal route contradicts canonical facts.")
@@ -809,6 +810,7 @@ class SQLitePersonalPendingInputStore:
             "turn_id",
             "latest_event_id",
             "payload_json",
+            "history_transition_id",
         )
         # Materialize each decoded identity once. Re-evaluating JSON identity
         # for every joined receipt made retained-history polling quadratic.
@@ -836,10 +838,10 @@ class SQLitePersonalPendingInputStore:
                     facts.append(event_from_row(row))
                     projection = {field: row["projected_" + field] for field in fields}
                 current = _route_facts(facts)
-                self._history.fact_history(
+                history = self._history.fact_history(
                     facts[0].sequence, last_sequence=facts[-1].sequence, scope=self._scope
                 )
-                self._route_projection(projection, current, facts[-1].id)
+                self._route_projection(projection, current, facts[-1].id, history)
                 if current.attempt_id != identity or current.session_id != session_id:
                     raise PendingInputConflict("Personal route inventory is unavailable.")
                 if current.state in {"reserved", "classifying", "selected", "dispatching"}:

@@ -146,6 +146,10 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
             "It cannot choose a newer revision or another target",
             "restart never blindly replays classification or target execution",
             "destination alone creates its ordinary Job/Run/Move identities",
+            "canonical current history bounds active routing reservations",
+            "owner recovery, mutation and target handoff",
+            "Historical receipts remain inspectable in their recorded state",
+            "An old request key reads its historical receipt and cannot resume it",
         ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, self.text)

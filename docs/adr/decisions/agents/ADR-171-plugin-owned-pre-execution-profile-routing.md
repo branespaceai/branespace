@@ -40,6 +40,9 @@ canonical scheduled occurrence admission and its explicit, finite deferred
 local presentation authority. Only ADR-172's named scheduling boundary changes;
 ordinary execution, browser authority and per-effect permissions remain exact.
 
+Amended by ADR-175 on 2026-10-18: personal recovery retains historical routing
+receipts without adopting their reservations, mutation or handoff authority.
+
 ## Context
 
 A user may want a simple request handled by Basic Inference and a task requiring
@@ -317,6 +320,12 @@ and archive/deletion fences apply before new admissions. The destination alone
 creates its ordinary Job/Run/Move identities and follows its existing failure,
 approval and recovery rules. This is an idempotent acceptance handoff, not an
 Agent resume protocol or new child-agent boundary.
+
+After ADR-175 personal recovery, canonical current history bounds active routing
+reservations, owner recovery, mutation and target handoff. Historical receipts
+remain inspectable in their recorded state; restoring a backup does not invent a
+failure or unknown outcome. An old request key reads its historical receipt and
+cannot resume it. Fresh requests retain ordinary routing and destination checks.
 
 ## Alternatives And Consequences
 

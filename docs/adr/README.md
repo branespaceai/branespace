@@ -303,9 +303,11 @@ ADR-134 applies that approved recovery boundary to personal work: canonical curr
 history bounds worker selection, active-turn exclusion and input capacity; historical
 facts remain inspectable without mutation or replay. New personal work retains ordinary
 control defaults and permission checks, without managed enrollment or Resume authority.
+ADR-171 applies that history boundary to routing reservations, owner recovery and
+target handoff: historical receipts remain readable without mutation or replay.
 Personal remote update recovery is the concrete consumer; retained identity, ownership
 and recovery authority are durable. Managed conversion and deferral were the alternatives.
-This engine-independent choice fits ADR-175 with reciprocal ADR-162 metadata, not a new
+This engine-independent choice fits ADR-175 with reciprocal ADR-162/134/171 metadata, not a new
 number or normative companion; no identity retires and LEGACY-MAP remains unchanged.
 Implementation and qualification are separate.
 

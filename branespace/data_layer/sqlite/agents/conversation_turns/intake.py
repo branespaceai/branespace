@@ -174,4 +174,7 @@ class SQLiteDirectIntakeGuard:
                 for record in records:
                     record["payload_json"] = json.loads(record["payload_json"])
             rows.append(records)
+        events, rows[0] = SQLiteRoutingAttemptStore(
+            self._connection, self._transactions
+        )._current_intake(events, rows[0])
         return current_personal_inputs(self._connection, self._transactions, events, rows)

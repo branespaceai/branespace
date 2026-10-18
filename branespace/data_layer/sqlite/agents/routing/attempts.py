@@ -1,9 +1,10 @@
 """Canonical routing receipts and coherent native lookup projections."""
 
 import json
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from uuid import UUID, uuid5
 
+from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
@@ -23,6 +24,9 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_digest,
 )
+
+_CURRENT_TRANSITION = """(SELECT id FROM events
+WHERE event_type = 'kernel.storage.history_transitioned.v1' ORDER BY sequence DESC LIMIT 1)"""
 
 
 class SQLiteRoutingAttemptStore:
@@ -83,19 +87,36 @@ class SQLiteRoutingAttemptStore:
                 or projected != current.payload()
             ):
                 raise RoutingAttemptConflict("routing_attempt_projection_invalid")
+            history = SQLiteHistoryReader(self._connection, self._transactions).fact_history(
+                events[0].sequence, last_sequence=events[-1].sequence
+            )
+            if row["history_transition_id"] != history.transition_event_id:
+                raise RoutingAttemptConflict("routing_attempt_history_invalid")
             self._require_relation(current, "conversation", current.session_id, events[0].id)
             if current.turn_id is not None:
                 self._require_relation(current, "turn", current.turn_id, events[-1].id)
             return current
 
-    def _records(self, projected, canonical, values=(), *, limit=2, descending=False):
+    def _is_current(self, record):
+        # Call only after get() has proved the projection against canonical facts.
+        return bool(
+            self._db.execute(
+                "SELECT history_transition_id IS "
+                + _CURRENT_TRANSITION
+                + " FROM conversation_routing_attempts WHERE attempt_id = ?",
+                (record.attempt_id,),
+            ).fetchone()[0]
+        )
+
+    def _records(
+        self, projected, canonical, values=(), *, limit=2, descending=False, current_only=False
+    ):
         # Only caller-owned constants enter predicates. Values remain bound.
-        # Canonical and projected inventories are joined before LIMIT, so a
-        # missing projection cannot make a reserved conversation appear idle.
+        # Validate canonical and projected candidates before excluding history
+        # or applying capacity; old receipts cannot starve current work or hide damage.
         order = "DESC" if descending else "ASC"
         with self._snapshot():
-            rows = self._db.execute(
-                f"""WITH facts AS (
+            query = f"""WITH facts AS (
                     SELECT json_extract(payload_json, '$.attempt_id') AS attempt_id,
                         json_extract(payload_json, '$.session_id') AS session_id,
                         json_extract(payload_json, '$.request_key_digest') AS request_key_digest,
@@ -113,13 +134,53 @@ class SQLiteRoutingAttemptStore:
                         WHERE facts.attempt_id = p.attempt_id), 0) AS born
                     FROM conversation_routing_attempts p WHERE {projected}
                 ) SELECT attempt_id, MIN(born) AS born FROM candidates GROUP BY attempt_id
-                    ORDER BY born {order}, attempt_id {order} LIMIT ?""",
-                (ROUTING_ATTEMPT_EVENT, *values, *values, limit),
-            ).fetchall()
-            records = tuple(self.get(row["attempt_id"]) for row in rows)
-            if any(record is None for record in records):
+                    ORDER BY born {order}, attempt_id {order}"""
+            records = []
+            with closing(
+                self._db.execute(query, (ROUTING_ATTEMPT_EVENT, *values, *values))
+            ) as cursor:
+                for row in cursor:
+                    record = self.get(row["attempt_id"])
+                    if record is None:
+                        raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+                    if not current_only or self._is_current(record):
+                        records.append(record)
+                        if len(records) == limit:
+                            break
+            return tuple(records)
+
+    def _current_intake(self, events, rows):
+        """Prove route lineage before excluding old native intake projections."""
+        identities = dict.fromkeys(
+            [
+                event.payload.get("attempt_id")
+                for event in events
+                if event.event_type == ROUTING_ATTEMPT_EVENT
+            ]
+            + [row["attempt_id"] for row in rows]
+        )
+        historical = set()
+        for identity in identities:
+            record = self.get(identity)
+            if record is None:
                 raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-            return records
+            if not self._is_current(record):
+                historical.add(identity)
+        return (
+            [
+                event
+                for event in events
+                if not (
+                    event.event_type == ROUTING_ATTEMPT_EVENT
+                    and event.payload.get("attempt_id") in historical
+                )
+            ],
+            [
+                {key: value for key, value in row.items() if key != "history_transition_id"}
+                for row in rows
+                if row["attempt_id"] not in historical
+            ],
+        )
 
     @staticmethod
     def _one(records):
@@ -151,6 +212,7 @@ class SQLiteRoutingAttemptStore:
                 "conversation_id = ? AND " + active,
                 "session_id = ? AND " + active,
                 (session_id,),
+                current_only=True,
             )
         )
         if record is not None and (
@@ -161,7 +223,7 @@ class SQLiteRoutingAttemptStore:
 
     def pending(self):
         active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
-        records = self._records(active, active, limit=64)
+        records = self._records(active, active, limit=64, current_only=True)
         if any(record.state not in ROUTING_ACTIVE_STATES for record in records):
             raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
         return records
@@ -199,7 +261,10 @@ class SQLiteRoutingAttemptStore:
         self._db.execute(
             """INSERT INTO conversation_routing_attempts
             (attempt_id, conversation_id, request_key_digest, state, revision, turn_id,
-             latest_event_id, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+             latest_event_id, payload_json, history_transition_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, """
+            + _CURRENT_TRANSITION
+            + ")",
             (
                 record.attempt_id,
                 record.session_id,
@@ -218,6 +283,8 @@ class SQLiteRoutingAttemptStore:
         self._writer(scope)
         if self.get(expected.attempt_id) != expected:
             raise RoutingAttemptConflict("routing_attempt_revision_changed")
+        if not self._is_current(expected):
+            raise RoutingAttemptConflict("routing_attempt_history_changed")
         current = expected.advance(**changes)
         event = self._append(current)
         self._db.execute(

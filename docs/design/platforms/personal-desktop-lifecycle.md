@@ -9314,3 +9314,59 @@ this queue correction does not qualify those backgrounds. Historical deletion cl
 public personal recovery controls, other providers' personal restoration, Windows
 archive custody, normal-update integration and the complete installed-desktop rehearsal
 also remain open. The main checkout, real dev home and release artifacts were untouched.
+
+
+### R&D checkpoint — personal SQLite routing after restoration (2026-10-18)
+
+A native personal restore reproduced an interrupted routing receipt still owning
+its conversation. The initial disposable regression failed because
+`active_for_conversation` returned the retained `dispatching` attempt. Startup
+recovery could also rewrite that historical receipt as a new unknown outcome.
+
+The approved personal no-replay boundary is now explicit in ADR-171/175 and the
+spine. SQLite derives each reservation's history from its canonical first event,
+checks the full event interval against the selected history reader, and enforces
+history-scoped active uniqueness and mutation guards in native constraints.
+Historical receipts remain readable by exact key and preserve their state. They
+cannot be advanced, handed to a destination or selected for current recovery.
+Current reservations retain ordinary restart settlement. Current intake excludes
+historical routes only after validating their provenance and projection. Candidate
+validation precedes current-work limits, so retained histories cannot exhaust the
+recovery batch or hide missing projections.
+
+A disposable native backup/restore followed by authenticated HTTP queue submission
+now executes a fresh request through the registered Engine and deterministic local
+model exactly once while retaining an old dispatching route. Another reopen and
+routing/queue recovery does not replay either request. The fixture explicitly grants
+fresh model authority; restoration grants none. This proves new ordinary execution
+beside historical routing, not an external classifier call or a complete desktop.
+
+Focused commands used the main checkout's `.venv/bin/python -B` from this worktree:
+
+- `-m unittest -v tests.integration.substrate.restore.sqlite.test_personal_routing_recovery tests.integration.agents.routing.test_selected_attempts.SQLiteRoutingAttemptStorageTests`:
+  **13 passed in 14.700 seconds**. Cases include native restore, duplicate keys,
+  target refusal, two successive restores, 65 old reservations, native mutation and
+  relabeling guards, missing historical projections and current transaction custody.
+  The selected-attempt fixture initially failed before its scenarios because its
+  borrowed setup lacked `prepare_target`; the shared contract now supplies it.
+- `-m unittest -v tests.integration.agents.routing.test_attempts tests.integration.agents.routing.test_selected_attempts.SQLiteRoutingAttemptStorageTests tests.architecture.conversations.test_accepted_profile_routing_adr`:
+  the eight ordinary routing and nine ADR checks passed in the initial combined
+  8.440-second run; the seven fixture errors were corrected and rerun above.
+- With `BRANESPACE_TEST_ENGINE_ROOT=/Users/ivansivak/dev/projects/branespace_plugins`,
+  `-m unittest -v tests.integration.substrate.restore.sqlite.test_personal_queue_worker_recovery tests.integration.agents.pending_inputs.test_routing_queue`:
+  **7 passed in 17.111 seconds**. The first worker invocation omitted that required
+  fixture root and failed its setup assertion before execution; the explicit-root
+  rerun exercises both restore scenarios and the existing routing/queue handoff cases.
+- `-m unittest -q tests.architecture.governance.test_accepted_identity_storage_adrs.AcceptedIdentityStorageAdrTests.test_decisions_pass_admission_and_reciprocal_spine tests.architecture.application.test_backup_storage_boundary`:
+  **9 passed in 0.157 seconds**. The same ADR check and the three persistence/kernel
+  import checks then passed in **7.188 seconds** after final formatting.
+
+There are **49 distinct passing focused checks**. Scoped Ruff, format, source/test
+structure and diff checks pass. No exhaustive suite, new release evidence or
+multi-engine personal-restore qualification was run. Native SQL and driver work
+remain inside the SQLite adapter; the selected storage interfaces are unchanged.
+
+Scheduled task/occurrence recovery, historical deletion cleanup, other providers'
+personal restoration, public recovery controls, Windows archive custody, normal
+update integration and the full installed rehearsal remain open. The real dev home,
+main checkout, official plugin sources and release pins were untouched.

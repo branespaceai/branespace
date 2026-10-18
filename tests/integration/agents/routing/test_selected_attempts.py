@@ -21,6 +21,7 @@ from tests.integration.substrate.persistence.test_conversation_storage import (
 
 
 class RoutingAttemptStorageContract:
+    prepare_target = native.RoutingStorageContract.prepare_target
     create = ConversationStorageContract.create
 
     def initial(self, key="routing-conversation"):
