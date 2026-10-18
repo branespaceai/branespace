@@ -500,6 +500,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
+// Each native entry retains its own image. Foundation's child creation does
+// not inherit unrelated descriptors; BranespaceCLI acquires its own lease.
+let applicationPath = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+let executablePath = Bundle.main.executableURL!.resolvingSymlinksInPath().path
+let applicationLease = branespace_application_lease(executablePath, applicationPath, 0)
+guard applicationLease >= 0 else {
+    let alert = NSAlert()
+    alert.messageText = "Branespace could not start"
+    alert.informativeText = String(cString: branespace_application_lease_error(applicationLease))
+    alert.runModal()
+    exit(126)
+}
 let delegate = DesktopApp()
 NSApplication.shared.delegate = delegate
 NSApplication.shared.run()

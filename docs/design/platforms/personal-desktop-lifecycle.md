@@ -7289,3 +7289,100 @@ use explicit descriptor/handle allowlists. Persistent update state, native packa
 hook integration, compatible selected-storage admission and automatic restart
 remain unfinished. No live launchd registration, application installation, main
 checkout, development instance or public environment was changed.
+
+### Native macOS application leases — 2026-10-18
+
+R&D only. The native GUI and command entry now retain shared advisory custody of
+an actual mapped executable before starting replaceable Python code. A disposable
+native probe confirmed that macOS exposes the mapped image's vnode identity and
+permits a shared `flock` on its read-only descriptor. The native helper compares
+that identity with the opened file and rechecks its current pathname after
+acquisition. A launcher paused before acquisition cannot adopt a newly replaced
+inode, even after the replacement's pending hold has cleared. Regular executable
+files must have one link, current-user or root ownership, and no privileged or
+group/world-writable mode.
+
+Each entry owns its own native image lease. The command exports the exact
+FD/device/inode tuple through `exec`; the GUI retains its own descriptor but
+relies on each Foundation-spawned command to acquire separate native custody.
+Controlled Core/Shell, Agent worker, computer-provider worker and managed HTTPS
+worker launches add the validated lease to their existing explicit FD and
+environment allowlists. They do not inherit the rest of the parent environment.
+A source/venv launch without a native lease retains its existing behavior; it
+provides no installed-application exclusion. A malformed or lost inherited lease
+fails before spawning. Agent worker classification retains that definite
+pre-spawn failure instead of attributing it to an attempted child launch.
+
+Runtime entry also checks a sibling operational hold named
+`.<application-name>.branespace-update-pending` before and after shared acquisition.
+Any existing object at that name blocks startup; runtime never parses, clears or
+repairs it. This keeps the hold outside the replaced app and requires no writable
+sidecar just to run an app from a read-only image. The bounded filename must fit
+the filesystem's component limit. The owning installer must acquire exclusive
+custody of **both** native entry images, persist its exact protected intent before
+replacing either, retain the hold across every hook gap, and verify completion
+before clearing it. Those installer operations are still absent. The runtime
+check alone is not a durable update coordinator or a completed package guard.
+
+The focused native checks use real compiled launchers and disposable app bundles:
+
+- independent readers each prevent exclusive acquisition until their actual exit;
+- a real controlled child retains the lease after intentional parent loss, until
+  that child itself exits; killing a parent is never asserted to settle effects;
+- file, directory, dangling-symlink and FIFO pending markers all block before the
+  stand-in Python runtime and remain untouched;
+- an exclusive installer fixture blocks entry before replaceable code, while a
+  constructor-paused old native image refuses an already replaced executable;
+- explicit child environments cannot forge the parent FD identity, and malformed
+  or changed identities fail instead of reopening a replacement by path;
+- an actual Agent worker receives the native descriptor through its clean
+  environment and completes its normal bootstrap without ambient canary settings.
+
+Verification commands and outcomes:
+
+```text
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.release.web_shell_distribution.test_desktop_app
+  tests.unit.app.desktop.test_selection
+  tests.unit.app.desktop.test_management
+  tests.unit.app.desktop.test_tls
+  tests.unit.app.runtime.test_web_shell_protocol
+  tests.unit.app.server.test_supervisor_settlement
+  tests.unit.app.server.test_web_shell_core_child
+  tests.integration.substrate.runtime.test_runtime_environment
+  tests.integration.governance.managed_access.test_issuer_deadline
+  tests.integration.onboarding.test_server_update_preparation.NativeUpdateShutdownTests
+106 collected: 103 passed, 3 native Windows checks skipped; 22.795 seconds.
+Log: /private/tmp/brane-native-lease-focused-20261018.log
+
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.architecture.application.test_service_and_cli_layout_boundaries
+  tests.architecture.application.test_app_service_package_layout
+  tests.architecture.application.test_desktop_service_boundary
+  tests.architecture.plugins.test_runtime_activation_boundaries
+48 collected: 46 passed, 2 pre-existing failures; 25.680 seconds.
+Log: /private/tmp/brane-native-lease-boundaries-20261018.log
+```
+
+The two architecture failures concern the older subprocess-owner inventory and
+an existing Agent-worker diagnostic service import. A read-only comparison using
+`HEAD` contents for every changed tracked Core source found the same 35 inventory
+offenders (normalizing shifted line numbers) and confirmed the diagnostic import
+already exists at `HEAD`. No allowlist was relaxed. The comparison is retained in
+`/private/tmp/brane-native-lease-boundary-baseline-20261018.log`; these failures
+remain qualification prerequisites, not passing evidence.
+
+The native C helper and GUI also compiled successfully with Clang's
+`-Wall -Wextra -Werror` and Swift 5/AppKit. Ruff check, format check, diff check,
+and scoped structure checks passed for `app/runtime`, native build helpers,
+distribution tools and the distribution test directory. All files and processes
+used for native rehearsal were disposable; no installed app or dev home changed.
+
+Remaining obligations include native installer intent construction, protected
+registration inventory and verified completion; a native handoff that can retain
+private runtime/storage gates while the old Python coordinator and GUI exit;
+applicable native database-helper descendant custody; Linux/Windows entrypoints;
+manager hooks, compatible storage admission and automatic restart. No package was
+updated, signed, notarized, repinned or qualified. Advisory leases coordinate
+cooperating native entries and installers; they are not code authentication or
+containment against arbitrary same-user or administrator file mutation.

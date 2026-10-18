@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx2
 from authlib.integrations.httpx_client import OAuth2Client
 
+from branespace.app.runtime.custody.application import application_child
 from branespace.app.runtime.desktop.tls import bundled_tls_environment, client_ca_file
 from branespace.app.runtime.managed import issuer_worker
 from branespace.app.services.governance.managed_access.config import (
@@ -87,7 +88,7 @@ class BoundedHttpsTransport(httpx2.BaseTransport):
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    env=bundled_tls_environment(),
+                    **application_child(bundled_tls_environment()),
                     close_fds=True,
                 )
                 self._process = process

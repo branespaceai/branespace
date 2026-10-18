@@ -14,6 +14,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, final
 
+from branespace.app.runtime.custody.application import application_child
 from branespace.app.runtime.desktop.tls import bundled_tls_environment
 
 _WORKER_GRACEFUL_EXIT_SECONDS = 32.0
@@ -681,8 +682,10 @@ class _BoundedSupervisorProcessAcquisition:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     close_fds=True,
-                    pass_fds=self._owned_descriptors,
-                    env={"LANG": "C", "LC_ALL": "C", **bundled_tls_environment()},
+                    **application_child(
+                        {"LANG": "C", "LC_ALL": "C", **bundled_tls_environment()},
+                        descriptors=self._owned_descriptors,
+                    ),
                     restore_signals=True,
                     start_new_session=True,
                 )

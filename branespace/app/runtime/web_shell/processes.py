@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from branespace.app.runtime.custody.application import application_child
+
 from .control import WebShellControlError, WebShellUpdateResult
 
 WEB_SHELL_PROCESS_POLL_SECONDS = 0.1
@@ -185,8 +187,10 @@ def _popen(
         command,
         close_fds=True,
         cwd="/",
-        env=environment,
-        pass_fds=pass_fds + tuple(channel.fileno() for channel in pass_sockets),
+        **application_child(
+            environment,
+            descriptors=pass_fds + tuple(channel.fileno() for channel in pass_sockets),
+        ),
         start_new_session=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

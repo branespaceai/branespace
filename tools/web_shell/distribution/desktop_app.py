@@ -207,6 +207,25 @@ def build_app(
             "CLANG_MODULE_CACHE_PATH": str(workspace / "clang-cache"),
             "SWIFT_MODULECACHE_PATH": str(workspace / "swift-cache"),
         }
+        native = Path(__file__).resolve().parent.parent / "native"
+        lease_object = workspace / "application-lease.o"
+        _run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                "-c",
+                str(native / "application_lease.c"),
+                "-o",
+                str(lease_object),
+            ],
+            cwd=workspace,
+            environment=environment,
+            timeout=60,
+        )
         for source, destination, framework in (
             ("DesktopApp.swift", executable, "AppKit"),
             # Distinct beyond case: default macOS volumes equate Branespace/branespace.
@@ -221,6 +240,9 @@ def build_app(
                     "-O",
                     "-framework",
                     framework,
+                    "-import-objc-header",
+                    str(native / "application_lease.h"),
+                    str(lease_object),
                     str(Path(__file__).with_name(source)),
                     "-o",
                     str(destination),

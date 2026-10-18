@@ -192,7 +192,13 @@ class DesktopAppPackagingTests(unittest.TestCase):
         output = root / "Branespace.app"
 
         def compile_launcher(command, **kwargs):
-            self.assertEqual(command[:2], ["/usr/bin/xcrun", "swiftc"])
+            self.assertIn(
+                command[:2],
+                (
+                    ["/usr/bin/xcrun", "swiftc"],
+                    ["/usr/bin/xcrun", "clang"],
+                ),
+            )
             Path(command[-1]).write_bytes(Path(command[-3]).name.encode())
             return b""
 
@@ -240,6 +246,40 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         cls.build = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.build.cleanup)
         cls.binary = Path(cls.build.name) / "branespace"
+        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+        cls.native = native
+        lease_object = Path(cls.build.name) / "application-lease.o"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-c",
+                str(native / "application_lease.c"),
+                "-o",
+                str(lease_object),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        # A disposable constructor pauses before production entry so a test can
+        # replace the executable while the original native image is mapped.
+        pause_source = Path(cls.build.name) / "pause.c"
+        pause_source.write_text(
+            "#include <signal.h>\n#include <stdlib.h>\n"
+            "__attribute__((constructor)) static void pause_entry(void) { "
+            'if (getenv("BRANE_TEST_PAUSE_ENTRY")) raise(SIGSTOP); }\n'
+        )
+        pause_object = Path(cls.build.name) / "pause.o"
+        subprocess.run(
+            ["/usr/bin/xcrun", "clang", "-c", str(pause_source), "-o", str(pause_object)],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
         subprocess.run(
             [
                 "/usr/bin/xcrun",
@@ -248,6 +288,10 @@ class DesktopCommandLauncherTests(unittest.TestCase):
                 "5",
                 "-module-cache-path",
                 str(Path(cls.build.name) / "module-cache"),
+                "-import-objc-header",
+                str(native / "application_lease.h"),
+                str(lease_object),
+                str(pause_object),
                 str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
                 "-o",
                 str(cls.binary),
@@ -364,3 +408,243 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 126)
         self.assertEqual(result.stdout, b"")
         self.assertIn(b"link to it instead of copying it", result.stderr)
+
+    def marker(self):
+        return self.app.parent / f".{self.app.name}.branespace-update-pending"
+
+    def test_every_pending_marker_type_blocks_before_python_without_clearing_it(self):
+        marker = self.marker()
+        for kind in ("file", "directory", "dangling_link", "fifo"):
+            with self.subTest(kind=kind):
+                if kind == "file":
+                    marker.write_bytes(b"interrupted exact update fixture")
+                elif kind == "directory":
+                    marker.mkdir()
+                elif kind == "dangling_link":
+                    marker.symlink_to(self.root / "missing-intent")
+                else:
+                    os.mkfifo(marker, 0o600)
+                result = self.invoke(self.command)
+                self.assertEqual(result.returncode, 126)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"update is unfinished", result.stderr)
+                self.assertTrue(os.path.lexists(marker))
+                marker.rmdir() if kind == "directory" else marker.unlink()
+
+    def test_installer_exclusion_blocks_before_replaceable_code(self):
+        import fcntl
+
+        with self.command.open("rb") as image:
+            fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.invoke(self.command)
+            self.assertEqual(result.returncode, 126)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn(b"in use by an installer", result.stderr)
+        self.assert_forwarded(self.invoke(self.command, "status"), "status")
+
+    def hold_runtime(self):
+        self.runtime.write_text('#!/bin/sh\nprintf "ready\\n"\nexec /bin/sleep 30\n')
+        process = subprocess.Popen(
+            [str(self.command)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+        )
+        self.addCleanup(self.settle_process, process)
+        ready, _, _ = select.select([process.stdout], [], [], 5)
+        self.assertTrue(ready)
+        self.assertEqual(process.stdout.readline(), b"ready\n")
+        return process
+
+    @staticmethod
+    def settle_process(process):
+        if process.poll() is None:
+            process.kill()
+        process.communicate(timeout=5)
+
+    def test_independent_native_readers_all_retain_custody_through_exec(self):
+        import fcntl
+
+        first = self.hold_runtime()
+        second = self.hold_runtime()
+        with self.command.open("rb") as image:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            first.terminate()
+            first.communicate(timeout=5)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            second.terminate()
+            second.communicate(timeout=5)
+            fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_prelease_old_image_cannot_adopt_replacement_after_update_completes(self):
+        import fcntl
+        import signal
+        import time
+
+        process = subprocess.Popen(
+            [str(self.command)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, "BRANE_TEST_PAUSE_ENTRY": "1"},
+        )
+        self.addCleanup(self.settle_process, process)
+        deadline = time.monotonic() + 5
+        stopped = False
+        while time.monotonic() < deadline:
+            pid, status = os.waitpid(process.pid, os.WNOHANG | os.WUNTRACED)
+            if pid:
+                stopped = os.WIFSTOPPED(status)
+                break
+            time.sleep(0.01)
+        self.assertTrue(stopped, "fixture must pause before production lease acquisition")
+        with self.command.open("rb") as original:
+            fcntl.flock(original, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.marker().write_bytes(b"fixture update pending")
+            replacement = self.command.with_name("replacement")
+            shutil.copy2(self.binary, replacement)
+            os.replace(replacement, self.command)
+            self.assertNotEqual(os.fstat(original.fileno()).st_ino, self.command.stat().st_ino)
+            self.marker().unlink()  # Exact fixture completion; not a product repair API.
+        os.kill(process.pid, signal.SIGCONT)
+        output, error = process.communicate(timeout=5)
+        self.assertEqual(process.returncode, 126)
+        self.assertEqual(output, b"")
+        self.assertIn(b"could not retain its application files", error)
+        self.assert_forwarded(self.invoke(self.command, "status"), "status")
+
+    def test_child_allowlist_retains_lease_after_native_parent_is_killed(self):
+        import fcntl
+        import time
+
+        source_root = str(Path(desktop_app.__file__).resolve().parents[3])
+        control_read, control_write = os.pipe()
+        receipt_read, receipt_write = os.pipe()
+        child_code = (
+            "import os,sys\n"
+            f"sys.path.insert(0, {source_root!r})\n"
+            "from branespace.app.runtime.custody.application import application_child\n"
+            "application_child({})\n"
+            f"os.write({receipt_write}, b'R')\n"
+            f"os.read({control_read}, 1)\n"
+            f"os.write({receipt_write}, b'X')\n"
+            "os._exit(0)\n"
+        )
+        self.runtime.write_text(
+            f"#!{sys.executable}\n"
+            "import sys,time\n"
+            f"sys.path.insert(0, {source_root!r})\n"
+            "from branespace.app.runtime.web_shell.processes import _popen\n"
+            f"child = _popen([sys.executable, '-B', '-c', {child_code!r}], "
+            f"pass_fds=({control_read}, {receipt_write}), environment={{'LC_ALL': 'C'}})\n"
+            "time.sleep(30)\n"
+        )
+        process = None
+        try:
+            process = subprocess.Popen(
+                [str(self.command)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+                pass_fds=(control_read, receipt_write),
+            )
+            os.close(control_read)
+            control_read = -1
+            os.close(receipt_write)
+            receipt_write = -1
+            ready, _, _ = select.select([receipt_read], [], [], 5)
+            self.assertTrue(ready, "controlled child must observe the inherited native lease")
+            self.assertEqual(os.read(receipt_read, 1), b"R")
+            process.kill()  # Intentional fixture parent loss; never update readiness.
+            process.communicate(timeout=5)
+            with self.command.open("rb") as image:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.write(control_write, b"x")
+                ready, _, _ = select.select([receipt_read], [], [], 5)
+                self.assertTrue(ready)
+                self.assertEqual(os.read(receipt_read, 1), b"X")
+                deadline = time.monotonic() + 5
+                while True:
+                    try:
+                        fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            self.fail("exited controlled child still holds the native image")
+                        time.sleep(0.01)
+        finally:
+            for descriptor in (control_read, control_write, receipt_read, receipt_write):
+                if descriptor >= 0:
+                    os.close(descriptor)
+            if process is not None:
+                self.settle_process(process)
+
+    def test_inherited_descriptor_identity_cannot_be_rebound_or_forged_by_child_environment(self):
+        from branespace.app.runtime.custody.application import (
+            LEASE_ENV,
+            ApplicationCustodyError,
+            application_child,
+        )
+
+        with self.command.open("rb") as image:
+            value = os.fstat(image.fileno())
+            identity = f"{image.fileno()}:{value.st_dev}:{value.st_ino}"
+            inputs = {"LC_ALL": "C", LEASE_ENV: "child-supplied-value"}
+            with patch.dict(os.environ, {LEASE_ENV: identity}, clear=True):
+                result = application_child(inputs, descriptors=(image.fileno(),))
+                self.assertEqual(result["pass_fds"], (image.fileno(),))
+                self.assertEqual(result["env"][LEASE_ENV], identity)
+                self.assertFalse(os.get_inheritable(image.fileno()))
+                self.assertEqual(inputs[LEASE_ENV], "child-supplied-value")
+            invalid = (
+                "",
+                "1:2:3",
+                identity + "\n",
+                f"{image.fileno()}:{value.st_dev}:{value.st_ino + 1}",
+            )
+            for item in invalid:
+                with (
+                    patch.dict(os.environ, {LEASE_ENV: item}, clear=True),
+                    self.assertRaises(ApplicationCustodyError),
+                ):
+                    application_child({})
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(
+                    application_child(inputs), {"env": {"LC_ALL": "C"}, "pass_fds": ()}
+                )
+
+    def test_actual_agent_worker_receives_native_custody_through_clean_environment(self):
+        source_root = str(Path(desktop_app.__file__).resolve().parents[3])
+        worker = (
+            "import os,fcntl\n"
+            "identity=os.environ['BRANESPACE_APPLICATION_LEASE']\n"
+            "fd,device,inode=map(int,identity.split(':'))\n"
+            "value=os.fstat(fd)\n"
+            "assert (value.st_dev,value.st_ino)==(device,inode)\n"
+            "fcntl.flock(fd,fcntl.LOCK_SH|fcntl.LOCK_NB)\n"
+            "assert 'PRIVATE_AMBIENT_CANARY' not in os.environ\n"
+            "def handle(request,context): return None\n"
+        )
+        self.runtime.write_text(
+            f"#!{sys.executable}\n"
+            "import os,sys,tempfile\nfrom pathlib import Path\n"
+            f"sys.path.insert(0,{source_root!r})\n"
+            "from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker\n"
+            "from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_bootstrap "
+            "import stage_recipe\n"
+            "os.environ['PRIVATE_AMBIENT_CANARY']='not inherited'\n"
+            "with tempfile.TemporaryDirectory() as root:\n"
+            f" home,recipe=stage_recipe(Path(root),{{'sequential.py':{worker!r}}})\n"
+            " session=launch_agent_run_sequential_worker(app_home=home,recipe=recipe)\n"
+            " try:\n"
+            "  assert session.is_ready\n"
+            "  assert session.exact_pid!=os.getpid()\n"
+            "  print('native-agent-ready')\n"
+            " finally: session.close()\n"
+        )
+        result = self.invoke(self.command)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertEqual(result.stdout, b"native-agent-ready\n")

@@ -1,0 +1,9 @@
+#ifndef BRANESPACE_APPLICATION_LEASE_H
+#define BRANESPACE_APPLICATION_LEASE_H
+
+/* Operational file custody only; this does not authenticate a release. */
+int branespace_application_lease(const char *executable, const char *application,
+                                int inherit_through_exec);
+const char *branespace_application_lease_error(int result);
+
+#endif

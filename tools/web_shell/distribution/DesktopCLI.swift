@@ -26,6 +26,11 @@ let contents = binaries.deletingLastPathComponent()
 guard binaries.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents" else {
     fail("Keep the branespace command inside its complete Branespace app; link to it instead of copying it.")
 }
+let application = contents.deletingLastPathComponent().path
+let applicationLease = branespace_application_lease(location.path, application, 1)
+guard applicationLease >= 0 else {
+    fail(String(cString: branespace_application_lease_error(applicationLease)))
+}
 let python = contents.appendingPathComponent("Resources/runtime/bin/python3.14").path
 let arguments = [python, "-I", "-B", "-m", "branespace"] + CommandLine.arguments.dropFirst()
 var pointers = arguments.map { strdup($0) }
