@@ -57,10 +57,12 @@ class OracleIdentityFixture(OracleFixture):
             yield session
 
 
-def initialize_fixture(test):
+def initialize_fixture(test, *, initialize=True):
     from branespace.data_layer.oracle.runtime.identity import publish_initial_identity
 
     class Fixture(OracleIdentityFixture):
+        initialize_storage = initialize
+
         @classmethod
         def addClassCleanup(cls, cleanup):
             test.addCleanup(cleanup)
@@ -68,10 +70,11 @@ def initialize_fixture(test):
     Fixture.setUpClass()
     fixture = Fixture()
     fixture.identity = fixture.initialization_identity
-    with fixture.session(owner=True) as session, session.transactions.transaction() as scope:
-        publish_initial_identity(
-            session.connection, session.transactions, fixture.identity, scope=scope
-        )
+    if initialize:
+        with fixture.session(owner=True) as session, session.transactions.transaction() as scope:
+            publish_initial_identity(
+                session.connection, session.transactions, fixture.identity, scope=scope
+            )
     return fixture
 
 

@@ -8935,3 +8935,65 @@ bounds are still R&D limitations. The ordinary artifact import path also retains
 its separate 16 MiB limit; a streaming backup does not by itself remove that
 upstream ingestion limit. No live dev data, main-checkout files, release artifacts,
 compatibility locks or canonical release evidence were changed.
+
+### R&D checkpoint — personal Oracle and SQL Server capture (2026-10-18)
+
+Oracle and SQL Server now expose the existing `PersonalCoreStorageBackup` port.
+They reuse Data Pump and native BCP archives respectively, with no SQL or native
+connections exposed to the host coordinator. The adapters retain the ordinary
+writer gate and schema-maintenance exclusion until database, configuration and
+physical-file capture exit. Exact selected revision, enrolled history, runtime
+privileges and personal ownership remain required; managed namespaces keep their
+separate lifecycle. A lost lock or failed export cannot retain a completed backup.
+
+Personal queued and steering command bodies use their existing relational content
+and transition contracts. The native object rosters now distinguish canonical local
+ownership from managed capture lineage, preserving edited pending commands without
+replay and rejecting conflicting managed origins. Physical artifact graph coverage
+in these two adapters is still a separate unfinished slice.
+
+The SQL Server rehearsal reproduced two lock interactions. Table-form BCP export
+blocked behind the held writer gate; snapshot-isolated `queryout` now reads the
+committed table version. A real uncommitted change produces the same exported bytes
+as the committed baseline. Admission also used an ineffective `NOWAIT` table hint;
+explicit `SET LOCK_TIMEOUT 0` now makes gate acquisition nonblocking and restores
+the previous session timeout before the transaction body or after rejection. This
+follows [SQL Server's table-lock guidance](https://learn.microsoft.com/en-us/sql/t-sql/queries/hints-transact-sql-table?view=sql-server-ver17#nowait).
+
+Focused disposable evidence:
+
+- `/private/tmp/brane-run-native-sqlserver-bcp.py` ran
+  `tests.integration.substrate.restore.sqlserver.test_personal_backup`,
+  `tests.integration.substrate.restore.sqlserver.test_native_tools.NativeSQLServerProcessTests`
+  and `tests.integration.substrate.restore.sqlserver.test_native_tools.SQLServerNativeToolRecoveryTests.test_native_rows_preserve_computed_values_unicode_nulls_and_large_binary`:
+  **13 passed, one admission error, 122.063 seconds**. After the admission correction,
+  the exact capture/exclusion, snapshot-export and writer-custody-loss scenarios
+  passed **3/3 in 57.490 seconds**. These runs cover 14 distinct scenarios, including
+  native Unicode, NULL, computed-value and 2 MiB binary round-trip behavior.
+- `/private/tmp/brane-run-oracle-personal-backup.py` ran
+  `tests.integration.substrate.restore.oracle.test_personal_backup`:
+  **3 passed, three fixture errors, 478.670 seconds**. Native capture completed;
+  the fixture incorrectly tried to close a history wrapper instead of its concrete
+  pooled adapter. After correcting that cleanup helper, only the interrupted
+  failure-recovery, edited-command and successful-capture checks were rerun:
+  **3/3 passed in 282.463 seconds**. All six distinct personal scenarios now pass
+  across those runs, including history/revision mismatch, managed-namespace
+  refusal, conflicting command lineage and lost-writer completion rejection.
+- `python -B -m unittest -q tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **7 passed in 1.078 seconds**. Scoped Ruff, formatting, six directory/source-line
+  structure checks, changed-file credential-pattern scan and `git diff --check`
+  passed. The Oracle fixture-only correction also passed Ruff and formatting.
+
+SQL Server 17.0.5005.3 ran with strict TLS in a network-isolated fixture; Oracle
+23.26.3.0.0 used explicit loopback TCP in its own container. The runners removed
+only their generated containers and users. The user's `oracle-free`, real dev home
+and main checkout were untouched. No qualification, canonical repinning, release
+artifacts or public deployment ran.
+
+All five adapters now have a personal native-capture entry point. This does not
+complete personal restoration or the public backup/recovery CLI/UI. Non-SQLite
+physical artifact coverage, broad scale/deadline treatment, Windows archive custody
+and normal-update integration remain open. The inherited 10,000-reference,
+256-table and 300-second bounds remain R&D limitations; the streamed physical-file
+archive has no 1 MiB per-file limit. Native restoration was not rerun in this slice,
+except for the SQL Server native utility round trip listed above.

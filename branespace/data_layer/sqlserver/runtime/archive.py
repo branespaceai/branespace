@@ -142,12 +142,25 @@ class SQLServerTools:
             password = destination.password()
         except Exception:
             raise CoreStorageUnavailable("Native SQL Server credential is unavailable.") from None
-        # BCP parses owner.table itself; SQL bracket quoting becomes a literal name.
+        # Table-form BCP import parses owner.table itself; SQL bracket quoting becomes a literal name.
         identifier(destination.namespace)
         identifier(table)
+        target, operation = destination.namespace + "." + table, direction
+        if direction == "out":
+            # The personal capture owner holds the ordinary writer gate. A
+            # separate native reader must see committed rows without waiting on
+            # that lock or exposing an uncommitted replacement. All tables are
+            # stable under capture exclusion; each query uses a native snapshot.
+            target = (
+                "SET TRANSACTION ISOLATION LEVEL SNAPSHOT; SELECT * FROM "
+                + identifier(destination.namespace)
+                + "."
+                + identifier(table)
+            )
+            operation = "queryout"
         arguments = [
-            destination.namespace + "." + table,
-            direction,
+            target,
+            operation,
             str(path),
             "-S",
             f"tcp:{destination.host},{destination.port}",

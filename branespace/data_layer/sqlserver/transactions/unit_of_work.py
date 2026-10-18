@@ -83,14 +83,8 @@ class SQLServerUnitOfWork:
             execute(self._connection, "BEGIN TRANSACTION")
             # Database exclusion precedes all authoritative reads, including
             # sequence allocation. An independent process uses the same lock.
-            record = row(
-                self._connection,
-                # The singleton is a heap with a nonclustered key. Lock the
-                # whole one-row table up front so event allocation cannot need
-                # an X conversion behind another waiter's intent lock.
-                "SELECT singleton FROM core_write_serialization WITH (TABLOCKX,HOLDLOCK"
-                + (",NOWAIT" if defer_unstarted or not self._wait_for_locks else "")
-                + ") WHERE singleton=1",
+            record = self._acquire_writer_gate(
+                nonblocking=defer_unstarted or not self._wait_for_locks
             )
             if record is None:
                 raise TransactionError("Core write serialization is unavailable.")
@@ -142,6 +136,34 @@ class SQLServerUnitOfWork:
             scope.outcome = "committed"
         finally:
             self._scope = None
+
+    def _acquire_writer_gate(self, *, nonblocking: bool):
+        previous_timeout = None
+        try:
+            if nonblocking:
+                previous_timeout = row(self._connection, "SELECT @@LOCK_TIMEOUT AS value")["value"]
+                if type(previous_timeout) is not int or previous_timeout < -1:
+                    raise TransactionError("SQLServer lock timeout is unavailable.")
+                # NOWAIT does not make a table lock nonblocking. Limit only
+                # admission, then restore the caller's session policy.
+                execute(self._connection, "SET LOCK_TIMEOUT 0")
+            # The singleton is a heap with a nonclustered key. Lock the whole
+            # one-row table so allocation cannot need an X conversion behind
+            # another waiter's intent lock.
+            return row(
+                self._connection,
+                "SELECT singleton FROM core_write_serialization "
+                "WITH (TABLOCKX,HOLDLOCK) WHERE singleton=1",
+            )
+        finally:
+            if type(previous_timeout) is int and previous_timeout >= -1:
+                try:
+                    execute(self._connection, f"SET LOCK_TIMEOUT {previous_timeout}")
+                except BaseException:
+                    self._uncertain = True
+                    raise TransactionError(
+                        "SQLServer lock timeout could not be restored."
+                    ) from None
 
     def _validate_deferred_references(self):
         # SQLServer has no deferred foreign keys. These four participating edges

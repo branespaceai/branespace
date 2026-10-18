@@ -1,5 +1,6 @@
 """Closed text-profile object references captured with the native backup snapshot."""
 
+import json
 from contextlib import closing
 
 from branespace.data_layer.sqlserver.database.statements import iter_rows
@@ -8,6 +9,9 @@ from branespace.data_layer.sqlserver.database.statements import rows as native_r
 from branespace.data_layer.sqlserver.extensions.domain_record_objects import (
     capture_record_object_relations,
 )
+from branespace.data_layer.sqlserver.governance.identity.local_identity import (
+    SQLServerLocalIdentityStore,
+)
 from branespace.data_layer.sqlserver.governance.identity.ownership import (
     SQLServerResourceOwnershipStore,
 )
@@ -15,18 +19,26 @@ from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.content import SQLServerStructuredContentStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
+from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
+from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
+from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
+    CAPTURE_EVENT,
     input_relation_id,
     require_input_change,
+    require_managed_input_record,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_BRANE,
     INPUT_EVENT,
     INPUT_SOURCE,
     MANAGED_INPUT_CONTENT_SCHEMA_ID,
+    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
+    require_personal_input_change,
 )
+from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.message_content import (
@@ -75,7 +87,41 @@ def _require_input_relation(
         raise CoreStorageUnavailable("Backup input relation contradicts its canonical facts.")
 
 
-def _require_input_revisions(snapshot, admitted, owners):
+def _input_schema(connection, transactions, record, event, owner):
+    if event.actor_id == owner.principal_id:
+        return MANAGED_INPUT_CONTENT_SCHEMA_ID
+    if event.actor_id != "local.node.operator":
+        raise CoreStorageUnavailable("Backup input content belongs to another authority.")
+    # The local actor label alone does not prove private ownership. Require its
+    # canonical identity and exclude any conflicting managed capture lineage.
+    try:
+        identity = SQLServerLocalIdentityStore(connection, transactions=transactions).read()
+    except ValueError:
+        raise CoreStorageUnavailable("Backup local input identity is unavailable.") from None
+    if identity is None or (identity.principal_id, identity.private_space_id) != (
+        owner.principal_id,
+        owner.private_space_id,
+    ):
+        raise CoreStorageUnavailable("Backup input content differs from the local owner.")
+    origin = native_row(
+        connection,
+        "SELECT input_id FROM managed_pending_input_origins WHERE input_id=%(1)s",
+        (record.input_id,),
+    )
+    if origin is None:
+        origin = native_row(
+            connection,
+            "SELECT TOP (1) 1 AS found FROM events WHERE event_type=%(1)s "
+            "AND JSON_VALUE(payload_json,'$.input_id') "
+            "COLLATE Latin1_General_100_BIN2_UTF8=%(2)s",
+            (CAPTURE_EVENT, record.input_id),
+        )
+    if origin is not None:
+        raise CoreStorageUnavailable("Backup local input has conflicting managed lineage.")
+    return PERSONAL_INPUT_CONTENT_SCHEMA_ID
+
+
+def _require_input_revisions(snapshot, admitted, owners, schemas):
     """Every body-changing canonical revision requires its exact retained relation."""
     connection = snapshot._connection
     live = native_rows(
@@ -108,20 +154,26 @@ def _require_input_revisions(snapshot, admitted, owners):
             if (
                 event.source != INPUT_SOURCE
                 or owner is None
-                or event.actor_id != owner.principal_id
+                or event.actor_id
+                != (
+                    "local.node.operator"
+                    if schemas.get(record.input_id) == PERSONAL_INPUT_CONTENT_SCHEMA_ID
+                    else owner.principal_id
+                )
             ):
                 raise CoreStorageUnavailable("Backup input revision has inconsistent authority.")
             prior = previous.get(record.input_id)
-            if prior is None:
-                if record.revision != 1 or record.state != "pending" or record.mode != "queue":
-                    raise CoreStorageUnavailable("Backup input initial revision is unavailable.")
-            else:
-                try:
+            try:
+                if schemas.get(record.input_id) == PERSONAL_INPUT_CONTENT_SCHEMA_ID:
+                    require_personal_input_change(record, prior)
+                elif prior is None:
+                    require_managed_input_record(record)
+                    if record.revision != 1 or record.state != "pending":
+                        raise PendingInputConflict("Invalid initial managed input.")
+                else:
                     require_input_change(record, prior)
-                except PendingInputConflict:
-                    raise CoreStorageUnavailable(
-                        "Backup input revision history is invalid."
-                    ) from None
+            except PendingInputConflict:
+                raise CoreStorageUnavailable("Backup input revision history is invalid.") from None
             if prior is None or record.command_object_id != prior.command_object_id:
                 required.add((record.input_id, event.id))
                 if len(required) > MAX_OBJECT_REFERENCES:
@@ -171,7 +223,7 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
     if len(rows) > MAX_OBJECT_REFERENCES:
         raise CoreStorageUnavailable("Backup exceeds its qualified object-reference limit.")
     roster, owners, messages, input_receipts = (set(), {}, set(), set())
-    admitted_content = set()
+    admitted_content, input_schemas = set(), {}
     seen_record_relations = set()
     for row in rows:
         snapshot.require_active()
@@ -272,7 +324,6 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             if (
                 initial.revision != 1
                 or initial.state != "pending"
-                or initial.mode != "queue"
                 or (initial.turn_id is not None)
                 or any(
                     getattr(initial, field) != getattr(record, field)
@@ -325,11 +376,20 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
                     "Backup content is outside the qualified conversation profile."
                 )
             owners[conversation_id] = owner
-        if (
-            relation.relation_type == _INPUT_CONTENT
-            and event.actor_id != owners[conversation_id].principal_id
-        ):
-            raise CoreStorageUnavailable("Backup input content belongs to another authority.")
+        if relation.relation_type == _INPUT_CONTENT:
+            schema = _input_schema(connection, transactions, record, event, owners[conversation_id])
+            if input_schemas.setdefault(record.input_id, schema) != schema:
+                raise CoreStorageUnavailable("Backup input changes its ownership contract.")
+            if (
+                record.mode == "steer"
+                and native_row(
+                    connection,
+                    "SELECT 1 AS found FROM conversation_agent_turns WHERE turn_id=%(1)s AND conversation_id=%(2)s",
+                    (record.target_turn_id, conversation_id),
+                )
+                is None
+            ):
+                raise CoreStorageUnavailable("Backup steering target is outside its conversation.")
         if relation.relation_type == _MESSAGE_CONTENT:
             try:
                 raw = content_store.read(
@@ -349,12 +409,24 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             try:
                 raw = content_store.read(
                     brane_id=record.input_id,
-                    schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
+                    schema_id=schema,
                     object_id=ObjectId(object_id),
-                    max_bytes=131_072,
+                    max_bytes=2_000_000,
                 )
                 if raw is None:
                     raise ValueError
+                if schema == PERSONAL_INPUT_CONTENT_SCHEMA_ID:
+                    if record.mode == "steer":
+                        SteeringInputCommand.from_bytes(raw)
+                    else:
+                        kind = command_kind(json.loads(raw))
+                        parser = {
+                            "ordinary_text": OrdinaryCommand,
+                            "ordinary": OrdinaryCommand,
+                            "function_tools": FunctionToolCommand,
+                            "routing": RoutingCommand,
+                        }[kind]
+                        parser.from_bytes(raw)
             except OSError, ValueError:
                 raise CoreStorageUnavailable(
                     "Backup input database content is unavailable."
@@ -372,7 +444,7 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         or {row["id"] for row in live_messages} != messages
     ):
         raise CoreStorageUnavailable("Backup live message is missing its canonical content graph.")
-    _require_input_revisions(snapshot, input_receipts, owners)
+    _require_input_revisions(snapshot, input_receipts, owners, input_schemas)
     required = native_rows(
         connection,
         (

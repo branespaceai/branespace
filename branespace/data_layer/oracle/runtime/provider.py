@@ -61,7 +61,10 @@ def compose_core_storage(context):
     from branespace.data_layer.oracle.models.native_vector_provisioning import (
         OracleNativeVectorLayoutProvisioner,
     )
-    from branespace.data_layer.oracle.runtime.personal import OraclePersonalCoreStorageBootstrap
+    from branespace.data_layer.oracle.runtime.personal import (
+        OraclePersonalCoreBackup,
+        OraclePersonalCoreStorageBootstrap,
+    )
     from branespace.data_layer.oracle.runtime.privileges import probe_initialization_credentials
     from branespace.data_layer.oracle.substrate.statistics import OracleNativeStatsRepository
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -110,6 +113,7 @@ def compose_core_storage(context):
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
+        backup=OraclePersonalCoreBackup(operator, runtime, revision),
         record_schemas=OracleRecordSchemaMaintenance(
             operator, runtime, revision, expected_history=context.history
         ),

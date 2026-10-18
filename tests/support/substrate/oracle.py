@@ -41,6 +41,8 @@ class _LostAcknowledgement:
 
 
 class OracleFixture:
+    initialize_storage = True
+
     @classmethod
     def setUpClass(cls):
         from uuid import uuid4
@@ -111,12 +113,13 @@ class OracleFixture:
         )
         cls.runtime = replace(cls.owner, user=runtime, password=lambda: runtime_password)
         cls.initialization_identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "1" * 64)
-        with oracledb.connect(user=owner, password=owner_password, **cls.native) as connection:
-            connection.call_timeout = 5000
-            with session_lock(connection, owner, "initialization") as lease:
-                _claim(connection, cls.initialization_identity, load_migrations())
-                run_forward_migrations(connection, require_custody=lease.require_held)
-                grant_runtime_access(connection, cls.runtime)
+        if cls.initialize_storage:
+            with oracledb.connect(user=owner, password=owner_password, **cls.native) as connection:
+                connection.call_timeout = 5000
+                with session_lock(connection, owner, "initialization") as lease:
+                    _claim(connection, cls.initialization_identity, load_migrations())
+                    run_forward_migrations(connection, require_custody=lease.require_held)
+                    grant_runtime_access(connection, cls.runtime)
 
     @classmethod
     def grant_session_lock(cls, cursor, name):
