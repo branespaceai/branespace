@@ -8307,3 +8307,84 @@ PostgreSQL uses pg_dump/pg_restore; Oracle, MySQL and SQL Server currently still
 custom Core logical exports. Replacing those with appropriate native tooling remains
 work; do not describe them as vendor-native backups. Actual dev homes, databases,
 running Core, release pins and public artifacts were untouched.
+
+
+### R&D checkpoint — MySQL native SQL backup and replacement, 2026-10-18
+
+MySQL now delegates database export and reconstruction to `mysqldump` and `mysql`
+through the existing data-layer recovery interface. Its former private JSON row
+archive is removed; no legacy archive migration is provided. The output is valid
+SQL with a metadata comment binding the exact catalog, history and sequence
+fingerprints, followed by vendor-generated schema/data/routine/trigger SQL and
+exact scoped runtime grants. Native tooling does not move SQL into application
+services, expose database connections to feature plugins, or change storage ownership.
+
+Native commands run directly, without a shell or credentials in arguments. A private
+transient option file carries the existing adapter's credential and verified TLS
+policy; ambient login paths are disabled. Archive bytes are streamed, hashed and
+retained privately before replacement. Tool errors disclose only operation, exit
+status and numeric server codes. Timed-out local children are terminated and reaped.
+This R&D path admits matching MySQL 8.4 dump/client tools and retains the exact
+captured patch version for restoration. Missing tools fail explicitly.
+
+The challenge pass found and corrected two material issues. Dynamic table grants
+and routine execution grants must be part of the native import itself, so a completed
+import with lost acknowledgement can be confirmed by inspection without replay.
+MySQL's ordinary cursor also buffered entire tables during verification; primary-key
+pages now bound that memory while preserving the same read snapshot and interleaved
+custody checks. A 1,000-row, 31.25 MiB synthetic table previously allocated 32,846,364
+Python bytes; the revised reader passed the less-than-6-MiB allocation check. This
+is a focused memory result, not a database-scale performance qualification.
+
+A completed replacement restores the backup's closed `draining` state; an operation
+which fails before import retains `migrating`. Tests now distinguish those outcomes,
+require startup to remain blocked, and require explicit inspection without another
+native dispatch. The existing external restore intent remains the authority preventing
+replacement replay. Catalog normalization removes only the redundant column charset
+spelling emitted by mysqldump; typed columns, collations, checks and literals remain
+verified.
+
+Focused verification used Python 3.14 and an owned loopback TLS MySQL 8.4.11 container
+with separate database-scoped operator/runtime credentials. No existing container,
+server database, development home or running Core was modified. Disposable databases,
+container and generated credentials were removed after the checks. Tests used a
+temporary current-schema catalog profile; the canonical release profile was not repinned.
+
+Commands and outcomes:
+
+- `python -B -m unittest -v` with
+  `tests.integration.substrate.restore.mysql.test_native_tools.NativeMySQLProcessTests`,
+  `NativeMySQLCatalogTests` from that module,
+  `tests.integration.substrate.restore.custody.test_restore_intent`,
+  `tests.integration.substrate.restore.custody.test_history_anchor.HistoryAnchorTests.test_shared_reader_blocks_restore_and_closed_anchor_blocks_old_handle`,
+  `tests.architecture.application.test_backup_storage_boundary`, and
+  `tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **18 passed** in 1.464 seconds.
+- `python -B /private/tmp/brane-run-mysql-native-tools.py` with the new native module's
+  `MySQLNativeToolRecoveryTests.test_fingerprint_row_reader_bounds_memory_and_allows_custody_checks`:
+  **1 passed** after reproducing the original memory failure.
+- The same disposable runner with the native module's
+  `MySQLNativeToolRecoveryTests.test_corrupt_archive_fails_before_replacement_and_correct_archive_is_held_once`,
+  `test_native_restore_preserves_unrelated_database`,
+  `test_unknown_native_replacement_cannot_retry_or_reopen`,
+  `test_completed_native_restore_with_lost_ack_is_inspected_without_replay`, and
+  `MySQLNativeToolRecordTests`: **8 passed** together in 124.461 seconds.
+  This covers native plugin fields, removal of later tables/grants, unrelated-database
+  isolation, exact held archive bytes, corrupt metadata, lost acknowledgement and
+  restored ordinary plugin writes without source plugins or import replay.
+
+There are **27 distinct passing focused checks** across these runs. A corrected
+absolute-client-path version-output fixture also passed separately. Logs are retained
+under `/private/tmp/brane-mysql-native-{process-custody,row-memory-before,row-memory-after,record-ack,record-ack-repaired,composed-final,version-final}-20261018.log`.
+Earlier native invocations exposed an unsupported shared `connect-timeout` option and
+fixture port/version-output assumptions; their diagnostic logs were preserved. Scoped
+Ruff, formatting, `git diff --check`, and the four affected code/test directory structure
+checks passed. No exhaustive suite, compatibility lock or release artifact was produced.
+
+This completes the MySQL native recovery-adapter slice, not personal backup/recovery.
+The full personal coordinator, required non-secret configuration, personal restore,
+update integration and remaining providers' personal capture still need work. Oracle
+and SQL Server still use custom exports. Native-tool availability, Windows execution,
+large-database duration policy and the exact supported tool-version envelope need
+integrated rehearsal and qualification. Physical-file ZIP64 remains the separate
+streaming path from the preceding checkpoint. Public release is not authorized here.

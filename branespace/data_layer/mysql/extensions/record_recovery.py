@@ -694,13 +694,6 @@ def validate_record_catalog(catalog, fixed_tables, *, runtime_account):
     return values
 
 
-def create_record_tables(connection, values, *, require_current):
-    for obj, _, _ in manifest_objects(values):
-        if obj.kind == "table":
-            require_current()
-            execute(connection, obj.sql)
-
-
 def drop_record_tables(connection, values, *, require_current):
     for obj, runtime, granted in reversed(manifest_objects(values)):
         if obj.kind == "table":
@@ -715,12 +708,8 @@ def drop_record_tables(connection, values, *, require_current):
             execute(connection, f"DROP TABLE {identifier(obj.name)}")
 
 
-def restore_record_objects(connection, values, *, require_current):
+def record_grant_statements(values):
+    """Exact captured table rights, included in the native SQL replacement itself."""
     for obj, runtime, granted in manifest_objects(values):
-        require_current()
-        if obj.kind == "trigger":
-            execute(connection, obj.sql)
-        elif granted:
-            execute(
-                connection, f"GRANT SELECT,INSERT ON {identifier(obj.name)} TO {account(runtime)}"
-            )
+        if obj.kind == "table" and granted:
+            yield f"GRANT SELECT,INSERT ON {identifier(obj.name)} TO {account(runtime)}"

@@ -218,6 +218,12 @@ class MySQLNativeRecoveryTests(MySQLRestoreFixture):
             self.fail("old history reopened after restoration")
 
     def test_unknown_native_replacement_cannot_retry_or_reopen(self):
+        self._unknown_replacement(after_native=False)
+
+    def test_completed_native_restore_with_lost_ack_is_inspected_without_replay(self):
+        self._unknown_replacement(after_native=True)
+
+    def _unknown_replacement(self, *, after_native):
         from branespace.data_layer.mysql.runtime import archive
 
         history, namespace, departed = self.prepare()
@@ -236,18 +242,40 @@ class MySQLNativeRecoveryTests(MySQLRestoreFixture):
                 expected_fingerprint=artifact.fingerprint,
             ) as prepared,
         ):
+            run = archive.MySQLTools._run
+            calls = []
+
+            def lose_acknowledgement(tools, kind, arguments, **kwargs):
+                calls.append(kind)
+                if after_native:
+                    run(tools, kind, arguments, **kwargs)
+                raise OSError("synthetic native acknowledgement loss")
+
             with (
                 patch.object(
-                    archive, "execute", side_effect=OSError("synthetic native acknowledgement loss")
+                    archive.MySQLTools, "_run", autospec=True, side_effect=lose_acknowledgement
                 ),
                 self.assertRaises(archive.NativeRestoreOutcomeUnknown),
             ):
                 prepared.replace()
             with self.assertRaises((CoreStorageUnavailable, NamespaceAdmissionError)):
                 prepared.replace()
-        self.assertEqual(namespace.inspect()[1], "migrating")
+            self.assertEqual(calls, ["mysql"])
+        # Complete native replacement restores the backup's closed drain state;
+        # before replacement, the current migration state remains. Neither is READY.
+        self.assertEqual(namespace.inspect()[1], "draining" if after_native else "migrating")
         with self.assertRaises(NamespaceAdmissionError):
             namespace.start_service()
+        if after_native:
+            with (
+                patch.object(archive.MySQLTools, "_run", side_effect=AssertionError("replay")),
+                namespace.restoration(
+                    expected_history=history, departed=departed, recovery=True
+                ) as recovered,
+            ):
+                self.assertEqual(
+                    recovered.confirm_replacement(artifact.fingerprint), artifact.fingerprint
+                )
 
     def test_schema_drift_is_refused_without_adopting_a_new_profile(self):
         from branespace.data_layer.mysql.database.catalog import require_catalog

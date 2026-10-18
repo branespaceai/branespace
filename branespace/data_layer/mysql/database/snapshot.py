@@ -68,19 +68,33 @@ def primary_columns(connection, table):
 
 
 def table_rows(connection, catalog, table):
-    columns = table_columns(catalog, table)
+    columns = [item["column_name"] for item in table_columns(catalog, table)]
     order = primary_columns(connection, table)
-    with connection.cursor() as cursor:
-        cursor.arraysize = 32
-        cursor.execute(
-            "SELECT "
-            + ",".join(identifier(c["column_name"]) for c in columns)
-            + " FROM "
-            + identifier(table)
-            + " ORDER BY "
-            + ",".join(identifier(c) for c in order)
-        )
-        yield from cursor
+    positions = tuple(columns.index(name) for name in order)
+    select = (
+        "SELECT " + ",".join(identifier(name) for name in columns) + " FROM " + identifier(table)
+    )
+    ordered = " ORDER BY " + ",".join(identifier(name) for name in order) + " LIMIT 32"
+    after = None
+    while True:
+        seek, parameters = "", []
+        if after is not None:
+            branches = []
+            for index, name in enumerate(order):
+                equal = [identifier(prior) + "=%s" for prior in order[:index]]
+                branches.append("(" + " AND ".join([*equal, identifier(name) + ">%s"]) + ")")
+                parameters.extend(after[: index + 1])
+            seek = " WHERE " + " OR ".join(branches)
+        # A plain PyMySQL cursor buffers every result row. Bounded key pages keep
+        # memory independent of table length, with no active streaming result to
+        # conflict with the same snapshot's interleaved custody checks.
+        with connection.cursor() as cursor:
+            cursor.execute(select + seek + ordered, parameters)
+            page = cursor.fetchall()
+        if not page:
+            return
+        yield from page
+        after = tuple(page[-1][index] for index in positions)
 
 
 class MySQLSnapshot:

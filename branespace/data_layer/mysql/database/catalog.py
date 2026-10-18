@@ -54,6 +54,17 @@ def _definition(connection, kind, name):
             r'(ALGORITHM=\w+ )DEFINER=[`"](?:[^`"]+)[`"]@[`"](?:[^`"]+)[`"] ', r"\1", value, count=1
         )
     if kind == "TABLE":
+        # mysqldump makes the charset implied by this exact collation explicit.
+        # Normalize only a column's redundant type clause, not SQL literals,
+        # defaults, checks or the collation itself. Typed column metadata is
+        # independently included in the catalog.
+        value = re.sub(
+            r'(?m)^(  ["`][a-z][a-z0-9_]*["`] '
+            r"(?:varchar\([0-9]+\)|char\([0-9]+\)|(?:long)?text))"
+            r" CHARACTER SET utf8mb4(?= COLLATE utf8mb4_0900_bin(?: |,|$))",
+            r"\1",
+            value,
+        )
         # SHOW CREATE emits this option after the final closing parenthesis.
         # Never replace a matching phrase inside a column default or CHECK.
         head, separator, tail = value.rpartition(") ENGINE=")

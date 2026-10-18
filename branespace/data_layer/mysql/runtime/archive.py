@@ -1,38 +1,34 @@
-"""Typed Core-only MySQL archives; no executable SQL is accepted from an archive."""
+"""MySQL-owned SQL backup/restore; host receipts authorize exact same-instance recovery."""
 
 import hashlib
 import json
-import math
 import os
+import re
+import shutil
+import signal
+import ssl
 import stat
+import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 
 from branespace.data_layer.mysql.database.catalog import (
-    identifier,
     require_catalog,
     sequence_states,
     validate_foreign_references,
 )
-from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES
-from branespace.data_layer.mysql.database.snapshot import (
-    _part,
-    _value,
-    context_rows,
-    table_columns,
-)
-from branespace.data_layer.mysql.database.statements import execute
+from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES, _tls_context
 from branespace.data_layer.mysql.extensions.record_recovery import (
-    create_record_tables,
+    account,
     drop_record_tables,
     fixed_record_catalog,
-    restore_record_objects,
+    record_grant_statements,
     validate_record_catalog,
 )
+from branespace.data_layer.mysql.runtime.privileges import RUNTIME_ROUTINES
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import (
@@ -41,12 +37,14 @@ from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
 
-TOOL_VERSION = "branespace-mysql-logical-v2"
-_MAX_LINE = 64 * 1024 * 1024
+TOOL_VERSION = "branespace-mysql-native-sql-v1"
+_HEADER = b"-- Branespace native MySQL backup v1 "
+_MAX_METADATA = 16 * 1024 * 1024
+_CHUNK_BYTES = 1024 * 1024
 
 
 class NativeRestoreOutcomeUnknown(CoreStorageUnavailable):
-    """A replacement was entered; inspection, never automatic retry, must follow."""
+    """Native replacement entered; exact readback, never automatic replay, must follow."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,10 +60,157 @@ def _deadline(deadline):
         raise CoreStorageUnavailable("MySQL recovery deadline elapsed.")
 
 
+@dataclass(frozen=True)
+class MySQLTools:
+    mysqldump: Path
+    mysql: Path
+
+    def _command(self, kind, arguments):
+        if kind not in {"mysqldump", "mysql"}:
+            raise CoreStorageUnavailable("Unknown native MySQL operation.")
+        executable = getattr(self, kind)
+        if not isinstance(executable, Path) or not executable.is_absolute():
+            raise CoreStorageUnavailable("Native MySQL tool path must be absolute.")
+        return [str(executable), *arguments]
+
+    def _run(self, kind, arguments, *, deadline, source=None, output=None):
+        _deadline(deadline)
+        process = None
+        with tempfile.TemporaryFile() as captured, tempfile.TemporaryFile() as errors:
+            try:
+                process = subprocess.Popen(
+                    self._command(kind, arguments),
+                    stdin=subprocess.DEVNULL if source is None else source,
+                    stdout=captured if output is None else output,
+                    stderr=errors,
+                    env={"LC_ALL": "C", "PATH": os.defpath},
+                    close_fds=True,
+                    start_new_session=True,
+                )
+                code = process.wait(timeout=max(0.001, deadline - time.monotonic()))
+                if code:
+                    errors.seek(0)
+                    # Native diagnostics can contain SQL values and connection data.
+                    # Retain only numeric server error codes in the public failure.
+                    codes = re.findall(
+                        rb"(?:\bERROR\s+|\bGot error:\s*)([0-9]{3,5})\b", errors.read(8192)
+                    )
+                    details = ",".join(value.decode("ascii") for value in codes[:4]) or "unknown"
+                    raise CoreStorageUnavailable(
+                        f"Native MySQL {kind} failed (exit {code}; server codes {details})."
+                    )
+                if output is not None:
+                    return b""
+                captured.seek(0)
+                result = captured.read(8193)
+                if len(result) > 8192:
+                    raise CoreStorageUnavailable("Native MySQL metadata output is excessive.")
+                return result
+            except OSError, subprocess.SubprocessError:
+                raise CoreStorageUnavailable("Native MySQL operation was not confirmed.") from None
+            finally:
+                if process is not None and process.poll() is None:
+                    with suppress(ProcessLookupError):
+                        if os.name == "posix":
+                            os.killpg(process.pid, signal.SIGKILL)
+                        else:
+                            process.kill()
+                    while process.poll() is None:
+                        try:
+                            process.wait()
+                        except KeyboardInterrupt:
+                            continue
+
+    def version(self, *, deadline):
+        values = []
+        for kind in ("mysqldump", "mysql"):
+            result = self._run(
+                kind, ["--no-defaults", "--no-login-paths", "--version"], deadline=deadline
+            )
+            match = re.match(
+                rb"(?:[^\r\n]*[/\\])?" + kind.encode() + rb"(?:\.exe)?\s+Ver (8\.4\.[0-9]+)\b",
+                result,
+            )
+            if match is None or b"MariaDB" in result:
+                raise CoreStorageUnavailable("Native MySQL tools require the selected 8.4 series.")
+            values.append(match[1].decode("ascii"))
+        if values[0] != values[1]:
+            raise CoreStorageUnavailable("Native MySQL dump and restore tools must match.")
+        return values[0]
+
+
+def _tools(directory=None):
+    paths = []
+    for kind in ("mysqldump", "mysql"):
+        found = (
+            shutil.which(kind)
+            if directory is None
+            else Path(directory) / (kind + ".exe" if os.name == "nt" else kind)
+        )
+        if found is None or not Path(found).is_absolute():
+            raise CoreStorageUnavailable("Install MySQL client tools or select their directory.")
+        paths.append(Path(found))
+    return MySQLTools(*paths)
+
+
+def _quote(value):
+    if type(value) is not str or "\x00" in value:
+        raise CoreStorageUnavailable("Native MySQL connection field is invalid.")
+    return (
+        '"'
+        + (
+            value.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        )
+        + '"'
+    )
+
+
+@contextmanager
+def _configuration(destination):
+    # Resolve the existing adapter's exact TLS policy once. The native child gets
+    # private copies, not a mutable caller-supplied CA path or ambient login file.
+    context = _tls_context(destination)
+    try:
+        password = destination.password()
+        if type(password) is not str or not password or "\x00" in password:
+            raise ValueError
+    except Exception:
+        raise CoreStorageUnavailable("Native MySQL credential is unavailable.") from None
+    with tempfile.TemporaryDirectory(prefix="brane-mysql-native-") as folder:
+        directory = Path(folder).resolve()
+        values = {
+            "host": destination.host,
+            "port": str(destination.port),
+            "user": destination.user,
+            "password": password,
+            "protocol": "TCP",
+            "default-character-set": "utf8mb4",
+            "ssl-mode": "DISABLED" if context is None else "VERIFY_IDENTITY",
+        }
+        if context is not None:
+            certificates = context.get_ca_certs(binary_form=True)
+            if not certificates:
+                raise CoreStorageUnavailable("Native MySQL TLS trust is unavailable.")
+            ca = directory / "ca.pem"
+            with os.fdopen(os.open(ca, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+                stream.write("".join(ssl.DER_cert_to_PEM_cert(value) for value in certificates))
+            values["ssl-ca"] = str(ca)
+        path = directory / "client.cnf"
+        raw = "[client]\n" + "".join(f"{key}={_quote(value)}\n" for key, value in values.items())
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+            if stream.write(raw) != len(raw):
+                raise CoreStorageUnavailable("Native MySQL configuration write was incomplete.")
+        yield ["--defaults-file=" + str(path), "--no-login-paths"]
+
+
 @contextmanager
 def _archive(path, *, create=False):
     if not isinstance(path, Path) or not path.is_absolute():
-        raise CoreStorageUnavailable("MySQL archive requires an absolute protected path.")
+        raise CoreStorageUnavailable("Native MySQL archive requires an absolute private path.")
     flags = os.O_NOFOLLOW | os.O_NONBLOCK
     flags |= os.O_RDWR | os.O_CREAT | os.O_EXCL if create else os.O_RDONLY
     descriptor = None
@@ -78,12 +223,13 @@ def _archive(path, *, create=False):
             or facts.st_mode & 0o077
             or facts.st_nlink != 1
         ):
-            raise CoreStorageUnavailable("MySQL archive custody is unavailable.")
-        with os.fdopen(descriptor, "r+b" if create else "rb") as stream:
+            raise CoreStorageUnavailable("Native MySQL archive custody is unavailable.")
+        # The native child writes to this same offset. Do not buffer its header.
+        with os.fdopen(descriptor, "r+b" if create else "rb", buffering=0) as stream:
             descriptor = None
             yield stream
     except OSError:
-        raise CoreStorageUnavailable("MySQL archive custody is unavailable.") from None
+        raise CoreStorageUnavailable("Native MySQL archive custody is unavailable.") from None
     finally:
         if descriptor is not None:
             os.close(descriptor)
@@ -92,7 +238,7 @@ def _archive(path, *, create=False):
 def _hash(stream, deadline):
     stream.seek(0)
     digest, size = hashlib.sha256(), 0
-    while chunk := stream.read(1024 * 1024):
+    while chunk := stream.read(_CHUNK_BYTES):
         _deadline(deadline)
         digest.update(chunk)
         size += len(chunk)
@@ -100,71 +246,10 @@ def _hash(stream, deadline):
     return digest.hexdigest(), size
 
 
-def _write(stream, value):
-    raw = (
-        json.dumps(
-            value, allow_nan=False, sort_keys=True, separators=(",", ":"), ensure_ascii=True
-        ).encode("ascii")
-        + b"\n"
-    )
-    if len(raw) > _MAX_LINE:
-        raise CoreStorageUnavailable("MySQL archive row exceeds its 64 MiB encoded bound.")
-    stream.write(raw)
-
-
-def _read(stream, deadline):
-    _deadline(deadline)
-    raw = stream.readline(_MAX_LINE + 1)
-    if not raw or len(raw) > _MAX_LINE or not raw.endswith(b"\n"):
-        raise CoreStorageUnavailable("MySQL archive record is truncated or exceeds its bound.")
-    try:
-        return json.loads(
-            raw,
-            object_pairs_hook=json_object_without_duplicate_keys,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
-        )
-    except ValueError, TypeError, UnicodeError, RecursionError:
-        raise CoreStorageUnavailable("MySQL archive record is invalid.") from None
-
-
-def _encode(value):
-    # The same tags drive fingerprints and archives. Float hex preserves the
-    # exact binary value, including signed zero; DECIMAL uses decimal text.
-    encoded = _value(value)
-    return [encoded[:1].decode("ascii"), encoded[1:].decode("utf-8")]
-
-
-def _decode(value, column):
-    if type(value) is not list or len(value) != 2 or any(type(item) is not str for item in value):
-        raise CoreStorageUnavailable("MySQL archive value shape is invalid.")
-    tag, text = value
-    kind = column["data_type"]
-    try:
-        if tag == "N" and text == "":
-            result = None
-        elif tag == "S" and kind in {"varchar", "char", "text", "longtext"}:
-            result = text
-        elif tag == "I" and kind in {"bigint", "tinyint", "int"}:
-            result = int(text)
-        elif tag == "D" and kind == "decimal":
-            result = Decimal(text)
-        elif tag == "X" and kind in {"binary", "varbinary", "blob", "longblob"}:
-            result = bytes.fromhex(text)
-        elif tag == "F" and kind == "double":
-            result = float.fromhex(text)
-            if not math.isfinite(result):
-                raise ValueError
-        else:
-            raise ValueError
-        if _encode(result) != value:
-            raise ValueError
-        return result
-    except ValueError, ArithmeticError:
-        raise CoreStorageUnavailable("MySQL archive value is invalid.") from None
-
-
-def export_core(snapshot, archive_path):
+def export_core(snapshot, archive_path, *, native_tool_directory=None):
     snapshot.require_active()
+    tools = _tools(native_tool_directory)
+    version = tools.version(deadline=snapshot._deadline)
     fingerprint = snapshot.fingerprint()
     catalog = require_catalog(
         snapshot._connection,
@@ -174,125 +259,101 @@ def export_core(snapshot, archive_path):
     sequences = sequence_states(snapshot._connection)
     header = {
         "format": TOOL_VERSION,
+        "native_version": version,
         "fingerprint": fingerprint.to_payload(),
         "sequences": sequences,
         "catalog": catalog,
     }
-    with _archive(archive_path, create=True) as stream:
-        _write(stream, header)
-        for table, _count in fingerprint.table_counts:
-            _write(stream, ["table", table])
-            with context_rows(snapshot._connection, catalog, table) as records:
-                for values in records:
-                    snapshot.require_open()
-                    _write(stream, ["row", [_encode(value) for value in values]])
-            _write(stream, ["end", table])
-        _write(stream, ["complete"])
-        stream.flush()
+    raw = (
+        _HEADER
+        + json.dumps(
+            header, allow_nan=False, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        ).encode("ascii")
+        + b"\n"
+    )
+    if len(raw) > _MAX_METADATA:
+        raise CoreStorageUnavailable("Native MySQL archive metadata is excessive.")
+    destination = snapshot._owner._namespace._operator
+    with _configuration(destination) as connection, _archive(archive_path, create=True) as stream:
+        if stream.write(raw) != len(raw):
+            raise CoreStorageUnavailable("Native MySQL metadata write was incomplete.")
+        tools._run(
+            "mysqldump",
+            [
+                *connection,
+                "--single-transaction",
+                "--quick",
+                "--hex-blob",
+                "--no-tablespaces",
+                "--set-gtid-purged=OFF",
+                "--skip-add-locks",
+                "--skip-lock-tables",
+                "--skip-comments",
+                "--routines",
+                "--triggers",
+                "--skip-events",
+                destination.database,
+            ],
+            output=stream,
+            deadline=snapshot._deadline,
+        )
+        native_end = stream.tell()
+        if native_end <= len(raw):
+            raise CoreStorageUnavailable("Native MySQL backup contains no database SQL.")
+        # MySQL keeps table grants when dropping fixed tables, but dynamic
+        # replacement revokes its prior grants and DROP PROCEDURE removes EXECUTE.
+        # Include exact captured rights in this same native import, so completed
+        # replacement with lost acknowledgement can be inspected without replay.
+        runtime = snapshot._owner._namespace._runtime
+        statements = [
+            *record_grant_statements(catalog.get("record_fields", [])),
+            *(
+                f"GRANT EXECUTE ON PROCEDURE `{runtime.database}`.`{routine}` "
+                f"TO {account(runtime.user + '@' + runtime.account_host)}"
+                for routine in sorted(RUNTIME_ROUTINES)
+            ),
+        ]
+        footer = (
+            "\n-- Branespace scoped runtime grants\n" + ";\n".join(statements) + ";\n"
+        ).encode("ascii")
+        if stream.write(footer) != len(footer):
+            raise CoreStorageUnavailable("Native MySQL grant write was incomplete.")
         os.fsync(stream.fileno())
         digest, size = _hash(stream, snapshot._deadline)
-        # Validate the bytes actually retained, not only the pre-export state.
-        _verify(stream, catalog, fingerprint, snapshot._deadline)
-        if sequence_states(snapshot._connection) != sequences:
-            raise CoreStorageUnavailable("MySQL sequence changed during excluded export.")
+        if size != native_end + len(footer) or sequence_states(snapshot._connection) != sequences:
+            raise CoreStorageUnavailable("Native MySQL backup or its source changed.")
+        _header(stream, fingerprint, snapshot._deadline)
         snapshot.require_open()
     return NativeCoreArchive(fingerprint, digest, size)
 
 
-def _records(stream, catalog, fingerprint, deadline):
-    """Parse a finite table roster and stream typed records in archive order."""
-    for table, expected_count in fingerprint.table_counts:
-        if _read(stream, deadline) != ["table", table]:
-            raise CoreStorageUnavailable("MySQL archive table roster differs.")
-        columns = table_columns(catalog, table)
-        for _ in range(expected_count):
-            record = _read(stream, deadline)
-            if (
-                type(record) is not list
-                or len(record) != 2
-                or record[0] != "row"
-                or type(record[1]) is not list
-                or len(record[1]) != len(columns)
-            ):
-                raise CoreStorageUnavailable("MySQL archive row inventory differs.")
-            yield (
-                table,
-                tuple(
-                    _decode(value, column) for value, column in zip(record[1], columns, strict=True)
-                ),
-            )
-        if _read(stream, deadline) != ["end", table]:
-            raise CoreStorageUnavailable("MySQL archive table count differs.")
-    if _read(stream, deadline) != ["complete"] or stream.read(1):
-        raise CoreStorageUnavailable("MySQL archive contains unexpected trailing records.")
-
-
 def _header(stream, fingerprint, deadline):
+    _deadline(deadline)
     stream.seek(0)
-    header = _read(stream, deadline)
-    # JSON round-trip canonicalizes dataclass tuples to the archive's lists.
+    raw = stream.readline(_MAX_METADATA + 1)
+    if len(raw) > _MAX_METADATA or not raw.startswith(_HEADER) or not raw.endswith(b"\n"):
+        raise CoreStorageUnavailable("Native MySQL backup metadata is invalid.")
+    try:
+        header = json.loads(
+            raw[len(_HEADER) :],
+            object_pairs_hook=json_object_without_duplicate_keys,
+            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
+        )
+    except ValueError, TypeError, UnicodeError, RecursionError:
+        raise CoreStorageUnavailable("Native MySQL backup metadata is invalid.") from None
     expected = json.loads(json.dumps(fingerprint.to_payload()))
     if (
         type(header) is not dict
-        or set(header) != {"format", "fingerprint", "sequences", "catalog"}
+        or set(header) != {"format", "native_version", "fingerprint", "sequences", "catalog"}
         or header["format"] != TOOL_VERSION
+        or type(header["native_version"]) is not str
+        or re.fullmatch(r"8\.4\.[0-9]+", header["native_version"]) is None
         or header["fingerprint"] != expected
         or storage_payload_digest(header["catalog"]) != fingerprint.schema_digest
         or storage_payload_digest(header["sequences"]) != fingerprint.sequences_digest
     ):
-        raise CoreStorageUnavailable("MySQL archive differs from its admitted fingerprint.")
-    return header
-
-
-def _verify(stream, catalog, fingerprint, deadline):
-    header = _header(stream, fingerprint, deadline)
-    if storage_payload_digest(catalog) != fingerprint.schema_digest or [
-        table for table, _count in fingerprint.table_counts
-    ] != sorted(item["table_name"] for item in catalog["tables"]):
-        raise CoreStorageUnavailable("MySQL archive requires the exact admitted schema.")
-    sequences = header["sequences"]
-    expected_sequences = [
-        (item["table_name"], item["column_name"]) for item in catalog["identities"]
-    ]
-    if (
-        type(sequences) is not list
-        or any(
-            type(item) is not dict
-            or set(item) != {"table_name", "column_name", "last_number"}
-            or type(item["last_number"]) is not int
-            or item["last_number"] < 1
-            for item in sequences
-        )
-        or sorted((item["table_name"], item["column_name"]) for item in sequences)
-        != sorted(expected_sequences)
-    ):
-        raise CoreStorageUnavailable("MySQL archive identity sequence roster differs.")
-    digest = hashlib.sha256()
-    records = _records(stream, catalog, fingerprint, deadline)
-    try:
-        for table, count in fingerprint.table_counts:
-            _part(digest, table.encode("ascii"))
-            _part(
-                digest,
-                storage_payload_digest(
-                    [item["column_name"] for item in table_columns(catalog, table)]
-                ).encode("ascii"),
-            )
-            for _ in range(count):
-                actual, values = next(records)
-                if actual != table:
-                    raise CoreStorageUnavailable("MySQL archive row order differs.")
-                _part(digest, b"row")
-                for value in values:
-                    _part(digest, _value(value))
-            _part(digest, str(count).encode("ascii"))
-        if next(records, None) is not None or digest.hexdigest() != fingerprint.rows_digest:
-            raise CoreStorageUnavailable("MySQL archive row content differs from its fingerprint.")
-    except StopIteration:
-        raise CoreStorageUnavailable("MySQL archive row inventory is incomplete.") from None
-    finally:
-        records.close()
-    return sequences
+        raise CoreStorageUnavailable("Native MySQL backup differs from its retained fingerprint.")
+    return header, stream.tell()
 
 
 def _archive_catalog(header, current, runtime_account):
@@ -303,7 +364,7 @@ def _archive_catalog(header, current, runtime_account):
         validate_record_catalog(catalog, _SUBSTRATE_TABLES, runtime_account=runtime_account)
         if fixed_record_catalog(catalog) != fixed_record_catalog(current):
             raise CoreStorageUnavailable(
-                "MySQL archive fixed schema differs from its admitted profile."
+                "MySQL backup fixed schema differs from its admitted profile."
             )
     except KeyError, TypeError, ValueError:
         raise CoreStorageUnavailable("MySQL archive native catalog is invalid.") from None
@@ -311,10 +372,22 @@ def _archive_catalog(header, current, runtime_account):
 
 
 class PreparedNativeReplacement:
-    def __init__(self, lease, archive, fingerprint, catalog, sequences, deadline, current_catalog):
+    def __init__(
+        self,
+        lease,
+        archive,
+        fingerprint,
+        catalog,
+        deadline,
+        current_catalog,
+        tools,
+        arguments,
+        sql_offset,
+    ):
         self._lease, self._archive, self._fingerprint = lease, archive, fingerprint
-        self._catalog, self._sequences, self._deadline = catalog, sequences, deadline
+        self._catalog, self._deadline = catalog, deadline
         self._current_catalog = current_catalog
+        self._tools, self._arguments, self._sql_offset = tools, arguments, sql_offset
         self._closed = self._entered = False
 
     def _require_open(self):
@@ -336,67 +409,30 @@ class PreparedNativeReplacement:
             raise CoreStorageUnavailable("MySQL replacement target changed after preparation.")
         self._entered = True
         try:
-            # MySQL DDL commits implicitly and has no DISABLE TRIGGER. Retain the
-            # exact admitted definitions and restore them in native ACTION_ORDER.
-            # Any interruption retains unknown custody and keeps admission closed.
-            for item in self._current_catalog["triggers"]:
-                self._require_open()
-                execute(connection, "DROP TRIGGER " + identifier(item["trigger_name"]))
+            # Only current authenticated dynamic objects/grants are removed here.
+            # Native mysqldump SQL owns table/data/routine/trigger reconstruction.
             drop_record_tables(
                 connection,
                 self._current_catalog.get("record_fields", []),
                 require_current=self._require_open,
             )
-            create_record_tables(
-                connection,
-                self._catalog.get("record_fields", []),
-                require_current=self._require_open,
+            self._archive.seek(self._sql_offset)
+            self._tools._run(
+                "mysql",
+                [
+                    *self._arguments,
+                    "--binary-mode",
+                    "--batch",
+                    "--skip-reconnect",
+                    "--local-infile=0",
+                    "--skip-auto-rehash",
+                    "--database=" + self._lease._namespace._operator.database,
+                ],
+                source=self._archive,
+                deadline=self._deadline,
             )
-            execute(connection, "SET SESSION FOREIGN_KEY_CHECKS=0")
-            execute(connection, "START TRANSACTION")
-            for table, _count in self._fingerprint.table_counts:
-                self._require_open()
-                execute(connection, "DELETE FROM " + identifier(table))
-            _header(self._archive, self._fingerprint, self._deadline)
-            records = _records(self._archive, self._catalog, self._fingerprint, self._deadline)
-            try:
-                for table, values in records:
-                    self._require_open()
-                    columns = table_columns(self._catalog, table)
-                    execute(
-                        connection,
-                        "INSERT INTO "
-                        + identifier(table)
-                        + " ("
-                        + ",".join(identifier(c["column_name"]) for c in columns)
-                        + ") VALUES ("
-                        + ",".join("%s" for _ in columns)
-                        + ")",
-                        values,
-                    )
-            finally:
-                records.close()
-            validate_foreign_references(connection, self._catalog)
             self._require_open()
-            connection.commit()
-            execute(connection, "SET SESSION FOREIGN_KEY_CHECKS=1")
-            for item in self._sequences:
-                self._require_open()
-                execute(
-                    connection,
-                    "ALTER TABLE "
-                    + identifier(item["table_name"])
-                    + " AUTO_INCREMENT="
-                    + str(item["last_number"]),
-                )
-            for item in fixed_record_catalog(self._catalog)["triggers"]:
-                self._require_open()
-                execute(connection, item["definition"])
-            restore_record_objects(
-                connection,
-                self._catalog.get("record_fields", []),
-                require_current=self._require_open,
-            )
+            validate_foreign_references(connection, self._catalog)
             remaining = int(self._deadline - time.monotonic())
             if remaining < 1:
                 raise CoreStorageUnavailable("MySQL replacement inspection deadline elapsed.")
@@ -416,7 +452,13 @@ class PreparedNativeReplacement:
 
 @contextmanager
 def prepare_replacement(
-    lease, *, archive_path, expected_archive_digest, expected_fingerprint, timeout=300
+    lease,
+    *,
+    archive_path,
+    expected_archive_digest,
+    expected_fingerprint,
+    timeout=300,
+    native_tool_directory=None,
 ):
     if (
         type(timeout) is not int
@@ -434,26 +476,37 @@ def prepare_replacement(
         raise CoreStorageUnavailable("MySQL replacement belongs to another deployment.")
     deadline = time.monotonic() + timeout
     current_catalog = require_catalog(lease._connection, runtime=lease._namespace._runtime)
-    with _archive(archive_path) as source, tempfile.TemporaryFile() as archive:
-        # An inode is not immutable. Authenticate a private, unlinked copy and
-        # retain that exact descriptor through dispatch, never reopen the path.
-        while chunk := source.read(1024 * 1024):
+    tools = _tools(native_tool_directory)
+    version = tools.version(deadline=deadline)
+    with _archive(archive_path) as source, tempfile.TemporaryFile(buffering=0) as archive:
+        # Retain private verified bytes: the original archive path may change later.
+        while chunk := source.read(_CHUNK_BYTES):
             _deadline(deadline)
             archive.write(chunk)
         archive.flush()
         digest, _size = _hash(archive, deadline)
         if type(expected_archive_digest) is not str or digest != expected_archive_digest:
             raise CoreStorageUnavailable("MySQL archive differs from retained provenance.")
-        header = _header(archive, expected_fingerprint, deadline)
+        header, sql_offset = _header(archive, expected_fingerprint, deadline)
+        if header["native_version"] != version:
+            raise CoreStorageUnavailable("MySQL restore tools differ from the captured version.")
         runtime = lease._namespace._runtime
         catalog = _archive_catalog(
             header, current_catalog, runtime.user + "@" + runtime.account_host
         )
-        sequences = _verify(archive, catalog, expected_fingerprint, deadline)
-        prepared = PreparedNativeReplacement(
-            lease, archive, expected_fingerprint, catalog, sequences, deadline, current_catalog
-        )
-        try:
-            yield prepared
-        finally:
-            prepared.close()
+        with _configuration(lease._namespace._operator) as arguments:
+            prepared = PreparedNativeReplacement(
+                lease,
+                archive,
+                expected_fingerprint,
+                catalog,
+                deadline,
+                current_catalog,
+                tools,
+                arguments,
+                sql_offset,
+            )
+            try:
+                yield prepared
+            finally:
+                prepared.close()
