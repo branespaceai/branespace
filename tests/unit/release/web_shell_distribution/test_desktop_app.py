@@ -249,7 +249,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"
         cls.native = native
         native_objects = []
-        for implementation in ("application_lease", "update_custody"):
+        for implementation in ("application_lease", "update_custody", "application_guard"):
             output_object = Path(cls.build.name) / f"{implementation}.o"
             subprocess.run(
                 [

@@ -1,0 +1,8 @@
+#ifndef BRANESPACE_APPLICATION_GUARD_H
+#define BRANESPACE_APPLICATION_GUARD_H
+#include <stddef.h>
+/* Retained parent, pending intent, GUI image, CLI image. Resume keeps the first
+ * two; the pending intent excludes starts even if replacement is incomplete. */
+int branespace_application_update_guard(const char *application, const void *intent,
+                                       size_t length, int resume, int retained[4]);
+#endif

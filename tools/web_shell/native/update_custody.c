@@ -15,14 +15,14 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-int branespace_validate_update_image(void) {
+static int private_image(const char *expected_name) {
     struct proc_regionwithpathinfo mapped = {0};
     struct stat image, parent;
     if (proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO,
                     (uint64_t)_dyld_get_image_header(0), &mapped, sizeof(mapped)) != sizeof(mapped)) return 0;
     char *path = mapped.prp_vip.vip_path;
     char *name = strrchr(path, '/');
-    if (!name || strcmp(name + 1, "BranespaceUpdateHold") || strstr(path, "/Contents/MacOS/")) return 0;
+    if (!name || strcmp(name + 1, expected_name) || strstr(path, "/Contents/MacOS/")) return 0;
     if (lstat(path, &image) || !S_ISREG(image.st_mode) || image.st_nlink != 1 ||
         image.st_uid != getuid() || (image.st_mode & 07777) != 0500 ||
         image.st_ino != mapped.prp_vip.vip_vi.vi_stat.vst_ino ||
@@ -30,6 +30,14 @@ int branespace_validate_update_image(void) {
     *name = '\0';
     return !lstat(path, &parent) && S_ISDIR(parent.st_mode) && parent.st_uid == getuid() &&
         (parent.st_mode & 07777) == 0700;
+}
+
+int branespace_validate_update_image(void) {
+    return private_image("BranespaceUpdateHold");
+}
+
+int branespace_validate_package_guard_image(void) {
+    return private_image("BranespacePackageGuard");
 }
 
 static int named_gate(int directory, int descriptor, const char *name) {

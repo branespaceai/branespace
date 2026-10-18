@@ -209,7 +209,7 @@ def build_app(
         }
         native = Path(__file__).resolve().parent.parent / "native"
         native_objects = []
-        for implementation in ("application_lease", "update_custody"):
+        for implementation in ("application_lease", "update_custody", "application_guard"):
             output_object = workspace / f"{implementation}.o"
             _run(
                 [

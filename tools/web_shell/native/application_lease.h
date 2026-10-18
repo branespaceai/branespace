@@ -1,6 +1,7 @@
 #ifndef BRANESPACE_APPLICATION_LEASE_H
 #define BRANESPACE_APPLICATION_LEASE_H
 #include "update_custody.h"
+#include "application_guard.h"
 
 /* Operational file custody only; this does not authenticate a release. */
 int branespace_application_lease(const char *executable, const char *application,

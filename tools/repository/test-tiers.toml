@@ -1656,6 +1656,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_delivery.test_linux_package" = "unit"
 "tests.unit.release.web_shell_delivery.test_macos_delivery" = "unit"
 "tests.unit.release.web_shell_delivery.test_macos_package" = "unit"
+"tests.unit.release.web_shell_delivery.test_native_application_guard" = "unit"
 "tests.unit.release.web_shell_delivery.test_windows_commands" = "unit"
 "tests.unit.release.web_shell_delivery.test_windows_desktop" = "unit"
 "tests.unit.release.web_shell_delivery.test_windows_launcher_build" = "unit"

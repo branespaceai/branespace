@@ -7470,3 +7470,85 @@ storage admission and automatic restart. Applicable database-helper descendants
 and Linux/Windows native entrypoints also remain. This holder deliberately stays
 in its held state until the future verified completion path takes custody. No
 package was updated, signed, notarized, repinned or release-qualified.
+
+
+## Native application replacement guard checkpoint — 2026-10-18
+
+R&D only. The accepted normal-update boundary now has a macOS installer custody
+component. Its internal CLI mode runs only from an exact private native copy
+outside the installed app. Before creating an intent, it acquires exclusive
+locks on both actual native application images and rechecks their named
+identities. A live GUI/CLI consumer postpones acquisition without writing a
+marker. There is no user-facing preparation command or privileged daemon.
+
+Once acquired, a current-owner protected intent beside the app binds the canonical
+application path, installation owner, update identity, old and candidate digests,
+and consumer-inventory digest. It contains no instance-home path, credentials,
+conversation data or executable commands. The native entrypoints already refuse
+starts whenever that marker exists, including while package files are absent or
+replaced. The guard holds both application images and the intent exclusively.
+Its EOF/exit releases only process locks; the intent remains. Reacquisition
+requires the same protected single-link record and exact canonical contents,
+and excludes a concurrent guard. Invalid, partial, writable, indirect or changed
+records are never silently repaired or removed.
+
+The helper flushes the intent and parent namespace and requires `F_FULLFSYNC`
+before acknowledging custody, including when reacquiring an interrupted attempt.
+Apple documents the additional drive-cache flush in its
+[fsync manual](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html).
+A flush failure leaves the pending hold. The tests exercise process loss and a
+failed flush; they do not simulate physical power loss or establish reboot
+qualification. Normal `/Applications` parent admission accommodates its observed
+root:admin permissions within the existing host-administrator trust boundary;
+program directories and images still reject group/world write access. The check
+of the actual `/Applications` directory is read-only.
+
+This component provides custody, not release authentication or consumer discovery.
+The owning update operation must independently verify the exact candidate,
+installation owner, complete affected inventory and actual work settlement before
+calling it. Supplying digests alone does not prove those prerequisites. The native
+mode has no completion, intent-removal, package-execution, storage-admission or
+restart operation. Closing it cannot report a completed update.
+
+Focused verification:
+
+```text
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.release.web_shell_delivery.test_native_application_guard
+  tests.unit.release.web_shell_distribution.test_desktop_app
+  tests.unit.release.web_shell_delivery.test_macos_delivery
+  tests.unit.release.web_shell_delivery.test_macos_package
+  tests.integration.onboarding.test_server_update_preparation
+68 passed, no skips; 51.012 seconds.
+Log: /private/tmp/brane-native-package-guard-verified-20261018.log
+
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardTests.test_real_core_handoff_retains_private_custody_across_installer_exit
+1 additional integrated scenario passed; 5.909 seconds.
+Log: /private/tmp/brane-native-package-guard-core-handoff-20261018.log
+```
+
+The additional scenario starts the actual Core with the existing minimal Shell
+EOF fixture. After reversible preparation and exact stopped handoff, the native
+installer guard acquires application custody. A disposable bundle is replaced,
+then the guard exits. The original native instance holder remains alive, its
+private storage gate still excludes maintenance, and new native application
+entry remains blocked. The same protected intent can be reacquired without
+replaying replacement. These are synthetic disposable package bytes; this is
+not a signed candidate, real package-manager or complete update rehearsal.
+
+The GUI compiled with all three native C objects and Swift 5/AppKit. Clang's
+focused static analysis of `application_guard.c` completed without diagnostics;
+C compilation used `-Wall -Wextra -Werror`. Outputs remain under
+`/private/tmp/brane-package-guard-native-*`. Ruff check, format check, diff check
+and scoped structure checks passed. The new module has an explicit unit-tier
+assignment; global inventory freezing and the previously recorded architecture
+failures remain separate work. No installed app, dev home, startup service,
+release pin, signed artifact or public/staging deployment changed.
+
+Remaining integration includes protected consumer registration/discovery, owning
+installer/manager hooks, authenticated candidate selection, verified package
+completion and transfer to a new instance owner, compatible selected-storage
+admission, automatic restart and recovery presentation. Linux/Windows native
+custody and package-manager behavior remain unqualified. The pending record is
+not cleared until that verified completion or explicit repair path exists.

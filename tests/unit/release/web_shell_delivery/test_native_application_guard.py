@@ -1,0 +1,480 @@
+"""Real native application custody; disposable bytes are not release authentication."""
+
+import json
+import os
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+
+from tools.web_shell.distribution import desktop_app
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Native macOS package custody")
+class NativeApplicationGuardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory(prefix="brane-guard-build-")
+        cls.addClassCleanup(cls.build.cleanup)
+        root = Path(cls.build.name)
+        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+        objects = []
+        for stem in ("application_lease", "update_custody", "application_guard"):
+            output = root / (stem + ".o")
+            subprocess.run(
+                [
+                    "/usr/bin/xcrun",
+                    "clang",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-O2",
+                    "-c",
+                    str(native / (stem + ".c")),
+                    "-o",
+                    str(output),
+                ],
+                capture_output=True,
+                check=True,
+                timeout=30,
+            )
+            objects.append(str(output))
+        cls.binary = root / "native-cli"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "swiftc",
+                "-swift-version",
+                "5",
+                "-module-cache-path",
+                str(root / "module-cache"),
+                "-import-objc-header",
+                str(native / "application_lease.h"),
+                *objects,
+                str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
+                "-o",
+                str(cls.binary),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
+
+    def setUp(self):
+        self.root = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="brane-guard-"))
+        ).resolve()
+        self.app = self.root / "Branespace with spaces.app"
+        self.binaries = self.app / "Contents/MacOS"
+        self.binaries.mkdir(parents=True)
+        for name in ("Branespace", "BranespaceCLI"):
+            target = self.binaries / name
+            shutil.copyfile(self.binary, target)
+            target.chmod(0o700)
+        runtime = self.app / "Contents/Resources/runtime/bin/python3.14"
+        runtime.parent.mkdir(parents=True)
+        runtime.write_text('#!/bin/sh\nprintf "RUNTIME_READY\\n"\nexec /bin/cat\n')
+        runtime.chmod(0o700)
+        self.guard = self.root / "BranespacePackageGuard"
+        shutil.copyfile(self.binary, self.guard)
+        self.guard.chmod(0o500)
+        self.marker = self.root / f".{self.app.name}.branespace-update-pending"
+        self.request = {
+            "schema": "branespace.application_guard_request.v1",
+            "mode": "begin",
+            "application": str(self.app),
+            "owner": "direct",
+            "update_id": str(uuid4()),
+            "previous_sha256": "a" * 64,
+            "candidate_sha256": "b" * 64,
+            "registrations_sha256": "c" * 64,
+        }
+
+    def request_bytes(self, **changes):
+        return json.dumps(
+            self.request | changes, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+
+    def settle(self, process):
+        if process.poll() is None:
+            process.terminate()
+        process.communicate(timeout=5)
+
+    def start_guard(self, **changes):
+        payload = self.request_bytes(**changes)
+        process = subprocess.Popen(
+            [str(self.guard), "--branespace-application-guard", str(len(payload))],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(self.settle, process)
+        process.stdin.write(payload)
+        process.stdin.flush()
+        ready, _, _ = select.select([process.stdout], [], [], 10)
+        self.assertTrue(ready, "native guard must return a bounded result")
+        response = process.stdout.readline(4096)
+        if not response:
+            _, error = process.communicate(timeout=5)
+            self.fail("guard could not retain custody: " + error.decode(errors="replace"))
+        self.assertEqual(
+            json.loads(response),
+            {
+                "schema": "branespace.application_guard_result.v1",
+                "update_id": self.request["update_id"],
+                "state": "held",
+                "resumed": changes.get("mode") == "resume",
+            },
+        )
+        self.assertIsNone(process.poll())
+        return process
+
+    def reject_guard(self, **changes):
+        payload = self.request_bytes(**changes)
+        result = subprocess.run(
+            [str(self.guard), "--branespace-application-guard", str(len(payload))],
+            input=payload,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 126, result.stderr.decode(errors="replace"))
+        self.assertEqual(result.stdout, b"")
+        return result
+
+    def close_guard(self, process):
+        process.stdin.close()
+        process.stdin = None
+        _, error = process.communicate(timeout=5)
+        self.assertEqual(process.returncode, 75, error.decode(errors="replace"))
+
+    def assert_entry_held(self):
+        result = subprocess.run(
+            [str(self.binaries / "BranespaceCLI")],
+            input=b"",
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 126)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"update is unfinished", result.stderr)
+
+    def test_live_native_consumers_postpone_before_creating_an_intent(self):
+        for name in ("Branespace", "BranespaceCLI"):
+            with self.subTest(image=name):
+                process = subprocess.Popen(
+                    [str(self.binaries / name)],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                self.addCleanup(self.settle, process)
+                ready, _, _ = select.select([process.stdout], [], [], 5)
+                self.assertTrue(ready)
+                self.assertEqual(process.stdout.readline(), b"RUNTIME_READY\n")
+                result = self.reject_guard()
+                self.assertIn(b"check -2", result.stderr)
+                self.assertFalse(self.marker.exists())
+                output, error = process.communicate(b"")
+                self.assertEqual((process.returncode, output, error), (0, b"", b""))
+        guard = self.start_guard()
+        self.close_guard(guard)
+        self.assert_entry_held()
+
+    def test_both_images_and_pending_intent_remain_exclusively_owned(self):
+        import fcntl
+
+        guard = self.start_guard()
+        for path in (self.binaries / "Branespace", self.binaries / "BranespaceCLI", self.marker):
+            with path.open("rb") as stream, self.assertRaises(BlockingIOError):
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        value = self.marker.stat()
+        self.assertEqual(
+            (value.st_uid, value.st_mode & 0o7777, value.st_nlink), (os.getuid(), 0o600, 1)
+        )
+        stored = json.loads(self.marker.read_bytes())
+        expected = self.request | {"schema": "branespace.application_update_intent.v1"}
+        expected.pop("mode")
+        self.assertEqual(stored, expected)
+        self.close_guard(guard)
+        self.assert_entry_held()
+
+    def test_replacement_and_guard_loss_do_not_clear_the_hold(self):
+        guard = self.start_guard()
+        before = self.marker.read_bytes()
+        old = self.root / "Retained.app"
+        self.app.rename(old)
+        shutil.copytree(old, self.app)
+        self.assert_entry_held()
+        self.close_guard(guard)
+        self.assertEqual(self.marker.read_bytes(), before)
+        self.assert_entry_held()
+        self.reject_guard()
+        for changed in (
+            {"candidate_sha256": "d" * 64},
+            {"previous_sha256": "e" * 64},
+            {"registrations_sha256": "f" * 64},
+            {"owner": "homebrew"},
+            {"update_id": str(uuid4())},
+        ):
+            with self.subTest(changed=changed):
+                self.reject_guard(mode="resume", **changed)
+                self.assertEqual(self.marker.read_bytes(), before)
+        resumed = self.start_guard(mode="resume")
+        self.reject_guard(mode="resume")
+        self.close_guard(resumed)
+        self.assert_entry_held()
+
+    def test_exact_resume_retains_hold_while_package_files_are_absent(self):
+        guard = self.start_guard()
+        self.close_guard(guard)
+        self.app.rename(self.root / "Retained.app")
+        resumed = self.start_guard(mode="resume")
+        self.assertTrue(self.marker.is_file())
+        self.close_guard(resumed)
+        self.assertTrue(self.marker.is_file())
+
+    def test_preexisting_or_malformed_intents_are_never_repaired_implicitly(self):
+        for body in (b"", b"{", b"arbitrary legacy record"):
+            with self.subTest(body=body):
+                self.marker.write_bytes(body)
+                self.marker.chmod(0o600)
+                self.reject_guard()
+                self.reject_guard(mode="resume")
+                self.assertEqual(self.marker.read_bytes(), body)
+                self.assert_entry_held()
+                self.marker.unlink()  # Exact owned disposable fixture only.
+
+    def test_indirect_or_writable_intent_cannot_authorize_resume(self):
+        guard = self.start_guard()
+        self.close_guard(guard)
+        self.marker.chmod(0o666)
+        self.reject_guard(mode="resume")
+        self.marker.chmod(0o600)
+        link = self.root / "intent-hardlink"
+        os.link(self.marker, link)
+        self.reject_guard(mode="resume")
+        link.unlink()
+        original = self.root / "original-intent"
+        self.marker.rename(original)
+        self.marker.symlink_to(original)
+        self.reject_guard(mode="resume")
+        self.assertTrue(self.marker.is_symlink())
+        self.assert_entry_held()
+
+    def test_changed_request_and_unsafe_application_fail_before_mutation(self):
+        for changes in (
+            {"owner": "arbitrary-command"},
+            {"previous_sha256": "B" * 64},
+            {"mode": "complete"},
+            {"candidate_sha256": "a" * 64},
+            {"update_id": str(uuid4()).upper()},
+        ):
+            with self.subTest(changes=changes):
+                self.reject_guard(**changes)
+                self.assertFalse(self.marker.exists())
+        image = self.binaries / "Branespace"
+        image.chmod(0o777)
+        self.reject_guard()
+        self.assertFalse(self.marker.exists())
+        image.chmod(0o700)
+        alias = self.root / "Alias.app"
+        alias.symlink_to(self.app, target_is_directory=True)
+        self.reject_guard(application=str(alias))
+        self.assertFalse(self.marker.exists())
+
+    def test_real_core_handoff_retains_private_custody_across_installer_exit(self):
+        import fcntl
+        import time
+        from dataclasses import replace
+
+        from branespace.app.runtime.web_shell.control import (
+            WebShellControlUnavailableError,
+            WebShellUpdateRequest,
+            request_installed_runtime_control,
+        )
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        homes = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="bng-", dir="/private/tmp"))
+        )
+        source = str(Path(desktop_app.__file__).resolve().parents[3])
+        runtime = self.app / "Contents/Resources/runtime/bin/python3.14"
+        runtime.write_text(
+            f"#!{sys.executable}\nimport json,sys\n"
+            f"sys.path.insert(0,{source!r})\n"
+            "from tests.integration.onboarding.test_server_update_preparation import NativeUpdateShutdownTests\n"
+            "case=NativeUpdateShutdownTests()\n"
+            f"with case.installed_pair(start_waiter=False,parent={str(homes)!r}) as values:\n"
+            " home,session,waiter,core,shell=values\n"
+            " print(json.dumps({'home':str(home)}),flush=True)\n"
+            " session.wait()\n"
+        )
+        owner = subprocess.Popen(
+            [str(self.binaries / "BranespaceCLI")],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(self.settle, owner)
+        ready, _, _ = select.select([owner.stdout], [], [], 15)
+        self.assertTrue(ready)
+        raw = owner.stdout.readline()
+        if not raw:
+            _, error = owner.communicate(timeout=5)
+            self.fail("Core fixture failed: " + error.decode(errors="replace")[-1000:])
+        home = Path(json.loads(raw)["home"])
+        self.assertTrue(home.is_relative_to(homes))
+        self.reject_guard()  # Live Core retains application custody.
+        self.assertFalse(self.marker.exists())
+        current = request_installed_runtime_control(
+            home, WebShellUpdateRequest(str(uuid4()), "inspect_update")
+        )
+        prepare = WebShellUpdateRequest(
+            str(uuid4()),
+            "prepare_update",
+            current.generation_id,
+            self.request["update_id"],
+            self.request["candidate_sha256"],
+        )
+        request_installed_runtime_control(home, prepare)
+        inspect = replace(prepare, operation="inspect_update")
+        deadline = time.monotonic() + 10
+        while request_installed_runtime_control(home, inspect).state != "ready":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        request_installed_runtime_control(home, replace(prepare, operation="stop_update"))
+        deadline = time.monotonic() + 15
+        with (self.binaries / "BranespaceCLI").open("rb") as image:
+            while True:
+                self.assertIsNone(owner.poll())
+                try:
+                    fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+        while True:
+            try:
+                state = request_installed_runtime_control(home, inspect, timeout_seconds=0.5)
+                break
+            except WebShellControlUnavailableError:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+        self.assertEqual(state.state, "stopped")
+        guard = self.start_guard()
+        old = self.root / "Retained.app"
+        self.app.rename(old)
+        shutil.copytree(old, self.app)
+        self.assert_entry_held()
+        self.close_guard(guard)
+        self.assert_entry_held()
+        self.assertEqual(request_installed_runtime_control(home, inspect).state, "stopped")
+        self.assertIsNone(owner.poll())
+        with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
+            self.fail("installer loss released the instance's private storage custody")
+        resumed = self.start_guard(mode="resume")
+        self.close_guard(resumed)
+        self.assert_entry_held()
+
+    def test_native_parent_policy_reads_standard_applications_without_mutating_it(self):
+        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+        harness = self.root / "parent-policy.c"
+        harness.write_text(
+            '#include "application_guard.c"\n'
+            "int main(int argc,char **argv) { if(argc!=2) return 2; "
+            "int fd=open(argv[1],O_RDONLY|O_DIRECTORY|O_NOFOLLOW); "
+            "if(fd<0) return 2; int accepted=safe_parent(fd); close(fd); "
+            "return accepted ? 0 : 1; }\n"
+        )
+        executable = self.root / "parent-policy"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-I",
+                str(native),
+                str(harness),
+                "-o",
+                str(executable),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        for parent in (Path("/Applications"), self.root):
+            with self.subTest(parent=parent):
+                result = subprocess.run(
+                    [str(executable), str(parent)], capture_output=True, timeout=5
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+        self.root.chmod(0o777)
+        try:
+            result = subprocess.run(
+                [str(executable), str(self.root)], capture_output=True, timeout=5
+            )
+            self.assertEqual(result.returncode, 1)
+            self.reject_guard()
+            self.assertFalse(self.marker.exists())
+        finally:
+            self.root.chmod(0o700)
+
+    def test_failed_durable_flush_leaves_an_attention_hold(self):
+        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+        harness = self.root / "flush-failure.c"
+        harness.write_text(
+            '#include "application_guard.h"\n#include <errno.h>\n#include <string.h>\n'
+            "int fixture_fsync(int fd) { (void)fd; errno=EIO; return -1; }\n"
+            "int main(int argc,char **argv) { if(argc!=2) return 2; int held[4]; "
+            'const char *body="owned-disposable-intent"; '
+            "int result=branespace_application_update_guard(argv[1],body,strlen(body),0,held); "
+            "return result == -1 ? 0 : 3; }\n"
+        )
+        executable = self.root / "flush-failure"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Dfsync=fixture_fsync",
+                "-I",
+                str(native),
+                str(native / "application_guard.c"),
+                str(harness),
+                "-o",
+                str(executable),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        result = subprocess.run([str(executable), str(self.app)], capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.marker.read_bytes(), b"owned-disposable-intent")
+        self.assert_entry_held()
+        self.reject_guard()
+        self.assertEqual(self.marker.read_bytes(), b"owned-disposable-intent")
+
+    def test_internal_guard_mode_cannot_run_from_the_installed_application(self):
+        payload = self.request_bytes()
+        result = subprocess.run(
+            [
+                str(self.binaries / "BranespaceCLI"),
+                "--branespace-application-guard",
+                str(len(payload)),
+            ],
+            input=payload,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 126)
+        self.assertFalse(self.marker.exists())

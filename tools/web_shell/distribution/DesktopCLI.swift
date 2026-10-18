@@ -162,6 +162,67 @@ func nativeUpdateHold() -> Never {
     }
 }
 
+// Installer-only custody primitive. Candidate authentication and complete
+// consumer settlement belong to the owning update operation before this call.
+// Closing this helper does not complete an update or remove the persisted hold.
+func nativeApplicationGuard() -> Never {
+    guard CommandLine.arguments.count == 3,
+          let count = Int(CommandLine.arguments[2]), let raw = nativeRead(STDIN_FILENO, count),
+          let request = nativeObject(raw),
+          Set(request.keys) == Set(["schema", "mode", "application", "owner", "update_id",
+                                    "previous_sha256", "candidate_sha256", "registrations_sha256"]),
+          request["schema"] as? String == "branespace.application_guard_request.v1",
+          let mode = request["mode"] as? String, ["begin", "resume"].contains(mode),
+          let application = request["application"] as? String,
+          application.utf8.count < 4096, !application.unicodeScalars.contains(where: { $0.value < 32 }),
+          let owner = request["owner"] as? String, ["direct", "homebrew"].contains(owner),
+          let update = nativeUUID(request["update_id"]),
+          let previous = nativeDigest(request["previous_sha256"]),
+          let candidate = nativeDigest(request["candidate_sha256"]), previous != candidate,
+          nativeDigest(request["registrations_sha256"]) != nil,
+          branespace_validate_package_guard_image() == 1 else {
+        fail("Application update guard request could not be admitted.")
+    }
+    var intent = request
+    intent.removeValue(forKey: "mode")
+    intent["schema"] = "branespace.application_update_intent.v1"
+    guard let payload = nativeJSON(intent), payload.count <= 4096 else {
+        fail("Application update intent is invalid.")
+    }
+    var retained = [Int32](repeating: -1, count: 4)
+    let result = application.withCString { path in
+        payload.withUnsafeBytes { bytes in
+            retained.withUnsafeMutableBufferPointer {
+                branespace_application_update_guard(path, bytes.baseAddress, bytes.count,
+                                                     mode == "resume" ? 1 : 0, $0.baseAddress)
+            }
+        }
+    }
+    guard result == 1 else { fail("Application update guard is unavailable (check \(result)).") }
+    let descriptors = retained.filter { $0 >= 0 }
+    guard descriptors.withUnsafeBufferPointer({
+        branespace_close_other_descriptors($0.baseAddress, Int32($0.count))
+    }) == 1, chdir("/") == 0 else { fail("Application update custody is unavailable.") }
+    let response: [String: Any] = ["schema": "branespace.application_guard_result.v1",
+                                    "update_id": update, "state": "held", "resumed": mode == "resume"]
+    guard let body = nativeJSON(response) else { fail("Application update status is unavailable.") }
+    nativeWrite(STDOUT_FILENO, body + Data([10]))
+    // EOF, additional input or a lost controlling process closes the exclusive
+    // descriptors but deliberately leaves the protected intent untouched.
+    while true {
+        var observation = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+        if poll(&observation, 1, 1000) < 0 {
+            if errno == EINTR { continue }
+            exit(75)
+        }
+        if observation.revents != 0 { exit(75) }
+    }
+}
+
+if CommandLine.arguments.dropFirst().first == "--branespace-application-guard" {
+    nativeApplicationGuard()
+}
+
 if CommandLine.arguments.dropFirst().first == "--branespace-update-hold" {
     nativeUpdateHold()
 }
