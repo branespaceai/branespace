@@ -147,9 +147,8 @@ def probe_initialization_credentials(operator, runtime):
         require_runtime_privileges(connection, runtime, credential_probe=True)
 
 
-def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
-    if in_transaction(connection):
-        raise CoreStorageUnavailable("MySQL grants cannot commit an application transaction.")
+def require_maintenance_privileges(connection, runtime):
+    """Read the configured operator's current, database-confined grant authority."""
     identity = row(connection, "SELECT CURRENT_USER() AS principal,DATABASE() AS db")
     if (
         identity["db"] != runtime.database
@@ -157,6 +156,12 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
     ):
         raise CoreStorageUnavailable("MySQL runtime grants require separate operator custody.")
     _require_operator(connection, runtime.database)
+
+
+def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
+    if in_transaction(connection):
+        raise CoreStorageUnavailable("MySQL grants cannot commit an application transaction.")
+    require_maintenance_privileges(connection, runtime)
     present = {
         r["name"]
         for r in rows(

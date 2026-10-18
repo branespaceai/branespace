@@ -23,6 +23,27 @@ CORE_PROTECTED_TABLES = (
 )
 
 
+def require_maintenance_privileges(connection, runtime):
+    """Observe effective schema/object ownership; membership alone cannot run DDL."""
+    facts = connection.execute(
+        "SELECT current_user <> %s AS separate, "
+        "has_schema_privilege(current_user,%s,'USAGE') AND "
+        "has_schema_privilege(current_user,%s,'CREATE') AS usable, "
+        "EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname=%s "
+        "AND pg_has_role(current_user,n.nspowner,'USAGE')) AS schema_owner, "
+        "NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname=%s AND c.relkind IN ('r','p','v','m','f','S') "
+        "AND NOT pg_has_role(current_user,c.relowner,'USAGE')) AS object_owner, "
+        "NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
+        "WHERE n.nspname=%s AND NOT pg_has_role(current_user,p.proowner,'USAGE')) AS routine_owner",
+        (runtime.user, *(runtime.namespace for _ in range(5))),
+    ).fetchone()
+    if facts is None or not all(facts.values()):
+        raise CoreStorageUnavailable(
+            "PostgreSQL maintenance requires effective ownership of its dedicated schema."
+        )
+
+
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
     role, namespace = sql.Identifier(runtime.user), sql.Identifier(runtime.namespace)
     connection.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(namespace, role))

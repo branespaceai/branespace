@@ -39,6 +39,23 @@ after = replace(before, artifact_digest=_binding_descriptor(before, home).artifa
 
 
 class SQLiteUpdateInspectionTests(unittest.TestCase):
+    @unittest.skipUnless(
+        os.name == "posix" and os.geteuid() != 0, "requires non-root file permissions"
+    )
+    def test_inspection_rejects_unwritable_store_before_any_intent(self):
+        self.upgrade(migration=False)
+        initial = self.state()
+        path = database_path(self.home)
+        mode = path.stat().st_mode & 0o777
+        self.addCleanup(path.chmod, mode)
+        path.chmod(0o400)
+        result = self.python(
+            PRELUDE + "inspect_selected_core_update(home, before=before, after=after)\n", expected=1
+        )
+        self.assertIn("maintenance write access", result.stderr)
+        self.assertEqual(self.state(), initial)
+        self.assertIsNone(read_maintenance(self.home))
+
     setUp = maintenance.CoreStorageMaintenanceTests.setUp
     cli = maintenance.CoreStorageMaintenanceTests.cli
     python = maintenance.CoreStorageMaintenanceTests.python
@@ -328,6 +345,46 @@ with patch('os.geteuid', return_value=0), patch(
 
 
 class MaintenanceScopeContractTests(unittest.TestCase):
+    def test_oracle_maintenance_checks_owner_schema_privileges_and_native_lock(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from branespace.data_layer.oracle.runtime import privileges
+
+        runtime = SimpleNamespace(namespace="OWNER", user="RUNTIME")
+        identity = {"principal": "OWNER", "namespace": "OWNER"}
+        required = {
+            "CREATE SESSION",
+            "CREATE TABLE",
+            "CREATE TRIGGER",
+            "CREATE SEQUENCE",
+            "CREATE VIEW",
+        }
+        for missing in (None, *sorted(required), "DBMS_LOCK", "OWNER"):
+            with (
+                self.subTest(missing=missing),
+                patch.object(
+                    privileges,
+                    "_identity",
+                    return_value=identity
+                    if missing != "OWNER"
+                    else {**identity, "principal": "OTHER"},
+                ),
+                patch.object(
+                    privileges,
+                    "rows",
+                    return_value=[{"privilege": value} for value in required if value != missing],
+                ),
+                patch.object(
+                    privileges, "row", return_value=None if missing == "DBMS_LOCK" else {"1": 1}
+                ),
+            ):
+                if missing is None:
+                    privileges.require_maintenance_privileges(object(), runtime)
+                else:
+                    with self.assertRaises(CoreStorageUnavailable):
+                        privileges.require_maintenance_privileges(object(), runtime)
+
     def test_maintenance_connection_options_refuse_unowned_or_invalid_namespace_modes(self):
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
@@ -433,6 +490,67 @@ class MaintenanceScopeContractTests(unittest.TestCase):
     os.environ.get("BRANESPACE_TEST_POSTGRES_TLS_ROOT"), "requires disposable TLS PostgreSQL"
 )
 class PostgreSQLUpdateInspectionTests(maintenance.tls.PostgreSQLTLSFixture, unittest.TestCase):
+    def test_readable_but_unowned_schema_cannot_be_admitted_by_update(self):
+        import secrets
+
+        from psycopg import sql
+
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.data_layer.postgresql.database.migrations import manifest_digest
+        from branespace.data_layer.postgresql.runtime.personal import (
+            PostgreSQLPersonalCoreStorageBootstrap,
+        )
+
+        runtime = replace(
+            self.operator, user=self.role, password=lambda: self.env["BRANESPACE_BOOT_RUNTIME"]
+        )
+        bootstrap = PostgreSQLPersonalCoreStorageBootstrap(self.operator, runtime)
+        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "1" * 64)
+        bootstrap.initialize(identity)
+        before = CoreStorageRevision(identity, 1, "2" * 64, identity.bootstrap_digest)
+        after = replace(before, revision=2, artifact_digest="3" * 64, binding_digest="4" * 64)
+        reader, credential = self.role + "_probe", secrets.token_urlsafe(32)
+        role = sql.Identifier(reader)
+        with open_connection(self.operator) as connection:
+            connection.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(role, sql.Literal(credential))
+            )
+
+        def cleanup():
+            with open_connection(self.operator) as connection:
+                connection.execute(sql.SQL("DROP OWNED BY {}").format(role))
+                connection.execute(sql.SQL("DROP ROLE {}").format(role))
+
+        self.addCleanup(cleanup)
+        with open_connection(self.operator) as connection:
+            connection.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                    sql.Identifier(self.namespace), role
+                )
+            )
+            connection.execute(
+                sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(
+                    sql.Identifier(self.namespace), role
+                )
+            )
+            initial = connection.execute("SELECT COUNT(*) AS total FROM events").fetchone()
+        reader_destination = replace(self.operator, user=reader, password=lambda: credential)
+        denied = PostgreSQLPersonalCoreStorageBootstrap(reader_destination, runtime)
+        for label, action in (
+            ("inspection", lambda: denied.inspect_maintenance(before, after)),
+            ("maintenance", lambda: denied.maintain(before, after, manifest_digest())),
+        ):
+            with (
+                self.subTest(action=label),
+                self.assertRaisesRegex(CoreStorageUnavailable, "effective ownership"),
+            ):
+                action()
+        with open_connection(self.operator) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) AS total FROM events").fetchone(), initial
+            )
+        bootstrap.require_revision(before)
+
     def test_native_history_forward_scope_and_admission_are_bound_to_exact_revision(self):
         from unittest.mock import patch
 
@@ -645,6 +763,37 @@ class _NativeReceiptInspection:
     os.environ.get("BRANESPACE_TEST_MYSQL_FIXTURE"), "requires disposable TLS MySQL"
 )
 class MySQLUpdateInspectionTests(_NativeReceiptInspection, unittest.TestCase):
+    def test_missing_grant_authority_is_rejected_before_provider_admission(self):
+        from branespace.data_layer.mysql.database.connection import open_connection
+        from branespace.data_layer.mysql.database.migrations import manifest_digest
+        from branespace.data_layer.mysql.database.statements import execute, row
+        from branespace.data_layer.mysql.runtime.personal import MySQLPersonalCoreStorageBootstrap
+        from tests.support.substrate.mysql import initialize_fixture
+
+        native = initialize_fixture(self)
+        bootstrap = MySQLPersonalCoreStorageBootstrap(native.owner, native.runtime)
+        before = CoreStorageRevision(native.identity, 1, "2" * 64, native.identity.bootstrap_digest)
+        after = replace(before, revision=2, artifact_digest="3" * 64, binding_digest="4" * 64)
+        with open_connection(native.owner) as connection:
+            original = row(connection, "SELECT COUNT(*) AS total FROM events")
+            database = native.owner.database.replace("_", r"\_")
+            execute(
+                connection,
+                "REVOKE GRANT OPTION ON `" + database + "`.* FROM %s@'%%'",
+                (native.owner.user,),
+            )
+        for label, action in (
+            ("inspection", lambda: bootstrap.inspect_maintenance(before, after)),
+            ("maintenance", lambda: bootstrap.maintain(before, after, manifest_digest())),
+        ):
+            with self.subTest(action=label):
+                with self.assertRaises(CoreStorageUnavailable):
+                    action()
+                with open_connection(native.owner) as connection:
+                    self.assertEqual(
+                        row(connection, "SELECT COUNT(*) AS total FROM events"), original
+                    )
+
     def test_maintenance_refuses_an_identity_view_in_place_of_the_owned_table(self):
         from branespace.data_layer.mysql.database.connection import open_connection
         from branespace.data_layer.mysql.database.statements import execute

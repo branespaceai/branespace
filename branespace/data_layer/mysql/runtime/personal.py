@@ -14,6 +14,7 @@ from branespace.data_layer.mysql.runtime.history import (
 from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
 from branespace.data_layer.mysql.runtime.privileges import (
     grant_runtime_access,
+    require_maintenance_privileges,
     require_runtime_privileges,
 )
 from branespace.data_layer.mysql.runtime.provider import MySQLCoreStorageBootstrap
@@ -120,6 +121,7 @@ class MySQLPersonalCoreStorageBootstrap:
                 pending = require_migration_history(
                     connection, complete=False, migrations=migrations
                 )
+                require_maintenance_privileges(connection, self._runtime)
                 return CoreStorageMaintenanceScope(
                     before,
                     after,
@@ -137,6 +139,7 @@ class MySQLPersonalCoreStorageBootstrap:
             _initialization_lock(connection, self._operator.database) as lease,
         ):
             _require_personal_namespace(connection)
+            require_maintenance_privileges(connection, self._runtime)
             applied = _maintain_selection(
                 connection,
                 before=before,

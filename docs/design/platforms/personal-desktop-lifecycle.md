@@ -7953,3 +7953,68 @@ After diagnostic wording cleanup, `MaintenanceScopeContractTests` passed again
 (4 tests, 0.085 seconds). The owned disposable MySQL container and its temporary
 credentials were removed; the existing development Oracle remained running and
 healthy.
+
+
+### R&D checkpoint — maintenance-authority preflight (2026-10-18)
+
+Two disposable reproductions exposed missing prerequisites. SQLite inspection
+accepted an unwritable selected database file. MySQL inspection accepted an
+operator whose database-scoped grant option had been revoked; actual maintenance
+then appended the new provider-admission event before failing to refresh runtime
+grants. The MySQL failure changed the event count from two to three despite the
+unsuccessful maintenance operation.
+
+The five selected adapters now inspect their existing maintenance privilege
+profiles before returning an update scope and repeat those checks before admission
+writes during maintenance. SQLite checks write access to the selected file and
+write/search access to its journal directory. MySQL checks its existing bounded
+operator identity and database-scoped grant authority. PostgreSQL checks effective
+schema and object ownership. Oracle checks the exact owner, required schema
+privileges and provisioned native-lock access. SQL Server uses its existing
+schema-confined operator privilege profile. SQL and database facts remain inside
+the selected persistence adapters; no feature-plugin or application SQL was added.
+
+These observations do not reserve privileges, grant new access, prove that every
+future DDL statement can run, or replace a verified recovery point. Capacity,
+provider-specific DDL prerequisites, concurrent permission changes and actual
+execution failures remain possible. The existing uncertain-outcome handling still
+applies. Personal provider-aware backup capture/verification and the actual
+normal-update coordinator remain unfinished.
+
+The SQLite and MySQL reproductions pass after the correction without changing
+bindings or admission events on rejection. A native PostgreSQL case also rejects
+a readable but unowned schema during both inspection and maintenance, preserving
+the original revision. Oracle metadata fact checks cover each missing required
+privilege, wrong owner and missing native-lock access; they are not native Oracle
+execution evidence.
+
+Focused commands ran with `PYTHONPATH=.` and
+`/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B` in this checkout:
+
+```text
+-m unittest -q tests.integration.substrate.restore.custody.test_update_inspection
+-m unittest -q
+  tests.architecture.application.test_desktop_service_boundary
+  tests.architecture.application.test_service_and_cli_layout_boundaries
+  tests.architecture.application.test_backup_storage_boundary
+```
+
+The first command used dedicated disposable TLS PostgreSQL and MySQL fixtures via
+`BRANESPACE_TEST_POSTGRES_TLS_ROOT`, `BRANESPACE_TEST_POSTGRES_TLS_PORT` and
+`BRANESPACE_TEST_MYSQL_FIXTURE`. It collected 28 cases in 90.786 seconds: 24 passed
+and four native Oracle/SQL Server cases were skipped. All 27 architecture checks
+passed in 24.305 seconds. Ruff, whitespace and affected-directory structure checks
+passed. These are 51 exercised focused checks, not release qualification or a
+complete integrated update rehearsal. Logs:
+
+- `/private/tmp/brane-update-authority-sqlite-before-20261018.log`
+- `/private/tmp/brane-update-authority-mysql-before-20261018.log`
+- `/private/tmp/brane-update-authority-sqlite-after-20261018.log`
+- `/private/tmp/brane-update-authority-mysql-after-20261018.log`
+- `/private/tmp/brane-update-authority-focused-20261018.log`
+- `/private/tmp/brane-update-authority-boundaries-20261018.log`
+
+The two owned disposable database containers and their generated credentials were
+removed after the tests. The existing development Oracle remained running and
+healthy. No main-development home, binding, startup entry or running Core was
+changed.

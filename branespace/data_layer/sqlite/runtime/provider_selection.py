@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import stat
 from contextlib import closing
 from pathlib import Path
@@ -108,6 +109,7 @@ def require_current_selection(path: Path, revision: CoreStorageRevision) -> None
 def inspect_personal_maintenance(path: Path, before, after) -> CoreStorageMaintenanceScope:
     require_maintenance_transition(before, after)
     _require_target_file(path)
+    _require_maintenance_write_access(path)
     with closing(connect_readonly_database(path)) as connection, sqlite_read_snapshot(connection):
         _require_personal_namespace(connection)
         require_selected_revision(connection, before)
@@ -130,6 +132,13 @@ def require_personal_maintenance_target(path: Path, identity: CoreStoreIdentity)
         require_core_store_identity(connection, identity)
         _require_forward_history(connection)
         _require_personal_namespace(connection)
+
+
+def _require_maintenance_write_access(path: Path) -> None:
+    # An observation only: actual admission repeats this under exclusive custody.
+    # Parent access is needed for the native journal/WAL, even for code-only admission.
+    if not os.access(path, os.W_OK) or not os.access(path.parent, os.W_OK | os.X_OK):
+        raise CoreStorageUnavailable("SQLite maintenance write access is unavailable.")
 
 
 def _require_target_file(path: Path) -> None:
@@ -184,6 +193,7 @@ def maintain_personal_selection(
     ):
         raise CoreStorageUnavailable("Core maintenance target does not match its admitted intent.")
     _require_target_file(path)
+    _require_maintenance_write_access(path)
     with closing(connect_existing_database(path)) as connection:
         mode = connection.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone()
         if mode is None or mode[0].lower() != "exclusive":

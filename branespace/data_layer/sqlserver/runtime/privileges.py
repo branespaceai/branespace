@@ -152,6 +152,11 @@ def _require_operator(connection):
         raise CoreStorageUnavailable("SQL Server operator must own its dedicated schema.")
 
 
+def require_maintenance_privileges(connection, _runtime):
+    """Observe the existing dedicated-schema operator profile without granting it."""
+    _require_operator(connection)
+
+
 def probe_initialization_credentials(operator, runtime):
     if (
         type(operator) is not SQLServerDestination

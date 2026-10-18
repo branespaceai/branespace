@@ -61,33 +61,7 @@ def probe_initialization_credentials(operator, runtime):
     with open_connection(operator, namespace_required=False) as connection:
         if rows(connection, "SELECT object_name FROM user_objects FETCH FIRST 1 ROW ONLY"):
             raise CoreStorageUnavailable("Oracle setup requires an empty dedicated owner schema.")
-        privileges = {
-            item["privilege"] for item in rows(connection, "SELECT privilege FROM session_privs")
-        }
-        if (
-            not {
-                "CREATE SESSION",
-                "CREATE TABLE",
-                "CREATE TRIGGER",
-                "CREATE SEQUENCE",
-                "CREATE VIEW",
-            }
-            <= privileges
-        ):
-            raise CoreStorageUnavailable("Oracle setup owner lacks required schema privileges.")
-        lock_grant = row(
-            connection,
-            (
-                "SELECT 1 FROM all_tab_privs WHERE table_schema='SYS' AND "
-                "table_name='DBMS_LOCK' AND privilege='EXECUTE' AND (grantee=USER OR "
-                "grantee='PUBLIC' OR grantee IN (SELECT role FROM session_roles)) FETCH "
-                "FIRST 1 ROW ONLY"
-            ),
-        )
-        if lock_grant is None:
-            raise CoreStorageUnavailable(
-                "Oracle setup owner requires its provisioned native lock capability."
-            )
+        require_maintenance_privileges(connection, runtime)
     with open_connection(runtime, namespace_required=False) as connection:
         require_runtime_privileges(connection, runtime)
 
@@ -98,6 +72,46 @@ def _identity(connection):
         "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
         "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace FROM dual",
     )
+
+
+def require_maintenance_privileges(connection, runtime):
+    """Inspect the exact owner's schema and native-lock privileges without DDL."""
+    actual = _identity(connection)
+    if (
+        actual["principal"] != runtime.namespace
+        or actual["namespace"] != runtime.namespace
+        or runtime.user == runtime.namespace
+    ):
+        raise CoreStorageUnavailable(
+            "Oracle maintenance requires the exact dedicated schema owner."
+        )
+    privileges = {
+        item["privilege"] for item in rows(connection, "SELECT privilege FROM session_privs")
+    }
+    if (
+        not {
+            "CREATE SESSION",
+            "CREATE TABLE",
+            "CREATE TRIGGER",
+            "CREATE SEQUENCE",
+            "CREATE VIEW",
+        }
+        <= privileges
+    ):
+        raise CoreStorageUnavailable("Oracle maintenance owner lacks required schema privileges.")
+    lock_grant = row(
+        connection,
+        (
+            "SELECT 1 FROM all_tab_privs WHERE table_schema='SYS' AND "
+            "table_name='DBMS_LOCK' AND privilege='EXECUTE' AND (grantee=USER OR "
+            "grantee='PUBLIC' OR grantee IN (SELECT role FROM session_roles)) FETCH "
+            "FIRST 1 ROW ONLY"
+        ),
+    )
+    if lock_grant is None:
+        raise CoreStorageUnavailable(
+            "Oracle maintenance owner requires its provisioned native lock capability."
+        )
 
 
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):

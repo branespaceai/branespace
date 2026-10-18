@@ -16,6 +16,7 @@ from branespace.data_layer.postgresql.runtime.history import (
 from branespace.data_layer.postgresql.runtime.initialization import PostgreSQLCoreStorageBootstrap
 from branespace.data_layer.postgresql.runtime.privileges import (
     grant_runtime_access,
+    require_maintenance_privileges,
     require_runtime_privileges,
 )
 from branespace.data_layer.postgresql.runtime.provider_selection import (
@@ -107,6 +108,7 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             require_selected_revision(connection, before, current_schema=False)
             migrations = load_migrations()
             pending = require_migration_history(connection, complete=False, migrations=migrations)
+            require_maintenance_privileges(connection, self._runtime)
             return CoreStorageMaintenanceScope(
                 before,
                 after,
@@ -127,6 +129,7 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             _initialization_lock(connection, self._operator.namespace),
         ):
             _require_personal_namespace(connection)
+            require_maintenance_privileges(connection, self._runtime)
             count = _maintain_selection(
                 connection, before=before, after=after, migration_digest=migration_digest
             )
