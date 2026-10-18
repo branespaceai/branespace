@@ -222,15 +222,13 @@ class SQLServerManagedStorageRestoration:
         from branespace.data_layer.sqlserver.runtime.objects import capture_object_roster
         from branespace.data_layer.sqlserver.runtime.retained import capture_retained_tail
 
-        if native_tool_directory is not None:
-            raise CoreStorageUnavailable(
-                "SQLServer logical recovery does not use an external tool directory."
-            )
         with (
             self._namespace.capture(expected_history=expected_history, departed=departed) as lease,
             lease.snapshot(timeout=300) as snapshot,
         ):
-            artifact = export_core(snapshot, archive_path)
+            artifact = export_core(
+                snapshot, archive_path, native_tool_directory=native_tool_directory
+            )
             fingerprint = artifact.fingerprint
             history, event, sequence = boundary or (
                 fingerprint.history.history_id,
@@ -292,13 +290,14 @@ class SQLServerManagedRestoreLease:
             prepare_replacement,
         )
 
-        if native_tool_directory is not None or tool_version != TOOL_VERSION:
+        if tool_version != TOOL_VERSION:
             raise CoreStorageUnavailable("SQLServer archive tool profile is unsupported.")
         return prepare_replacement(
             self._lease,
             archive_path=archive_path,
             expected_archive_digest=archive_digest,
             expected_fingerprint=fingerprint,
+            native_tool_directory=native_tool_directory,
         )
 
     def confirm_replacement(self, fingerprint):

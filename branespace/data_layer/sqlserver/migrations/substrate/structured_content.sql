@@ -49,7 +49,7 @@ ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_conte
 
 -- Normalized managed command projections in the selected database.
 CREATE TABLE captured_model_profile_revisions (
-    revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')=1),
+    revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')),
     preset_id NVARCHAR(39) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     source_event_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL UNIQUE,
     display_name NVARCHAR(128) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(CONVERT(VARCHAR(MAX),display_name COLLATE Latin1_General_100_BIN2_UTF8)) BETWEEN 1 AND 128),
@@ -63,7 +63,7 @@ CREATE TABLE captured_model_profile_revisions (
 )
 /
 CREATE TABLE captured_file_objects (
-    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(object_id,'^[0-9a-f]{64}$','c')=1),
+    object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(object_id,'^[0-9a-f]{64}$','c')),
     size_bytes BIGINT NOT NULL CHECK (size_bytes BETWEEN 0 AND 16777216)
 )
 /
@@ -80,7 +80,7 @@ CREATE TABLE managed_input_commands (
     object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL,
     profile_revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     recipient_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8,
-    CHECK (recipient_digest IS NULL OR (REGEXP_LIKE(recipient_digest,'^sha256:[0-9a-f]{64}$','c')=1)),
+    CHECK (recipient_digest IS NULL OR (REGEXP_LIKE(recipient_digest,'^sha256:[0-9a-f]{64}$','c'))),
     FOREIGN KEY (object_id) REFERENCES structured_content_objects(object_id) ON DELETE CASCADE,
     FOREIGN KEY (profile_revision) REFERENCES captured_model_profile_revisions(revision)
 )
@@ -142,7 +142,7 @@ CREATE TABLE personal_steering_commands (
 /
 
 CREATE TABLE captured_sequential_profile_revisions (
-    revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')=1),
+    revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')),
     preset_id NVARCHAR(39) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     source_event_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL UNIQUE,
     FOREIGN KEY (preset_id) REFERENCES agent_run_sequential_composition_presets(preset_id),
@@ -282,8 +282,8 @@ CREATE INDEX personal_command_artifact_idx ON personal_command_attachments(artif
 -- Function-tool intent, exact binding witnesses and opaque plugin arguments.
 
 CREATE TABLE captured_tool_binding_references (
-    binding_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL CHECK (REGEXP_LIKE(binding_digest,'^sha256:[0-9a-f]{64}$','c')=1),
-    binding_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (REGEXP_LIKE(binding_id,'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$','c')=1),
+    binding_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NOT NULL CHECK (REGEXP_LIKE(binding_digest,'^sha256:[0-9a-f]{64}$','c')),
+    binding_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (REGEXP_LIKE(binding_id,'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$','c')),
     source_event_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     binding_position INTEGER NOT NULL CHECK (binding_position BETWEEN 1 AND 32),
     UNIQUE NONCLUSTERED (source_event_id,binding_position),
@@ -292,7 +292,7 @@ CREATE TABLE captured_tool_binding_references (
 /
 
 CREATE TABLE captured_routing_profile_revisions (
-    revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')=1),
+    revision NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (REGEXP_LIKE(revision,'^rev_[0-9a-f]{32}$','c')),
     profile_id NVARCHAR(39) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     source_event_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL UNIQUE,
     FOREIGN KEY (profile_id) REFERENCES routing_profiles(profile_id),

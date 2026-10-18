@@ -1,0 +1,452 @@
+"""Real Microsoft BCP recovery in an explicitly owned disposable database."""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from branespace.data_layer.sqlserver.runtime import archive
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.integration.substrate.restore.sqlserver import test_core_storage as core_tests
+from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE
+
+
+def disposable_profile(test):
+    """Use this rehearsal's current schema without repinning release evidence."""
+    from branespace.data_layer.sqlserver.database import catalog
+    from branespace.data_layer.sqlserver.database.connection import open_connection
+    from branespace.data_layer.sqlserver.extensions.record_recovery import admitted_catalog
+    from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+
+    directory = Path(test.enterContext(tempfile.TemporaryDirectory()))
+    with (
+        open_connection(test.operator) as connection,
+        SQLServerUnitOfWork(connection, readonly=True).read_snapshot(),
+    ):
+        expected = catalog.catalog_profile(admitted_catalog(connection))
+    (directory / "fingerprint_profile.json").write_text(json.dumps(expected))
+    real_files = catalog.resources.files
+    test.enterContext(
+        patch.object(
+            catalog.resources,
+            "files",
+            side_effect=lambda package: (
+                directory
+                if package == "branespace.data_layer.sqlserver.database"
+                else real_files(package)
+            ),
+        )
+    )
+
+
+@unittest.skipUnless(
+    SQLSERVER_AVAILABLE and shutil.which("bcp"), "requires owned SQLServer and BCP"
+)
+class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
+    def setUp(self):
+        super().setUp()
+        disposable_profile(self)
+
+    def test_native_rows_preserve_computed_values_unicode_nulls_and_large_binary(self):
+        from decimal import Decimal
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.statements import execute, execute_many, rows
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = directory / "native.bcp"
+        tools = archive._tools()
+        table = "native_backup_probe"
+        with open_connection(self.operator) as connection:
+            execute(
+                connection,
+                "CREATE TABLE native_backup_probe (id BIGINT IDENTITY(7,3) PRIMARY KEY,"
+                "body NVARCHAR(MAX), payload VARBINARY(MAX), amount DECIMAL(28,12), measure FLOAT,"
+                "label NVARCHAR(64), derived AS CONVERT(VARBINARY(32),HASHBYTES('SHA2_256',payload)) PERSISTED)",
+            )
+            execute_many(
+                connection,
+                "INSERT INTO native_backup_probe(body,payload,amount,measure,label) "
+                "VALUES (%(1)s,%(2)s,%(3)s,%(4)s,%(5)s)",
+                [
+                    (
+                        "Unicode 🧠\n",
+                        b"s" * (2 * 1024 * 1024),
+                        Decimal("123456789.000000000007"),
+                        1.25,
+                        None,
+                    ),
+                    ("", b"", Decimal("-0.000000000003"), -1.5, ""),
+                    (None, None, None, None, None),
+                ],
+            )
+            before = rows(connection, "SELECT * FROM native_backup_probe ORDER BY id")
+            tools.transfer("out", self.operator, table, path, deadline=time.monotonic() + 30)
+            execute(connection, "DELETE FROM native_backup_probe")
+            tools.transfer("in", self.operator, table, path, deadline=time.monotonic() + 30)
+            self.assertEqual(
+                rows(connection, "SELECT * FROM native_backup_probe ORDER BY id"), before
+            )
+            execute(connection, "INSERT INTO native_backup_probe(label) VALUES ('after')")
+            self.assertEqual(
+                rows(connection, "SELECT id FROM native_backup_probe ORDER BY id")[-1]["id"], 16
+            )
+
+    def test_native_restore_preserves_an_unrelated_schema(self):
+        from contextlib import closing
+
+        import pyodbc
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.statements import row
+
+        stage = Path(os.environ["BRANESPACE_TEST_SQLSERVER_FIXTURE"])
+        password = (stage / "admin-password").read_text()
+        dsn = (
+            "DRIVER={ODBC Driver 18 for SQL Server};SERVER=tcp:127.0.0.1,"
+            + str(self.operator.port)
+            + ";DATABASE="
+            + self.operator.database
+            + ";UID=sa;PWD={"
+            + password.replace("}", "}}")
+            + "};HostnameInCertificate=localhost;Encrypt=strict;TrustServerCertificate=no;ConnectRetryCount=0"
+        )
+        with closing(pyodbc.connect(dsn, autocommit=True, timeout=5)) as admin:
+            with closing(admin.cursor()) as cursor:
+                cursor.execute("CREATE SCHEMA cohost AUTHORIZATION dbo")
+                cursor.execute(
+                    "CREATE TABLE cohost.sentinel (id BIGINT PRIMARY KEY,value NVARCHAR(40))"
+                )
+                cursor.execute("INSERT INTO cohost.sentinel VALUES (1,'unrelated data')")
+            with open_connection(self.operator) as connection, self.assertRaises(pyodbc.Error):
+                row(connection, "SELECT value FROM cohost.sentinel")
+            super().test_replacement_publishes_new_history_and_never_replays_newer_work()
+            with closing(admin.cursor()) as cursor:
+                self.assertEqual(
+                    cursor.execute("SELECT value FROM cohost.sentinel").fetchone()[0],
+                    "unrelated data",
+                )
+
+    def test_completed_restore_with_lost_ack_is_inspected_without_replay(self):
+        from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
+
+        history, namespace, departed = self.prepare()
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "core.zip"
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            artifact = archive.export_core(snapshot, path)
+        native_execute = archive.execute
+        commits = []
+
+        def lose_final_ack(connection, statement, parameters=None):
+            result = native_execute(connection, statement, parameters)
+            if statement == "COMMIT TRANSACTION":
+                commits.append(statement)
+                if len(commits) == 2:
+                    raise OSError("synthetic completed-replacement acknowledgement loss")
+            return result
+
+        with (
+            namespace.restoration(expected_history=history, departed=departed) as lease,
+            archive.prepare_replacement(
+                lease,
+                archive_path=path,
+                expected_archive_digest=artifact.archive_digest,
+                expected_fingerprint=artifact.fingerprint,
+            ) as prepared,
+            patch.object(archive, "execute", side_effect=lose_final_ack),
+        ):
+            with self.assertRaises(archive.NativeRestoreOutcomeUnknown):
+                prepared.replace()
+            self.assertEqual(len(commits), 2)
+            with self.assertRaises((CoreStorageUnavailable, NamespaceAdmissionError)):
+                prepared.replace()
+        with self.assertRaises(NamespaceAdmissionError):
+            namespace.start_service()
+        with (
+            patch.object(
+                archive.SQLServerTools, "transfer", side_effect=AssertionError("native replay")
+            ),
+            namespace.restoration(
+                expected_history=history, departed=departed, recovery=True
+            ) as recovered,
+        ):
+            self.assertEqual(
+                recovered.confirm_replacement(artifact.fingerprint), artifact.fingerprint
+            )
+
+    def test_partial_native_import_keeps_runtime_closed_and_cannot_retry(self):
+        from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
+
+        history, namespace, departed = self.prepare()
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "core.zip"
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            artifact = archive.export_core(snapshot, path)
+        imported = []
+        native_transfer = archive.SQLServerTools.transfer
+
+        def fail_import(tools, direction, destination, table, path, **kwargs):
+            imported.append(table)
+            native_transfer(tools, direction, destination, table, path, **kwargs)
+            raise OSError("synthetic partial replacement")
+
+        with (
+            namespace.restoration(expected_history=history, departed=departed) as lease,
+            archive.prepare_replacement(
+                lease,
+                archive_path=path,
+                expected_archive_digest=artifact.archive_digest,
+                expected_fingerprint=artifact.fingerprint,
+            ) as prepared,
+            patch.object(
+                archive.SQLServerTools, "transfer", autospec=True, side_effect=fail_import
+            ),
+        ):
+            with self.assertRaises(archive.NativeRestoreOutcomeUnknown):
+                prepared.replace()
+            self.assertEqual(len(imported), 1)
+            with self.assertRaises((CoreStorageUnavailable, NamespaceAdmissionError)):
+                prepared.replace()
+        with self.assertRaises((CoreStorageUnavailable, NamespaceAdmissionError)):
+            namespace.start_service()
+
+    def test_native_plugin_fields_restore_without_plugin_sources(self):
+        from dataclasses import replace
+
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.domain_record_fields.rows import content_identity
+        from branespace.data_layer.sqlserver.substrate.content import (
+            SQLServerStructuredContentStore,
+        )
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.domain_records.storage import (
+            RecordSchemaRequest,
+            RecordVersion,
+        )
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
+        from branespace.kernel.services.branes.service import BraneRegistryService
+        from tests.unit.extensions.test_native_record_fields import (
+            PLUGIN,
+            record_declaration,
+            sample_document,
+        )
+
+        declaration = record_declaration()
+        request = RecordSchemaRequest(PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (declaration,))
+        layout = compile_record_layout(PLUGIN, declaration)
+        self.namespace.drain()
+        with self.namespace.maintenance() as custody:
+            receipt = custody.prepare_record_schema(request)
+        history = self.enroll()
+        provider = self.provider(history)
+        document = sample_document()
+        with provider.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+            principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+            registry = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            record = registry.create_brane_in_current_transaction(
+                scope=scope,
+                brane_type=declaration.stable_brane_type,
+                actor_id=principal.principal_id,
+            )
+            record_resource_ownership(
+                registry=registry,
+                ownership=session.ownership,
+                transaction_scope=scope,
+                principal_scope=principal,
+                resource_id=record.id,
+                actor_id=principal.principal_id,
+            )
+            version = registry.create_brane_in_current_transaction(
+                scope=scope,
+                brane_type=declaration.version_brane_type,
+                actor_id=principal.principal_id,
+            )
+            session.structured_content.publish(
+                brane_id=version.id,
+                schema_id=declaration.record_schema_id,
+                scope=scope,
+                content=canonical_json_bytes(
+                    {"record_schema_id": declaration.record_schema_id, "value": document}
+                ),
+            )
+            event = session.events.append(
+                event_type=declaration.created_event_type,
+                actor_id=principal.principal_id,
+                source="fixture.native",
+                payload={"record_id": record.id},
+            )
+            key = RecordVersion(
+                record.id, 1, version.id, content_identity(layout, document), event.id
+            )
+            session.record_fields.for_private_scope(principal).publish(
+                request=request,
+                record_type_id=declaration.record_type_id,
+                version=key,
+                document=document,
+                scope=scope,
+            )
+        namespace = self.bound_namespace(history)
+        departed = namespace.drain()
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "records.zip"
+        with (
+            namespace.capture(expected_history=history, departed=departed) as capture,
+            capture.snapshot() as snapshot,
+        ):
+            artifact = archive.export_core(snapshot, path)
+        self.assertTrue(
+            any(
+                name.startswith("dr_") and count
+                for name, count in artifact.fingerprint.table_counts
+            )
+        )
+        transition = replace(
+            self.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+            backup_event_id=artifact.fingerprint.event_id,
+            backup_event_sequence=artifact.fingerprint.event_sequence,
+        )
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with archive.prepare_replacement(
+                lease,
+                archive_path=path,
+                expected_archive_digest=artifact.archive_digest,
+                expected_fingerprint=artifact.fingerprint,
+            ) as prepared:
+                self.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_session, scope):
+                current = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, current)
+        with (
+            self.provider(current).session(readonly=True) as session,
+            session.read_snapshot(),
+            patch.object(
+                SQLServerStructuredContentStore,
+                "read",
+                side_effect=AssertionError("document fallback"),
+            ),
+        ):
+            self.assertEqual(session.record_fields.require_prepared(request), receipt)
+            restored = session.record_fields.for_private_scope(principal).read(
+                request=request, record_type_id=declaration.record_type_id, version=key.key
+            )
+            self.assertEqual(dict(restored), document)
+
+
+class NativeSQLServerProcessTests(unittest.TestCase):
+    def tools(self, code):
+        tools = archive.SQLServerTools(Path(sys.executable))
+        self.enterContext(
+            patch.object(
+                archive.SQLServerTools,
+                "_command",
+                side_effect=lambda arguments: [sys.executable, "-B", "-c", code, *arguments],
+            )
+        )
+        return tools
+
+    def test_password_uses_private_stdin_and_tls_identity_is_preserved(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        observed = directory / "observed.json"
+        tools = self.tools(
+            "import json,sys,os;from pathlib import Path;"
+            f"Path({str(observed)!r}).write_text(json.dumps("
+            "dict(arguments=sys.argv[1:],environment=dict(os.environ),password=sys.stdin.read())))"
+        )
+        password = "synthetic-only-password"
+        destination = SimpleNamespace(
+            host="db.example.invalid",
+            port=1433,
+            namespace="core",
+            database="shared",
+            user="core_operator",
+            password=lambda: password,
+            local_tcp=False,
+            tls_server_name="db.example.invalid",
+        )
+        tools.transfer(
+            "in", destination, "events", directory / "rows.bcp", deadline=time.monotonic() + 5
+        )
+        facts = json.loads(observed.read_text())
+        self.assertEqual(facts["password"], password + "\n")
+        self.assertNotIn(password, json.dumps(facts["arguments"]))
+        self.assertNotIn(password, json.dumps(facts["environment"]))
+        self.assertNotIn("-P", facts["arguments"])
+        self.assertNotIn("-J", facts["arguments"])
+        self.assertNotIn("-u", facts["arguments"])
+        self.assertIn("-Ys", facts["arguments"])
+        self.assertEqual(facts["arguments"][-4:], ["-H", destination.tls_server_name, "-E", "-k"])
+
+    def test_native_failure_reports_codes_without_rows_or_credentials(self):
+        tools = self.tools(
+            'import sys;sys.stderr.write("NativeError = 1045 synthetic-private-content");sys.exit(2)'
+        )
+        with self.assertRaises(CoreStorageUnavailable) as failed:
+            tools._run([], deadline=time.monotonic() + 5)
+        self.assertIn("1045", str(failed.exception))
+        self.assertNotIn("synthetic-private-content", str(failed.exception))
+
+    def test_timed_out_child_is_terminated_and_reaped(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        pid_file = directory / "pid"
+        tools = self.tools(
+            "import os,time;from pathlib import Path;"
+            f"Path({str(pid_file)!r}).write_text(str(os.getpid()));time.sleep(30)"
+        )
+        with self.assertRaises(CoreStorageUnavailable):
+            tools._run([], deadline=time.monotonic() + 0.5)
+        self.assertTrue(pid_file.exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
+
+    def test_transfer_output_is_discarded_and_metadata_is_bounded(self):
+        tools = self.tools("import sys;sys.stdout.buffer.write(b'x'*20000)")
+        self.assertEqual(tools._run([], deadline=time.monotonic() + 5), b"")
+        with self.assertRaises(CoreStorageUnavailable):
+            tools._run([], deadline=time.monotonic() + 5, metadata=True)
+
+    def test_unsupported_password_input_is_refused_before_dispatch(self):
+        tools = archive.SQLServerTools(Path(sys.executable))
+        with patch.object(archive.subprocess, "Popen", side_effect=AssertionError("dispatched")):
+            for password in ("", "line\nline", "line\rline", "zero\0byte"):
+                with (
+                    self.subTest(password=repr(password)),
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    tools._run([], deadline=time.monotonic() + 5, password=password)
+
+    def test_missing_tools_and_unsupported_native_versions_are_explicit(self):
+        with (
+            patch.object(archive.shutil, "which", return_value=None),
+            self.assertRaisesRegex(CoreStorageUnavailable, "Install Microsoft BCP"),
+        ):
+            archive._tools()
+        tools = archive.SQLServerTools(Path(sys.executable))
+        with patch.object(archive.SQLServerTools, "_run", return_value=b"Version: 18.6.0002.1"):
+            self.assertEqual(tools.version(deadline=time.monotonic() + 5), "18.6.0002.1")
+        with (
+            patch.object(archive.SQLServerTools, "_run", return_value=b"Version: 19.0.0.0"),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            tools.version(deadline=time.monotonic() + 5)

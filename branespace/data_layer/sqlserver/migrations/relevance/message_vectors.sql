@@ -26,7 +26,7 @@ CREATE TABLE relevance_vector_generations (
 )
 /
 CREATE TABLE relevance_vector_message_versions (
-    message_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL,
+    message_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (DATALENGTH(message_id)<=72),
     content_object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     FOREIGN KEY (message_id,content_object_id) REFERENCES conversation_relevance_messages(message_id,content_object_id),
     FOREIGN KEY (message_id,content_object_id) REFERENCES structured_content_references(brane_id,object_id) ON DELETE CASCADE
@@ -34,7 +34,7 @@ CREATE TABLE relevance_vector_message_versions (
 /
 CREATE TABLE relevance_message_vectors (
     job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
-    message_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    message_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(message_id)<=72),
     vector_data VARBINARY(MAX) NOT NULL,
     PRIMARY KEY NONCLUSTERED (job_id,message_id),
     FOREIGN KEY (job_id) REFERENCES relevance_vector_generations(job_id),
@@ -60,7 +60,7 @@ END
 
 CREATE TABLE relevance_message_lexical_terms (
     job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
-    message_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    message_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(message_id)<=72),
     token NVARCHAR(26) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     term_count INTEGER NOT NULL,
     PRIMARY KEY NONCLUSTERED (job_id,message_id,token),
@@ -91,7 +91,7 @@ CREATE TABLE relevance_projection_operation_journal (
     state NVARCHAR(24) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     embedding_was_dispatched BIGINT NOT NULL,
     revision BIGINT NOT NULL,
-    response_payload NVARCHAR(MAX),
+    response_payload NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2_UTF8,
     UNIQUE (job_id,operation_id),
     FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
     CHECK (operation_kind IN ('seed','apply','finalize')),
@@ -191,8 +191,8 @@ CREATE TABLE relevance_vector_generation_facets (
 )
 /
 CREATE TABLE relevance_vector_record_versions (
-    version_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL,
-    record_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    version_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED NOT NULL CHECK (DATALENGTH(version_id)<=72),
+    record_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(record_id)<=72),
     content_object_id NVARCHAR(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     FOREIGN KEY(record_id) REFERENCES branes(id),
     FOREIGN KEY(version_id,content_object_id) REFERENCES structured_content_references(brane_id,object_id) ON DELETE CASCADE,
@@ -201,7 +201,7 @@ CREATE TABLE relevance_vector_record_versions (
 /
 CREATE TABLE relevance_record_vectors (
     job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
-    version_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    version_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(version_id)<=72),
     facet_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     vector_data VARBINARY(MAX) NOT NULL,
     PRIMARY KEY NONCLUSTERED(job_id,version_id,facet_digest),
@@ -211,7 +211,7 @@ CREATE TABLE relevance_record_vectors (
 /
 CREATE TABLE relevance_record_lexical_terms (
     job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
-    version_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    version_id NVARCHAR(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL CHECK (DATALENGTH(version_id)<=72),
     facet_digest NVARCHAR(71) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     token NVARCHAR(26) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     term_count BIGINT NOT NULL,

@@ -1,15 +1,18 @@
-"""Typed Core-only SQLServer archives; no executable SQL is accepted from an archive."""
+"""Schema-scoped native SQL Server bulk archives under existing recovery custody."""
 
 import hashlib
 import json
-import math
 import os
+import re
+import shutil
+import signal
 import stat
+import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+import zipfile
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 
 from branespace.data_layer.sqlserver.database.catalog import (
@@ -17,14 +20,11 @@ from branespace.data_layer.sqlserver.database.catalog import (
     require_catalog,
     sequence_states,
 )
-from branespace.data_layer.sqlserver.database.snapshot import (
-    _part,
-    _value,
-    context_rows,
-    table_columns,
-)
 from branespace.data_layer.sqlserver.database.statements import execute
-from branespace.data_layer.sqlserver.transactions.unit_of_work import in_transaction
+from branespace.data_layer.sqlserver.transactions.unit_of_work import (
+    SQLServerUnitOfWork,
+    in_transaction,
+)
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageFingerprint,
@@ -32,12 +32,13 @@ from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
 
-TOOL_VERSION = "branespace-sqlserver-logical-v1"
-_MAX_LINE = 64 * 1024 * 1024
+TOOL_VERSION = "branespace-sqlserver-native-bcp-v1"
+_CHUNK = 1024 * 1024
+_MAX_METADATA = 16 * 1024 * 1024
 
 
 class NativeRestoreOutcomeUnknown(CoreStorageUnavailable):
-    """A replacement was entered; inspection, never automatic retry, must follow."""
+    """Replacement entered; exact inspection, never automatic replay, must follow."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,13 +51,140 @@ class NativeCoreArchive:
 
 def _deadline(deadline):
     if time.monotonic() >= deadline:
-        raise CoreStorageUnavailable("SQLServer recovery deadline elapsed.")
+        raise CoreStorageUnavailable("SQL Server recovery deadline elapsed.")
+
+
+@dataclass(frozen=True)
+class SQLServerTools:
+    bcp: Path
+
+    def _command(self, arguments):
+        if not isinstance(self.bcp, Path) or not self.bcp.is_absolute():
+            raise CoreStorageUnavailable("Native SQL Server tool path must be absolute.")
+        return [str(self.bcp), *arguments]
+
+    def _run(self, arguments, *, deadline, password=None, metadata=False):
+        _deadline(deadline)
+        if password is not None and (
+            type(password) is not str or not password or any(c in password for c in "\x00\r\n")
+        ):
+            raise CoreStorageUnavailable("Native SQL Server password input is unsupported.")
+        process = None
+        with (
+            tempfile.TemporaryFile() as credentials,
+            tempfile.TemporaryFile() as output,
+            tempfile.TemporaryFile() as errors,
+        ):
+            if password is not None:
+                credentials.write(password.encode("utf-8") + b"\n")
+                credentials.seek(0)
+            environment = {"LC_ALL": "C.UTF-8", "PATH": os.defpath}
+            if os.name == "nt" and os.environ.get("SYSTEMROOT"):
+                environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+            try:
+                process = subprocess.Popen(
+                    self._command(arguments),
+                    stdin=credentials if password is not None else subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=errors,
+                    env=environment,
+                    close_fds=True,
+                    start_new_session=True,
+                )
+                code = process.wait(timeout=max(0.001, deadline - time.monotonic()))
+                if code:
+                    output.seek(0)
+                    errors.seek(0)
+                    # BCP failures can include row data. Keep only numeric native codes.
+                    codes = re.findall(
+                        rb"NativeError\s*=\s*(-?[0-9]{1,10})\b",
+                        output.read(8192) + errors.read(8192),
+                    )
+                    details = ",".join(value.decode("ascii") for value in codes[:4]) or "unknown"
+                    raise CoreStorageUnavailable(
+                        f"Native SQL Server bulk copy failed (exit {code}; server codes {details})."
+                    )
+                if not metadata:
+                    return b""
+                output.seek(0)
+                value = output.read(8193)
+                if len(value) > 8192:
+                    raise CoreStorageUnavailable("Native SQL Server metadata is excessive.")
+                return value
+            except OSError, subprocess.SubprocessError:
+                raise CoreStorageUnavailable(
+                    "Native SQL Server operation was not confirmed."
+                ) from None
+            finally:
+                if process is not None and process.poll() is None:
+                    with suppress(ProcessLookupError):
+                        if os.name == "posix":
+                            os.killpg(process.pid, signal.SIGKILL)
+                        else:
+                            process.kill()
+                    while process.poll() is None:
+                        try:
+                            process.wait()
+                        except KeyboardInterrupt:
+                            continue
+
+    def version(self, *, deadline):
+        value = self._run(["-v"], deadline=deadline, metadata=True)
+        match = re.search(rb"\bVersion:\s*(18\.[0-9]+\.[0-9]+\.[0-9]+)\b", value)
+        if match is None:
+            raise CoreStorageUnavailable("Native SQL Server recovery requires BCP 18.")
+        return match[1].decode("ascii")
+
+    def transfer(self, direction, destination, table, path, *, deadline):
+        if direction not in {"out", "in"} or not isinstance(path, Path) or not path.is_absolute():
+            raise CoreStorageUnavailable("Native SQL Server transfer is invalid.")
+        try:
+            password = destination.password()
+        except Exception:
+            raise CoreStorageUnavailable("Native SQL Server credential is unavailable.") from None
+        # BCP parses owner.table itself; SQL bracket quoting becomes a literal name.
+        identifier(destination.namespace)
+        identifier(table)
+        arguments = [
+            destination.namespace + "." + table,
+            direction,
+            str(path),
+            "-S",
+            f"tcp:{destination.host},{destination.port}",
+            "-d",
+            destination.database,
+            "-U",
+            destination.user,
+            "-n",
+            "-q",
+            "-l",
+            "5",
+            "-m",
+            "1",
+            "-Yo" if destination.local_tcp else "-Ys",
+        ]
+        if destination.tls_server_name:
+            arguments += ["-H", destination.tls_server_name]
+        if direction == "in":
+            arguments += ["-E", "-k"]
+        self._run(arguments, deadline=deadline, password=password)
+
+
+def _tools(directory=None):
+    found = (
+        shutil.which("bcp")
+        if directory is None
+        else Path(directory) / ("bcp.exe" if os.name == "nt" else "bcp")
+    )
+    if found is None or not Path(found).is_absolute():
+        raise CoreStorageUnavailable("Install Microsoft BCP tools or select their directory.")
+    return SQLServerTools(Path(found))
 
 
 @contextmanager
 def _archive(path, *, create=False):
     if not isinstance(path, Path) or not path.is_absolute():
-        raise CoreStorageUnavailable("SQLServer archive requires an absolute protected path.")
+        raise CoreStorageUnavailable("SQL Server archive requires an absolute private path.")
     flags = os.O_NOFOLLOW | os.O_NONBLOCK
     flags |= os.O_RDWR | os.O_CREAT | os.O_EXCL if create else os.O_RDONLY
     descriptor = None
@@ -69,12 +197,12 @@ def _archive(path, *, create=False):
             or facts.st_mode & 0o077
             or facts.st_nlink != 1
         ):
-            raise CoreStorageUnavailable("SQLServer archive custody is unavailable.")
+            raise CoreStorageUnavailable("SQL Server archive custody is unavailable.")
         with os.fdopen(descriptor, "r+b" if create else "rb") as stream:
             descriptor = None
             yield stream
     except OSError:
-        raise CoreStorageUnavailable("SQLServer archive custody is unavailable.") from None
+        raise CoreStorageUnavailable("SQL Server archive custody is unavailable.") from None
     finally:
         if descriptor is not None:
             os.close(descriptor)
@@ -83,7 +211,7 @@ def _archive(path, *, create=False):
 def _hash(stream, deadline):
     stream.seek(0)
     digest, size = hashlib.sha256(), 0
-    while chunk := stream.read(1024 * 1024):
+    while chunk := stream.read(_CHUNK):
         _deadline(deadline)
         digest.update(chunk)
         size += len(chunk)
@@ -91,150 +219,119 @@ def _hash(stream, deadline):
     return digest.hexdigest(), size
 
 
-def _write(stream, value):
-    raw = (
-        json.dumps(
-            value, allow_nan=False, sort_keys=True, separators=(",", ":"), ensure_ascii=True
-        ).encode("ascii")
-        + b"\n"
-    )
-    if len(raw) > _MAX_LINE:
-        raise CoreStorageUnavailable("SQLServer archive row exceeds its 64 MiB encoded bound.")
-    stream.write(raw)
+def _member(table):
+    identifier(table)
+    return "tables/" + table + ".bcp"
 
 
-def _read(stream, deadline):
-    _deadline(deadline)
-    raw = stream.readline(_MAX_LINE + 1)
-    if not raw or len(raw) > _MAX_LINE or not raw.endswith(b"\n"):
-        raise CoreStorageUnavailable("SQLServer archive record is truncated or exceeds its bound.")
-    try:
-        return json.loads(
-            raw,
-            object_pairs_hook=json_object_without_duplicate_keys,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
-        )
-    except ValueError, TypeError, UnicodeError, RecursionError:
-        raise CoreStorageUnavailable("SQLServer archive record is invalid.") from None
-
-
-def _encode(value):
-    # The same tags drive fingerprints and archives. Float hex preserves the
-    # exact binary value, including signed zero; DECIMAL uses decimal text.
-    encoded = _value(value)
-    return [encoded[:1].decode("ascii"), encoded[1:].decode("utf-8")]
-
-
-def _decode(value, column):
-    if type(value) is not list or len(value) != 2 or any(type(item) is not str for item in value):
-        raise CoreStorageUnavailable("SQLServer archive value shape is invalid.")
-    tag, text = value
-    kind = column["data_type"]
-    try:
-        if tag == "N" and text == "":
-            result = None
-        elif tag == "S" and kind in {"nvarchar", "nchar"}:
-            result = text
-        elif tag == "I" and kind in {"bigint", "tinyint", "int"}:
-            result = int(text)
-        elif tag == "D" and kind == "decimal":
-            result = Decimal(text)
-        elif tag == "X" and kind in {"binary", "varbinary"}:
-            result = bytes.fromhex(text)
-        elif tag == "F" and kind == "float":
-            result = float.fromhex(text)
-            if not math.isfinite(result):
-                raise ValueError
-        else:
-            raise ValueError
-        if _encode(result) != value:
-            raise ValueError
-        return result
-    except ValueError, ArithmeticError:
-        raise CoreStorageUnavailable("SQLServer archive value is invalid.") from None
-
-
-def export_core(snapshot, archive_path):
+def export_core(snapshot, archive_path, *, native_tool_directory=None):
     snapshot.require_active()
+    tools = _tools(native_tool_directory)
+    version = tools.version(deadline=snapshot._deadline)
     fingerprint = snapshot.fingerprint()
     catalog = require_catalog(snapshot._connection)
     sequences = sequence_states(snapshot._connection)
-    header = {
-        "format": TOOL_VERSION,
-        "fingerprint": fingerprint.to_payload(),
-        "sequences": sequences,
-    }
-    with _archive(archive_path, create=True) as stream:
-        _write(stream, header)
-        for table, _count in fingerprint.table_counts:
-            _write(stream, ["table", table])
-            with context_rows(snapshot._connection, catalog, table) as records:
-                for values in records:
-                    snapshot.require_open()
-                    _write(stream, ["row", [_encode(value) for value in values]])
-            _write(stream, ["end", table])
-        _write(stream, ["complete"])
+    raw = json.dumps(
+        {
+            "format": TOOL_VERSION,
+            "native_version": version,
+            "fingerprint": fingerprint.to_payload(),
+            "catalog": catalog,
+            "sequences": sequences,
+        },
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("ascii")
+    if len(raw) > _MAX_METADATA:
+        raise CoreStorageUnavailable("SQL Server backup metadata is excessive.")
+    with (
+        tempfile.TemporaryDirectory(prefix="brane-bcp-") as folder,
+        _archive(archive_path, create=True) as stream,
+    ):
+        with zipfile.ZipFile(
+            stream, "w", compression=zipfile.ZIP_STORED, allowZip64=True
+        ) as packed:
+            metadata = zipfile.ZipInfo("metadata.json")
+            metadata.create_system = 3
+            metadata.external_attr = (stat.S_IFREG | 0o600) << 16
+            packed.writestr(metadata, raw)
+            for table, count in fingerprint.table_counts:
+                snapshot.require_open()
+                path = Path(folder).resolve() / (table + ".bcp")
+                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"):
+                    pass
+                # An empty native-format table is an empty file. Exclusion and
+                # the captured fingerprint already establish the exact row count.
+                if count:
+                    tools.transfer(
+                        "out",
+                        snapshot._connection.destination,
+                        table,
+                        path,
+                        deadline=snapshot._deadline,
+                    )
+                with _archive(path) as retained:
+                    size = os.fstat(retained.fileno()).st_size
+                    if count and not size:
+                        raise CoreStorageUnavailable("Native SQL Server export is empty.")
+                    info = zipfile.ZipInfo(_member(table))
+                    info.create_system = 3
+                    info.external_attr = (stat.S_IFREG | 0o600) << 16
+                    with packed.open(info, "w", force_zip64=True) as target:
+                        while chunk := retained.read(_CHUNK):
+                            _deadline(snapshot._deadline)
+                            if target.write(chunk) != len(chunk):
+                                raise CoreStorageUnavailable(
+                                    "Native SQL Server archive write was incomplete."
+                                )
+                path.unlink()
         stream.flush()
         os.fsync(stream.fileno())
         digest, size = _hash(stream, snapshot._deadline)
-        # Validate the bytes actually retained, not only the pre-export state.
-        _verify(stream, catalog, fingerprint, snapshot._deadline)
         if sequence_states(snapshot._connection) != sequences:
-            raise CoreStorageUnavailable("SQLServer sequence changed during excluded export.")
+            raise CoreStorageUnavailable("SQL Server source changed during capture.")
         snapshot.require_open()
     return NativeCoreArchive(fingerprint, digest, size)
 
 
-def _records(stream, catalog, fingerprint, deadline):
-    """Parse a finite table roster and stream typed records in archive order."""
-    for table, expected_count in fingerprint.table_counts:
-        if _read(stream, deadline) != ["table", table]:
-            raise CoreStorageUnavailable("SQLServer archive table roster differs.")
-        columns = table_columns(catalog, table)
-        for _ in range(expected_count):
-            record = _read(stream, deadline)
-            if (
-                type(record) is not list
-                or len(record) != 2
-                or record[0] != "row"
-                or type(record[1]) is not list
-                or len(record[1]) != len(columns)
-            ):
-                raise CoreStorageUnavailable("SQLServer archive row inventory differs.")
-            yield (
-                table,
-                tuple(
-                    _decode(value, column) for value, column in zip(record[1], columns, strict=True)
-                ),
-            )
-        if _read(stream, deadline) != ["end", table]:
-            raise CoreStorageUnavailable("SQLServer archive table count differs.")
-    if _read(stream, deadline) != ["complete"] or stream.read(1):
-        raise CoreStorageUnavailable("SQLServer archive contains unexpected trailing records.")
-
-
-def _header(stream, fingerprint, deadline):
-    stream.seek(0)
-    header = _read(stream, deadline)
-    # JSON round-trip canonicalizes dataclass tuples to the archive's lists.
-    expected = json.loads(json.dumps(fingerprint.to_payload()))
+def _header(packed, fingerprint, catalog, version):
+    infos = packed.infolist()
+    names = [info.filename for info in infos]
+    expected = {"metadata.json", *(_member(table) for table, _ in fingerprint.table_counts)}
+    if len(names) != len(set(names)) or set(names) != expected:
+        raise CoreStorageUnavailable("Native SQL Server archive members differ.")
+    if any(
+        info.flag_bits & 1
+        or info.compress_type != zipfile.ZIP_STORED
+        or stat.S_IFMT(info.external_attr >> 16) != stat.S_IFREG
+        for info in infos
+    ):
+        raise CoreStorageUnavailable("Native SQL Server archive member type is invalid.")
+    if packed.getinfo("metadata.json").file_size > _MAX_METADATA:
+        raise CoreStorageUnavailable("Native SQL Server metadata is excessive.")
+    try:
+        header = json.loads(
+            packed.read("metadata.json"),
+            object_pairs_hook=json_object_without_duplicate_keys,
+            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
+        )
+    except ValueError, TypeError, UnicodeError, RecursionError:
+        raise CoreStorageUnavailable("Native SQL Server metadata is invalid.") from None
     if (
         type(header) is not dict
-        or set(header) != {"format", "fingerprint", "sequences"}
+        or set(header) != {"format", "native_version", "fingerprint", "catalog", "sequences"}
         or header["format"] != TOOL_VERSION
-        or header["fingerprint"] != expected
+        or header["native_version"] != version
+        or header["fingerprint"] != json.loads(json.dumps(fingerprint.to_payload()))
+        or header["catalog"] != json.loads(json.dumps(catalog))
+        or storage_payload_digest(header["catalog"]) != fingerprint.schema_digest
         or storage_payload_digest(header["sequences"]) != fingerprint.sequences_digest
     ):
-        raise CoreStorageUnavailable("SQLServer archive differs from its admitted fingerprint.")
-    return header
-
-
-def _verify(stream, catalog, fingerprint, deadline):
-    header = _header(stream, fingerprint, deadline)
-    if storage_payload_digest(catalog) != fingerprint.schema_digest or [
-        table for table, _count in fingerprint.table_counts
-    ] != sorted(item["table_name"] for item in catalog["tables"]):
-        raise CoreStorageUnavailable("SQLServer archive requires the exact admitted schema.")
+        raise CoreStorageUnavailable(
+            "SQL Server backup differs from retained provenance or current schema."
+        )
     sequences = header["sequences"]
     expected_sequences = [
         (item["table_name"], item["column_name"]) for item in catalog["identities"]
@@ -251,62 +348,35 @@ def _verify(stream, catalog, fingerprint, deadline):
         or sorted((item["table_name"], item["column_name"]) for item in sequences)
         != sorted(expected_sequences)
     ):
-        raise CoreStorageUnavailable("SQLServer archive identity sequence roster differs.")
-    digest = hashlib.sha256()
-    records = _records(stream, catalog, fingerprint, deadline)
-    try:
-        for table, count in fingerprint.table_counts:
-            _part(digest, table.encode("ascii"))
-            _part(
-                digest,
-                storage_payload_digest(
-                    [item["column_name"] for item in table_columns(catalog, table)]
-                ).encode("ascii"),
-            )
-            for _ in range(count):
-                actual, values = next(records)
-                if actual != table:
-                    raise CoreStorageUnavailable("SQLServer archive row order differs.")
-                _part(digest, b"row")
-                for value in values:
-                    _part(digest, _value(value))
-            _part(digest, str(count).encode("ascii"))
-        if next(records, None) is not None or digest.hexdigest() != fingerprint.rows_digest:
-            raise CoreStorageUnavailable(
-                "SQLServer archive row content differs from its fingerprint."
-            )
-    except StopIteration:
-        raise CoreStorageUnavailable("SQLServer archive row inventory is incomplete.") from None
-    finally:
-        records.close()
+        raise CoreStorageUnavailable("SQL Server identity sequence roster differs.")
     return sequences
 
 
 class PreparedNativeReplacement:
-    def __init__(self, lease, archive, fingerprint, catalog, sequences, deadline):
-        self._lease, self._archive, self._fingerprint = lease, archive, fingerprint
-        self._catalog, self._sequences, self._deadline = catalog, sequences, deadline
+    def __init__(self, lease, fingerprint, catalog, sequences, deadline, tools, directory):
+        self._lease, self._fingerprint, self._catalog = lease, fingerprint, catalog
+        self._sequences, self._deadline = sequences, deadline
+        self._tools, self._directory = tools, directory
         self._closed = self._entered = False
 
     def _require_open(self):
         if self._closed:
-            raise CoreStorageUnavailable("Prepared SQLServer replacement is closed.")
+            raise CoreStorageUnavailable("Prepared SQL Server replacement is closed.")
         _deadline(self._deadline)
         self._lease._require_open()
 
     def replace(self):
         self._require_open()
         if self._entered:
-            raise CoreStorageUnavailable("SQLServer replacement cannot be dispatched again.")
+            raise CoreStorageUnavailable("SQL Server replacement cannot be dispatched again.")
         connection = self._lease._connection
         if in_transaction(connection) or require_catalog(connection) != self._catalog:
-            raise CoreStorageUnavailable("SQLServer replacement target changed after preparation.")
+            raise CoreStorageUnavailable("SQL Server replacement target changed after preparation.")
         self._entered = True
         try:
-            execute(connection, "BEGIN TRANSACTION")
-            # SQL Server supports transactional DDL. Disable only this closed
-            # Core table roster; checks and triggers are restored before COMMIT.
             namespace = identifier(connection.destination.namespace)
+            execute(connection, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            execute(connection, "BEGIN TRANSACTION")
             for table, _count in self._fingerprint.table_counts:
                 self._require_open()
                 name = namespace + "." + identifier(table)
@@ -315,50 +385,21 @@ class PreparedNativeReplacement:
             for table, _count in self._fingerprint.table_counts:
                 self._require_open()
                 execute(connection, "DELETE FROM " + namespace + "." + identifier(table))
-            _header(self._archive, self._fingerprint, self._deadline)
-            records = _records(self._archive, self._catalog, self._fingerprint, self._deadline)
-            identity_tables = {item["table_name"] for item in self._catalog["identities"]}
-            identity_insert = None
-            try:
-                for table, values in records:
-                    self._require_open()
-                    if identity_insert is not None and identity_insert != table:
-                        execute(
-                            connection,
-                            "SET IDENTITY_INSERT "
-                            + namespace
-                            + "."
-                            + identifier(identity_insert)
-                            + " OFF",
-                        )
-                        identity_insert = None
-                    if table in identity_tables and identity_insert is None:
-                        execute(
-                            connection,
-                            "SET IDENTITY_INSERT " + namespace + "." + identifier(table) + " ON",
-                        )
-                        identity_insert = table
-                    columns = table_columns(self._catalog, table)
-                    execute(
-                        connection,
-                        "INSERT INTO "
-                        + namespace
-                        + "."
-                        + identifier(table)
-                        + " ("
-                        + ",".join(identifier(c["column_name"]) for c in columns)
-                        + ") VALUES ("
-                        + ",".join("%(" + str(index) + ")s" for index in range(1, len(columns) + 1))
-                        + ")",
-                        values,
-                    )
-            finally:
-                records.close()
-            if identity_insert is not None:
-                execute(
-                    connection,
-                    "SET IDENTITY_INSERT " + namespace + "." + identifier(identity_insert) + " OFF",
+            # BCP owns separate connections; release table locks while retaining
+            # namespace exclusion. Replacement may be partial on interruption.
+            execute(connection, "COMMIT TRANSACTION")
+            for table, count in self._fingerprint.table_counts:
+                self._require_open()
+                if not count:
+                    continue
+                self._tools.transfer(
+                    "in",
+                    connection.destination,
+                    table,
+                    self._directory / (table + ".bcp"),
+                    deadline=self._deadline,
                 )
+            execute(connection, "BEGIN TRANSACTION")
             for item in self._sequences:
                 self._require_open()
                 name = namespace + "." + identifier(item["table_name"])
@@ -375,16 +416,12 @@ class PreparedNativeReplacement:
                 name = namespace + "." + identifier(table)
                 execute(connection, "ALTER TABLE " + name + " WITH CHECK CHECK CONSTRAINT ALL")
                 execute(connection, "ENABLE TRIGGER ALL ON " + name)
-            from branespace.data_layer.sqlserver.transactions.unit_of_work import (
-                SQLServerUnitOfWork,
-            )
-
             SQLServerUnitOfWork(connection)._validate_deferred_references()
             self._require_open()
             execute(connection, "COMMIT TRANSACTION")
             remaining = int(self._deadline - time.monotonic())
             if remaining < 1:
-                raise CoreStorageUnavailable("SQLServer replacement inspection deadline elapsed.")
+                raise CoreStorageUnavailable("SQL Server replacement inspection deadline elapsed.")
             return self._lease.confirm_replacement(self._fingerprint, timeout=min(remaining, 300))
         except BaseException as error:
             self._lease._unknown = True
@@ -397,15 +434,13 @@ class PreparedNativeReplacement:
                 except BaseException:
                     cleanup_unknown = True
             if not isinstance(error, Exception):
-                error.add_note(
-                    "SQLServer replacement requires inspection before any further action."
-                )
+                error.add_note("SQL Server replacement requires inspection before further action.")
                 raise
             unknown = NativeRestoreOutcomeUnknown(
-                "SQLServer replacement outcome requires exact inspection."
+                "SQL Server replacement outcome requires exact inspection."
             )
             if cleanup_unknown:
-                unknown.add_note("SQLServer recovery connection cleanup could not be confirmed.")
+                unknown.add_note("Native connection cleanup could not be confirmed.")
             raise unknown from None
 
     def close(self):
@@ -414,14 +449,22 @@ class PreparedNativeReplacement:
 
 @contextmanager
 def prepare_replacement(
-    lease, *, archive_path, expected_archive_digest, expected_fingerprint, timeout=300
+    lease,
+    *,
+    archive_path,
+    expected_archive_digest,
+    expected_fingerprint,
+    timeout=300,
+    native_tool_directory=None,
 ):
     if (
         type(timeout) is not int
         or not 1 <= timeout <= 300
         or type(expected_fingerprint) is not CoreStorageFingerprint
     ):
-        raise CoreStorageUnavailable("SQLServer replacement requires bounded exact backup custody.")
+        raise CoreStorageUnavailable(
+            "SQL Server replacement requires bounded exact backup custody."
+        )
     lease._require_open()
     expected, current = expected_fingerprint.history, lease._candidate_history
     if (expected.identity, expected.anchor_id, expected.anchor_digest) != (
@@ -429,22 +472,46 @@ def prepare_replacement(
         current.anchor_id,
         current.anchor_digest,
     ):
-        raise CoreStorageUnavailable("SQLServer replacement belongs to another deployment.")
+        raise CoreStorageUnavailable("SQL Server replacement belongs to another deployment.")
     deadline = time.monotonic() + timeout
     catalog = require_catalog(lease._connection)
-    with _archive(archive_path) as source, tempfile.TemporaryFile() as archive:
-        # An inode is not immutable. Authenticate a private, unlinked copy and
-        # retain that exact descriptor through dispatch, never reopen the path.
-        while chunk := source.read(1024 * 1024):
+    tools = _tools(native_tool_directory)
+    version = tools.version(deadline=deadline)
+    with (
+        _archive(archive_path) as source,
+        tempfile.TemporaryFile() as held,
+        tempfile.TemporaryDirectory(prefix="brane-bcp-held-") as folder,
+    ):
+        while chunk := source.read(_CHUNK):
             _deadline(deadline)
-            archive.write(chunk)
-        archive.flush()
-        digest, _size = _hash(archive, deadline)
+            held.write(chunk)
+        held.flush()
+        digest, _size = _hash(held, deadline)
         if type(expected_archive_digest) is not str or digest != expected_archive_digest:
-            raise CoreStorageUnavailable("SQLServer archive differs from retained provenance.")
-        sequences = _verify(archive, catalog, expected_fingerprint, deadline)
+            raise CoreStorageUnavailable("SQL Server archive differs from retained provenance.")
+        directory = Path(folder).resolve()
+        try:
+            with zipfile.ZipFile(held, "r") as packed:
+                sequences = _header(packed, expected_fingerprint, catalog, version)
+                for table, count in expected_fingerprint.table_counts:
+                    if count and packed.getinfo(_member(table)).file_size == 0:
+                        raise CoreStorageUnavailable("Native SQL Server table export is empty.")
+                    path = directory / (table + ".bcp")
+                    with (
+                        packed.open(_member(table)) as origin,
+                        _archive(path, create=True) as target,
+                    ):
+                        while chunk := origin.read(_CHUNK):
+                            _deadline(deadline)
+                            if target.write(chunk) != len(chunk):
+                                raise CoreStorageUnavailable(
+                                    "Native SQL Server extraction was incomplete."
+                                )
+                        target.flush()
+        except zipfile.BadZipFile, EOFError, RuntimeError:
+            raise CoreStorageUnavailable("Native SQL Server archive is invalid.") from None
         prepared = PreparedNativeReplacement(
-            lease, archive, expected_fingerprint, catalog, sequences, deadline
+            lease, expected_fingerprint, catalog, sequences, deadline, tools, directory
         )
         try:
             yield prepared

@@ -8388,3 +8388,94 @@ and SQL Server still use custom exports. Native-tool availability, Windows execu
 large-database duration policy and the exact supported tool-version envelope need
 integrated rehearsal and qualification. Physical-file ZIP64 remains the separate
 streaming path from the preceding checkpoint. Public release is not authorized here.
+
+
+### R&D checkpoint — SQL Server native schema data export and recovery, 2026-10-18
+
+SQL Server now uses Microsoft's BCP native binary format through the existing
+selected-adapter recovery interface. A standard ZIP64 envelope contains the table
+exports and bounded catalog/history metadata. The private JSON row codec and its
+64 MiB row limit are removed. Database bytes stream through private files; physical
+artifact files remain in the separate ZIP64 archive described above. Application
+services and ordinary plugins receive no SQL, native handles or additional authority.
+
+This is a schema-scoped native data export, not a whole-server or whole-database
+`.bak` backup. The current operator owns only Branespace's schema; replacing an entire
+SQL Server database could rewind a cohosted ID namespace, which ADR-175 forbids.
+Native BCP runs under the same schema-scoped operator. Full-database restore privileges
+are not added. The current path retains the prior exact-current-catalog requirement;
+restoring across later plugin layout additions still needs implementation.
+
+Commands invoke an absolute BCP executable directly, without a shell. Passwords are
+provided through private transient input rather than arguments or environment values.
+The existing strict TLS/hostname policy is preserved. Output remains private; surfaced
+failures contain only exit status and numeric native codes. Timed-out local children
+are killed and reaped. This R&D profile admits BCP 18 and requires the captured exact
+native tool version at restore. Missing tools and unsupported password input fail
+before dispatch. No claim of malicious same-user isolation or Windows qualification
+is made.
+
+Preparation retains and hashes the exact archive before opening its closed member
+roster. Native files are extracted by explicit known names, never general ZIP path
+extraction. Replacement retains namespace exclusion, clears only admitted tables,
+imports native rows with identities and NULLs preserved, restores identity counters,
+checks constraints and deferred references, and verifies the complete fingerprint.
+Separate BCP connections mean an interrupted replacement can be partial; it remains
+closed and cannot automatically replay. A completed replacement with lost acknowledgement
+can instead be confirmed by inspection. Empty tables remain explicit empty native
+members without launching unnecessary BCP processes.
+
+The real-interface loop found and fixed three current-schema defects before reaching
+backup: mismatched foreign-key identifier lengths in scheduling and vector relations,
+SQL Server predicate syntax in captured revision/command metadata, and inconsistent
+Memory/vector text collations. Widened identifier declarations retain their original
+value-length limits with database checks. The native path also needed BCP's own
+identifier syntax and explicit READ COMMITTED isolation for restoration DDL after
+snapshot validation. The challenge pass checked schema scope, ordinary plugin access,
+partial replacement, lost acknowledgement, credential handling and file/row streaming.
+
+Focused checks used SQL Server 2025 (17.0.5005.3), BCP 18.6.0002.1, Python 3.14 and
+Microsoft ODBC 18 in disposable Linux amd64 containers under emulation. They had no
+published ports or external network. Operator/runtime credentials were separate;
+fixture administrator access only created and removed disposable databases and the
+unrelated-schema sentinel. A vendor process crashed once before initialization;
+its diagnostic was retained, its container removed, and the fixture runner now detects
+startup exit promptly. This was not treated as successful product evidence.
+
+Commands and outcomes:
+
+- `python -B -m unittest -v` with
+  `tests.integration.substrate.restore.sqlserver.test_native_tools.NativeSQLServerProcessTests`,
+  `tests.integration.substrate.restore.custody.test_restore_intent`,
+  `tests.integration.substrate.restore.custody.test_history_anchor.HistoryAnchorTests.test_shared_reader_blocks_restore_and_closed_anchor_blocks_old_handle`,
+  `tests.architecture.application.test_backup_storage_boundary`, and
+  `tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **17 passed** in 1.665 seconds.
+- The disposable `/private/tmp/brane-run-native-sqlserver-bcp-diagnostic.py` runner,
+  using `SQLServerNativeToolRecoveryTests` from the new native-tool module:
+  `test_corrupt_archive_fails_before_replacement_and_correct_archive_is_held_once`,
+  `test_native_restore_preserves_an_unrelated_schema`,
+  `test_completed_restore_with_lost_ack_is_inspected_without_replay`, and
+  `test_partial_native_import_keeps_runtime_closed_and_cannot_retry`:
+  **4 passed** in 95.472 seconds.
+- The same runner with `test_native_plugin_fields_restore_without_plugin_sources`,
+  `test_unknown_native_replacement_cannot_retry_or_reopen`, and
+  `test_replacement_and_cleanup_failure_preserve_unknown_custody`:
+  **3 passed** in 72.956 seconds. Plugin records were read through the normal typed
+  interface with document fallback disabled.
+- `test_native_rows_preserve_computed_values_unicode_nulls_and_large_binary` passed
+  individually in the earlier diagnostic run, including a 2 MiB binary value,
+  computed values, Unicode, NULL/empty values, decimals and a non-unit identity step.
+  That run's separate complete-restore case exposed the isolation defect corrected
+  before the four-case run above; the earlier batch is not described as all passing.
+- Scoped Ruff, `git diff --check` and structure checks passed. Native tests used a
+  temporary current-schema catalog profile; no canonical profile was regenerated.
+
+This remains R&D, not complete personal backup/recovery or release qualification.
+Personal capture for the remaining adapters, required non-secret configuration,
+manifest coordination, explicit personal restoration, update integration, restoration
+across later SQL Server plugin layouts, native Windows/macOS tool operation and
+large-database duration/storage qualification remain pending. Oracle still uses its
+custom logical database export. Actual homes, user databases, running Core, release
+pins and public/staging artifacts were untouched. Owned fixture containers and their
+generated credentials were removed.
