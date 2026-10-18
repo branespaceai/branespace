@@ -2576,9 +2576,12 @@ components; its source/text corpus now passes the disposable verification below.
 Pillow's generic
 inventory is not sufficient to infer that every optional library was bundled.
 Psycopg's wheel includes ten native client-library images but only declares its
-top-level LGPL text; their component sources/notices need separate capture.
-Cryptography's statically linked native dependencies, pip's vendored packages,
-and the Python installer's native libraries also require complete accounting.
+top-level LGPL text; the source/notice capture below now accounts for those
+inputs, while native rebuilding, replacement and legal integration remain open.
+Cryptography's statically linked native dependencies and the Python installer's
+native libraries also require complete accounting. Pip's source/notice capture
+below now accounts for its declared vendors and identifies its native launchers;
+rebuild obligations and release-legal integration remain open.
 
 Primary references: [Psycopg's binary distribution model](https://www.psycopg.org/psycopg3/docs/basic/install.html#binary-installation),
 [Psycopg 3.3.6 license](https://github.com/psycopg/psycopg/blob/3.3.6/LICENSE.txt),
@@ -2640,6 +2643,119 @@ passed 51 focused tests. Ruff, formatting, scoped structural budgets and
 1,626 modules without executing the full suite. The new generator/CLI tests use
 disposable fixtures; the real 101-component corpus was checked independently
 against the exact wheel SBOM. Neither result is release qualification.
+
+### Pip vendored inputs — 2026-10-16 R&D
+
+The exact pip 26.1.1 wheel already selected for desktop preparation now has an
+inert source/notice capture. Its SHA-256 is
+`99cb1c2899893b075ff56e4ed0af55669a955b49ad7fb8d8603ecdaf4ed653fb`.
+All wheel RECORD entries verify. The 18 declarations in its `vendor.txt` map
+exactly to the bundled modules, with the explicit setuptools/`pkg_resources`
+name mapping. Its 284 component payload files and 22 notice documents match the
+published pip source archive byte for byte. This is payload provenance, not an
+independent assertion that every vendored version label or license is correct.
+
+The PyPI source archive omits vendoring patches. The official 26.1.1 GitHub tag
+resolved to commit `4432a371c6471e6a93c3eb39b3e9ab2b876b13b9`; its archive supplies
+nine patches and the build/vendoring configuration. All 287 shared vendor-tree
+files match the source archive. Five typing stubs occur only in GitHub; their
+exact omission agrees with the upstream build configuration's explicit `.pyi`
+exclusion. No changed shipped file or arbitrary omission was accepted. The
+source archives were retained with hashes after HTTPS acquisition from PyPI and
+the official repository; no signed-tag authentication is claimed. This follows
+[pip's documented vendoring inputs](https://pip.pypa.io/en/stable/development/vendoring-policy/).
+
+The platform-independent pip wheel also includes six distlib Windows PE launchers
+(two each for x86, x86-64 and arm64). They are inventoried as native binaries,
+not source-only files. All six exactly match the declared distlib 0.4.0 source
+archive, as does its license text. That complete archive and its seven launcher
+C/resource/project inputs are retained. None of those binaries was executed or
+rebuilt in this inspection; their presence is not Windows support evidence.
+
+The private workspace `/private/tmp/branespace-pip-vendoring-20261016` retains the
+versioned upstream metadata, three source archives, unchanged texts, patches,
+configuration, source files, `corpus-result.json` and `native-result.json`.
+The pip PyPI source SHA-256 is
+`d36762751d156a4ee895de8af39aa0abeeeb577f93a2eca6ab62467bbf0f8a78`;
+the matching GitHub archive SHA-256 is
+`41a912405bae8df0e93cc1870128d37ba21e321f050f00b909fc3398f9a159ad`;
+the distlib source SHA-256 is
+`feec40075be03a04501a973d81f633735b4b69f98b05450592310c0f401a4e0d`.
+
+The exact offline inspection commands were:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-pip-vendoring-20261016/inspect.py
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-pip-vendoring-20261016/inspect_native.py
+```
+
+Both passed. Ten negative checks rejected changed code/notices/native bytes,
+missing source/notices, undeclared components and unaccounted upstream files.
+Retained documents and build inputs passed independent hash readback. Initial
+source-tree mismatches were inspected before narrowing the comparison to the
+explicit upstream exclusion; the observation and original inspector are retained.
+These are private input-preparation results. License disposition, preferred-source
+and rebuild obligations, integration into the complete release-legal profile,
+other embedded components and qualification remain open. No policy was accepted,
+release lock repinned, application rebuilt, package installed or product suite run.
+
+### Psycopg native-library inputs — 2026-10-16 R&D
+
+The selected Psycopg 3.3.6 inputs now have an inert source/notice capture. The
+macOS arm64 binary wheel SHA-256 is
+`5927b7ba63153cd8e9862987290a2b783a5c590daf2a4ef981700cc3569166d4`.
+Both wheel RECORD inventories verify. All 85 pure-Python package payload files
+match both the published source archive and the official release source at
+`a67654d1e7afbf9b3a619557838f62de1c790e7c`. Six binary-package support files match
+after the package renaming specified by upstream's conversion recipe.
+
+The two generated C files in the binary wheel differ from the C source archive.
+Both identify Cython 3.3.0, but build metadata and generated content differ; no
+source-equivalence assertion follows from those headers. The complete archives,
+both generated variants, 20 preferred-source `.pyx` files, six `.pxd` files and
+seven build/packaging inputs are retained. The PyPI C source archive alone lacks
+those `.pyx` inputs and is not treated as the complete preferred source.
+
+The exact release's [native-library recipe](https://github.com/psycopg/psycopg/blob/a67654d1e7afbf9b3a619557838f62de1c790e7c/tools/ci/build_libpq.sh)
+and packaging workflow identify these additional inputs:
+
+| Source retained | Observation from the selected wheel/runtime |
+| --- | --- |
+| PostgreSQL 18.6 | Existing disposable runtime reports build and runtime libpq version `180006`. |
+| OpenSSL 3.5.8 | Bundled libcrypto contains the corresponding version string. |
+| OpenLDAP 2.6.14 | Both LDAP library images contain corresponding build-source paths. |
+| MIT Kerberos 1.22.2 | All five Kerberos/com_err library images contain corresponding build-source paths. |
+
+These observations support the source mapping; they are not independently
+reproducible-build evidence. Upstream versioned HTTPS acquisitions retain hashes
+and GitHub tag resolutions without claiming signature authentication. Twenty
+notice documents are copied unchanged from the seven complete source archives;
+some describe source components not proven linked into this wheel. Capturing
+them does not by itself establish complete legal compliance.
+
+Static Mach-O inspection accounts for the two extension modules and ten bundled
+library images. Every non-system dependency resolves to that bundled inventory;
+the remaining dependencies are five explicit macOS system-library/framework
+paths. The initial inspector omitted the system Kerberos framework, rejected it,
+and retained that observation before adding its exact observed path. No Homebrew
+library path is admitted. The recipe's PostgreSQL GSS-default patch passes an
+exact-source dry run with fuzz disabled; original and patched source are retained.
+
+The private workspace `/private/tmp/branespace-psycopg-inputs-20261016` contains
+the acquisition records, archives, `native-images.json`, `source-inspection.json`,
+`patch-dry-run.json` and `capture-readback.json`. The source inspection passed:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-psycopg-inputs-20261016/inspect_sources.py
+```
+
+All 58 retained files passed hash readback. The source report SHA-256 is
+`ca43aa4b3b8fb0c01a533636584ad842374a6961a40645ed2453360db4d71ce5`.
+An import-only check used the already prepared disposable runtime without
+connecting to a database. Native source rebuilding, user-controlled replacement,
+license disposition and release-legal integration remain open. No upstream build
+script ran, product dependency changed, release artifact was rebuilt or product
+suite was run; this is input preparation rather than release qualification.
 
 ## Complete-runtime v2 lifecycle — disposable R&D checkpoint (2026-10-15)
 
@@ -2932,6 +3048,55 @@ Evidence and the case-preserving prepared-base archive are under
 container was removed. Application dependency/CA assembly, installed desktop
 integration and qualification remain separate; no Core/Shell bytes, canonical
 compatibility lock or final release artifact changed.
+
+### x86-64 Linux Python preparation — R&D checkpoint (2026-10-16)
+
+The Python input and preparation commands now accept explicit
+`--architecture x86_64`, alongside the unchanged default `aarch64` selection.
+Each selection binds its own archive digest, metadata target and ELF machine;
+the tool does not infer a target from candidate metadata. The x86-64 interpreter
+is an ET_EXEC image, uses `/lib64/ld-linux-x86-64.so.2` and has a different set
+of required GLIBC symbol versions from the ARM64 input. Those actual differences
+are checked while preserving the same private extraction, notice capture,
+bounded Tcl normalization and before/after relocation workflow.
+
+The examined input is Astral's ordinary GIL, baseline x86-64 CPython 3.14.8
+`20261013` full pgo+lto archive, SHA-256
+`6ea47477c59736c51914214a1608cc4fceb37a238e5b0ba6bb351bb665d6aca6`.
+The archive's 136,671,288-byte libpython exceeded the existing 128 MiB generic
+release-file reader. The Linux preparation reader now hashes files in bounded
+chunks with a separate 160 MiB native-input limit. It refuses links, special
+files, oversize inputs and changes during capture. The general release-file
+limit is unchanged. The original failure and its exact file facts are retained.
+
+The real preparation command passed as uid 65534 in a Debian 13 amd64 container
+with networking disabled, no host mounts and capabilities dropped. This was
+x86-64 execution through Docker's emulation on an ARM64 Mac, not a physical
+x86-64 qualification run. All 16 ELF images were inspected, only the two
+examined Tcl build paths were normalized, all 15 shared images loaded, and
+compression, SQLite in memory, TLS context construction and Tcl evaluation
+passed before and after relocation to a path containing spaces. The 6,654-entry
+runtime inventory, including 5,258 regular files, remained unchanged across the
+probes. All 22 notice texts are retained. The malformed upstream CRT declaration
+remains an explicit blocker; measured symbol requirements do not qualify an OS
+range or repair that upstream claim.
+
+Focused verification used `python -B -m unittest` with the
+`tests.unit.release.linux_runtime` modules `test_python_input`,
+`test_python_archive`, `test_python_runtime` (36 tests), followed by
+`test_python_notices`, `test_application_runtime`, `test_odbc_wheel` and
+`test_tk_runtime` (48 tests). All 84 tests pass. The checks cover explicit target
+mismatch, wrong executable type/loader/ABI and bounded streaming capture while
+preserving existing ARM64 preparation behavior. Ruff and scoped source layout
+checks pass. No exhaustive product suite or release qualification ran.
+
+Disposable inputs, failure logs, source-file hashes and successful native logs
+are under `/private/tmp/branespace-linux-x64-20261016`. The retained preparation
+record SHA-256 is
+`ee558034d9506732c4a70125e7b8dfe83147b5cb4200e053d53c9d8a93477693`.
+The containers were stopped. The complete x86-64 application dependency closure,
+application assembly, graphical session, services, installers and qualification
+remain separate. No canonical lock, final release or live instance was changed.
 
 ### Automated Linux application assembly — R&D checkpoint (2026-10-15)
 
@@ -4911,6 +5076,989 @@ their latency is not resolved by this correction. The inclusive timing fields
 overlap and must not be summed as independent elapsed time. Query deadlines and
 authority checks have not been loosened.
 
+### Windows private application metadata and catalogue reads, 2026-10-16 R&D
+
+The personal application reader now uses the existing native NTFS handle adapter
+for Windows metadata and inert bundled plugin sources. It retains root/child
+handles, verifies native identity and name bindings, rejects reparses, hard links,
+alternate streams and active writers, and checks protected current-user/admin
+ACLs without changing them. Metadata stays bounded to 64 KiB; catalogue traversal
+has entry/depth limits and rejects ambiguous names. Shared Windows package
+ownership is not admitted by this slice. Runtime admission, activation, selected
+storage and private service authority remain separate.
+
+`app_spec` accepts the portable Windows interpreter at `runtime/python.exe` while
+retaining exact executable, prefix and base-prefix checks. Its native fixture
+reaches a launch specification using private metadata and an inert manifest,
+without creating the supplied instance home or executing a sibling canary module.
+The fixture substitutes interpreter coordinates; it is not a complete assembled
+application or installed-release verification.
+
+The exact candidate files were loaded in a disposable process over the prepared
+Windows CPython 3.14.8 runtime. The installed Core wheel was not overwritten.
+`python.exe -I -B -u probe.py` ran the source `tests/unit/app/desktop/test_inputs.py`:
+**13 passed, 12 POSIX cases skipped**, in 0.271 seconds. This includes six native
+filesystem cases and seven portable fault-injection cases. No tests failed.
+Native records are `test-output.txt`, `results.json`, `sources.json` and the probe
+under `branespace-rnd/application-input-probe-1b5cd194` in the dedicated test
+account. The transferred archive SHA-256 is
+`1b5cd194b9db6cb6a44ae4b450092e5f7605f7e95d34bcfd1531d9696f36c090`;
+its source manifest SHA-256 is
+`723bd485fe95296b0ed32d9a2b0222bd10ccb4d0b5e55b4a48ea074de53ad70e`.
+
+The isolated Mac checkout passed **39 tests, six native Windows cases skipped**:
+
+```sh
+python -B -m unittest tests.unit.app.desktop.test_inputs tests.unit.app.desktop.test_application tests.architecture.application.test_desktop_service_boundary -q
+```
+
+Ruff check/format checking, `git diff --check`, and the skill structure checker
+for the affected source/test directories passed. The challenge review covered
+identity/ACL changes during reads, discovery ordering, native errors, path aliases
+and the distinction between application inputs and service custody. This is
+focused R&D evidence; exhaustive and qualification gates were not run. The next
+composed gap is Windows desktop command/service selection: the current command
+still requires macOS/Linux paths and service registration, independently of these
+file readers. Full application assembly, real browser onboarding, login/reboot,
+package delivery and provider-aware maintenance remain open.
+
+## Windows private service records and locks, 2026-10-16 R&D
+
+The isolated Windows desktop work now dispatches operational file access through
+existing native bootstrap custody. `desktop/files.py` preserves its POSIX path
+and selects `desktop/windows.py` on Windows. New private directories and files
+have the protected current-user/Administrators DACL; existing permissions are
+validated, never repaired. Retained no-reparse ancestors, local NTFS admission,
+64 KiB record limits, exact no-clobber registration, native atomic replacement
+and exclusive native locks preserve the personal-service boundary. Missing
+records remain distinguishable from unsafe existing records. Publication
+uncertainty is reported without retry, and a caller exception after lock
+acquisition retains its original meaning.
+
+Focused native verification used the prepared Python 3.14.8 under `CodexBuddy`.
+A checksum-verified source overlay left the installed Core wheel unchanged and
+confirmed all three installed bootstrap custody dependencies matched the source
+manifest before execution. The twelve cases passed in 0.655 seconds: five portable
+failure/dispatch cases and seven native cases. Native coverage includes exact
+registration, replacement, malformed/oversized records, rejected file/directory
+ACLs, hard links, alternate streams, concurrent writers, junction ancestors,
+interprocess lock contention and retained directory/lock names. The existing
+runner also persisted its stopped state and recovery-attention latch using
+native records; its supervisor session was stubbed in that component test.
+
+- Payload SHA-256: `9b750dce0a4c7ffa1c38251add8b78713b22d0680d191de1fa88465355960f9a`.
+- Source-manifest SHA-256: `a5f3de8136db75c0f30d6fc88a751ebeba5789c5aa40d603cd53e2ab2a1b1f62`.
+- Remote disposable output: `branespace-rnd/service-custody-probe-9b750dce/results.json`
+  and `test-output.txt` beneath the test account profile.
+- From the isolated worktree, the focused command was
+  `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest
+  tests.unit.app.desktop.test_windows tests.unit.app.desktop.test_selection
+  tests.unit.app.desktop.test_management tests.unit.app.desktop.test_runner -q`:
+  38 cases, 31 passed and seven native-only skips. The same interpreter running
+  `-m unittest tests.architecture.application.test_desktop_service_boundary -q`
+  passed all nine architecture checks. Ruff and the skill structure check passed;
+  both affected source/test directories contain fifteen entries.
+
+A separate disposable Task Scheduler experiment established that this
+non-administrator can create, inspect and remove a task for its own account with
+an interactive token and the least-privilege run level, without storing a
+password. Registered XML retained the exact current-user SID. The first COM
+property comparison in the probe reported a mismatch; inspection of the persisted
+XML and current token confirmed the identities match. The task did not execute
+in the existing Administrator desktop session containing a `Run as CodexBuddy`
+shell. It was disabled and removed. A separate full `CodexBuddy` desktop login
+is needed for the login-task execution rehearsal.
+
+Microsoft documents [current-user task registration](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)
+and the [interactive token's logged-on-user requirement](https://learn.microsoft.com/en-us/windows/win32/taskschd/principal-logontype).
+Its [hard-termination setting](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-allowhardterminate)
+also means scheduler termination cannot substitute for Branespace's existing
+cooperative settlement path. The Windows task adapter, quiet launcher, login/
+reboot recovery, full release admission and browser onboarding remain unfinished.
+These component checks do not qualify a Windows application or enable Windows
+service commands, and the primary dev checkout remains unchanged.
+
+## Windows login-task candidate, 2026-10-16 R&D
+
+The isolated `codex/windows-desktop-inputs-rnd` branch now has a Task Scheduler
+adapter connected to the existing personal desktop lifecycle. It is a candidate
+awaiting native verification, not an established Windows installation path. The
+primary development checkout and live home are unchanged.
+
+The candidate uses the OS-resolved current-user profile and local app-data
+folders, not environment aliases. Registration uses the local Task Scheduler COM
+API through a fixed PowerShell script; bounded variable input is JSON on stdin.
+It creates an exact per-instance task without replacing an existing task, with a
+current-user interactive token, least-privilege execution, protected owner/system/
+Administrators DACL, one login trigger and the selected interpreter/arguments.
+Changed task definitions or ownership are rejected. The OS retry limit is two
+restarts, one minute apart; the existing runner retains its attention latch and
+all release, instance and pairing prerequisites. No password is stored.
+
+Stop sends the existing native shutdown operation once, waits for exclusive
+runner-lock custody, then cancels queued OS retries and requires an observed
+settled task. Lost mutation responses preserve uncertainty. Removal preserves
+instance data and retains the lock directory. Windows operational-file deletion
+now validates and deletes the same retained native handle with sharing denied;
+unsafe ACLs, hard links, alternate streams or active writers cannot fall through
+to a path-based unlink. These native deletion cases are authored but not yet run.
+
+Microsoft's [known folder identities](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)
+provide the profile/local-data locations. Task Scheduler supports the
+[one-minute minimum restart interval](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-restartinterval)
+and a [bounded restart count](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-restartcount).
+Its [exec-action environment expansion](https://learn.microsoft.com/en-us/windows/win32/taskschd/execaction)
+is why the adapter rejects percent-bearing action paths rather than letting the
+selected literal path change at login.
+
+Focused local verification:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.app.desktop.test_windows tests.unit.app.desktop.test_selection tests.unit.app.desktop.test_management tests.unit.app.desktop.test_runner tests.architecture.application.test_desktop_service_boundary -q
+```
+
+**62 cases: 51 passed, 11 native-only cases skipped**, in 0.153 seconds. Portable
+checks cover path resolution, inert command arguments, closed failures, no
+mutation retries, graceful-stop ordering, startup-not-ready timeout, unsettled OS
+stop and removal proof, in addition to existing lifecycle/selection/architecture
+checks. Ruff check/format checking and `git diff --check` passed. The skill
+structure checker passed for `app/runtime/desktop`, `tests/unit/app/desktop`,
+`bootstrap/windows` and `app/cli/commands/desktop`, with no exclusions.
+
+A checksum-verified, exact-source disposable overlay is prepared for the existing
+Python 3.14.8 test runtime. It verifies the installed native dependency baseline
+before loading the candidate modules. Its two opt-in Scheduler cases create and
+remove unique tasks without starting Core; one deliberately changes its own task
+definition and checks that publication/start/stop/removal refuse it. The Mac
+locked before this candidate could be transferred, so these are **unrun tests**.
+No new native result, login-startup proof or release qualification is claimed.
+
+The challenge pass identified two separate remaining prerequisites: a real
+CodexBuddy desktop login is needed for interactive-token execution, and Task
+Scheduler's `Hidden` setting alone does not establish a console-free launcher.
+Actual task XML normalization/ACL readback, native removal, task execution,
+quiet launch, real Core settlement and login/reboot recovery still need empirical
+checks. The existing signed application/release and provider-aware maintenance
+work remains separate. No exhaustive verifier, compatibility repin, final app
+build or canonical evidence was run.
+
+## RPM installation and repeatable Linux packaging — 2026-10-16 R&D
+
+A signed disposable RPM now passes initial local-file DNF installation and
+stopped-node removal on Fedora 44/aarch64, with glibc 2.43 and systemd 259.9.
+The existing application and compatibility profile were reused unchanged;
+AlmaLinux 8 supplied the unprivileged RPM builder. Neither container had host
+mounts or network access during the package probes. No official signing key was
+used, and this does not establish a signed DNF repository or platform qualification.
+
+With `localpkg_gpgcheck=1` and repositories disabled, DNF rejected an unsigned
+package, an unknown signer and a corrupted payload before installation. After
+explicitly importing a one-day disposable test key into the test container's RPM
+database, installation preserved all 12,391 application file/link records.
+Root-owned read-only inputs, menu validation and `rpm -V` passed. Both ordinary
+test users received `setup_required` without creating a home. The unchanged
+installed-release verifier also accepted the existing compatibility profile.
+
+One user then explicitly initialized SQLite. After stopped-node package removal,
+the application, command and menu disappeared while all fifteen retained instance
+paths kept their bytes, owner and modes. The database remained healthy with 84
+tables; the second user could not read its private configuration. The signed RPM
+SHA-256 was `59cf6095c3708ccb1652f561c67593515eeb6a9d6c6b71096155651a2c1379da`.
+Reports and private diagnostics were retained under
+`/private/tmp/branespace-rpm-install-20261016`; the private test key was not copied
+out of its container. The first harness assumed `runuser` existed; after retaining
+that failure, the probe resumed the installed package using explicit process
+UID/GID selection, without reinstalling it or repeating the signature mutations.
+
+The successful Debian and RPM mechanics now have a repeatable command in
+`tools/web_shell/delivery/linux_package.py`. It inspects an existing prepared
+application, requires its explicit SHA-256 inventory selection, projects its
+existing v2 glibc/systemd requirements, and builds unsigned `branespace-rd`
+fixtures as an ordinary Linux user. Example invocation from a source checkout:
+
+```sh
+python -B -m tools.web_shell.delivery.linux_package inspect \
+  --application /absolute/prepared-application
+python -B -m tools.web_shell.delivery.linux_package prepare \
+  --application /absolute/prepared-application \
+  --workspace /absolute/new-package-workspace \
+  --expected-application-sha256 SHA256_FROM_INSPECTION \
+  --format rpm
+```
+
+Choose `deb` for the Debian format. The command runs no application code and
+performs no downloads, signing, installation, instance creation or service
+registration. Its fixed R&D names and license-notice description are deliberately
+ineligible for publication. Release labels, full legal closure and authenticated
+repository delivery remain separate. RPM runtime scriptlets, triggers and private
+library exports are refused; Debian contains only control metadata and standard
+installed-file checksums. Package-time stripping and bytecode transformations are
+disabled. Both actual archives are extracted and their application payload,
+launcher target and menu checked before a successful preparation record appears.
+
+The local inventory preserves file bytes, executable meaning, directories and
+contained relative links while assigning root-readable package modes. New copies
+discard source ACLs/xattrs rather than carrying workstation metadata into the
+package. Unsafe ancestors, foreign ownership, writable/special modes, hard links,
+special files, escaping links and entry/byte-limit violations are refused.
+Source and output are recaptured to detect changes. This assumes a stable,
+operator-owned preparation environment; it does not claim isolation from a
+compromised same-user process or authenticate a downloaded application.
+
+The actual command built both formats offline from the same 13,830-entry
+application inventory, SHA-256
+`45c840334ce562fccc946ad219cb43600db1dbb7783e6c9ee4b22b315c380f5b`.
+The RPM SHA-256 was
+`1ab849d7e4f2e9fd624af4ba089ffb406f182920106e2e1784d46b6d1b49d007`;
+the Debian archive SHA-256 was
+`5a4c726a9715580d0be9b1e1b5bf5353a606c00067f2e349775422a3a767fd55`.
+The first source preflight correctly rejected three imported files retaining a
+Mac UID. A separate builder-owned copy preserved their bytes and left the original
+fixture unchanged. No permission check was relaxed. The final stricter inventory
+was also checked against the already extracted RPM without another build.
+
+The generated Debian package also passed installation, `dpkg --verify`,
+ordinary-user CLI status without home creation, and removal. Its minimal test
+image initially lacked the declared `libxft2` and `xdg-utils` dependencies;
+`dpkg -i` correctly left it unpacked/unconfigured. That state and failure were
+retained. APT completed those dependencies from the configured Debian repository;
+the container was disconnected again before verification and removal. This was
+an installation prerequisite, not a relaxation of the package dependencies.
+Reports are retained under `/private/tmp/branespace-linux-package-command-20261016`.
+Only owned test containers were stopped; the live development checkout/home and
+existing Oracle container were unchanged.
+
+Focused verification:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_linux_package tests.unit.release.linux_runtime.test_desktop_entry -q
+```
+
+The local run passed sixteen cases with five native-only skips. All fifteen new
+package tests passed natively on both AlmaLinux and Debian, including Linux
+set-ID modes, which this Mac silently discarded. Changed inputs, changed archive
+payloads, unsafe source paths, output reuse and timed-out steps are covered;
+timeouts retain the phase without retrying the command. The complete earlier
+Debian GUI workflow was not repeated for this packaging-tool change. Signed
+repository delivery, active package updates, graphical login/reboot and Windows
+login-task execution remain open. This is focused R&D evidence, with no repinning,
+new release assembly, exhaustive verifier or canonical qualification. Ruff,
+format checking, `git diff --check` and the skill structure checks passed for
+`tools/web_shell/delivery` and `tests/unit/release/web_shell_delivery`, with no
+exclusions. Computer-use still reported the Mac locked after the latest Windows
+availability message, so no Windows login-task execution result is claimed.
+
+## Linux application repository trust — proposed 2026-10-16
+
+**Status: proposed; owner approval is required before product implementation.**
+This is a bounded extension of ADR-162's existing application-acquisition rule,
+not a new numbered ADR, a package-update decision or release qualification.
+ADR-126 continues to own exact Core/Shell/plugin compatibility. ADR-175 continues
+to own storage selection and maintenance.
+
+The concrete consumer is the requested Linux install script plus ordinary APT
+and DNF installation. The current R&D commands preserve package payloads, but
+neither a bare SHA-256 beside a download nor the Registry's plugin signature
+establishes authority for an operating-system application package.
+
+Proposed decision:
+
+1. Use the operating system's native repository verification with a dedicated,
+   owner-controlled OpenPGP application-release identity. Keep that signing key
+   outside Cloudflare, outside the plugin Registry signer and outside build/test
+   output. Staging and production have distinct keys, feeds and explicit pinned
+   fingerprints. R&D fixture keys are never eligible as production roots.
+2. HTTPS from the official website is the initial bootstrap trust, as in the
+   approved macOS script. The inspected bootstrap pins the selected channel's
+   public-key fingerprint, scopes its repository configuration and installs only
+   the explicit requested version for the detected supported architecture.
+   Serving the script and its pin together does not protect against compromise
+   of that initial website/bootstrap. Key replacement requires an explicit
+   operator-controlled configuration change; a downloaded feed cannot nominate
+   its own replacement trust root.
+3. APT must authenticate a signed `InRelease`/`Release`, its package-index hashes
+   and the selected package hash, using a repository-scoped `Signed-By` keyring.
+   Require signed expiry metadata and retain native expiry checks. An install
+   helper must fail a required repository refresh instead of treating stale
+   cached metadata as a successful fresh acquisition. Do not use `trusted=yes`,
+   `--allow-unauthenticated` or disabled expiry/signature checks.
+4. DNF must verify both signed repository metadata and RPM package signatures,
+   with the channel key selected explicitly and no insecure or unavailable-feed
+   fallback. These are separate checks; package signatures alone cannot authorize
+   a substituted index. Native cache-refresh settings do not promise cryptographic
+   freshness or rollback prevention. The initial profile selects an explicit
+   version and makes no stronger replay/downgrade claim.
+5. Publication verifies the requested package identity/architecture, exact bytes
+   and full release selection before signing metadata. Publish immutable package
+   objects and digest-named indexes before the signed catalog that references
+   them. Use the already separate application-release R2 storage and Site delivery
+   boundary; Workers serve public bytes and never receive signing keys. A partial
+   publication must not make a missing or different package installable. Existing
+   object coordinates cannot be overwritten with different bytes.
+6. Scope the application repository to Branespace package names. Package-manager
+   authority owns shared application files and normal OS dependency resolution.
+   Acquisition cannot grant Core privileges, choose a database, create an instance,
+   register startup, issue browser pairing, migrate data, replay an operation or
+   make private plugin code public. Normal native onboarding owns those steps.
+   Root-owned files do not replace installed-release verification.
+
+Mac acquisition retains its approved Developer ID/Gatekeeper rule. Windows
+publisher authentication, Homebrew/Chocolatey recipes, package-managed updates,
+active-runtime preservation, uninstall coordination, production keys, qualification
+and public publication remain explicit work in the full installation plan. This
+proposal does not mark any of those requirements complete.
+
+The alternative of relying on HTTPS plus adjacent checksums gives no independent
+protection after the feed is modified. Adding another custom signature format or
+application TUF service would duplicate APT/DNF's existing package chain for these
+two concrete consumers. Deferral would leave their requested installation paths
+unfinished. Native signatures with an operator-held key are the recommended
+bounded choice; signer compromise remains outside the protection they provide.
+
+Primary references: [APT's signed-archive chain and repository-scoped keys](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
+and [DNF's separate package and repository signature controls](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html#repo-gpgcheck).
+Native tests must cover valid acquisition, missing/wrong keys, altered catalogs,
+changed package bytes, signed expiry where supported, and refresh failure after
+an earlier valid cache. Passing those tests is R&D evidence, not approval or
+qualification. Adoption requires the ADR-162 amendment, register/precedence and
+security-policy updates plus focused executable boundary checks in the same change.
+
+## Native signed repository experiment — 2026-10-16
+
+**R&D only; this tests the preceding proposal without adopting it.** Existing
+unsigned packages from `cadd9b5b` were reused; no application rebuild, dependency
+repin, compatibility-lock change or production key was involved. Two disposable
+one-day RSA signing identities stayed inside the isolated AlmaLinux builder.
+Only public keys, public package fixtures and reports were transferred to the
+Debian/Fedora clients. Native commands used local `file://` repositories with
+both clients disconnected from Docker networks, no host mounts and no privileged
+container mode. The unrelated Oracle container and live dev home were untouched.
+
+The exact Debian input remained SHA-256
+`5a4c726a9715580d0be9b1e1b5bf5353a606c00067f2e349775422a3a767fd55`.
+A copy of the existing unsigned RPM was signed for this experiment, producing
+SHA-256 `79ad43f5690b96ee7884ed72ff9b6f72474a32083f48769e9d4940cc454e2c32`.
+The original unsigned RPM was preserved. These coordinates are disposable fixture
+identities, not published release coordinates.
+
+APT 3.0.3 on Debian 13 arm64 passed nine cases:
+
+- unsigned repository, wrong scoped key, missing key, altered `InRelease`, altered
+  compressed package index and expired signed metadata each failed `update` with
+  exit 100;
+- changed package bytes failed the signed index's SHA-256 comparison before
+  installation;
+- a valid cache followed by altered signed metadata failed the required refresh,
+  while the previous cache remained; no installation was attempted after failure;
+- valid signed metadata installed the explicit `branespace-rd=0.0.0~rd1` version;
+  `dpkg --verify branespace-rd` returned no differences; the installed CLI running
+  as UID 65534 reported `setup_required` without creating an instance; package
+  removal completed and removed the application files.
+
+The APT command used a per-case source, key and cache with `Signed-By` and
+`APT::Update::Error-Mode=any`. Both uncompressed and compressed package indexes
+were hashed by the signed Release. Signed `Valid-Until` was exercised without
+turning off native expiry checks. APT authenticates the repository-to-package
+hash chain; this test does not claim an individual Debian package signature.
+
+DNF 5.4.6.0 on Fedora 44 aarch64 passed nine corresponding cases:
+
+- absent metadata signature, wrong scoped metadata key, missing key, altered
+  signed metadata and changed primary index each failed with exit 1;
+- changed RPM bytes failed the signed index checksum; an unsigned RPM with
+  otherwise valid signed repository metadata independently failed the package
+  signature check before installation;
+- a valid cache followed by altered metadata failed the forced refresh, retained
+  the earlier cache and did not attempt installation;
+- valid acquisition installed the explicit
+  `branespace-rd-0.0.0-0.rd1.aarch64` package; `rpm -V branespace-rd` returned no
+  differences; the installed CLI under the second ordinary test user reported
+  `setup_required` without creating an instance; removal preserved the first
+  test user's existing instance bytes, owners and modes exactly.
+
+Each DNF case used a separate repository identity and cache. The native
+`--dump-repo-config` result confirmed `pkg_gpgcheck=1`, `repo_gpgcheck=1`,
+`skip_if_unavailable=0` and `includepkgs=branespace-rd`; operations used
+`--refresh`. The wrong-key metadata case failed even though the correct package
+signing key was already in the RPM database from the earlier local-file test.
+This exercises the distinction between metadata trust and RPM package trust.
+No cryptographic expiry or rollback prevention is claimed for DNF metadata.
+
+The standalone fixture commands and full per-case output are retained under
+`/private/tmp/branespace-native-repositories-20261016`, with `apt-reports` and
+`dnf-reports` holding the results. The exact scenario commands were:
+
+```sh
+/usr/local/bin/docker exec branespace-linux-package-command-deb-20261016 /var/tmp/branespace-linux-package-command-20261016/input/runtime/bin/python3.14 -B /var/tmp/branespace-native-repositories-20261016/test_apt.py
+/usr/local/bin/docker exec branespace-rpm-fedora-rd-20261016 /usr/bin/python3 -B /var/tmp/branespace-native-repositories-20261016/test_dnf.py
+```
+
+Both result files report `outcome=passed`, `release_qualified=false` and
+`publication_eligible=false`. The native rejection logs were inspected for the
+actual signature, key, expiry or checksum cause, not merely a nonzero exit.
+After report retention, all three owned experiment containers were stopped;
+Oracle remained running.
+
+These tests establish native feasibility only. They do not implement the product
+bootstrap or publication tool, test HTTPS/Cloudflare delivery, qualify a distro
+or architecture, establish production key custody, exercise active package
+updates, or replace the pending ADR approval. Product tests were not rerun for
+this documentation-only addition; scope and `git diff --check` were checked.
+
+## Windows console-free service entry candidate — 2026-10-16 R&D
+
+The initial Windows task candidate executed its selected `python.exe` directly.
+Its `Hidden` task preference does not prove a console-free process launch.
+A separate native GUI-subsystem entry is prepared under
+[`tools/web_shell/windows`](../../../tools/web_shell/windows/README.md), with
+focused probes under `tests/unit/release/web_shell_delivery`. Native fixture
+verification passed as recorded below; combined task execution remains unverified.
+
+This packaging experiment preserves the exact interpreter rather than treating
+`pythonw.exe` as interchangeable with the saved selection. The fixed entry is
+`bin/BranespaceService.exe`; it derives only `runtime/python.exe` from its own
+application position and accepts one instance-path argument. The child command
+is the existing isolated `shell service run` entry. It uses an explicit executable
+path, bounded Windows argument encoding and `CREATE_NO_WINDOW`, with only NUL
+standard handles inherited. An unnamed non-inheritable kill-on-close job is
+attached atomically during child creation. The wrapper waits and propagates the
+child status; abnormal wrapper loss is abrupt cleanup, not proof of graceful
+settlement. Core remains the owner of release/installation admission, runtime
+locks, recovery holds and normal cooperative shutdown.
+
+The C shim avoids adding a GUI framework, another Python process and interpreter
+identity normalization. It does add a small native build input. Debian's official
+MinGW-w64 GCC 14.2.0 and headers 12.0.0 were installed only in a new disposable
+container, which was disconnected from networks before compilation. Compilation
+ran as UID 65534 with `-Wall -Wextra -Werror -Wconversion`. The first compile
+reported a duplicate `UNICODE` definition; that diagnostic is retained and the
+source now guards compiler-provided definitions. The exact saved source then
+compiled cleanly, along with a synthetic child executable and native argument
+probe. No application, release lock or dependency repository was rebuilt/repinned.
+
+Inspection found x64 PE32+, GUI subsystem 2, NX/dynamic-base/high-entropy flags,
+an `asInvoker` manifest, and only Windows system DLL imports (`KERNEL32.dll`,
+`msvcrt.dll`, `SHELL32.dll`). The cross-compiled service candidate SHA-256 is
+`dbd21a940d9d70cd6bc80af65c034d59aacc8f56c439f1af6cd5ce794d3a1f37`.
+This is neither a signed application nor Windows compatibility evidence.
+The build commands are recorded in the source README and the disposable report
+under `/private/tmp/branespace-windows-quiet-launcher-20261016/checked`.
+
+The exact focused local command was:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -v
+```
+
+**Six tests: one passed and five native-only cases skipped.** The passing test
+compiles and executes the actual C argument encoder with eight golden cases,
+multiple arguments, terminal backslashes, embedded quotes, Unicode and buffer
+capacity guards. Five opt-in Windows cases are prepared for native parser checks,
+a console-attached positive control, the console-free child, explicit wait/exit
+status, launcher-loss cleanup of child/grandchild, and refused arguments or
+misplaced/missing application inputs. They replace `runtime/python.exe` with a
+synthetic probe only inside a disposable fixture tree; they do not execute Core,
+create an instance, register a task, alter IIS/SQL Server or grant permissions.
+
+The prepared native probe archive is
+`/private/tmp/branespace-windows-quiet-launcher-20261016/native-probe.zip`, SHA-256
+`996e51b6a863d137d557ff895765f3720a51b2cad401d41770eb85975be84266`.
+Its manifest binds all three executable hashes and the Python test source hash
+`46b2cb696c77d9d7a780819ebcb29b10776e3537246df4c0a435a7d30aa60b93`.
+On 2026-10-16 the exact archive and all source entries were verified again before
+transfer to the dedicated CodexBuddy account. All five native tests passed on
+Windows Server 2025; the portable compiler case was skipped there as intended
+(six discovered tests, 0.829 seconds, exit 0). Native checks observed the positive
+console control, console-free child, exact arguments including Unicode/spaces,
+wait/exit propagation, rejected inputs and launcher-loss cleanup. A final query
+found zero remaining BranespaceService or QuietProbe processes.
+
+The first PowerShell harness stopped because `ErrorActionPreference=Stop` treated
+unittest's stderr diagnostics as a `NativeCommandError`; its empty log is retained.
+A second invocation used `Start-Process -NoNewWindow -Wait -PassThru` with separate
+stdout/stderr redirects, avoiding that harness error. The native log remains at
+`C:\Users\CodexBuddy\branespace-rnd\quiet-launcher-native-20261016\attempt2.stderr.log`,
+SHA-256 `328f53f8de6e6920e719f758d834ca83bc7064fb956340bd2a5003dc899fd289`.
+Results and the hash were read back through Jump Desktop; that log was not copied
+to the Mac. This run launched only synthetic fixture executables, not Core or a
+service. It used a CodexBuddy shell inside an Administrator desktop. A full
+CodexBuddy login session is still needed for the task/login checks.
+
+The subsequent adapter slice below checks exact task-action binding locally.
+Native job composition with the real installed runner still needs verification.
+The complete Windows application,
+GUI onboarding, signing, distribution legal closure, login/reboot and qualification
+remain open. This candidate does not change ADR-162 or the service authority.
+
+The challenge review checked executable selection, command-line ambiguity,
+handle inheritance, pre-execution job assignment, bounded encoding and the
+separation between abrupt cleanup and cooperative shutdown. Native argument
+normalization now has the focused evidence above;
+job nesting under Task Scheduler and real runner settlement remain unproven.
+Ruff check/format checking and `git diff --check` passed. The skill structure
+check passed for the new source directory (five entries) and delivery tests
+(eight entries), with no exclusions; the twelve-line manifest and one-line
+resource file were also inspected manually. Parent directory limits still pass.
+The retained build manifest matches the saved C/header/resource sources, and
+its test-source hash matches the prepared archive. The disposable build container
+was stopped after its outputs were retained; the live dev checkout was unchanged.
+
+## R&D: disable background startup from the native app (2026-10-16)
+
+The macOS and Linux windows now expose **Disable background startup…** for an
+unchanged registered application. The explicit confirmation explains that the
+workspace stops, sign-in startup is removed, and instance data/browser pairing
+remain. Ordinary Stop continues to retain the login registration. After removal,
+the window reports that background startup is off and offers manual Open and
+Enable again. Registration is observed separately from OS enablement, so an
+already disabled OS job can still be removed.
+
+This composes ADR-162's existing personal removal and native shutdown operations;
+it introduces no new service, storage, pairing or effect authority. The private
+`shell desktop disable` operation rechecks the exact selection under operator
+custody, settles the service and any foreground workspace, then removes only the
+registration/status files. Unknown shutdown preserves the registration and does
+not retry. Both windows wait for their own foreground launcher to exit before
+allowing another Open. A changed application still requires its existing review
+path; this control does not admit a replacement release.
+
+Focused checks passed:
+
+```console
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_application \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_storage_review \
+  tests.unit.release.linux_runtime.test_desktop_protocol -q
+# 58 passed
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_test_tier_manifest_covers_current_inventory -q
+# 53 passed
+
+xvfb-run -a /home/bs-test/BranespaceXft/runtime/bin/python3.14 -B -m unittest \
+  tests.unit.release.linux_runtime.test_desktop_protocol \
+  tests.unit.release.linux_runtime.test_desktop_window -v
+# 27 passed in the offline Debian test container
+
+xcrun swiftc -typecheck \
+  -module-cache-path /private/tmp/branespace-desktop-disable-swift-cache \
+  tools/web_shell/distribution/DesktopApp.swift
+```
+
+The native Tk checks include confirmation/cancellation, disabled OS jobs, closed
+output fields, uncertain shutdown, changed applications, and the foreground exit
+race. The backend checks cover real private registration-file removal, unchanged
+home bytes, exact selection changes while acquiring custody, and absence of
+storage admission during removal. Ruff check/format and diff checks pass. The
+branch's test-tier inventory was refreshed by discovery only, including six test
+modules added earlier in this R&D branch; no exhaustive suite ran.
+
+A separate component rehearsal exercised the exact candidate desktop operator
+and Tk window against the **unchanged, verified installed runtime** in the
+existing offline Debian container. Its test command adapter used the candidate
+operator directly; the new private CLI dispatch has separate focused coverage.
+Two Enable/Disable cycles used the real systemd user service and Core. Each
+Disable removed the registration and stopped the workspace. Installation ID,
+origin, database selection, the browser binding and all four stored objects were
+retained. Original application source was verified, the pre-test disposable home
+restored, and the container stopped afterward.
+
+The attempted assembled-app rehearsal is not counted as a pass: the retained
+fixture initially lacked newer desktop dependencies, then correctly required
+storage re-admission after source changes. Explicit fixture maintenance settled
+with zero migrations. Its subsequent package-verification rejection confirmed
+that editing the frozen app does not produce a valid replacement artifact. Those
+failures are retained; no verification was disabled and no release artifact or
+compatibility lock was rebuilt. The successful component rehearsal kept the
+installed application unchanged and loaded candidate operator code only in its
+separate test clients.
+
+Evidence and test scripts are retained under
+`/private/tmp/branespace-desktop-disable-20261016/`, including
+`operator-rehearsal.json`, `operator-rehearsal.log`, native-window results and the
+initial failure logs. This is focused R&D evidence, not an assembled-app or
+release qualification result. macOS visual interaction, the final source-matched
+app rehearsal, login/reboot checks and Windows native probes remain open. The
+computer-control tool still reported the Mac locked during this slice.
+
+Affected executable source directories satisfy the structure limits. The
+pre-existing generated `tools/repository/test-tiers.toml` exceeds the skill's
+1,000-line limit (1,685 before this refresh; 1,691 afterward). It remains an
+explicit structure follow-up; no exclusion or relaxed limit was added, and this
+slice does not claim repository-wide structure conformance.
+
+## Native package replacement investigation — 2026-10-16
+
+**R&D feasibility evidence; no product update policy is adopted.** ADR-162's
+shared-input amendment admits reading root-owned application files but explicitly
+leaves package updates, active-runtime preservation and removal separate. The
+existing R&D Debian/RPM preparation command remains an initial-install tool with
+no maintainer scripts. The following experiment tests the missing lifecycle
+boundary; it does not qualify application updates or change Accepted decisions.
+
+The question was whether ordinary package-manager hooks can keep a running
+Python application on one complete generation while its package is replaced or
+removed. Eight tiny synthetic packages per format contained only two Python
+modules and a generation text file. No Core wheel, plugin catalog, instance,
+service, database, browser binding or application release was rebuilt or used.
+The probe loaded one module before replacement and deliberately imported the
+second afterward through a real, retained Python process. A separate case
+paused installation after an idle check, then started that process before the
+package manager unpacked its new files.
+
+Native dpkg 1.22.22 and RPM 6.0.2 each passed five observation checks:
+
+| Scenario | dpkg observation | RPM observation |
+| --- | --- | --- |
+| Update and remove without a runtime guard | The retained process held module 1.0 and imported module 2.0 after upgrade; after removal it remained alive with its resource file missing. | Same mixed-generation and missing-file result. |
+| Fail only the old package's pre-removal hook | Upgrade returned 0: dpkg tried the new package's `prerm failed-upgrade`, which succeeded, then replaced the files. | Upgrade returned 1, but the new payload was already present when the old `%preun` failed. |
+| Reject a known-active marker in the new pre-install hook | Upgrade returned 1 and retained generation 1.0. | Upgrade returned 1 and retained generation 1.0. |
+| Reject a known-active marker before ordinary removal | Removal returned 1 and retained generation 1.0. | Removal returned 1 and retained generation 1.0. |
+| Start a process after a successful idle check, before unpack | Upgrade completed and produced the same mixed-generation process. | Same successful upgrade and mixed-generation process. |
+
+The marker cases test hook ordering and rejection, not a production process
+identity, cross-user lock or shutdown implementation. The race is deterministic:
+the hook records that it checked idle, the harness starts the old generation,
+and only then permits unpacking. The real imports establish the resulting mixed
+code; a nonzero package-manager exit alone is not treated as unchanged files.
+Both synthetic packages were removed afterward and their target paths were
+confirmed absent. All three owned containers were stopped after retaining logs.
+They had no host mounts, no privileged mode and no connected Docker networks.
+The live dev home, unrelated services and existing application fixtures were
+untouched.
+
+The standalone fixture source and reports are retained under
+`/private/tmp/branespace-package-lifecycle-20261016`. The exact `probe.py` SHA-256
+is `7bcff621d2b8e787814b488525ff4d8436d9ecdbb7bc04eee383315c9c5c5a03`.
+`deb-evidence/deb-results.json` and `rpm-evidence/rpm-results.json` each record
+five cases and `outcome=passed`, with `release_qualified=false`. Their `logs`
+directories retain actual native command output, including Debian's fallback
+and RPM's failed old erasure. These are local feasibility artifacts, not canonical
+release receipts. The native scenario commands were:
+
+```sh
+/usr/local/bin/docker exec branespace-linux-package-command-deb-20261016 python3 -B /var/tmp/branespace-package-lifecycle-20261016/probe.py test deb
+/usr/local/bin/docker exec branespace-rpm-fedora-rd-20261016 python3 -B /var/tmp/branespace-package-lifecycle-20261016/probe.py test rpm
+```
+
+Each fixture was prepared with `probe.py prepare deb` or `prepare rpm`, then
+built with `probe.py build deb` or `build rpm`. The isolated AlmaLinux builder
+used its existing `/usr/libexec/platform-python` and RPM 4.14.3 tools to produce
+the synthetic RPM inputs. The Debian container built its own inputs. No download,
+signing-key change, dependency repin or exhaustive verifier was needed.
+
+Primary documentation agrees with the observed ordering:
+[Debian maintainer scripts](https://www.debian.org/doc/debian-policy/ch-maintainerscripts.html)
+define the old/new script fallback, and
+[RPM scriptlets](https://rpm.org/docs/latest/man/rpm-scriptlets.7)
+place old `%preun` after unpacking the new files and do not promise transaction
+rollback. Separately, Chocolatey's
+[documented upgrade behavior](https://docs.chocolatey.org/en-us/why/)
+says a failing `chocolateyBeforeModify.ps1` produces a warning and continues.
+Chocolatey was not executed in this experiment; that is documentation evidence
+only, not native Windows verification.
+
+The design consequences are bounded but material:
+
+- A process check or shutdown hook alone cannot protect application files across
+  package-manager replacement. Supported starts and file mutation need exclusion
+  that remains effective across the whole transition, including gaps between
+  maintainer scripts and interrupted transactions.
+- The existing native `shutdown` result acknowledges a request; it is not proof
+  that a conversation is idle or all external effects completed. Its child cleanup
+  can escalate after the configured grace period. An automatic package update
+  must not label that path as an effect-free pause or silently replay work later.
+- Shared application ownership also requires accounting for other users and
+  dormant login registrations. Protecting only the current process or current
+  user's home does not finish package uninstall.
+- Retaining versioned application generations could avoid replacement beneath
+  running processes, but cleanup and native package-manager ownership must still
+  be demonstrated. Keeping old executable bytes is not database rollback.
+
+The next bounded design investigation must compare a native stop-and-hold flow
+with retained application generations, including ordinary unattended package
+maintenance and interrupted cleanup. The intended result remains a guided user
+experience that does not require knowing Core process IDs or developer commands.
+No automatic stop authority, machine-wide registry, new privileged service or
+package-manager bypass is introduced by these findings. A concrete change to
+ADR-162's lifecycle/ownership boundary still needs the architecture workflow and
+owner approval before product implementation. Homebrew, Chocolatey, native login
+and reboot checks, actual application integration and public qualification remain
+open; these ten observations do not substitute for them.
+
+## Normal application updates — approved design 2026-10-16
+
+**Status: owner-approved design; implementation and qualification remain pending.**
+The owner approved this revised design on 2026-10-16. Architecture authority is the
+coordinated accepted amendment to ADR-162 and ADR-175 recorded in the ADR register.
+Normal updates work from **Check for updates → Update** and ordinary Homebrew,
+Chocolatey, APT and DNF commands. The earlier separate **Prepare for update**
+workflow is withdrawn. A running background service alone must not block updates.
+
+### Intended experience
+
+| Entry point | Expected behavior |
+| --- | --- |
+| Check for updates | Show the installed version, installation owner, compatible available version and release notes. Checking does not stop work or install anything. |
+| Update a personal installation | One native-authorized action verifies the candidate, waits for current work, coordinates replacement and any admitted storage maintenance, then restarts the previously running instance. |
+| Update a package-managed installation | Use the owning manager (`brew`, `choco`, `apt` or `dnf`). The app delegates to that manager through a fixed native operation, using its normal privilege prompt where needed; it never overwrites manager-owned files itself. The equivalent terminal command performs the same coordination. |
+| Work is still active | Show that the update is waiting. If work cannot settle within the bounded command window, postpone before replacing files and leave the current version usable. Do not kill or replay a conversation to satisfy an update deadline. |
+| Update completes | Keep the home, chosen database, installation identity, stable browser origin and browser bindings. Reconnect the Shell automatically. No manual release re-registration, Core restart or routine storage-maintain command. |
+| Update is interrupted or requires an exceptional migration | Show retained progress and a specific recovery action. Never report success from a missing acknowledgement, select a new database, or silently restore old data. |
+| Uninstall | The owning installer removes its startup integration and application after settled shutdown, retaining instance data by default. A separate data-deletion action remains explicit. |
+
+An update restarts only instances that were running before the operation; a
+stopped instance stays stopped and can start normally on its next launch. Shared
+installations account for every registered consumer, including other OS users
+and dormant login entries. Idle services update without a preparation ritual.
+Updates do not grant new plugin permissions, model access, pairing or effect
+replay. Background update checking is distinct from unattended installation;
+this proposal does not silently enable automatic downloads or scheduled updates.
+
+### Approved coordination boundary
+
+The recommended implementation coordinates a normal stop/replace/restart using
+the owning installer. A package-wide guard prevents mixed application bytes;
+same-user instance coordinators retain private runtime and storage authority.
+A user-visible preparation command is not the mechanism for obtaining custody.
+
+1. **Select one exact update through the installation owner.** A protected update
+   intent binds the inspected old release and verified candidate, install owner,
+   affected registrations and prior running state. Candidate availability,
+   platform compatibility and integrity are checked before disrupting service.
+   Package-manager signature/repository trust remains native. Direct macOS
+   acquisition retains the accepted HTTPS/bootstrap and pinned Developer ID checks.
+   Application discovery is separate from the plugin Registry; neither signing
+   nor an HTTPS version list alone claims channel freshness or rollback protection.
+   Authenticated channel selection and Linux repository trust still need their
+   own completed design/approval before an Update button can promise them.
+2. **Fence new work and wait for admitted work.** Request a reversible maintenance
+   hold through each same-user coordinator before declaring an instance ready.
+   The hold must serialize with submissions, Run starts, channels, schedules,
+   maintenance and computer/effect ownership; a responsive HTTP status or a
+   shutdown acknowledgement is insufficient. Wait for actual owner settlement.
+   A busy or unreachable consumer postpones before file mutation. Cancelling
+   preparation restores intake only when no replacement or maintenance has begun.
+   Existing forceful shutdown escalation is not proof that a normal update is safe.
+3. **Keep application custody through replacement.** A native entrypoint obtains
+   a shared lease before loading replaceable application code and retains custody
+   over its descendants. The owning manager obtains exclusive custody before
+   unpacking and persists a protected pending record across hook gaps and reboot.
+   Only verified package completion or explicit repair clears that hold. A failed
+   old pre-removal hook or a one-time idle check cannot establish this exclusion.
+4. **Keep private authority with its owner.** Minimal bounded registration records
+   outside private homes account for package consumers; they carry no credentials,
+   conversation data or executable commands. Same-user coordinators operate on
+   their own instances. A package hook must not interpret user-supplied commands,
+   load candidate Python as root to inspect homes, or treat administrator access
+   to program files as permission to inspect private conversations. Dormant
+   registrations reconcile the exact verified update on their next normal launch.
+   Cross-user signalling and interrupted registration/removal require native proof.
+5. **Make routine storage admission part of the same update.** The exact update
+   action delegates admission of a verified compatible artifact for the already
+   selected provider, destination and namespace. It does not accept whichever
+   artifact happens to appear at startup. Normal checksummed forward maintenance
+   uses ADR-175's exclusion and canonical admission receipts; its scope and
+   recovery requirements must be known before replacement. Necessary provider
+   backup/recovery prerequisites are checked first. A different provider, target,
+   destructive/incompatible migration, missing maintenance authority or unavailable
+   store enters guided recovery instead of an empty SQLite fallback. Retained
+   old executables are not database rollback; no automatic schema downgrade or
+   uncertain maintenance replay follows from this proposal.
+6. **Verify, re-register and restart within the operation.** After exact package,
+   release and storage checks succeed, update the selected registrations and
+   restart the previously running instances at their existing origins. Preserve
+   attention/recovery holds on any uncertain completion. The user can inspect
+   which phase failed and repair it; automatic startup does not clear a failed
+   update by guessing. A compatible success needs no second approval or Resume.
+7. **Remove startup integration as part of uninstall.** The owner-authorized
+   uninstall asks affected native workflows to settle and retire their exact
+   startup definitions and registration records before removing application files.
+   If a consumer cannot settle or its removal is uncertain, report that condition
+   without pretending the application is fully uninstalled. Private data remains.
+
+The shared guard and minimal inventory are accepted boundaries; the experiments
+below do not establish a complete implementation. The ordinary update command
+orchestrates them. All four package managers must be tested at the point
+that actually prevents file replacement; warning-only hooks are insufficient.
+No resident privileged daemon, setuid helper or kernel abstraction is proposed.
+If native manager hooks cannot provide the required coordination, revisit the
+mechanism rather than making users perform manual preparatory steps.
+
+### Recorded decision and focused next proof
+
+The accepted coordinated amendment replaces ADR-162's manual re-registration/
+resume requirement and ADR-175's separate confirmation only for a narrowly
+delegated compatible update. ADR-164's work/settlement authority remains governing.
+The register, reciprocal precedence, security guidance and focused invariants
+record the approval; no platform, repository or release is qualified and no new
+ADR identity or normative companion is introduced.
+
+The next disposable product proof is one idle background instance updated through
+an ordinary package command and automatically restarted at the same origin.
+Adversarial cases must cover active work arriving during preparation, another
+user's consumer, new starts during unpack, interruption at every persisted phase,
+failed storage admission, and uninstall with a dormant login registration. Test
+native manager hooks independently before a complete installed rehearsal.
+
+Retained immutable generations are an alternative if same-path coordination
+cannot meet the experience: they avoid changing a running interpreter's inputs
+but still need package-owned retention, cleanup and schema compatibility. A
+manual prepare/update/review sequence is no longer an acceptable product fallback.
+The earlier native guard results remain useful evidence about file custody only;
+they do not prove automatic work draining, storage admission or restart.
+
+### Disposable native guard experiment — 2026-10-16
+
+A standalone model in the isolated Debian container used native `flock` custody,
+a durable root-owned transition marker and real dpkg pre/post hooks around tiny
+synthetic modules. Five grouped checks passed:
+
+- active processes under UIDs 65534 and 1 each independently blocked an upgrade
+  before files changed; stopping one did not bypass the remaining reader;
+- after the preparation helper persisted the marker, released its exclusive
+  lease and exited, both UIDs were denied a new start while the pre-install shell
+  was deliberately paused before unpacking; verified completion
+  admitted a process with both modules at generation 2.0;
+- an installer process exiting with code 42 after preparation left startup held;
+  wrong payload bytes prevented clearing it, and an explicit exact-file check
+  after fixture repair permitted the next start;
+- a registration-presence fixture remained after its owning process exited and
+  blocked removal; a different UID could neither unregister it nor unlink its
+  private record or the root-owned lease through native filesystem operations;
+- after the owning UID retired its record and all readers had settled, dpkg
+  removal succeeded and the synthetic payload was absent.
+
+This model uses the host interpreter for package hooks and an existing prepared
+user-readable interpreter for the two ordinary test processes. It exercises the
+OS primitive before importing the synthetic payload; it is **not** the required
+native pre-interpreter product launcher. The registration record is a stand-in,
+not a real systemd service. It has no production record parser, secure path walk,
+shared-inventory limits, release authentication, descendant-lifetime proof,
+power-loss recovery evidence or application integration. Those remain implementation
+obligations.
+
+The first attempt stopped before its first scenario because the earlier fixture
+had deliberately made `/usr/local` root-only. That restriction was preserved; the
+corrected test selected the already prepared interpreter for ordinary users.
+Failure evidence and the successful source/logs are retained under
+`/private/tmp/branespace-package-guard-20261016/attempt-1` and `attempt-2`.
+`attempt-2/results.json` records five cases, `outcome=passed`,
+`release_qualified=false` and `product_code=false`. Source SHA-256 values are:
+
+- `gate.py`: `6a980767bdfb0621c976522743863e20a682231a54a9b1a72022aa2c739197fc`;
+- `rehearse.py`: `619ac709703906b921585778f724aea9d62247c71d025afe8a821affe0f2add7`.
+
+The exact native command was:
+
+```sh
+/usr/local/bin/docker exec branespace-linux-package-command-deb-20261016 python3 -B /var/tmp/branespace-package-guard-20261016/rehearse.py
+```
+
+The synthetic package was purged, its payload was confirmed absent, the builder
+restriction was rechecked, and the container was stopped. No application release,
+compatibility lock, private home, installed OS startup definition or live Core
+was modified. This is focused R&D evidence for a proposal, not release qualification.
+
+### Homebrew cask transition experiment — 2026-10-16 R&D
+
+Four grouped observations passed through 13 actual `brew install --cask`,
+`brew upgrade --cask` and `brew uninstall --cask` commands. The fixture captured
+installed Homebrew commit `cdc1ca503231b9a96da64526774915d913c3ec9f` and portable
+Ruby 4.0.7 into a separate temporary prefix. Each local ZIP contained two inert
+Python modules and a hook script; no Branespace application, home, startup entry,
+release selection or database was involved. The casks used current structured
+`*flight_steps` and a generic moved artifact, not legacy Ruby flight blocks.
+
+| Observation | Actual result |
+| --- | --- |
+| Upgrade without a runtime guard | A retained process loaded generation 1 before upgrade and generation 2 afterward. It also survived package removal with its resource file missing. |
+| Reject the new version's `preflight_steps` | Upgrade returned 1 and restored generation 1, but the target was already absent when the rejecting hook ran. Final rollback does not mean the old files stayed available throughout. |
+| Reject the installed version's `uninstall_preflight_steps` | Both upgrade and ordinary uninstall returned 1 before moving the old payload. Generation 1 remained present. |
+| Start after an idle check, before replacement | The old removal hook paused after its check; a new process started and loaded generation 1. Upgrade then completed, and that process loaded generation 2. |
+
+The findings fit the proposed single-action update experience: the normal manager
+command needs coordination before removal, with exclusion retained across the
+transition. A new-version install hook alone is too late, and an old-version idle
+check alone still races. The failed-install path also reran the old version's
+install hooks while restoring its payload; a future completion hook must not
+mistake that restoration for a successful update. These observations do not adopt
+the proposed coordination boundary or prove application work settlement.
+
+[Homebrew's current structured-hook documentation](https://docs.brew.sh/Cask-Cookbook#stanza-flight_steps)
+allows a failing `run` step to abort and describes its sandbox restrictions.
+The captured [upgrade implementation](https://github.com/Homebrew/brew/blob/cdc1ca503231b9a96da64526774915d913c3ec9f/Library/Homebrew/cask/upgrade.rb#L460)
+starts old-artifact removal before installing the new artifacts. Native sandbox
+access to Branespace's private coordinator, real signed `.app` behavior,
+other-user consumers, interruption and automatic restart still need product
+integration. The temporary prefix is Homebrew's nonstandard Tier 3 layout;
+this is hook-ordering evidence, not qualification of the supported installation.
+
+Sources, command logs, phase traces and `results.json` are retained under
+`/private/tmp/branespace-homebrew-updates-20261016`. The exact command was:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-homebrew-updates-20261016/rehearse.py
+```
+
+`rehearse.py` SHA-256 is
+`f97ec1fd977a9ab24c2379c6767729199ab9a8bc8113c33ed82166134491222f`;
+`prepare.py` SHA-256 is
+`df061ea60c2453d94bd119254337ee3eb3c2ccebe0d11acbdcf4efe4bf3711c0`.
+The initial attempt stopped before installation because the outer session sandbox
+prevented Homebrew's sandbox from starting. Its evidence remains in the sibling
+`branespace-homebrew-updates-20261016-attempt-1` directory. The native rerun passed.
+Homebrew fetched its public Core tap into the disposable prefix during upgrade;
+all fixture payloads were local, and no other package was installed. All four
+fixture payloads and their Caskroom registrations were absent after cleanup.
+The temporary Homebrew prefixes, downloaded tap, caches and working directories
+were then removed; sources, cask definitions, traces, logs and cleanup results
+remain available. The isolated Cellar contained no installed formulae.
+No live Homebrew configuration, Core instance, accepted ADR, release artifact or
+compatibility lock changed. No product suite or release qualification ran.
+
+## Recovery prerequisites for normal updates — 2026-10-16 R&D
+
+This is an implementation inventory for the revised update proposal, not new
+architecture authority or release qualification. Normal updates remain one action
+through the installation owner; the inventory does not restore the withdrawn
+manual preparation step.
+
+The existing recovery paths have different scopes:
+
+| Existing path | Observed boundary | Consequence for the updater |
+| --- | --- | --- |
+| Personal SQLite local-file snapshot v1 | `backup create`, `verify` and `restore` preserve selected storage and the offline principal. Capture requires exclusive stopped-runtime custody; unsettled maintenance is rejected. | A snapshot is a separate recovery input, not evidence that a running conversation settled or permission to restore it automatically. |
+| Personal remote Core storage | The local-file snapshot reader rejects any selection outside its exact bundled SQLite profile. The public guide explicitly defers coordinated personal remote backup/restore. | Copying the home cannot satisfy a database-backup prerequisite. Determine the selected provider's actual recovery support before replacing files for a change that needs it. |
+| Managed Core backup/restore | The existing commands require independent managed configuration, maintenance authority and recognized same-deployment restore custody. | Do not invoke them as a shortcut for a personal installation or treat their receipt as permission to restore another deployment. |
+| Windows personal snapshots | Current snapshot capture/inspection uses POSIX descriptor, ownership and directory-publication operations. Native Windows runtime custody does not make that implementation portable. | A Windows backup path still needs implementation and native verification; no portable backup claim follows from the startup tests. |
+
+The first automatic-update proof should use a candidate with unchanged selected
+storage inputs so that ordinary application replacement and restart can be tested
+without conflating them with database maintenance. Later proofs must separately
+cover a changed provider artifact, compatible forward maintenance and exceptional
+recovery. A compatible update must not ask the user to run `storage-maintain` by
+hand. If a particular change requires a backup that the selected provider cannot
+yet supply, explain that before disrupting the current instance; do not change the
+database choice, accept a home-only copy, or infer schema rollback from retained
+application files.
+
+Three focused existing integration scenarios passed from the isolated worktree
+on macOS in 24.639 seconds:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.integration.substrate.restore.custody.test_application.PersonalSnapshotAdmissionTests.test_public_round_trip_retains_selected_storage_and_offline_identity tests.integration.substrate.restore.custody.test_application.PersonalSnapshotAdmissionTests.test_live_runtime_prevents_creation_and_release_allows_it tests.integration.substrate.restore.custody.test_application.PersonalSnapshotAdmissionTests.test_unsettled_maintenance_is_rejected_in_both_source_and_inert_archive -v
+```
+
+They exercised the actual CLI with disposable homes, including source capture,
+inert verification and restored-home admission. No native remote database,
+Windows snapshot, installed updater, scheduler integration or release gate was
+run. The live development home and Core process were untouched.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -4975,10 +6123,579 @@ authority checks have not been loosened.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
-   Initial local Debian package installation/removal passes; active package
-   replacement and signed repository publication remain separate.
+   Initial Debian package installation/removal and signed local-file RPM/DNF
+   installation/removal pass. Both formats now have an unsigned R&D preparation
+   command that verifies the actual archive payload. Active package replacement,
+   release recipes and signed repository publication remain separate. Native signed
+   APT/DNF feed acquisition now passes the disposable positive and negative cases
+   above; product implementation awaits the repository-trust proposal's approval.
+   Ten native package-transition observations now demonstrate why a pre-removal
+   hook or one-time idle check cannot protect active application files; the
+   package-update and uninstall coordination design remains explicitly unfinished.
+   A two-UID native guard prototype now passes the five grouped checks above;
+   the revised normal-update proposal above withdraws manual preparation and awaits
+   approval of automatic coordination and bounded storage admission. Four native
+   Homebrew hook observations now establish removal/install ordering, rejection
+   behavior and the same check/start race; actual application integration remains.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 
 The first profile starts after OS login. A continuously available headless instance
 needs the separate managed service profile and appropriate noninteractive credentials.
 Database selection remains explicit and never silently falls back to SQLite.
+
+## Windows task-to-launcher integration candidate — 2026-10-16 R&D
+
+The isolated task adapter now derives `bin/BranespaceService.exe` from the exact
+selected `runtime/python.exe` and supplies only the instance path. It rejects
+another interpreter name, runtime position or non-normalized path before invoking
+Task Scheduler. The existing fixed COM script still compares the complete task
+XML and protected current-user descriptor. No arbitrary executable setting,
+selection-schema change, new privilege or service authority is introduced.
+The runtime/interpreter and release checks inside the runner remain independent.
+
+Publish/start require both executable files to pass the existing native private
+application reader and a bounded nonempty image-header check. This is file custody,
+not publisher authentication or release verification. Inspect/cancel/remove do
+not require the files to exist: they reconcile the exact registered action so
+application damage cannot itself make registration retirement impossible. Stop
+still requests Core shutdown once and waits for exclusive runner custody before
+cancelling a queued OS retry; the launcher adds no force-stop or replay authority.
+
+Focused regression verification from the isolated worktree was:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.app.desktop.test_windows tests.unit.app.desktop.test_management tests.unit.app.desktop.test_selection tests.unit.app.desktop.test_runner tests.architecture.application.test_desktop_service_boundary -q
+```
+
+**65 discovered, 54 passed and 11 Windows-only skips**, in 0.176 seconds. New
+cases cover the fixed action, rejected layout, private executable reads before
+publish/start, and cleanup with unavailable application files. Native task-definition
+fixtures now create private copies of the interpreter under the expected layout;
+they never execute those stand-ins or initialize an instance. They remain unrun
+for this revision. Ruff, formatting and scoped structure checks pass; both affected
+Python directories retain fifteen entries, and the largest file is 689 lines.
+The unrelated existing `tools/repository/test-tiers.toml` size violation remains
+outside this slice; this is not a whole-repository compliance claim.
+
+A separate disposable native composition probe is prepared at
+`/private/tmp/branespace-windows-runner-20261016/composition.zip`, SHA-256
+`08f65707cea2f3cde042c044225a6694b6353f029db4d202f37159b5ae20b0d5`.
+It checks the prepared runtime baseline before copying it and overlays only the
+nine changed Core files. A fixture-only startup hook substitutes synthetic release
+admission and HTML, while the actual CLI, private selection, runner, supervisor,
+Core/Shell children, native controls and browser binding renewal execute normally.
+The intended observation is two console-free start/stop cycles at one stable
+origin, duplicate exclusion, unchanged binding, settled children and released locks.
+This probe has been syntax-checked but **has not run**. It is not an application
+release, compatibility lock or qualification artifact.
+
+Jump Desktop stopped accepting guest input during preparation; reconnecting the
+viewer led to a black display. No probe was transferred or executed, and no Windows
+service/task, IIS/MSSQL installation, live development home or primary checkout was
+changed. Actual composition, native task-definition verification, full CodexBuddy
+login, reboot, GUI onboarding and packaging/signing remain open. This source
+candidate is not an operational Windows startup claim or release qualification.
+
+
+## Windows launcher preparation command — 2026-10-16 R&D
+
+The [Windows launcher guide](../../../tools/web_shell/windows/README.md#automated-preparation)
+now provides a bounded, offline preparation command with captured source inputs,
+actual image/manifest checks, retained diagnostics and atomic no-replace output.
+Its real compiler result is byte-identical to the launcher already tested on the
+Windows VM. Ten new preparation cases pass on macOS and Linux, the local portable
+encoder case passes, and two native CLI failure probes pass. Five Windows runtime
+cases were not rerun; combined runner/task/login, complete app assembly and signing
+remain open. No C launcher or runtime authority changed.
+
+The new test module is registered and the saved test inventory is reconciled with
+current discovery, including three previously uncounted cases. This is discovery,
+not execution of the full suite. The affected launcher and delivery-test directories
+satisfy the structural limits. The pre-existing oversized `tools/repository/test-tiers.toml`
+is now 1,692 lines and remains outside the 1,000-line budget; no structural exception
+was introduced or full-repository compliance claimed. Its separate structural
+remediation and exhaustive/release qualification remain outstanding.
+
+
+## Shared Linux/Windows desktop window — 2026-10-16 R&D
+
+**Implemented candidate; native Windows execution pending.** The existing Linux
+Tk window moved from `tools/web_shell/linux/desktop_ui.py` to
+`tools/web_shell/native/desktop_ui.py`. The Linux preparer copies the same fixed
+application path as before. The new Windows preparer copies that shared source
+into a fresh `desktop` directory using the existing protected Windows operational
+file APIs. This remains preparation from explicitly selected local sources,
+not release authentication, application assembly, installer ownership or
+qualification. No application package, compatibility lock or dependent repository
+was rebuilt or repinned.
+
+Windows uses `pythonw.exe` for the window only. Existing Core commands retain
+`runtime/python.exe`, isolated interpreter arguments and the closed desktop CLI.
+The child environment comes from OS-derived user/system folders and omits ambient
+Python paths, credentials and browser-command overrides. A console-free creation
+flag is requested; native execution must verify that behavior in the complete app.
+Preferences retain only the explicit home path through existing private NTFS
+custody, without database selection, browser credentials or domain state.
+
+The implementation review caught two Windows shutdown hazards. First,
+`Popen.terminate()` does not provide the POSIX graceful signal used by the Linux
+window. Windows Stop/Close now request the existing native shutdown instead.
+Second, a stopped acknowledgement and the window's own foreground child exit can
+arrive in either order. Close waits for both; Stop keeps controls held until that
+child exits. Failure keeps the window available for inspection, with no force
+kill, automatic retry or new lifecycle authority. The operator-command timeout
+still reports an unconfirmed operation; it is not evidence of Core settlement.
+
+The bounded pipe reader now uses Python's nonblocking pipe API on both platforms,
+with the existing 8 KiB response bound, closed JSON projection and deadline.
+The standard-library behavior is documented for Windows pipes since Python 3.12;
+that is an implementation basis, not a substitute for the pending native test.
+
+Focused verification:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_desktop tests.unit.release.linux_runtime.test_desktop_protocol tests.unit.release.linux_runtime.test_desktop_entry tests.architecture.application.test_desktop_service_boundary -q
+```
+
+The local run discovered 38 tests: **33 passed and 5 native-only cases skipped**.
+The new tests cover exact child arguments/environment, private preference dispatch
+and failures, preparation refusal, and both shutdown acknowledgement/exit orders.
+The Windows native pipe case remains skipped on macOS. The disposable Linux GUI
+container ran the shared protocol and Tk window modules using the prepared Python
+runtime and Xvfb: **27 passed**. That includes setup, service handoff, storage
+review, background disable, font rendering and closing over deterministic command
+doubles; it does not rerun the complete installed application or Windows.
+
+The desktop controls were unavailable through Jump Desktop (`cgWindowNotFound`)
+during this work. No Windows application, service, live Core, instance, grants or
+queued prompt was changed. Native Windows preparation/window/pipe tests,
+complete app assembly and onboarding, actual task integration and login/reboot
+remain open. The normal-update proposal above remains proposed; this window
+adaptation does not implement it or restore the withdrawn Prepare for update UX.
+
+The exact Linux command was:
+
+```sh
+docker exec --user bs-test branespace-linux-desktop-manager-rd-20261015 /usr/bin/env -i HOME=/home/bs-test PATH=/usr/bin:/bin /usr/bin/xvfb-run -a /home/bs-test/BranespaceXft/runtime/bin/python3.14 -I -B /var/tmp/branespace-desktop-window-20261016/run_tests.py
+```
+
+The final 27-test run took 0.599 seconds; its retained host log is
+`/private/tmp/branespace-desktop-window-20261016/linux-tests.log`. The disposable
+container was stopped afterward. The preparation CLI's actual `--help` and
+non-Windows refusal paths also passed without creating an application directory.
+Ruff lint/format checks and diff whitespace validation passed. Test inventory
+validation covers 19,192 discovered cases in 1,651 modules; it does not execute
+the full suite. The affected native/window/test directories pass the structure
+checker (largest changed source: 931 lines). The already oversized test inventory
+is now 1,693 lines and remains unresolved; no exception or repository-wide
+structural compliance is claimed. No release qualification was run.
+
+
+## Windows graphical application entry — 2026-10-16 R&D
+
+A fixed `application/bin/Branespace.exe` entry is now implemented and cross-built
+for the shared native window. It derives the bundled `pythonw.exe`, shared UI
+script and resource root from its own location, accepting only an optional
+instance path. It does not create a shortcut, register a task, initialize a home,
+choose storage, grant access or authenticate a publisher. Full application
+assembly and native execution remain separate unfinished steps.
+
+The service entry and its argument encoder were left unchanged. The builder
+now has two closed entrypoint choices with distinct source capture, manifest
+identity, output name and import checks. Both retain bounded compiler deadlines,
+new-output publication and retained progress/failure evidence. The GUI entry adds
+only the system USER32 import for a fixed startup-error dialog. It waits for its
+window child and uses atomic job assignment for parent-loss cleanup; normal Core
+Stop remains cooperative. Whether closing the complete Windows window preserves
+its registered background service still needs native integration testing.
+
+Actual offline MinGW preparation succeeded for both entries. The desktop image
+is 130,797 bytes, SHA-256
+`f292e438d9a3b67fc6d53b45caaaceef2f025a44d743aeb4f2cdc44fc967ad97`.
+Its record digest is
+`10fd16acb8b85372a95dbeb3f061b5289bf552b12236bfd27681b51fe74707b9`.
+The rebuilt service image remains byte-for-byte identical to the native-tested
+`dbd21a940d9d70cd6bc80af65c034d59aacc8f56c439f1af6cd5ce794d3a1f37` image.
+The new service record is
+`2db175ce26f8ae3c2527f7bea2bac14c27ece99a4e0b2c804001cd6f285d6aba`.
+These records describe unsigned disposable preparations, not a compatibility
+lock, complete dependency inventory, application package or canonical evidence.
+
+Focused verification:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_launcher_build tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -q
+```
+
+On macOS, 19 tests were discovered: **14 passed and 5 Windows cases skipped**.
+The actual C argument helper was compiled and run against fixed-layout,
+Unicode/space/quote/trailing-slash and capacity failures. The offline Linux
+builder discovered the same 19 tests: **12 passed and 7 skipped**, because it
+has no host `cc` in addition to lacking Windows. Its cross-compiler did compile
+both actual Windows entries. The existing service native results are retained;
+the new desktop image has not executed on Windows.
+
+The R&D sources, compiled images, preparation records and compiler logs are under
+`/private/tmp/branespace-windows-desktop-launcher-20261016/native`. The owned
+network-isolated builder was stopped. Jump Desktop still returned
+`cgWindowNotFound`; no VM, application, service or live dev home was changed.
+Native GUI launch/exit, full app assembly/onboarding, service handoff and
+login/reboot remain open. No update authority, package replacement, dependency
+repin, release artifact or qualification was added by this entrypoint work.
+
+The focused `tests.architecture.application.test_desktop_service_boundary` module
+also passed all 9 tests. Ruff lint/format and `git diff --check` passed. Inventory
+validation loaded 19,195 cases across 1,651 modules without executing the full
+suite. The affected Windows source and delivery-test directories pass the skill's
+read-only physical-line/layout checker; the largest changed source is 310 lines.
+The pre-existing 1,693-line `tools/repository/test-tiers.toml` still exceeds the
+1,000-line limit, without growing in this change. No exemption or whole-repository
+compliance is claimed. Final review covered fixed child paths, argument bounds,
+handle/job lifetime, source capture and unchanged service bytes; native window
+and background-service composition remain unverified, not inferred from tests.
+
+
+## Windows dependency-build command custody — 2026-10-16 R&D
+
+Inspection of the remaining Windows assembly path found three concrete POSIX
+assumptions in the reusable dependency installer: the interpreter/site-packages
+layout, retained descriptor-relative wheel staging, and process-group cleanup.
+The earlier manual Windows dependency experiment does not turn those shared
+helpers into a native preparation command. This step implements only the native
+command execution prerequisite, keeping existing platform callers unchanged.
+
+The candidate `tools/web_shell/windows/commands.py` reuses Core's current Win32
+process layouts and protected file mechanisms. It retains exact child/job handles,
+assigns a kill-on-close job at creation, limits inherited handles to standard
+streams, and passes only OS-derived system paths plus an attempt-local temporary
+folder in the environment. It bounds each captured stream at 1 MiB, rejects a
+lingering descendant or unsuccessful exit, and records unconfirmed cleanup as a
+failure. It neither reopens by PID nor claims OS sandboxing, network isolation,
+undo of external effects or unconditional preemption of a blocked native call.
+
+Each attempt gets an exclusively created private directory before process
+creation. Reusing its label fails even if no output was produced. Nonempty logs
+are retained during capture; a zero-length stream is represented by its byte
+count. Review caught an incorrect initial use of the desktop service-record
+writer, whose 64 KiB bound and nonempty requirement do not fit build output.
+The corrected runner uses the existing native writer's explicit log bound;
+service-record policy was not changed. Creation interrupts and uncertain cleanup
+retain a failed attempt, without automatic retry or false success.
+
+Focused command:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_commands tests.unit.release.web_shell_delivery.test_windows_launcher_build tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -q
+```
+
+The local run discovered 36 cases: **27 passed and 9 Windows cases skipped**.
+The new module alone has 13 passing portable cases and 4 unrun native cases.
+Portable tests use real local pipes and inert Win32 outcomes, including output
+bounds, closed environment, nonzero exit, timeout, interrupted creation, remaining
+descendants, lost accounting and preservation of an existing attempt. Native
+creation, NTFS publication and cleanup remain unverified for this new runner.
+
+The 28-file source-only probe ZIP is 38,979 bytes with SHA-256
+`1f0a207f42adfbd2cca6bdaec215541e599fd29526431cee3303d4675a0a1762`.
+It is retained at `/private/tmp/branespace-windows-build-commands-20261016/probe.zip`
+and checks hashes before importing captured source. It requires the unelevated
+CodexBuddy account and operates only on disposable temporary test directories.
+Its isolated macOS import/test path passed (13 cases, 4 native skips). The native
+probe was not transferred or executed: Jump Desktop again returned
+`cgWindowNotFound`. No installed runtime, task, database or live dev home changed.
+
+The runner must pass native testing before connection to Windows dependency
+installation. Native wheel staging, installed-file validation, complete runtime
+and application assembly, GUI onboarding and login/reboot are still open. This
+candidate does not implement the pending normal-update proposal or enter release
+qualification. No dependent source was repinned and no release artifact rebuilt.
+
+Ruff lint/format and diff whitespace checks passed. The explicit inventory now
+loads 19,212 cases across 1,652 modules; this is discovery, not full-suite
+execution. The affected Windows source and delivery-test directories satisfy the
+scoped physical-line/layout checks (largest new source: 383 lines). The existing
+oversized test-tier manifest is now 1,694 lines after registering this module;
+its structural remediation remains unresolved. No exemption or repository-wide
+compliance is claimed. Final review covered log bounds, attempt reservation,
+closed environment, native call flags, exact-handle cleanup and source-only probe
+capture. Native testing is a blocking prerequisite to integrating this runner.
+
+## Linux x86-64 portable ODBC input — 2026-10-16 R&D
+
+The Linux ODBC preparer now accepts an explicit `--architecture x86_64` alongside
+the unchanged default ARM64 selection. Each target fixes its upstream wheel name
+and digest, extension name, ELF machine, native dependencies, symbol requirements
+and compiler flags. Host or wheel metadata cannot silently select another policy.
+The x86-64 recipe uses baseline `-march=x86-64 -mtune=generic`; foreign ELF files,
+unreviewed dependencies/search paths and an increased ABI floor remain rejected.
+
+The pinned [pyodbc 5.3.0 upstream wheel](https://pypi.org/project/pyodbc/5.3.0/)
+has SHA-256 `08b2439500e212625471d32f8fde418075a5ddec556e095e5a4ba56d61df2dc6`.
+The existing exact unixODBC 2.3.14 source pin and complete source/license payloads
+are preserved. The measured manager imports GLIBC 2.2.5, 2.3, 2.3.2, 2.14 and 2.17;
+the extension's imports remain unchanged after adding `$ORIGIN/pyodbc.libs`.
+No application release lock, dependent repository or public artifact was repinned.
+
+The complete changed CLI passed offline as UID 65534 on emulated Linux x86-64,
+with AlmaLinux 8/glibc 2.28 and the previously prepared CPython 3.14.8 base.
+The original configure probe exceeded its 120-second budget while still advancing
+through libtool configuration. Its logs are retained. The successful probe and
+product run used a four-minute configure budget; compilation remains bounded at
+four minutes. The replacement disposable builder uses an init process to reap
+orphaned build children, has no network or host mounts, and installs nothing on
+the host. This is preparation evidence, not native-machine qualification.
+
+The derived wheel SHA-256 is
+`40535c4c2ccd64f0dc9479d2a40bc578aa7774e5fc462f44339d38cc99168c74`.
+Its full RECORD passed validation. A fresh extracted copy was moved to a path
+with spaces, with both its original prefix and build prefix made unavailable.
+An isolated Python subprocess imported pyodbc 5.3.0 and `/proc/self/maps` confirmed
+that it loaded exactly the relocated bundled `pyodbc.libs/libodbc.so.2`.
+Driver enumeration returned an empty list; no SQL Server driver, credentials,
+database connection or instance was installed or created.
+
+Focused commands:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.linux_runtime.test_odbc_wheel -v
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-linux-x64-odbc-20261016/product_rehearsal.py
+docker exec --user 65534:65534 branespace-linux-x64-odbc-init-20261016 /tmp/odbc-probe/runtime/bin/python3.14 -I -B /tmp/odbc-probe/relocation_probe.py
+```
+
+All 19 focused tests passed, including both target profiles and rejection cases.
+Ruff lint/format, diff whitespace and the scoped structure checks for
+`tools/web_shell/linux` and `tests/unit/release/linux_runtime` passed. Final review
+covered explicit target selection, native dependency bounds, preserved wheel
+validation and source notices, exact runtime loading and unchanged ARM64 defaults.
+No complete product suite or release qualification ran; the ARM64 native build
+was not repeated. Full x86-64 Tcl/Tk and dependency closure, application assembly,
+installation/service behavior, physical-host testing and legal-policy completion
+remain separate work.
+
+Inputs, source hashes, both probe attempts, CLI logs, the preparation receipt,
+derived wheel and relocation result are retained under
+`/private/tmp/branespace-linux-x64-odbc-20261016`. The task-owned builders were
+stopped after evidence capture; the live development Core and user databases were
+untouched. Normal updater implementation remains governed by the separately
+recorded owner-approved ADR-162/175 amendment; this dependency preparation does
+not establish automatic update behavior.
+
+
+## Reversible background update holds — R&D 2026-10-16
+
+**Status: two owner-local slices implemented and tested; whole-instance update
+coordination remains incomplete.** This implements part of the approved normal
+update design under ADR-162/175. It adds no separate user preparation step.
+
+The relevance maintenance worker can now pause new callbacks while an admitted
+callback settles. Releasing the exact pause resumes the same worker. The scheduler
+can pause new claims while its admitted startup, clock work, dispatch futures,
+conversations and presentation owners settle. Idle paused ticks leave storage and
+due times untouched. A clock jump observed during a pause retains the existing
+missed-time policy for resume. Neither owner treats a timeout as settlement,
+replays work, grants authority or reverses shutdown. Foreign and stale pause
+handles are rejected; unresolved cleanup remains busy.
+
+The closest full-interface experiment used normal startup/onboarding, registered
+plugins, selected SQLite, HTTP, the host clock and a synthetic loopback model. A
+due task remained unclaimed during an idle pause. After resume, a second pause
+observed the actual running conversation as busy. That conversation completed
+while the scheduler stayed paused. Resume and a normal restart preserved exactly
+one completed occurrence. Existing ordinary/routed consent, revocation and
+restart scenarios also passed.
+
+Validation: 32 focused worker/schedule tests, the one complete pause scenario,
+five existing scheduling/permission workflows, and 14 architecture checks passed
+after correcting an existing stale module inventory for `routing/target_authority.py`.
+Ruff lint/format, diff whitespace and five scoped source/test structure checks
+passed. Test discovery was refreshed and validated for 19,242 tests in 1,652
+modules; the exhaustive suites were not run. The existing 1,694-line
+`tools/repository/test-tiers.toml` still exceeds the 1,000-line structural limit;
+only its counts/hashes changed, without an exemption or additional entries.
+
+Exact commands, timings, failed baseline observations and evidence limits are in
+`/private/tmp/branespace-update-holds-evidence-20261016.md`; individual logs use
+the `branespace-update-holds-` and `branespace-update-scheduler-` prefixes there.
+All homes and model/tool services were disposable. This did not alter the live
+development instance or publish/rebuild a release.
+
+These pause handles cover their named background owners only. HTTP intake,
+Agent Runs, channels, computer/effect ownership, mounted operations and direct
+maintenance still need coordinated admission. Native package custody, compatible
+selected-storage admission, replacement and restart then need one complete
+disposable update rehearsal. No complete updater, package-manager update flow,
+cross-platform qualification or release eligibility is claimed by this slice.
+
+## Shared agent update admission — R&D 2026-10-16
+
+**Status: agent/plugin admission and routing custody implemented; whole-instance
+update coordination remains incomplete.** This continues the accepted normal
+update amendment under ADR-162/175 without a separate user preparation step.
+
+An update can now acquire a reversible hold over the existing agent/plugin
+admission group only while both process custody and selected-storage activity
+are idle. Busy probes preserve admitted nested continuations. Invalid or
+unreadable activity refuses the hold without leaving intake paused. Routing
+joins that group before reservation and retains custody through classification
+and destination handoff. Canonical unsettled routing attempts remain busy after
+a thread exits, alongside queued, running and cancelling conversation turns.
+Foreign or stale handles cannot release a current hold.
+
+Conversation and direct model/memory-aware HTTP submissions report explicitly
+that an update-held request was not started. Function-tool submissions use their
+existing bounded unavailable response. Same-key resubmission after release can
+start once; HTTP cancellation does not retire admitted provider work.
+
+Validation: 94 distinct focused tests passed, including normal-server ordinary
+and routed conversations with a held model response, pause/resume and restart
+without replay; existing plugin lifecycle, routing, tool consent, Memory HTTP
+and architecture checks also passed. Ruff lint/format, diff whitespace and ten
+scoped source/test structure checks passed. Discovery validated 19,259 tests in
+1,652 modules, including 17 new tests; exhaustive suites were not run. The
+existing 1,694-line test-tier inventory remains structural debt; only its
+counts/hashes changed. Exact commands, timings, baseline failures and limits:
+`/private/tmp/branespace-update-admission-evidence-20261016.md`.
+
+This hold is not whole-instance readiness. Pending-message and channel intake
+must settle their own claims before acquiring it; other effects, maintenance and
+HTTP mutations still need coordination. Native package custody, compatible
+selected-storage admission, replacement and restart remain to compose and
+rehearse. No complete updater, cross-platform qualification or release
+eligibility is claimed. All tests used disposable homes and synthetic providers;
+the live development instance was untouched.
+
+## Pending-message update hold — R&D 2026-10-16
+
+**Status: reversible background queue intake implemented; full update coordination
+and the tool/steering matrix remain incomplete.** The approved normal-update
+policy now has an owner-local pause before pending-message claim persistence.
+Unclaimed prompts retain their state, contents, order and user pause controls.
+An admitted handoff finishes while the update waits. Startup, polling, dispatch
+futures and unconfirmed durable handoffs remain busy; a lost acknowledgement or
+failed executor cannot silently become idle. Paused routing receipts can settle
+without claiming another prompt. Resume preserves review/uncertainty and never
+replays a handoff. Shutdown waits for startup/poll custody and stays irreversible.
+
+The actual background worker/HTTP/selected-SQLite scenario preserved a queued
+prompt during the pause, executed it once after release, and retained one model
+call and receipt after restart. Across focused checks, 38 distinct tests passed,
+including routing uncertainty, claim and response races, unavailable readback,
+existing queue/worker behavior and three architecture checks. Ruff, formatting,
+diff whitespace and both affected source/test structure scopes passed. Discovery
+validated 19,273 tests in 1,652 modules, including 14 new tests; exhaustive suites
+were not run. The existing test-tier inventory length violation remains unchanged.
+
+Four additional tool/steering regressions also fail with the immutable base
+pending owner (`b5e3d9b9`): two queued hosted-tool scenarios reach the selected
+intake's legacy-only refusal; two steering tests intercept the old callback
+instead of the current transaction-scoped hook. These findings remain unresolved
+and prevent a claim that the full queue/tool matrix passes. Exact commands,
+baseline comparison, timings and limitations are recorded in
+`/private/tmp/branespace-pending-update-evidence-20261016.md`.
+
+HTTP queue mutations and other channel/effect/maintenance owners still require
+coordinated admission before native package replacement, compatible storage
+admission and restart. This slice used disposable data and synthetic providers;
+it did not alter the live development instance or exercise Windows/native updates.
+
+
+## Channel update hold — R&D 2026-10-16
+
+**Status: reversible managed channel intake implemented; whole-instance normal
+updates remain incomplete.** New tasks and `/new` receive a bounded refusal while
+original approval, cancellation and status controls remain available. Received
+messages drain before the transport is retired. The hold requires canonical idle
+state, returned listener execution and settled computer custody; observing busy
+custody does not shut down or quarantine it. Cancellation before replacement may
+reopen only the exact route and host generation with fresh callback custody.
+Failed listeners, changed routes and permanently stopped hosts are not restored.
+The supervisor fences route starts, refuses startup-scan races and retains
+unconfirmed partial holds without resuming successful children twice.
+
+The disposable installed-plugin proof completes its original phone approval,
+refuses another task, retires and reconnects the listener, and ignores a repeated
+input without replaying the Run or computer effect. Across focused checks, 88
+distinct tests passed. One existing architecture check fails because unchanged
+ADR-159 is 454 lines against a strict fewer-than-450 limit, also present in base
+`7c1e6ff1`. Ruff, formatting and five affected structure scopes pass. Discovery
+validates 19,291 tests in 1,652 modules, including 18 new tests; exhaustive suites
+were not run. Exact commands, logs and limits are recorded in
+`/private/tmp/branespace-channel-update-evidence-20261016.md`.
+
+Other HTTP/effect/maintenance owners still need coordinated admission before
+native replacement, compatible selected-storage admission and restart. The four
+previous tool/steering failures and the architecture length check remain open.
+No release qualification, live development-home mutation or native Windows test
+was performed. Debugging the owner's renewed semantic-space timeout takes
+priority before the next update-composition slice.
+
+
+## HTTP update intake — R&D 2026-10-16
+
+**Status: personal HTTP admission implemented; whole-instance normal updates
+remain incomplete.** New commands and OAuth callbacks are refused before body
+parsing during the reversible hold. Existing authenticated approval, cancellation,
+browser renewal and presenter controls remain available. Finite requests retain
+custody across caller cancellation until response middleware and runtime-rollover
+finalization finish. The coordinator can atomically seal intake only between
+finite requests. Passive streams keep their ordinary drain and disclosure checks;
+they do not indefinitely prevent update preparation. Shutdown stays irreversible.
+
+A real response-finalizer regression exposed premature idle in the initial
+route-only implementation and passes after moving custody around response
+handling. The disposable selected-SQLite queue proof refuses a new prompt without
+durable changes, executes it once after deliberate resume, and retains that result
+after restart. The scheduled model/tool/model proof completes existing consent
+while another schedule command is refused. Across focused checks, 34 distinct
+product tests and 30 architecture tests passed. Two pre-existing architecture
+checks also fail on base `8f3bde60`: restart-route command-policy imports and eight
+missing entries in the mutating-route inventory. These remain open.
+
+Ruff, formatting, diff whitespace and seven affected source/test structure scopes
+pass. Discovery validates 19,302 tests in 1,652 modules, including 11 added tests;
+exhaustive suites were not run. The existing test-tier inventory length violation
+remains unchanged. Exact commands, the corrected test-path invocation, failure
+evidence and limitations are in
+`/private/tmp/branespace-http-update-evidence-20261016.md`.
+
+HTTP settlement is not proof that Runs, external effects, plugin operations or
+storage have settled. Other HTTP app variants and background workers still need
+coordination before native replacement, compatible storage admission and restart.
+No live development-home mutation, native Windows test, release qualification or
+public release occurred. The Semantic Space correction is separately committed
+in the development checkout; its owner's post-restart observation is pending.
+
+
+## Memory update preparation and continuation controls — R&D 2026-10-16
+
+**Status: Memory wake-owner hold implemented; coordinated normal updates remain
+incomplete.** An idle worker verifies a fresh bounded read-only durable Job
+snapshot before retaining a reversible hold. Live or unconfirmed rebuilds prevent
+readiness; an empty process queue alone is insufficient. Busy work continues.
+Notifications from already admitted commands buffer during the probe/hold and
+prevent sealing, then run normally after release. Probe cancellation waits for
+the storage read before restoring intake. The coordinator must fence command
+sources before sealing this lane; shutdown remains irreversible.
+
+The disposable selected-SQLite workflow completes its original Memory rebuild
+and terminal history before the hold succeeds, without repeating provider phases.
+Race checks cover new notices, repeated probe cancellation, unavailable/corrupt
+reads, shutdown during a probe, failed workers and invalid handles. Memory
+cancellation, routing cancellation and existing response-filter consent remain
+available through the HTTP hold with their original authorization checks.
+
+Focused verification passed 39 distinct product tests and 20 architecture tests.
+One incomplete route-test fixture was corrected and its two tests passed on
+rerun; the two previously recorded HTTP architecture failures remain unresolved.
+Ruff, formatting, diff whitespace and six affected structure scopes passed.
+Discovery validates 19,308 tests in 1,652 modules, including six new tests. The
+existing inventory length violation is unchanged. Exact commands, timings,
+failure explanation and limits are in
+`/private/tmp/branespace-memory-update-evidence-20261016.md`.
+
+Whole-instance coordination must still account for the remaining runtime/effect
+owners and HTTP variants, then compose native package custody, compatible storage
+admission and restart. Native Oracle/PostgreSQL, native Windows/package updates
+and exhaustive qualification were not exercised in this slice. All work used
+disposable data; the live development instance and public environments were
+untouched. The owner's Semantic Space post-restart observation remains pending.

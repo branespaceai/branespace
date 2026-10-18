@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.web_shell.linux import desktop_ui as ui
+from tools.web_shell.native import desktop_ui as ui
 
 
 class DesktopProtocolTests(unittest.TestCase):
@@ -18,13 +18,23 @@ class DesktopProtocolTests(unittest.TestCase):
             "state": "app_update_required",
             "reason": "",
             "start_at_login": True,
+            "background_registered": True,
             "expected_update": "a" * 64,
             "url": "private pairing payload",
             "exception": "private database payload",
         }
         self.assertEqual(
             ui.clean_reply(json.dumps(value).encode()),
-            {key: value[key] for key in ("state", "reason", "start_at_login", "expected_update")},
+            {
+                key: value[key]
+                for key in (
+                    "state",
+                    "reason",
+                    "start_at_login",
+                    "background_registered",
+                    "expected_update",
+                )
+            },
         )
         self.assertEqual(
             ui.clean_reply(b'{"state":"needs_attention","reason":"private payload"}'),
@@ -45,9 +55,10 @@ class DesktopProtocolTests(unittest.TestCase):
             with self.subTest(raw=raw[:80]):
                 self.assertEqual(ui.clean_reply(raw)["state"], "needs_attention")
         result = ui.clean_reply(
-            b'{"state":"running","start_at_login":1,"expected_update":"not a digest"}'
+            b'{"state":"running","start_at_login":1,"background_registered":1,"expected_update":"not a digest"}'
         )
         self.assertNotIn("start_at_login", result)
+        self.assertNotIn("background_registered", result)
         self.assertNotIn("expected_update", result)
 
     def test_commands_preserve_desktop_session_but_strip_injection_and_credentials(self):

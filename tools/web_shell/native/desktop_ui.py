@@ -1,4 +1,4 @@
-"""Linux desktop presentation over the existing closed ``shell desktop`` CLI.
+"""Linux/Windows desktop presentation over the existing closed ``shell desktop`` CLI.
 
 This file is copied into the application and runs with its isolated interpreter.
 It never reads a database, browser credential or pairing URL. Tk is supplied by
@@ -12,7 +12,6 @@ import json
 import os
 import queue
 import re
-import selectors
 import stat
 import subprocess
 import sys
@@ -53,8 +52,9 @@ MESSAGES = {
     ),
     "service_manager_unavailable": (
         "Your desktop login service is unavailable. Sign in through a desktop session "
-        "with a systemd user service, then try again."
+        "with the operating system’s per-user startup service, then try again."
     ),
+    "desktop_user_required": "Open Branespace from your own non-administrator desktop session.",
     "service_config_home_unsupported": (
         "This instance needs the standard per-user systemd configuration location. Your"
         " data has been retained."
@@ -118,7 +118,17 @@ SESSION_ENV = frozenset(
     }
 )
 ACTIONS = frozenset(
-    {"status", "open", "enable", "resume", "stop", "pair", "storage-review", "update-review"}
+    {
+        "status",
+        "open",
+        "enable",
+        "disable",
+        "resume",
+        "stop",
+        "pair",
+        "storage-review",
+        "update-review",
+    }
 )
 
 
@@ -150,12 +160,51 @@ def clean_reply(raw: bytes) -> dict:
     reason = value.get("reason", "")
     if reason == "" or (isinstance(reason, str) and reason in MESSAGES):
         result["reason"] = reason
-    if type(value.get("start_at_login")) is bool:
-        result["start_at_login"] = value["start_at_login"]
+    for field in ("start_at_login", "background_registered"):
+        if type(value.get(field)) is bool:
+            result[field] = value[field]
     digest = value.get("expected_update")
     if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
         result["expected_update"] = digest
     return result
+
+
+def windows_context():
+    """Use OS-selected user/system paths, never inherited environment aliases."""
+    import ctypes
+
+    from branespace.app.runtime.desktop.windows import user_paths
+
+    user, local = user_paths()
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetSystemDirectoryW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
+    kernel.GetSystemDirectoryW.restype = ctypes.c_uint32
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = kernel.GetSystemDirectoryW(buffer, len(buffer))
+    if not 0 < length < len(buffer) or not Path(buffer.value).is_absolute():
+        raise ValueError("Windows system folder is unavailable")
+    return user, local, Path(buffer.value)
+
+
+def read_response(process, deadline):
+    """A bounded nonblocking pipe works on Windows and POSIX (Python 3.14)."""
+    raw = bytearray()
+    descriptor = process.stdout.fileno()
+    os.set_blocking(descriptor, False)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        try:
+            block = os.read(descriptor, 8193 - len(raw))
+        except BlockingIOError:
+            time.sleep(min(0.02, remaining))
+            continue
+        if not block:
+            return bytes(raw)
+        raw.extend(block)
+        if len(raw) > 8192:
+            raise ValueError("Oversized native response")
 
 
 class NativeCommands:
@@ -164,12 +213,19 @@ class NativeCommands:
     def __init__(self, resources: Path, user_home: Path):
         self.resources = resources
         self.user_home = user_home
+        self.windows = sys.platform == "win32"
+        self.context = windows_context() if self.windows else None
+        if self.context is not None and self.context[0] != user_home:
+            raise ValueError("The desktop user changed")
 
     def spawn(self, action: str, home: Path, *, foreground=False, expected_update=None):
         if action not in ACTIONS:
             raise ValueError("Unknown desktop action")
         command = [
-            str(self.resources / "runtime/bin/python3.14"),
+            str(
+                self.resources
+                / ("runtime/python.exe" if self.windows else "runtime/bin/python3.14")
+            ),
             "-I",
             "-B",
             "-m",
@@ -188,13 +244,28 @@ class NativeCommands:
             command.extend(["--expected-update", expected_update])
         environment = {name: os.environ[name] for name in SESSION_ENV if name in os.environ}
         environment.update(HOME=str(self.user_home), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+        options = {}
+        if self.windows:
+            user, local, system = self.context
+            environment = {
+                "USERPROFILE": str(user),
+                "LOCALAPPDATA": str(local),
+                "SYSTEMROOT": str(system.parent),
+                "PATH": str(system),
+                "TEMP": str(local / "Temp"),
+                "TMP": str(local / "Temp"),
+            }
+            # python.exe remains the selected Core interpreter. pythonw.exe
+            # hosts only this window; CLI children have no console of their own.
+            options["creationflags"] = subprocess.CREATE_NO_WINDOW
         return subprocess.Popen(
             command,
-            cwd="/",
+            cwd=str(self.user_home) if self.windows else "/",
             env=environment,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL if foreground else subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            **options,
         )
 
     def request(self, action: str, home: Path, *, timeout=120) -> dict:
@@ -202,20 +273,8 @@ class NativeCommands:
         process = None
         try:
             process = self.spawn(action, home)
-            raw = bytearray()
             deadline = time.monotonic() + timeout
-            with selectors.DefaultSelector() as reader:
-                reader.register(process.stdout, selectors.EVENT_READ)
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not reader.select(remaining):
-                        raise TimeoutError
-                    block = os.read(process.stdout.fileno(), 8193 - len(raw))
-                    if not block:
-                        break
-                    raw.extend(block)
-                    if len(raw) > 8192:
-                        raise ValueError("Oversized native response")
+            raw = read_response(process, deadline)
             process.wait(timeout=max(0.01, deadline - time.monotonic()))
             reply = clean_reply(bytes(raw))
             if process.returncode != 0 and reply["state"] != "needs_attention":
@@ -261,6 +320,16 @@ class Preferences:
             raise ValueError("Unsafe desktop preference")
 
     def load(self, default: Path) -> Path:
+        if sys.platform == "win32":
+            from branespace.app.runtime.desktop.files import DesktopServiceError, read_bytes
+
+            try:
+                raw = read_bytes(self.path)
+            except FileNotFoundError:
+                return default
+            except DesktopServiceError as error:
+                raise ValueError("Unsafe desktop preference") from error
+            return self._decode(raw)
         if self.directory.parent.resolve(strict=True) != self.directory.parent:
             raise ValueError("Redirected desktop preference")
         if not self.directory.exists() and not self.directory.is_symlink():
@@ -269,7 +338,13 @@ class Preferences:
         if not self.path.exists() and not self.path.is_symlink():
             return default
         self._check(self.path)
-        value = json.loads(self.path.read_bytes(), object_pairs_hook=unique_object)
+        return self._decode(self.path.read_bytes())
+
+    @staticmethod
+    def _decode(raw: bytes) -> Path:
+        if len(raw) > 8192:
+            raise ValueError("Oversized desktop preference")
+        value = json.loads(raw, object_pairs_hook=unique_object)
         if type(value) is not dict or set(value) != {"home"} or type(value["home"]) is not str:
             raise ValueError("Invalid desktop preference")
         home = instance_path(value["home"])
@@ -278,6 +353,22 @@ class Preferences:
         return home
 
     def save(self, home: Path) -> None:
+        if sys.platform == "win32":
+            from branespace.app.runtime.desktop.files import (
+                DesktopServiceError,
+                directory,
+                write_bytes,
+            )
+
+            raw = (json.dumps({"home": str(instance_path(str(home)))}) + "\n").encode()
+            if len(raw) > 8192:
+                raise ValueError("Oversized desktop preference")
+            try:
+                directory(self.directory, private=True, create=True)
+                write_bytes(self.path, raw, replace=True)
+            except DesktopServiceError as error:
+                raise ValueError("Unsafe desktop preference") from error
+            return
         if self.directory.parent.resolve(strict=True) != self.directory.parent:
             raise ValueError("Redirected desktop preference")
         self.directory.mkdir(mode=0o700, exist_ok=True)
@@ -310,6 +401,7 @@ class DesktopWindow:
         self.after_stop = None
         self.reviewing = False
         self.start_at_login = False
+        self.background_registered = False
         self.expected_update = None
         self.epoch = 0
         self.state, self.reason = "loading", ""
@@ -336,6 +428,7 @@ class DesktopWindow:
                     ("pair", "Pair this browser…", self.pair),
                     ("stop", "Stop Branespace…", self.stop),
                 ),
+                (("disable", "Disable background startup…", self.disable),),
                 (
                     ("choose", "Choose instance…", self.choose),
                     ("storage", "Review storage…", self.storage),
@@ -351,9 +444,9 @@ class DesktopWindow:
                 button.grid(row=0, column=column, padx=(0, 8))
                 self.buttons[key] = button
         self.location = ttk.Label(frame, wraplength=560, justify="left")
-        self.location.grid(row=5, sticky="ew", pady=(8, 10))
+        self.location.grid(row=6, sticky="ew", pady=(8, 10))
         self.buttons["refresh"] = ttk.Button(frame, text="Refresh status", command=self.refresh)
-        self.buttons["refresh"].grid(row=6, sticky="w")
+        self.buttons["refresh"].grid(row=7, sticky="w")
         self.render()
         self.refresh()
         self.timer = root.after(100, self.tick)
@@ -366,6 +459,9 @@ class DesktopWindow:
             "open": not initializing
             and self.state not in {"app_update_required", "update_review_required"},
             "enable": ready,
+            "disable": self.background_registered
+            and not initializing
+            and self.state != "app_update_required",
             "pair": self.state in {"running", "foreground"},
             "stop": self.state in {"running", "foreground", "starting"}
             or self.foreground is not None,
@@ -384,6 +480,7 @@ class DesktopWindow:
         )
         for key, visible in (
             ("enable", ready),
+            ("disable", self.background_registered and self.state != "app_update_required"),
             ("update", self.state == "app_update_required"),
             ("storage", self.state != "app_update_required"),
         ):
@@ -404,8 +501,8 @@ class DesktopWindow:
                 ),
             ),
             "prepared": (
-                "Finish setting up",
-                "Open your workspace and complete browser pairing, then enable background startup.",
+                "Background startup is off",
+                "Open your workspace to use Branespace. You can enable background startup again here.",
             ),
             "running": (
                 "Branespace is running",
@@ -487,8 +584,21 @@ class DesktopWindow:
                 self.polling = False
             if epoch != self.epoch:
                 continue
-            if kind == "action":
+            if kind == "close":
                 self.busy = False
+                if reply["state"] != "stopped":
+                    self.closing = False
+                    self.dialogs.showerror(
+                        "Shutdown could not be confirmed",
+                        MESSAGES["operation_unverified"],
+                        parent=self.root,
+                    )
+                    self.refresh()
+                continue
+            if kind in {"action", "disable", "foreground-stop"}:
+                self.busy = False
+                if kind == "foreground-stop" and reply["state"] != "stopped":
+                    reply = {"state": "needs_attention", "reason": "operation_unverified"}
                 if reply["state"] == "needs_attention":
                     self.after_stop = None
                     self.dialogs.showerror(
@@ -496,6 +606,12 @@ class DesktopWindow:
                         MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
                         parent=self.root,
                     )
+                elif (
+                    kind in {"disable", "foreground-stop"}
+                    and self.foreground is not None
+                    and self.foreground.poll() is None
+                ):
+                    self.stopping_foreground = self.busy = True
                 elif self.after_stop is not None:
                     if reply["state"] != "stopped":
                         self.after_stop = None
@@ -515,6 +631,7 @@ class DesktopWindow:
                 continue
             self.state, self.reason = reply["state"], reply.get("reason", "")
             self.start_at_login = reply.get("start_at_login", False)
+            self.background_registered = reply.get("background_registered", False)
             self.expected_update = reply.get("expected_update")
             if self.foreground is not None and self.foreground.poll() is None:
                 if self.reviewing and self.state not in {"foreground", "running"}:
@@ -539,7 +656,7 @@ class DesktopWindow:
                 self.dialogs.showerror("Branespace could not open", GENERIC_ERROR, parent=self.root)
             self._continue_review()
             self.refresh()
-        if self.closing and self.foreground is None and not self.polling:
+        if self.closing and self.foreground is None and not self.polling and not self.busy:
             self.destroy()
             return
         self.render()
@@ -554,7 +671,10 @@ class DesktopWindow:
         self.epoch += 1
         self.busy = True
         self.render()
-        self._request(action, "action")
+        kind = "disable" if action == "disable" else "action"
+        if action == "stop" and sys.platform == "win32" and self.foreground is not None:
+            kind = "foreground-stop"
+        self._request(action, kind)
 
     def launch(self, action, expected_update=None):
         if (
@@ -592,6 +712,25 @@ class DesktopWindow:
 
     def enable(self):
         self.perform("resume" if self.start_at_login else "enable")
+
+    def disable(self):
+        if (
+            self.busy
+            or self.closing
+            or not self.background_registered
+            or self.state
+            in {"loading", "starting", "setting_up", "reviewing_storage", "app_update_required"}
+        ):
+            return
+        if self.confirm(
+            "Disable background startup?",
+            (
+                "Branespace will stop this workspace and stop starting at sign-in. Your instance "
+                "data and browser pairing are kept. You can open Branespace manually and enable "
+                "background startup again."
+            ),
+        ):
+            self.perform("disable")
 
     def confirm(self, title, text):
         return self.dialogs.askokcancel(title, text, parent=self.root)
@@ -651,11 +790,16 @@ class DesktopWindow:
             ),
         ):
             return
-        if self.foreground is not None and self.state in {
-            "starting",
-            "setting_up",
-            "reviewing_storage",
-        }:
+        if (
+            sys.platform != "win32"
+            and self.foreground is not None
+            and self.state
+            in {
+                "starting",
+                "setting_up",
+                "reviewing_storage",
+            }
+        ):
             self.epoch += 1
             self.stopping_foreground = self.busy = True
             self.foreground.terminate()
@@ -704,7 +848,13 @@ class DesktopWindow:
                 return
             self.closing = True
             self.epoch += 1
-            self.foreground.terminate()
+            if sys.platform == "win32":
+                # TerminateProcess is not POSIX SIGTERM. Keep the window until
+                # the existing native shutdown acknowledges and our child exits.
+                self.busy = True
+                self._request("stop", "close")
+            else:
+                self.foreground.terminate()
             self.render()
         elif self.polling:
             self.closing = True  # Reap the in-flight read before closing the window.
@@ -727,13 +877,28 @@ def main() -> int:
     parser.add_argument("--resources", type=Path, required=True)
     parser.add_argument("--home", type=Path)
     args = parser.parse_args()
+    interpreter = {"linux": "runtime/bin/python3.14", "win32": "runtime/pythonw.exe"}.get(
+        sys.platform
+    )
     if (
-        sys.platform != "linux"
-        or Path(sys.executable).absolute() != args.resources / "runtime/bin/python3.14"
+        interpreter is None
+        or not args.resources.is_absolute()
+        or Path(sys.executable).absolute() != args.resources / interpreter
+        or Path(__file__).absolute() != args.resources / "desktop/desktop_ui.py"
     ):
         parser.error("Use the complete application's bundled desktop launcher.")
     root = tkinter.Tk(className="Branespace")
-    user_home = Path.home()
+    try:
+        user_home = windows_context()[0] if sys.platform == "win32" else Path.home()
+        commands = NativeCommands(args.resources, user_home)
+    except OSError, ValueError, RuntimeError:
+        messagebox.showerror(
+            "Desktop controls unavailable",
+            "Open the complete Branespace app from your own non-administrator desktop session.",
+            parent=root,
+        )
+        root.destroy()
+        return 1
     preferences = Preferences(user_home / ".branespace-desktop")
     try:
         home = (
@@ -757,7 +922,7 @@ def main() -> int:
             root.destroy()
             return 1
         home = instance_path(chosen)
-    DesktopWindow(root, NativeCommands(args.resources, user_home), home, preferences)
+    DesktopWindow(root, commands, home, preferences)
     root.mainloop()
     return 0
 

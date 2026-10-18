@@ -1,0 +1,321 @@
+# Windows native launcher candidates
+
+## Personal-service entry
+
+This is an **unqualified R&D candidate**. The Windows task adapter now derives
+this launcher from the selected application's `runtime/python.exe` and passes
+only `--home`. No live task or application has been changed. The focused native
+launcher tests below pass; combined runner/task execution and login/reboot remain
+unverified and must pass before this integration can be treated as operational.
+
+The intended application layout is:
+
+```text
+application/
+  bin/BranespaceService.exe
+  runtime/python.exe
+```
+
+The launcher accepts only `--home <instance path>`. It resolves the interpreter
+relative to its own fixed application position and launches precisely:
+
+```text
+runtime/python.exe -I -B -m branespace shell service run --home <instance path>
+```
+
+There is no shell, PATH lookup, arbitrary command, browser action, task
+registration or database initialization in the launcher. The existing runner
+still owns exact release/installation admission, runtime exclusion, known-failure
+holds and shutdown. The wrapper waits for that process and propagates its exit
+status. The task adapter compares this fixed action with the selected
+application/interpreter without a new executable setting or selection schema.
+Publish/start read both images through the private Windows application reader;
+its ACL, reparse, hard-link and stream checks remain in force. The bounded image
+header check is not publisher authentication. Inspect/stop/remove retain exact
+task-definition verification but need no application-file read, so a damaged
+entrypoint does not prevent retirement of its registration.
+
+A GUI-subsystem entry plus `CREATE_NO_WINDOW` avoids relying on Task Scheduler's
+`Hidden` preference or treating `pythonw.exe` as the already selected interpreter.
+The explicit handle list passes only a NUL standard-stream handle. An unnamed,
+non-inheritable kill-on-close job is assigned at process creation, before the
+child runs. Its purpose is parent-loss cleanup, not sandboxing. Abrupt termination
+cannot establish effect settlement or authorize retry. Normal Stop must continue
+through the existing cooperative Core controls.
+
+The prototype was cross-compiled with Debian's MinGW-w64 GCC 14.2.0 and headers
+12.0.0 in an offline disposable container. A separate private build directory
+contained copies of the four source/resource inputs. The exact build commands
+inside it were:
+
+```sh
+x86_64-w64-mingw32-windres BranespaceService.rc -O coff -o manifest.o
+x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -Wconversion -O2 -static-libgcc -municode -mwindows BranespaceService.c manifest.o -lshell32 -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp -o BranespaceService.exe
+x86_64-w64-mingw32-objdump -p BranespaceService.exe
+```
+
+The inspected x64 image has GUI subsystem 2, NX, dynamic-base and high-entropy
+address flags, and imports only `KERNEL32.dll`, `msvcrt.dll` and `SHELL32.dll`.
+Its embedded manifest requests `asInvoker`, without UIAccess. These facts are
+build evidence, not proof of Windows behavior or publisher authentication.
+Current-user task integration, the complete app, GUI onboarding,
+Windows signing, legal notices, other architectures and qualification remain
+open. No system compiler is needed by the eventual end user; the build toolchain
+and its redistribution obligations remain packaging inputs to review.
+
+The portable C encoder test runs via:
+
+```sh
+python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -v
+```
+
+Five additional tests require Windows and an explicitly supplied fixture bundle
+through `BRANESPACE_QUIET_LAUNCHER_FIXTURES`. The bundle contains the launcher,
+`quiet_probe.c` compiled as `QuietProbe.exe`, `quiet_arguments.c` compiled as
+`QuietArguments.exe`, and a manifest with their exact hashes plus the Python
+test-source hash. The test copies the synthetic probe to `runtime/python.exe` in
+a disposable directory; it never imports Core. Cases cover native argv decoding,
+a positive console-attached control, a console-free child, waiting/exit status,
+launcher-loss cleanup of child and grandchild, and rejected arguments/layouts.
+All five passed on Windows Server 2025 on 2026-10-16 under the dedicated
+CodexBuddy account (six tests discovered, portable compiler case skipped, exit 0).
+The verified fixture ZIP SHA-256 was
+`996e51b6a863d137d557ff895765f3720a51b2cad401d41770eb85975be84266`.
+The first PowerShell harness aborted on unittest stderr; the successful run used
+`Start-Process` with separate output/error files. Results and the native stderr
+log hash were read back through Jump Desktop; the log remains on the VM:
+`328f53f8de6e6920e719f758d834ca83bc7064fb956340bd2a5003dc899fd289`.
+No fixture launcher/probe processes remained after the tests. This does not
+establish installed service behavior, normal Core settlement or login/reboot
+recovery. The account's shell was inside an Administrator desktop, so its own
+interactive-login task test still requires a full CodexBuddy desktop session.
+
+The successful Windows invocation used the prepared private runtime:
+
+```powershell
+$probeDir = Join-Path $env:USERPROFILE 'branespace-rnd\quiet-launcher-native-20261016'
+$probePython = Join-Path $env:USERPROFILE 'branespace-rnd\application-build-20261016\relocated payload with spaces\runtime\python.exe'
+$probeScript = Join-Path $probeDir 'tests\unit\release\web_shell_delivery\test_windows_quiet_launcher.py'
+$env:BRANESPACE_QUIET_LAUNCHER_FIXTURES = $probeDir
+$probeProcess = Start-Process -FilePath $probePython -ArgumentList @('-I','-B',('"' + $probeScript + '"'),'-v') -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $probeDir 'attempt2.stdout.log') -RedirectStandardError (Join-Path $probeDir 'attempt2.stderr.log')
+Get-Content (Join-Path $probeDir 'attempt2.stderr.log')
+Write-Output ('BRANESPACE_QUIET_PROBE_EXIT=' + $probeProcess.ExitCode)
+```
+
+Primary API references: [process creation flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags),
+[explicit handles and atomic job assignment](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute),
+and [job lifetime semantics](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
+
+
+## Automated preparation
+
+The R&D preparation command now captures the four native input files and its
+own Python source, compiles in a new private workspace, inspects the actual image
+and publishes `BranespaceService.exe` with `preparation.json` into a separate new
+directory. Run from the repository root on the Linux builder with the distribution's
+`/usr/bin/x86_64-w64-mingw32-{gcc,windres,objdump}` installed:
+
+```sh
+mkdir -m 700 /tmp/branespace-launcher-rnd
+python -B -m tools.web_shell.windows.launcher \
+  --workspace /tmp/branespace-launcher-rnd/build \
+  --output /tmp/branespace-launcher-rnd/prepared
+```
+
+The command downloads nothing and runs no Windows executable. It records source
+hashes, compiler version observations, the executable hash and inspected image
+facts. The record expressly remains unsigned, ineligible for publication and
+unqualified; it is not a complete toolchain lock or an application release.
+Each compiler/inspection step has a deadline of at most 120 seconds. Progress,
+logs and source copies stay in the workspace. An existing output is never replaced;
+failed or unconfirmed publication preserves evidence for inspection rather than
+retrying or reporting success.
+
+Checks require the x64 GUI image, the expected address/protection flags, exactly
+the existing three system imports and one embedded type-24, ID-1 manifest matching
+the captured input. Its manifest must request `asInvoker` without UI access.
+These are checks of a locally built image under the
+[PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format) and
+[application manifest](https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests)
+formats, not publisher authentication or proof of Windows execution.
+
+On 2026-10-16 the actual offline preparation command produced 129,597 bytes with
+SHA-256 `dbd21a940d9d70cd6bc80af65c034d59aacc8f56c439f1af6cd5ce794d3a1f37`,
+byte-for-byte identical to the previously native-tested launcher above. The final
+preparation-record digest was
+`bc3f1f9ee53140edacec3dceb55cbdf1c7c3547ce7c74c1a5c4b7c0bacb39fdd`.
+The ten new preparation tests passed on macOS and the actual Linux builder. The
+combined local command also passed the existing portable encoder case, with five
+Windows-only cases skipped:
+
+```sh
+python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_launcher_build tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -q
+```
+
+Two real CLI failure probes passed: a destination conflict preserved every output
+byte, and an injected compiler failure retained its diagnostic log and failed
+progress record while publishing no output. The copied source was restored after
+that disposable failure. A review correction also rejects an invalid manifest root
+or version. Evidence remains under
+`/private/tmp/branespace-windows-launcher-command-20261016/native`; the owned
+builder was stopped. This step did not exercise a new Windows process, Task
+Scheduler, complete application assembly, signing, login or reboot.
+
+
+## Native window preparation
+
+The Windows R&D window now shares its presentation with Linux. It uses the
+prepared `runtime/pythonw.exe` only for Tk; every Core lifecycle command still
+selects `runtime/python.exe -I -B -m branespace shell desktop ...`. Commands
+receive a closed environment derived from the current Windows user and system
+folders, with `CREATE_NO_WINDOW` and no inherited standard input. The existing
+exact release, storage, service and browser checks remain authoritative.
+
+In a Windows source checkout, prepare a fresh `desktop` directory inside the
+already prepared **private, disposable** application:
+
+```powershell
+python -B -m tools.web_shell.windows.desktop_entry --application C:\path\to\disposable-app
+& 'C:\path\to\disposable-app\runtime\pythonw.exe' -I -B 'C:\path\to\disposable-app\desktop\desktop_ui.py' --resources 'C:\path\to\disposable-app'
+```
+
+The preparation command copies the shared UI and records source/interpreter
+hashes. It checks existing private Windows file custody and refuses an existing
+`desktop` directory; partial preparation is preserved for inspection. These
+hashes and image-header checks do not authenticate a publisher. The command
+does not assemble the remaining application, create shortcuts, register startup
+or launch anything. The explicit second command needs the complete application,
+including its existing release files and starter catalog.
+
+The window stores only the explicitly chosen instance path, through the
+existing protected Windows operational-file reader/writer. A missing preference
+is different from invalid or inaccessible custody; the latter asks for an
+explicit choice. It never chooses a database or reads conversation credentials.
+Windows Stop/Close use the existing cooperative control command, because
+`Popen.terminate()` there would force termination. Close waits for both a stopped
+reply and the owned launcher to exit; an unconfirmed shutdown keeps the window
+open and is not retried. A running registered service survives closing the window.
+
+The bounded command reader uses Python 3.14's
+[nonblocking pipe support](https://docs.python.org/3.14/library/os.html#os.set_blocking),
+retaining the 8 KiB reply bound and finite deadline. Local adaptation tests and
+Linux Tk regression tests pass. Native Windows pipe, window, complete app,
+onboarding, task handoff and login/reboot checks are still pending; this is not
+an operational or qualified Windows distribution.
+
+
+## Graphical application entry
+
+`Branespace.exe` is the separate R&D entry for the existing native window. It
+belongs at `application/bin/Branespace.exe` beside the service launcher. It
+resolves `runtime/pythonw.exe` and `desktop/desktop_ui.py` from that fixed layout,
+then invokes only:
+
+```text
+runtime/pythonw.exe -I -B desktop/desktop_ui.py --resources application [--home instance]
+```
+
+The actual arguments are absolute paths. The launcher accepts no arguments or
+one `--home` value; it does not accept another executable, script, resource root
+or shell command. Drive-local application paths, Unicode, spaces and trailing
+backslashes are handled by the bounded argument encoder. Unsupported layouts,
+extra options and overlong commands fail without truncation. Core commands from
+the window continue to use `python.exe`; startup/task selection is unchanged.
+
+Prepare this separate executable on the same Linux MinGW builder:
+
+```sh
+python -B -m tools.web_shell.windows.launcher \
+  --entrypoint desktop \
+  --workspace /tmp/branespace-launcher-rnd/desktop-build \
+  --output /tmp/branespace-launcher-rnd/desktop-prepared
+```
+
+The builder captures six exact source inputs and requires the desktop manifest
+identity plus the original system imports and `USER32.dll`. The native entry
+requests `asInvoker` and uses the same explicit NUL handle list and atomic
+kill-on-close job assignment as the separate service entry. A failed launch
+presents a fixed Windows message box without exposing paths or process output.
+Parent-loss cleanup is not graceful Core settlement or sandboxing. Native tests
+must still prove normal window exit, foreground shutdown and background task
+handoff with this wrapper.
+
+On 2026-10-16 the actual offline build produced an unsigned 130,797-byte image:
+`f292e438d9a3b67fc6d53b45caaaceef2f025a44d743aeb4f2cdc44fc967ad97`.
+Its preparation-record SHA-256 was
+`10fd16acb8b85372a95dbeb3f061b5289bf552b12236bfd27681b51fe74707b9`.
+The service executable rebuilt through the updated command remained byte-for-byte
+identical to the previously native-tested service image. Its new record digest
+is `2db175ce26f8ae3c2527f7bea2bac14c27ece99a4e0b2c804001cd6f285d6aba`;
+the changed builder source and explicit entrypoint field explain the record change.
+
+The focused launcher command above discovers 19 tests: 14 passed with 5 Windows
+cases skipped on macOS; 12 passed with 7 skipped on the offline Linux builder,
+which lacks a host `cc`. The macOS run compiled and executed the actual desktop
+argument header, including layout, Unicode, quoting and capacity failures. The
+MinGW build compiled the actual Win32 entry but did not execute it. Disposable
+sources, images, compiler logs and records remain under
+`/private/tmp/branespace-windows-desktop-launcher-20261016/native`.
+
+The native window preparer above still copies only the shared UI; it does not
+copy this executable or install a Start menu shortcut. Complete application
+assembly must place both launchers in `bin` before a native integrated rehearsal.
+No Windows GUI execution, signing, installation, task/login or reboot result is
+claimed for this new entry. This remains R&D, not a released Windows download.
+
+
+## Native preparation commands
+
+`commands.run_step` is an R&D building block for the missing Windows dependency
+installation path. It is not yet connected to the shared dependency installer;
+that installer still has POSIX staging, interpreter-path and file-inventory
+assumptions to replace explicitly. Existing macOS/Linux preparation is unchanged.
+
+The runner selects an absolute local `.exe`, uses a closed environment derived
+from Windows system folders, and assigns its child to a private kill-on-close job
+at process creation. The inherited handle list contains only NUL input and the
+two output pipes. Process and job handles stay owned through exit and cleanup;
+PIDs are not used to reopen or kill processes. The runner checks the child exit,
+pipe completion and zero active job members before reporting success. Output
+limits, a deadline, nonzero exit, remaining descendants or native errors leave a
+failed result. Cleanup uncertainty remains explicit. This is process cleanup,
+not containment or evidence that an arbitrary external effect was undone.
+
+Every phase reserves a new protected `workspace/<label>` directory. A repeated
+label fails before starting another process. It records `progress.json` there
+and at the workspace root, retains each nonempty output stream up to 1 MiB, and
+keeps empty-stream byte counts at zero without manufacturing a log file. Temporary
+files belong inside that attempt. The command deadline is at most 600 seconds;
+it is checked around native process observation and bounded pipe capture, not
+claimed as preemption of an unresponsive OS filesystem or process-creation call.
+Normal failure cleanup has its own bounded wait. Inputs are selected by the
+preparer; this runner does not authenticate executable publishers or isolate
+network access.
+
+The implementation reuses the existing Windows process declarations and protected
+file operations. Review found that desktop service records reject empty bytes and
+cap records at 64 KiB; build logs therefore use the native writer's explicit
+capture bound instead of widening service-record limits. Accounting uses
+[QueryInformationJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-queryinformationjobobject)
+and its [active-process count](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_accounting_information).
+
+Run focused checks with:
+
+```sh
+python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_commands -q
+```
+
+On macOS, **13 portable cases passed and 4 Windows cases skipped**. Portable
+cases use real local pipes with inert Win32 results; they verify the orchestration,
+not native process creation or NTFS behavior. The four native cases cover actual
+closed-environment capture, failed exit, timeout with a child process, and output
+overflow. They remain unrun because Jump Desktop has no controllable window.
+
+A source-only native probe bundle is ready at
+`/private/tmp/branespace-windows-build-commands-20261016/probe.zip` (38,979 bytes,
+SHA-256 `1f0a207f42adfbd2cca6bdaec215541e599fd29526431cee3303d4675a0a1762`).
+It checks its captured source hashes and requires the unelevated CodexBuddy
+account. It runs disposable tests without installing packages, writing startup
+hooks, opening a Core home or registering a task. The bundle's portable import
+and test path passed from an isolated Python invocation. Native conformance must
+pass before this primitive is used by the complete Windows runtime preparer.

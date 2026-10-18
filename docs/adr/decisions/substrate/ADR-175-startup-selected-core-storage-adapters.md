@@ -27,6 +27,8 @@ Owner-approved 2026-10-17 amendments: ADR-161 native vector preparation may run 
 under separate operator authority; ADR-013/150 native record preparation retains exclusive
 maintenance, historical references and schema custody. Ordinary runtime DDL remains forbidden.
 Optional external plugin databases retain ADR-154 authority selection, not hidden fallback.
+Owner-approved in-place amendment, 2026-10-16: ADR-162 normal updates delegate exact
+compatible-storage admission; separate confirmation remains for other maintenance.
 Owner authorized implementation on 2026-10-05. Acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162
 Builds on ADR-003, ADR-173 and ADR-174.
@@ -87,9 +89,9 @@ history through the transition below without rewriting initialization.
 
 Personal maintenance excludes every supported local runtime and command through
 initialization, shutdown and settlement; supervisor-only locking is insufficient.
-Managed maintenance retains ADR-174's independent operator, drain and transaction
-barrier. Bounded native vector provisioning below is the sole online exception,
-not application schema migration. These cooperative boundaries do not isolate
+Managed maintenance retains ADR-174's explicit drain and transaction barrier
+under its independent operator. Bounded native vector provisioning below is the sole
+online exception, not application schema migration. These cooperative boundaries do not isolate
 administrators with direct DB/filesystem authority. Replacement requires controlled
 maintenance/restart, not hot switching or ordinary disable/uninstall. Infrastructure
 packages need exact host admission/integrity checks, which do not prove benign code
@@ -99,6 +101,16 @@ Initialization rejects foreign/incompatible Core namespaces; a separate populate
 ID namespace is not itself a conflict. DB initialization and boot publication are
 not atomic: exact target intent and durable receipts reconcile them without treating
 missing acknowledgement as abort.
+
+Under ADR-162, one exact normal update action may delegate compatible admission
+for the already selected provider, destination, namespace and store identity.
+Bind old and verified candidate artifacts; determine forward-maintenance scope,
+compatibility and provider backup/recovery prerequisites before replacing files.
+Existing maintenance exclusion and canonical admission receipts still govern;
+routine compatible success needs no separate browser confirmation or Resume.
+Different providers or destinations, destructive/incompatible or unknown migration,
+missing maintenance authority and unavailable storage require guided recovery.
+No schema downgrade, restoration or uncertain maintenance replay is delegated.
 
 ### Native-authenticated setup and boot credentials
 

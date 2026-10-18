@@ -772,6 +772,20 @@ class _ChannelRouteTransport:
         ):
             return service.finish_delivery(intent.delivery.delivery_id, state=state, scope=scope)
 
+    def close_if_drained(self):
+        """Retire listener custody atomically with the last received message.
+
+        The host has already fenced tasks and settled dispatch. An offer either
+        precedes this check and prevents retirement, or sees revoked custody.
+        """
+        with self.receiver._guard:
+            if self._closed or not self.receiver.active:
+                raise RemoteChannelUnavailable("channel_transport_unavailable")
+            if not self.receiver._queue.empty():
+                return False
+            self.close()
+            return True
+
     def close(self):
         self._closed = True
         self.receiver.close()

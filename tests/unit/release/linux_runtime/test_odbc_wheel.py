@@ -97,6 +97,7 @@ class LinuxODBCWheelTests(unittest.TestCase):
         self.bad_relocation = False
         self.linked_output = False
         self.commands = []
+        self.architecture = "aarch64"
 
     @staticmethod
     def digest(contents):
@@ -145,8 +146,126 @@ class LinuxODBCWheelTests(unittest.TestCase):
         workspace.mkdir(mode=0o700)
         with patch.object(odbc_wheel.native, "run", side_effect=self.native):
             return odbc_wheel.prepare_pyodbc(
-                self.wheel, unixodbc_source=self.source, workspace=workspace
+                self.wheel,
+                unixodbc_source=self.source,
+                workspace=workspace,
+                architecture=self.architecture,
             )
+
+    def select_x86_64(self, *, consumer_machine=62):
+        target = odbc_wheel.input_for_architecture("x86_64")
+        self.architecture = "x86_64"
+        self.enterContext(patch.object(odbc_wheel.platform, "machine", return_value="x86_64"))
+        self.manager_machine = 62
+        self.manager["versions"] = target.manager_versions
+        self.consumer["versions"] = target.consumer_versions
+        with zipfile.ZipFile(io.BytesIO(self.wheel.contents)) as archive:
+            payloads = {name: archive.read(name) for name in archive.namelist()}
+        del payloads[odbc_wheel.EXTENSION]
+        payloads[target.extension] = elf_bytes(machine=consumer_machine)
+        wheel_metadata = odbc_wheel.DIST_INFO + "/WHEEL"
+        payloads[wheel_metadata] = payloads[wheel_metadata].replace(b"aarch64", b"x86_64")
+        record = odbc_wheel.DIST_INFO + "/RECORD"
+        del payloads[record]
+        payloads[record] = _record_bytes(payloads, record_path=record)
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            for name, contents in payloads.items():
+                archive.writestr(name, contents)
+        contents = output.getvalue()
+        self.wheel = LockedWheel(target.filename, "5.3.0", self.digest(contents), contents)
+        self.enterContext(patch.object(odbc_wheel, "X86_64_WHEEL_SHA256", self.wheel.sha256))
+
+    def test_explicit_x86_64_derivative_retains_record_native_abi_sources_and_notices(self):
+        self.select_x86_64()
+        derived, report = self.prepare()
+        target = odbc_wheel.input_for_architecture("x86_64")
+        self.assertEqual(locked_wheel_scripts(derived), {})
+        self.assertEqual(derived.filename, target.filename)
+        self.assertEqual(report["unixodbc"]["architecture"], "x86_64")
+        self.assertEqual(
+            report["unixodbc"]["consumer_before"]["versions"], sorted(target.consumer_versions)
+        )
+        self.assertEqual(
+            report["unixodbc"]["manager_elf"]["versions"], sorted(target.manager_versions)
+        )
+        self.assertEqual(report["unixodbc"]["consumer_after"]["search_paths"], [odbc_wheel.RPATH])
+        options = report["unixodbc"]["build"]["configure_options"]
+        self.assertIn("CFLAGS=-O2 -march=x86-64 -mtune=generic", options)
+        self.assertFalse(any("armv8" in option or "march=native" in option for option in options))
+        self.assertFalse(report["publication_eligible"])
+        with zipfile.ZipFile(io.BytesIO(derived.contents)) as archive:
+            self.assertEqual(archive.read(target.extension)[18:20], (62).to_bytes(2, "little"))
+            self.assertEqual(
+                archive.read(odbc_wheel.LIBRARY), elf_bytes(machine=62, suffix=b"manager")
+            )
+            self.assertEqual(
+                archive.read(odbc_wheel.DIST_INFO + "/native/unixODBC-2.3.14.tar.gz"),
+                self.source.read_bytes(),
+            )
+            for name, notice in self.notices.items():
+                self.assertEqual(
+                    archive.read(odbc_wheel.DIST_INFO + "/licenses/vendor/unixodbc/" + name), notice
+                )
+
+    def test_target_is_explicit_and_never_selected_by_wheel_or_host(self):
+        self.select_x86_64()
+        self.architecture = "aarch64"
+        with self.assertRaisesRegex(ReleaseValidationError, "glibc/aarch64"):
+            self.prepare()
+        self.assertEqual(self.commands, [])
+
+    def test_unreviewed_x86_64_wheel_name_or_digest_cannot_use_arm_input_policy(self):
+        self.select_x86_64()
+        original = self.wheel
+        for name, changed in (
+            ("name", replace(original, filename=odbc_wheel.WHEEL_FILENAME)),
+            ("digest", replace(original, sha256=odbc_wheel.WHEEL_SHA256)),
+        ):
+            self.wheel = changed
+            with (
+                self.subTest(case=name),
+                self.assertRaisesRegex(ReleaseValidationError, "glibc/x86_64"),
+            ):
+                self.prepare(name)
+        self.assertEqual(self.commands, [])
+
+    def test_x86_64_input_elf_cannot_disagree_with_its_selected_wheel_tag(self):
+        self.select_x86_64(consumer_machine=183)
+        with self.assertRaisesRegex(ReleaseValidationError, "selected ELF64 architecture"):
+            self.prepare()
+        self.assertEqual(self.commands, [])
+
+    def test_x86_64_build_rejects_an_arm_manager(self):
+        self.select_x86_64()
+        self.manager_machine = 183
+        with self.assertRaisesRegex(ReleaseValidationError, "selected ELF64 architecture"):
+            self.prepare()
+        self.assertFalse(any("--set-rpath" in command for command in self.commands))
+
+    def test_x86_64_abi_and_search_path_rejections_are_retained(self):
+        self.select_x86_64()
+        for name, facts, field, value in (
+            ("manager-glibc", self.manager, "versions", self.manager["versions"] | {"GLIBC_2.28"}),
+            ("consumer-glibc", self.consumer, "versions", {"GLIBC_PRIVATE"}),
+            ("manager-path", self.manager, "search_paths", ["/host/private"]),
+            ("consumer-path", self.consumer, "search_paths", ["/host/private"]),
+        ):
+            old = facts[field]
+            facts[field] = value
+            try:
+                with self.subTest(case=name), self.assertRaises(ReleaseValidationError):
+                    self.prepare(name)
+            finally:
+                facts[field] = old
+        self.assertFalse(any("--set-rpath" in command for command in self.commands))
+
+    def test_unknown_architecture_fails_before_any_workspace_or_native_work(self):
+        self.architecture = "riscv64"
+        with self.assertRaisesRegex(ReleaseValidationError, "architecture is not supported"):
+            self.prepare()
+        self.assertEqual(self.commands, [])
+        self.assertEqual(list((self.root / "work").iterdir()), [])
 
     def test_derivative_is_record_valid_and_preserves_sources_notices_and_upstream_identity(self):
         original = self.wheel.contents
@@ -262,7 +381,7 @@ class LinuxODBCWheelTests(unittest.TestCase):
 
     def test_wrong_elf_architecture_is_rejected(self):
         self.manager_machine = 62
-        with self.assertRaisesRegex(ReleaseValidationError, "AArch64"):
+        with self.assertRaisesRegex(ReleaseValidationError, "selected ELF64 architecture"):
             self.prepare()
 
     def test_linked_native_build_output_is_rejected(self):

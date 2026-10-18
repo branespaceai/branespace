@@ -82,6 +82,10 @@ class MemoryRevectorizationWakeWorker:
         "_owner_loop",
         "_queue",
         "_state",
+        "_update_hold",
+        "_update_sealed",
+        "_wake_enabled",
+        "_wake_owned",
     )
 
     def __init__(
@@ -118,6 +122,11 @@ class MemoryRevectorizationWakeWorker:
         self._fatal_base_exception: BaseException | None = None
         self._owner_loop: asyncio.AbstractEventLoop | None = None
         self._state = _MemoryRevectorizationWakeWorkerState.NEW
+        self._update_hold: object | None = None
+        self._update_sealed = False
+        self._wake_enabled = asyncio.Event()
+        self._wake_enabled.set()
+        self._wake_owned = False
 
     def __repr__(self) -> str:
         return "<Memory revectorization wake worker>"
@@ -194,6 +203,7 @@ class MemoryRevectorizationWakeWorker:
         if (
             self._state is not _MemoryRevectorizationWakeWorkerState.RUNNING
             or self._owner_loop is not running_loop
+            or self._update_sealed
         ):
             return _submission_result(MemoryRevectorizationWakeSubmissionState.UNAVAILABLE)
         try:
@@ -201,6 +211,93 @@ class MemoryRevectorizationWakeWorker:
         except asyncio.QueueFull:
             return _submission_result(MemoryRevectorizationWakeSubmissionState.QUEUE_FULL)
         return _submission_result(MemoryRevectorizationWakeSubmissionState.ACCEPTED)
+
+    async def try_pause_for_update(self) -> object | None:
+        """Hold an idle wake lane only after a fresh, empty durable Job scan.
+
+        Busy probes do not interrupt work. A notice from an already admitted
+        command remains buffered during the probe/hold and prevents sealing;
+        resume processes it normally. The coordinator must seal HTTP and other
+        command sources before sealing this lane. No snapshot grants authority
+        to replay an unresolved Job or treat missing evidence as completion.
+        """
+        self._require_update_owner()
+        if self._update_hold is not None:
+            raise MemoryRevectorizationWakeWorkerUnavailable(_UNAVAILABLE_MESSAGE)
+        if self._wake_owned or not self._queue.empty():
+            return None
+        async with self._lifecycle_lock:
+            self._update_hold = hold = object()
+            self._wake_enabled.clear()
+            retained = False
+            discovery_task = None
+            try:
+                discovery_task = asyncio.create_task(
+                    asyncio.to_thread(
+                        self._driver.discover_startup_job_ids, limit=self._queue.maxsize
+                    ),
+                    name="memory-revectorization-update-discovery",
+                )
+                await asyncio.wait((discovery_task,))
+                discovery = discovery_task.result()
+                self._require_update_owner()
+                if (
+                    type(discovery) is not _MemoryRevectorizationStartupDiscoveryResult
+                    or discovery.state is not _MemoryRevectorizationStartupDiscoveryState.COMPLETED
+                    or len(discovery.job_ids) > self._queue.maxsize
+                ):
+                    raise MemoryRevectorizationWakeWorkerUnavailable(_UNAVAILABLE_MESSAGE)
+                if discovery.job_ids or self._wake_owned or not self._queue.empty():
+                    return None
+                retained = True
+                return hold
+            except asyncio.CancelledError:
+                if discovery_task is not None:
+                    await _settle_task(discovery_task)
+                raise
+            except Exception:
+                raise MemoryRevectorizationWakeWorkerUnavailable(_UNAVAILABLE_MESSAGE) from None
+            finally:
+                if not retained:
+                    self._release_update_hold()
+
+    def update_pause_settled(self, hold: object) -> bool:
+        self._require_update_hold(hold)
+        return not self._wake_owned and self._queue.empty()
+
+    def seal_for_update(self, hold: object) -> bool:
+        """Seal only after command sources are fenced and buffered notices settle."""
+        if not self.update_pause_settled(hold):
+            return False
+        self._update_sealed = True
+        return True
+
+    def resume_after_update(self, hold: object) -> None:
+        self._require_update_hold(hold)
+        self._release_update_hold()
+
+    def _require_update_owner(self) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            raise MemoryRevectorizationWakeWorkerUnavailable(_UNAVAILABLE_MESSAGE) from None
+        if (
+            loop is not self._owner_loop
+            or self._state is not _MemoryRevectorizationWakeWorkerState.RUNNING
+            or self._consumer_task is None
+            or self._consumer_task.done()
+        ):
+            raise MemoryRevectorizationWakeWorkerUnavailable(_UNAVAILABLE_MESSAGE)
+
+    def _require_update_hold(self, hold: object) -> None:
+        self._require_update_owner()
+        if hold is None or hold is not self._update_hold:
+            raise MemoryRevectorizationWakeWorkerUnavailable(_UNAVAILABLE_MESSAGE)
+
+    def _release_update_hold(self) -> None:
+        self._update_hold = None
+        self._update_sealed = False
+        self._wake_enabled.set()
 
     async def stop(self) -> None:
         """Reject admission, discard pending notices, and settle in-flight work."""
@@ -226,6 +323,7 @@ class MemoryRevectorizationWakeWorker:
                 raise MemoryRevectorizationWakeWorkerUnavailable(_UNAVAILABLE_MESSAGE)
 
             self._state = _MemoryRevectorizationWakeWorkerState.STOPPING
+            self._wake_enabled.set()
             self._discard_pending_wakeups()
             consumer_task = self._consumer_task
             if consumer_task is None:
@@ -264,7 +362,11 @@ class MemoryRevectorizationWakeWorker:
                     return
                 if type(item) is not str:
                     continue
+                self._wake_owned = True
                 try:
+                    await self._wake_enabled.wait()
+                    if self._state is not _MemoryRevectorizationWakeWorkerState.RUNNING:
+                        continue
                     await _run_driver_wake(self._driver, job_id=item)
                 except asyncio.CancelledError:
                     raise
@@ -272,6 +374,8 @@ class MemoryRevectorizationWakeWorker:
                     # The durable Job remains the recovery source of truth. A
                     # failed process-local wake never invents terminal state.
                     continue
+                finally:
+                    self._wake_owned = False
             finally:
                 self._queue.task_done()
 

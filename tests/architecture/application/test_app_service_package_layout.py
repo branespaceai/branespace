@@ -4,6 +4,7 @@ import ast
 import unittest
 from pathlib import Path
 
+from tests.support.architecture.memory_layout import MEMORY_SERVICE_MODULES
 from tests.support.architecture.paths import PACKAGE_ROOT, app_service_package_paths
 
 
@@ -57,6 +58,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             # Existing storage, identity and scheduling composition owners.
             Path("app/services/agents/scheduling"): {
+                "deletion.py",
                 "__init__.py",
                 "admission.py",
                 "planner.py",
@@ -175,6 +177,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/extensions/management/lifecycle"): {"admission.py"},
             Path("app/services/operational_failures"): {
+                "native_cleanup.py",
                 "storage.py",
                 "fallback.py",
                 "recovery.py",
@@ -579,6 +582,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "agents/conversations/messages": {
                 "capability_result_messages.py",
                 "commands.py",
+                "content.py",
                 "main_conversation.py",
                 "message_graph.py",
                 "queries.py",
@@ -635,7 +639,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "embedding_plans.py",
                 "authority_local_readiness.py",
                 "context.py",
-                "database.py",
+                "native_indexes.py",
+                "worker_context.py",
                 "production.py",
                 "projection_compatibility.py",
                 "publication.py",
@@ -663,6 +668,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "operations.py",
                 "projections.py",
                 "query_reads.py",
+                "vector_sources.py",
+                "provider_state.py",
+                "provider_query.py",
             },
         }
         for service in (
@@ -793,120 +801,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             {"active_generation", "plans", "profiles"},
         )
-        expected_memory_modules = {
-            Path("operation_contracts"): {
-                "__init__.py",
-                "active_generation_pin_values.py",
-                "bindings.py",
-                "dtos.py",
-                "execution_profiles.py",
-                "observations.py",
-            },
-            Path("operation_authority"): {
-                "__init__.py",
-                "authority_checks.py",
-                "authority_commands.py",
-                "caller_evidence.py",
-                "caller_execution_identity.py",
-                "caller_operations.py",
-                "caller_owners.py",
-                "caller_runtime_bridge.py",
-                "caller_seals.py",
-                "invocation_events.py",
-                "prepared_pair_snapshot.py",
-                "queries.py",
-            },
-            Path("operation_coordination"): {"__init__.py"},
-            Path("operation_coordination/active_generation"): {
-                "__init__.py",
-                "admission.py",
-                "binding_resolution.py",
-                "custody_types.py",
-                "lane_claims.py",
-                "lane_database.py",
-                "lane_state.py",
-                "participant_materialization.py",
-                "plan_admission.py",
-                "profile_binding.py",
-                "profile_database_admission.py",
-                "profile_database_cleanup.py",
-                "profile_participant_admission.py",
-                "profile_selected_cleanup.py",
-                "profile_validation.py",
-            },
-            Path("operation_coordination/plans"): {
-                "__init__.py",
-                "currentness.py",
-                "models.py",
-                "preparation.py",
-                "retention_dependencies.py",
-                "runtime_evidence.py",
-            },
-            Path("operation_coordination/profiles"): {
-                "__init__.py",
-                "coordination.py",
-                "metadata.py",
-                "failures.py",
-                "routes.py",
-                "pair_currentness.py",
-            },
-            Path("operation_databases"): {
-                "__init__.py",
-                "database_facets.py",
-                "profile_database_facets.py",
-            },
-            Path("operation_invocations"): {
-                "__init__.py",
-                "coordinator.py",
-                "fanout_execution.py",
-                "fanout_types.py",
-                "fanout_validation.py",
-                "observe_context.py",
-                "observe_context_values.py",
-                "observe_execution.py",
-                "observe_outcomes.py",
-                "recall_context.py",
-                "recall_execution.py",
-                "recall_outcomes.py",
-            },
-            Path("provider_databases"): {
-                "__init__.py",
-                "binding_evidence.py",
-                "commands.py",
-                "dtos.py",
-                "generation_fences.py",
-                "pin_reads.py",
-                "queries.py",
-            },
-            Path("revectorizations"): {"__init__.py"},
-            Path("revectorizations/execution"): {
-                "__init__.py",
-                "acquisition.py",
-                "driver.py",
-                "handler_results.py",
-                "reacquisition.py",
-                "runner.py",
-                "terminal_reconciliation.py",
-                "wake_worker.py",
-            },
-            Path("revectorizations/operator"): {
-                "__init__.py",
-                "_start_values.py",
-                "cancel.py",
-                "cancel_dtos.py",
-                "dtos.py",
-                "foreground.py",
-                "queries.py",
-                "start.py",
-                "target_admission.py",
-            },
-            Path("revectorizations/provider"): {
-                "__init__.py",
-                "checkpoints.py",
-                "context.py",
-                "contracts.py",
-            },
-        }
+        expected_memory_modules = MEMORY_SERVICE_MODULES
         for relative_package, expected_modules in expected_memory_modules.items():
             with self.subTest(memory_package=relative_package.as_posix()):
                 self.assertEqual(

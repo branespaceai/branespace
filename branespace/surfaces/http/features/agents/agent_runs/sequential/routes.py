@@ -31,6 +31,7 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.update_admission import update_continuation
 from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionKind,
     ProfileAwareAgentRunInspectionProjection,
@@ -205,6 +206,7 @@ async def post_sequential_run_challenge(
     "/sequential/challenges/{challenge_id}/approval-decisions",
     response_model=SequentialRunInitialApprovalDecisionResultResponse,
 )
+@update_continuation
 async def post_sequential_run_initial_approval_decision(
     challenge_id: str,
     request: Request,
@@ -340,6 +342,7 @@ async def get_sequential_computer_operation_approval(
     "/sequential/challenges/{challenge_id}/computer-operation-approvals/{approval_id}/decisions",
     response_model=SequentialComputerOperationApprovalDecisionResultResponse,
 )
+@update_continuation
 async def post_sequential_computer_operation_approval_decision(
     challenge_id: str,
     approval_id: str,
@@ -394,6 +397,7 @@ async def post_sequential_computer_operation_approval_decision(
     "/sequential/{job_id}/cancellations",
     response_model=SequentialRunCancellationResultResponse,
 )
+@update_continuation
 async def post_sequential_run_cancellation(
     job_id: str,
     request: Request,

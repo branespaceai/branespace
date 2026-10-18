@@ -1,35 +1,35 @@
 schema_version = 2
-test_count = 19009
-test_id_sha256 = "f4f0326bf41a97d5dbb6aee8732423e8763f75963025374c19dbf7818e3fed01"
+test_count = 19308
+test_id_sha256 = "76de4038a2c694b40386856dac461b1c638a38725cb450c433000174fe4bf995"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 3013
-test_id_sha256 = "0760f8804143d224f4166f25313d412cfb90887615b3a92cd7358b41d7237905"
+test_count = 3244
+test_id_sha256 = "152845c2b01fe68be5008216cba5b6dc38ae411ca12d8ea783971840c13b8e6d"
 
 [lanes.contract]
 test_count = 1012
 test_id_sha256 = "666a623190f9f0f6b47a1c4872356a372d0ba884632cb146df95d76ec6904904"
 
 [lanes.architecture]
-test_count = 642
-test_id_sha256 = "1540a55cf2b0530e471ddc3c16916b09a436b694236bbf988218c5cd4fbff4a9"
+test_count = 643
+test_id_sha256 = "78d969e3a0b63b330d121feae61fb7debad56c28f458a8d17af2399b1747db57"
 
 [lanes.fast]
-test_count = 4667
-test_id_sha256 = "e0402f7482e70b9ed475b06e0cb8abc72afba4d110bd74b9f7b4af91229f01a9"
+test_count = 4899
+test_id_sha256 = "8a8662932734c2834ab214ff3dc7b71e82182c056184947b51e0a2844e7ae7c8"
 
 [lanes.integration]
-test_count = 13461
-test_id_sha256 = "9b7fc77f3b8829da20863828f50f20ed873700c5c9dfdee478e28c47f5cf4d4a"
+test_count = 13526
+test_id_sha256 = "ceaf688efbb7d861e8f826b837f24ae8089aef810067ab0a81cd0f9d1410753d"
 
 [lanes.system]
-test_count = 880
-test_id_sha256 = "7dbd3190dc109115f93dccdbb1d479af7dc4b60b4eba5aa368e6a6abd0d71fc9"
+test_count = 882
+test_id_sha256 = "642ce9e9553251e27a7e6fe9a7beef3b5db446b1c8655d2fc0a25deb005860fa"
 
 [lanes.extended]
-test_count = 14341
-test_id_sha256 = "33efd26b71aff44e610a91ff73e580c9af6a55391347602d410f7af192918826"
+test_count = 14408
+test_id_sha256 = "fb287ffc0eda0cdedbc7fcac041655dace34e2323b6efb4356c955e1d3ed8e18"
 
 [lanes.live]
 test_count = 1
@@ -398,7 +398,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.pending_inputs.test_routing_queue" = "integration"
 "tests.integration.agents.pending_inputs.test_scheduled_approval" = "integration"
 "tests.integration.agents.pending_inputs.test_scheduled_tasks" = "integration"
-"tests.integration.agents.pending_inputs.test_scheduler_plugin" = "integration"
+"tests.integration.agents.pending_inputs.test_scheduler_lifecycle" = "integration"
 "tests.integration.agents.pending_inputs.test_selected_queue" = "integration"
 "tests.integration.agents.pending_inputs.test_steering" = "integration"
 "tests.integration.agents.routing.test_attempts" = "integration"
@@ -1431,6 +1431,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.desktop.test_storage_review" = "unit"
 "tests.unit.app.desktop.test_systemd" = "unit"
 "tests.unit.app.desktop.test_tls" = "unit"
+"tests.unit.app.desktop.test_windows" = "unit"
 "tests.unit.app.development.test_development_shell_binding" = "unit"
 "tests.unit.app.development.test_development_supervisor" = "unit"
 "tests.unit.app.development.test_development_supervisor_process" = "unit"
@@ -1454,6 +1455,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.server.test_domain_record_endpoint_external_recovery" = "unit"
 "tests.unit.app.server.test_http_shutdown_diagnostics" = "unit"
 "tests.unit.app.server.test_relevance_federation_composition" = "unit"
+"tests.unit.app.server.test_retained_listener" = "unit"
 "tests.unit.app.server.test_web_shell_core_child" = "unit"
 "tests.unit.app.services.agent_debugging.test_capture" = "unit"
 "tests.unit.app.services.agent_run_composition_presets.test_legacy_computer_selection" = "unit"
@@ -1643,8 +1645,13 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_browser.test_web_shell_browser_parent_death" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_primitives" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_process_custody" = "unit"
+"tests.unit.release.web_shell_delivery.test_linux_package" = "unit"
 "tests.unit.release.web_shell_delivery.test_macos_delivery" = "unit"
 "tests.unit.release.web_shell_delivery.test_macos_package" = "unit"
+"tests.unit.release.web_shell_delivery.test_windows_commands" = "unit"
+"tests.unit.release.web_shell_delivery.test_windows_desktop" = "unit"
+"tests.unit.release.web_shell_delivery.test_windows_launcher_build" = "unit"
+"tests.unit.release.web_shell_delivery.test_windows_quiet_launcher" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_app" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_dependencies" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_runtime" = "unit"
@@ -1658,6 +1665,8 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_distribution.test_web_shell_input_tree" = "unit"
 "tests.unit.release.web_shell_distribution.test_web_shell_offline_npm" = "unit"
 "tests.unit.release.web_shell_distribution.test_web_shell_runtime" = "unit"
+"tests.unit.release.web_shell_runtime.test_installed_release_windows_custody" = "unit"
+"tests.unit.release.web_shell_runtime.test_shell_asset_custody" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_installed_cli_processes" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime_launcher" = "unit"

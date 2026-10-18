@@ -11,6 +11,7 @@ from starlette.responses import HTMLResponse, JSONResponse
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.update_admission import update_new_work
 from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 
 from .oauth_contracts import OAuthEndpointPresenterUnavailable
@@ -51,6 +52,7 @@ def _completion():
 
 
 @router.get("/oauth/callback")
+@update_new_work
 async def callback(
     request: Request, services: Annotated[HttpServices, Depends(get_http_services)]
 ) -> HTMLResponse:

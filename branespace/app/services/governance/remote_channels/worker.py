@@ -81,6 +81,8 @@ class ChannelConversationHost:
         )
         self._lock, self._stop = RLock(), Event()
         self._close_lock, self._closed = Lock(), False
+        self._update_pause, self._update_quiesced = None, False
+        self._dispatches, self._receiving = 0, False
         self._lifecycle_admission = lifecycle_admission
         self._worker = self._listener = self._remote = self._claimed = self._live = None
         self._pending_cancel = None
@@ -93,27 +95,115 @@ class ChannelConversationHost:
         self._start_listener()
         try:
             while not self._stop.is_set() and (stop is None or not stop.is_set()):
-                message = self.transport.receiver.take(timeout=0.25)
-                if message is not None:
-                    try:
-                        self.handle(message)
-                    except RemoteChannelUnavailable:
-                        if not self.transport.receiver.active:
-                            raise
+                if self._drive_update_pause():
+                    self._stop.wait(0.05)
+                    continue
+                with self._lock:
+                    if self._update_quiesced:
+                        continue
+                    self._receiving = True
+                try:
+                    message = self.transport.receiver.take(timeout=0.25)
+                    if message is not None:
+                        try:
+                            self.handle(message)
+                        except RemoteChannelUnavailable:
+                            if not self.transport.receiver.active:
+                                raise
+                finally:
+                    with self._lock:
+                        self._receiving = False
         finally:
             self.close()
 
     def _start_listener(self):
-        if self._stop.is_set():
-            return
+        with self._lock:
+            if self._stop.is_set() or self._update_quiesced:
+                return
 
-        def listen():
-            # Native error text is never forwarded or logged.
-            with suppress(Exception):
-                self.transport.listen()
+            def listen():
+                # Native error text is never forwarded or logged.
+                with suppress(Exception):
+                    self.transport.listen()
 
-        self._listener = Thread(target=listen, name="channel-listener", daemon=True)
-        self._listener.start()
+            self._listener = Thread(target=listen, name="channel-listener", daemon=True)
+            self._listener.start()
+
+    def pause_for_update(self):
+        """Fence fresh tasks while retaining controls for the original owner."""
+        with self._lock:
+            if self._stop.is_set() or self._closed or self._update_pause is not None:
+                raise RemoteChannelUnavailable("channel_update_pause_unavailable")
+            self._update_pause = hold = object()
+            return hold
+
+    def update_pause_settled(self, hold):
+        with self._lock:
+            self._require_update_pause(hold)
+            return (
+                self._drive_update_pause()
+                and (self._listener is None or not self._listener.is_alive())
+                and not self._gates.has_active_work()
+            )
+
+    def _drive_update_pause(self):
+        with self._lock:
+            if self._update_pause is None or self._stop.is_set():
+                return False
+            if self._update_quiesced:
+                return True
+            if (
+                self._dispatches
+                or self._receiving
+                or (self._worker is not None and self._worker.is_alive())
+            ):
+                return False
+            try:
+                if self._gates.has_active_work():
+                    return False
+                summary = self.sessions.get_session(
+                    session_id=self.transport.binding.session_id, limit=1
+                ).summary
+                if summary.active_turn_id is not None or not self.transport.close_if_drained():
+                    return False
+                self.controls.close()
+                self._update_quiesced = True
+                return True
+            except Exception:
+                return False  # Unreadable/unconfirmed custody remains busy.
+
+    def resume_after_update(self, hold):
+        with self._lock:
+            self._require_update_pause(hold)
+            if self._update_quiesced:
+                if self._listener is not None and self._listener.is_alive():
+                    raise RemoteChannelUnavailable("channel_listener_stop_unconfirmed")
+                # Only a deliberately retired listener may be reopened. Preserve
+                # the exact route and new callback scope; never revive a failed one.
+                previous = self.transport
+                replacement = _ChannelRouteTransport(
+                    previous.calls, previous.route.configuration.route_id
+                )
+                if replacement.route != previous.route or replacement.binding != previous.binding:
+                    replacement.close()
+                    raise RemoteChannelUnavailable("channel_route_changed")
+                try:
+                    controls = _ChannelRouteControls(replacement)
+                except BaseException:
+                    replacement.close()
+                    raise
+                self.transport, self.controls = replacement, controls
+                self._update_quiesced = False
+                try:
+                    self._start_listener()
+                except BaseException:
+                    self.request_stop()
+                    raise
+            self._update_pause = None
+
+    def _require_update_pause(self, hold):
+        if self._stop.is_set() or self._closed or hold is None or hold is not self._update_pause:
+            raise RemoteChannelUnavailable("channel_update_pause_unavailable")
 
     def handle(self, message):
         """Dispatcher remains available while the Run owner waits for phone consent."""
@@ -121,6 +211,26 @@ class ChannelConversationHost:
             control = parse_remote_input(message.text)
         except ValueError:
             return  # A malformed command cannot stop listening or become model input.
+        with self._lock:
+            if self._stop.is_set() or self._update_quiesced:
+                raise RemoteChannelUnavailable("channel_host_stopped")
+            self._dispatches += 1
+            paused = self._update_pause is not None
+        try:
+            if paused and control.kind in ("message", "new"):
+                self._notice(
+                    message,
+                    "Branespace is preparing an update. This request was not started. "
+                    "Please send a new message after it reconnects.",
+                    rejection="unavailable",
+                )
+                return
+            self._handle(message, control)
+        finally:
+            with self._lock:
+                self._dispatches -= 1
+
+    def _handle(self, message, control):
         if control.kind in ("approve", "deny"):
             # Stale or unsolicited approvals never enter model context.
             with suppress(RemoteChannelUnavailable):
@@ -182,7 +292,9 @@ class ChannelConversationHost:
             )
             return
         if control.kind == "status":
-            if busy:
+            if not busy and self._update_pause is not None:
+                status = "Branespace is preparing an update. New tasks are paused."
+            elif busy:
                 try:
                     pending = self.controls.approvals.pending_action()
                 except RemoteChannelUnavailable:

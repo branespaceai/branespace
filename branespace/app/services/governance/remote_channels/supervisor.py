@@ -1,5 +1,6 @@
 """One Core generation's bounded channel hosts; no retries or effect recovery."""
 
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, RLock, Thread
@@ -37,7 +38,9 @@ class ChannelHostSupervisor:
         self._lock = RLock()
         self._hosts: dict[str, _Host] = {}
         self._failures: dict[str, str] = {}
-        self._started, self._stopping = False, Event()
+        self._started, self._starting, self._stopping = False, False, Event()
+        self._update_pause, self._update_resuming = None, False
+        self._update_holds = {}
 
     def start(self):
         """Called once, after the original session owner completes startup recovery."""
@@ -46,7 +49,14 @@ class ChannelHostSupervisor:
                 raise RemoteChannelUnavailable("channel_host_stopped")
             if self._started:
                 return
-            self._started = True
+            self._started, self._starting = True, True
+        try:
+            self._start_routes()
+        finally:
+            with self._lock:
+                self._starting = False
+
+    def _start_routes(self):
         before = None
         while True:
             with _channel_records(self.storage_provider) as (authority, _):
@@ -66,6 +76,8 @@ class ChannelHostSupervisor:
         with self._lock:
             if not self._started or self._stopping.is_set():
                 raise RemoteChannelUnavailable("channel_host_stopped")
+            if self._update_pause is not None:
+                raise RemoteChannelUnavailable("channel_update_pending")
             with _channel_records(self.storage_provider) as (authority, _):
                 route = authority.require_active(route_id, expected_revision)
             policy = route.configuration.host_policy
@@ -235,6 +247,73 @@ class ChannelHostSupervisor:
             entry.host.request_stop()
         self._settle(entry)
         return self.status(route_id)
+
+    def pause_for_update(self):
+        """Fence route starts and retain every original host's reversible hold."""
+        with self._lock:
+            if (
+                not self._started
+                or self._starting
+                or self._stopping.is_set()
+                or self._update_pause is not None
+            ):
+                raise RemoteChannelUnavailable("channel_update_pause_unavailable")
+            self._update_pause = hold = object()
+            self._update_resuming = False
+            for route_id, entry in self._hosts.items():
+                self._update_holds[route_id] = None
+                if not entry.host._closed:
+                    # Retain the fence; unconfirmed intake cannot settle.
+                    with suppress(Exception):
+                        self._update_holds[route_id] = entry.host.pause_for_update()
+            return hold
+
+    def update_pause_settled(self, hold):
+        with self._lock:
+            self._require_update_pause(hold)
+            if self._update_resuming:
+                return False
+            settled = True
+            for route_id, child_hold in self._update_holds.items():
+                entry = self._hosts[route_id]
+                if entry.host._closed:
+                    settled &= entry.thread is None or not entry.thread.is_alive()
+                    continue
+                try:
+                    settled &= child_hold is not None and entry.host.update_pause_settled(
+                        child_hold
+                    )
+                except Exception:
+                    settled = False
+            return settled
+
+    def resume_after_update(self, hold):
+        """Release successful holds once; never recreate a failed/stopped host."""
+        with self._lock:
+            self._require_update_pause(hold)
+            self._update_resuming = True
+            incomplete = False
+            for route_id, child_hold in tuple(self._update_holds.items()):
+                entry = self._hosts[route_id]
+                try:
+                    if (
+                        child_hold is not None
+                        and not entry.stopping
+                        and not entry.host._closed
+                        and not entry.host._stop.is_set()
+                    ):
+                        entry.host.resume_after_update(child_hold)
+                except Exception:
+                    incomplete = True
+                else:
+                    del self._update_holds[route_id]
+            if incomplete:
+                raise RemoteChannelUnavailable("channel_update_resume_unconfirmed")
+            self._update_pause, self._update_resuming = None, False
+
+    def _require_update_pause(self, hold):
+        if self._stopping.is_set() or hold is None or hold is not self._update_pause:
+            raise RemoteChannelUnavailable("channel_update_pause_unavailable")
 
     def begin_shutdown(self):
         """Withdraw every listener before other server lifecycle lanes settle."""

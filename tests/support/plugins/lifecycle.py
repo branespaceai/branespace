@@ -95,6 +95,19 @@ def install_enable_activate_plugin(
         plugin_id=plugin_id,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+    from branespace.kernel.services.extensions.plugins.activation import (
+        ACTIVATION_RECORD_SCHEMA_REQUIRED,
+    )
+
+    arguments = dict(
+        home=app_home,
+        plugin_id=plugin_id,
+        plugin_source_roots=(plugin_source_root,),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    result = activate_plugin(**arguments)
+    if result.failure_code != ACTIVATION_RECORD_SCHEMA_REQUIRED:
+        return
     from branespace.app.services.extensions.management.lifecycle.record_preparation import (
         prepare_record_schema_under_maintenance,
     )
@@ -107,12 +120,9 @@ def install_enable_activate_plugin(
             plugin_source_roots=(plugin_source_root,),
             custody=custody,
         )
-    activate_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
+    result = activate_plugin(**arguments)
+    if not result.activated:
+        raise AssertionError(result.failure_detail)
 
 
 def write_manifest(

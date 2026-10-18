@@ -61,6 +61,7 @@ class ScheduledExecution:
                 remote_catalog=parent._catalog,
                 _recover_on_start=False,
                 execution=parent._execution,
+                lifecycle_admission=public._lifecycle_admission,
             )
 
     def dispatch(self):

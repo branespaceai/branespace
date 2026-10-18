@@ -741,3 +741,75 @@ legitimate operation that is absent from the present implementation. A separate
 bounded design must specify its references, retained history and deletion
 semantics before changing the accepted immutable-version boundary. This note
 records the gap and does not authorize a purge or reinterpret tombstoning as one.
+
+
+## Selected-storage and update integration checkpoint — 2026-10-18
+
+R&D only. The isolated storage branch incorporates the already approved update
+work from `codex/windows-desktop-inputs-rnd` at `70bfb33af`. The merge preserves
+ADR-175's selected-database/native-record decisions and ADR-162/175's compatible
+normal-update delegation. It does not itself add the complete coordinator for
+automatic idle record-schema preparation or package replacement.
+
+The affected scheduling tests now separate background lifecycle coverage from
+record/occurrence storage coverage without exceeding the existing directory or
+source-file limits. The explicit architecture inventory includes the selected
+Memory/relevance composition modules and conversation deletion owner. The shared
+plugin fixture follows the production CLI order: activation stages exact input,
+then requests exclusive schema preparation only for the specific missing-schema
+result. Source-only contract stewards do not request preparation.
+
+The new update test runs the actual Memory plugin against a disposable selected
+SQLite database. It holds one committed vector-rebuild batch, verifies an update
+cannot acquire an idle hold, releases the batch, and checks canonical completion,
+vector-generation promotion and later reversible update holds. Exactly two
+synthetic embedding batches run; no private plugin database is created. The HTTP
+case refuses new work during the hold while accepting and deduplicating the
+already admitted Job's cancellation. Scheduled consent remains usable and
+produces one durable turn and one effect.
+
+Focused verification used Python 3.14 with `PYTHONPATH=.`. External-plugin cases
+used `BRANESPACE_TEST_ENGINE_ROOT` pointing at the existing isolated plugin
+checkout `95e152f568246b74e8f56c3da6d28b28c5bc6c6c`; actual Memory cases also used
+`BRANESPACE_MEMORY_PLUGIN_SOURCE` pointing at its `memory` directory. These are
+R&D inputs, not release repins.
+
+The following focused commands established the corrected behavior:
+
+```sh
+python -B -m unittest -q \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.application.test_app_service_package_layout
+# 22 passed.
+
+python -B -m unittest -q \
+  tests.integration.memory.revectorization_execution.test_memory_revectorization_wake_worker \
+  tests.unit.app.server.test_http_shutdown_diagnostics
+# 35 passed.
+
+python -B -m unittest -q \
+  tests.integration.agents.pending_inputs.test_scheduled_approval.ScheduledApprovalTests
+# 3 passed.
+
+python -B -m unittest -q \
+  tests.integration.memory.revectorization_execution.test_selected_actual_rebuild.SelectedActualRebuildTests.test_update_waits_for_real_rebuild_and_durable_terminal_before_sealing \
+  tests.integration.memory.revectorization_execution.test_selected_actual_rebuild.SelectedActualRebuildTests.test_cancelled_http_job_reconciles_without_embedding_or_shadow_generation \
+  tests.integration.agents.pending_inputs.test_scheduler_lifecycle.SchedulerPluginTests \
+  tests.architecture.application.test_app_service_package_layout
+# Three behavior cases passed. The inventory test failed here, then passed
+# after inventory repair in the 22-check command above. No native-engine claim.
+```
+
+The broader focused scheduling/activation runs initially exposed a missing
+isolated plugin-root setting, stale architecture inventories and an eager test
+fixture preparation call. Those causes were corrected and failing scenarios
+rerun. Existing `test_selected_workflow` tests still use the retired private-SQL
+Memory fixture and fail under the new storage boundary; new update coverage was
+moved to the actual selected-corpus workflow above. Retiring the older fixture
+and reconciling the full inventory remain open; no complete-suite pass is claimed.
+Ruff checked/formatted the changed Python sources, focused structure checks and
+`git diff --check` passed. No development home, application package, live service,
+release coordinate or public deployment changed. SQL Server's revised native
+probe, its typed runtime/preparation/recovery path and automatic idle preparation
+remain unfinished.

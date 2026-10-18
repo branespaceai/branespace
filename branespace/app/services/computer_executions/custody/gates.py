@@ -211,6 +211,13 @@ class ComputerExecutionProcessGates:
             self._require_origin_process_locked()
             return self._quarantined_physical_resources.get(physical_lock_id)
 
+    def has_active_work(self) -> bool:
+        """Observe custody without revoking acquisition or settling orphaned work."""
+        self._require_origin_process_unlocked()
+        with self._condition:
+            self._require_origin_process_locked()
+            return bool(self._http_slots or self._physical_slots)
+
     def begin_shutdown(self) -> ComputerExecutionProcessGateShutdownFinalizer:
         self._require_origin_process_unlocked()
         with self._condition:

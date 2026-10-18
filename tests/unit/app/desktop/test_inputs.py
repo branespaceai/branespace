@@ -4,14 +4,29 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.desktop import application, bundles, catalog, files, inputs
+from branespace.app.runtime.desktop import (
+    application,
+    bundles,
+    catalog,
+    files,
+    inputs,
+    inputs_windows,
+)
 from branespace.app.runtime.desktop.files import DesktopServiceError
+from branespace.app.runtime.plugins.artifact_windows_native import (
+    DirectoryEntry,
+    FileFacts,
+    WindowsArtifactApi,
+)
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -25,6 +40,7 @@ def changed_stat(info, **changes):
     )
 
 
+@unittest.skipIf(os.name == "nt", "POSIX shared application ownership")
 class SharedApplicationInputsTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp"))).resolve()
@@ -221,3 +237,237 @@ class SharedApplicationInputsTests(unittest.TestCase):
         os.mkfifo(path)
         with self.assertRaises(DesktopServiceError):
             catalog.catalog_roots(self.root)
+
+
+class WindowsApplicationInputLogicTests(unittest.TestCase):
+    """Fault injection supplements, but cannot replace, the native checks below."""
+
+    def setUp(self):
+        self.root = Path.cwd().resolve() / "fixture"
+        self.facts = FileFacts(1, b"x" * 16, 0x20, 1, 2, 3, 4, False)
+        self.api = SimpleNamespace(
+            facts=lambda handle: self.facts,
+            no_named_streams=lambda handle, facts: None,
+            security=SimpleNamespace(inspect=lambda handle: "mutable"),
+            root=self.opened,
+            opened=self.opened,
+            read=lambda handle, maximum: b"{}",
+            entries=lambda handle: (),
+        )
+        self.enterContext(patch.object(inputs_windows, "WindowsArtifactApi", return_value=self.api))
+
+    @contextmanager
+    def opened(self, *args, **kwargs):
+        yield 1
+
+    def test_bounded_read_accepts_only_same_bytes_and_security_state(self):
+        self.assertEqual(inputs_windows.read_bytes(self.root / "desktop.json", 2), b"{}")
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows.read_bytes(self.root / "desktop.json", 1)
+        self.api.read = lambda handle, maximum: b"{"
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows.read_bytes(self.root / "desktop.json", 2)
+
+    def test_changes_during_read_are_rejected(self):
+        for field in ("identifier", "size", "change_time", "attributes"):
+            before = self.facts
+
+            def changed(handle, maximum, *, field=field, before=before):
+                value = b"y" * 16 if field == "identifier" else 99
+                self.facts = replace(before, **{field: value})
+                return b"{}"
+
+            self.api.read = changed
+            with self.subTest(field=field), self.assertRaises(DesktopServiceError):
+                inputs_windows.read_bytes(self.root / "desktop.json", 2)
+            self.facts = before
+
+    def test_native_failures_and_unrecognized_access_fail_closed(self):
+        for error in (OSError("sensitive-path"), PermissionError("sensitive-owner")):
+            with (
+                patch.object(self.api.security, "inspect", side_effect=error),
+                self.assertRaisesRegex(DesktopServiceError, "^invalid_app_bundle$"),
+            ):
+                inputs_windows.directory(self.root)
+        self.api.security.inspect = lambda handle: "public"
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows.directory(self.root)
+
+    def test_metadata_replacement_and_security_change_are_rejected(self):
+        before = self.facts
+        observations = iter([before, before, before, replace(before, identifier=b"z" * 16)])
+        self.api.facts = lambda handle: next(observations)
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows.read_bytes(self.root / "desktop.json", 2)
+        self.api.facts = lambda handle: before
+        access = iter(["mutable", "read", "mutable"])
+        self.api.security.inspect = lambda handle: next(access)
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows.read_bytes(self.root / "desktop.json", 2)
+
+    def test_catalog_rejects_reparses_aliases_invalid_names_and_entry_overflow(self):
+        ordinary = DirectoryEntry("one.py", self.facts.identifier, self.facts.attributes)
+        for entries, maximum in (
+            ((replace(ordinary, attributes=0x400),), 10),
+            ((ordinary, replace(ordinary, name="ONE.PY")), 10),
+            ((replace(ordinary, name="CON.txt"),), 10),
+            ((ordinary,), 0),
+            ((replace(ordinary, identifier=b"z" * 16),), 10),
+        ):
+            self.api.entries = lambda handle, entries=entries: entries
+            with self.subTest(entries=entries), self.assertRaises(DesktopServiceError):
+                inputs_windows.catalog_tree(self.root, maximum)
+
+    def test_catalog_change_and_excessive_depth_are_rejected(self):
+        ordinary = DirectoryEntry("one.py", self.facts.identifier, self.facts.attributes)
+        pages = iter([(ordinary,), ()])
+        self.api.entries = lambda handle: next(pages)
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows.catalog_tree(self.root, 10)
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows._scan(self.api, 1, 10, inputs_windows._MAX_DEPTH + 1)
+
+    def test_windows_dispatch_avoids_posix_read_and_permission_flags(self):
+        with (
+            patch.object(inputs.os, "name", "nt"),
+            patch.object(inputs_windows, "directory") as directory,
+            patch.object(inputs_windows, "read_bytes", return_value=b"{}") as read,
+            patch.object(inputs_windows, "catalog_tree") as tree,
+        ):
+            inputs.directory(self.root)
+            self.assertEqual(inputs.read_json(self.root), {})
+            inputs.catalog_tree(self.root)
+        directory.assert_called_once_with(self.root)
+        read.assert_called_once_with(self.root, inputs.MAX_METADATA_BYTES)
+        tree.assert_called_once_with(self.root, inputs.MAX_CATALOG_ENTRIES)
+
+
+@unittest.skipUnless(os.name == "nt", "native local NTFS is required")
+class WindowsApplicationInputsTests(unittest.TestCase):
+    def setUp(self):
+        self.parent = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.api = WindowsArtifactApi()
+        self.root = self.make(self.parent / "personal app")
+        self.value = {
+            "schema": application.APP_SCHEMA,
+            "compatibility_sha256": "sha256:" + "a" * 64,
+        }
+        self.metadata = self.make(self.root / "desktop.json", json.dumps(self.value).encode())
+
+    def make(self, path, raw=None):
+        with (
+            self.api.root(path.parent) as parent,
+            self.api.security.descriptor("mutable") as descriptor,
+            self.api.opened(
+                parent, path.name, directory=raw is None, create=True, descriptor=descriptor
+            ) as handle,
+        ):
+            if raw is not None:
+                self.api.write(handle, raw)
+        return path
+
+    def starter(self):
+        plugins = self.make(self.root / "plugins")
+        stewards = self.make(plugins / "stewards")
+        self.make(plugins / "runtimes")
+        plugin = self.make(stewards / "fixture")
+        # Copy a real inert manifest supplied with the test payload; discovery
+        # must never import or execute the sibling runtime file.
+        raw = (ROOT / "plugins/core.conversations/plugin.json").read_bytes()
+        self.make(plugin / "plugin.json", raw)
+        self.make(plugin / "never_execute.py", b"raise AssertionError('must stay inert')\n")
+        self.enterContext(
+            patch.object(catalog, "starter_plugin_ids", return_value={json.loads(raw)["id"]})
+        )
+        return plugin
+
+    def test_private_metadata_and_catalog_reach_app_spec_without_instance_mutation(self):
+        self.starter()
+        runtime = self.make(self.root / "runtime")
+        home = self.parent / "uncreated instance"
+        with (
+            patch.object(application.sys, "executable", str(runtime / "python.exe")),
+            patch.object(application.sys, "prefix", str(runtime)),
+            patch.object(application.sys, "base_prefix", str(runtime)),
+        ):
+            spec = application.app_spec(self.root, home)
+            self.assertEqual(spec.app_home, home)
+            self.assertEqual(spec.plugin_source_roots, (self.root / "plugins",))
+            with (
+                patch.object(application.sys, "base_prefix", str(self.parent)),
+                self.assertRaisesRegex(DesktopServiceError, "app_runtime_unavailable"),
+            ):
+                application.app_spec(self.root, home)
+        self.assertFalse(home.exists())
+
+    def test_unprotected_metadata_and_directory_are_rejected_without_changing_acl(self):
+        for path in (self.metadata, self.root):
+            result = subprocess.run(
+                ["icacls.exe", str(path), "/grant", "*S-1-1-0:(R)"],
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0)
+            with self.assertRaises(DesktopServiceError):
+                if path == self.root:
+                    inputs.directory(path)
+                else:
+                    inputs.read_json(path)
+        with self.assertRaises(DesktopServiceError):
+            inputs.directory(self.parent)
+
+    def test_hardlinks_alternate_streams_and_active_writer_are_rejected(self):
+        link = self.root / "alias"
+        os.link(self.metadata, link)
+        with self.assertRaises(DesktopServiceError):
+            inputs.read_json(self.metadata)
+        link.unlink()
+        stream = Path(str(self.metadata) + ":hidden")
+        stream.write_bytes(b"inert")
+        try:
+            with self.assertRaises(DesktopServiceError):
+                inputs.read_json(self.metadata)
+        finally:
+            stream.unlink()
+        with self.metadata.open("r+b"), self.assertRaises(DesktopServiceError):
+            inputs.read_json(self.metadata)
+        self.assertEqual(inputs.read_json(self.metadata), self.value)
+
+    def test_junction_root_and_nested_catalog_junction_are_rejected(self):
+        plugin = self.starter()
+        alias = self.root / "alias"
+        result = subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", str(alias), str(plugin)],
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0)
+        try:
+            with self.assertRaises(DesktopServiceError):
+                inputs.directory(alias)
+            with self.assertRaises(DesktopServiceError):
+                inputs.catalog_tree(self.root)
+        finally:
+            alias.rmdir()
+
+    def test_catalog_inspects_nested_file_acl_and_count_before_discovery(self):
+        plugin = self.starter()
+        self.assertEqual(catalog.catalog_roots(self.root), (self.root / "plugins",))
+        with patch.object(inputs, "MAX_CATALOG_ENTRIES", 1), self.assertRaises(DesktopServiceError):
+            catalog.catalog_roots(self.root)
+        result = subprocess.run(
+            ["icacls.exe", str(plugin / "never_execute.py"), "/grant", "*S-1-1-0:(R)"],
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0)
+        with patch.object(catalog, "discover_source_plugins") as discover:
+            with self.assertRaises(DesktopServiceError):
+                catalog.catalog_roots(self.root)
+            discover.assert_not_called()
+
+    def test_metadata_rejects_overflow_and_ambiguous_json(self):
+        for raw in (b"x" * (inputs.MAX_METADATA_BYTES + 1), b'{"x":1,"x":2}', b"[]", b"\xff"):
+            self.metadata.write_bytes(raw)
+            with self.subTest(size=len(raw)), self.assertRaises(DesktopServiceError):
+                inputs.read_json(self.metadata)

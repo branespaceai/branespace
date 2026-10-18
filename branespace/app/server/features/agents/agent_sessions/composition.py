@@ -37,6 +37,7 @@ from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
 )
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
+    PluginLifecycleUpdatePaused,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
@@ -490,6 +491,11 @@ class AppAgentSessionEndpoint:
                 _routing_attempt_id=_routing_attempt_id,
                 _pending_input_admission=_pending_input_admission,
             )
+        except PluginLifecycleUpdatePaused:
+            raise AgentSessionEndpointBusy(
+                "Branespace is preparing an update. This message was not submitted. "
+                "Try again after it reconnects."
+            ) from None
         except AgentSessionBusy as exc:
             raise AgentSessionEndpointBusy(str(exc)) from None
         except AgentSessionNotFound as exc:

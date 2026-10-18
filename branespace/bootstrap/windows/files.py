@@ -218,6 +218,7 @@ class WindowsBootstrapApi:
         metadata_only: bool = False,
         writable: bool = False,
         removable: bool = False,
+        exclusive: bool = False,
         descriptor=None,
     ) -> int:
         raw_name = name.encode("utf-16-le")
@@ -243,6 +244,8 @@ class WindowsBootstrapApi:
         if metadata_only:
             access = _READ_ATTRIBUTES
         sharing = 7 if removable else (3 if directory or writable or create or metadata_only else 1)
+        if exclusive:
+            sharing = 0
         code = self._create(
             c.byref(result),
             access,

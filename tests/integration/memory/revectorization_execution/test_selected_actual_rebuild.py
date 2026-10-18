@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import shutil
+import threading
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
@@ -18,6 +19,9 @@ from branespace.app.services.memory.provider_databases.rebuild_binding import (
 )
 from branespace.app.services.memory.revectorizations.execution.driver import (
     _MemoryRevectorizationDriver,
+)
+from branespace.app.services.memory.revectorizations.execution.wake_worker import (
+    MemoryRevectorizationWakeWorker,
 )
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
@@ -189,10 +193,19 @@ class SelectedActualRebuildTests(unittest.TestCase):
     def test_cancelled_http_job_reconciles_without_embedding_or_shadow_generation(self):
         job_id = self.queue_http()
         with self._client(self.endpoint()) as client:
-            response = client.post(
-                http.PATH + "/" + job_id + "/cancel",
-                headers=http.AUTHORIZATION | {"Idempotency-Key": "cancel"},
-            )
+            gate = client.app.state.http_update_admission
+            hold = gate.pause_for_update()
+            refused = client.post(http.PATH, headers=http.AUTHORIZATION, json={})
+            self.assertEqual(refused.status_code, 503)
+            self.assertEqual(refused.json()["code"], "runtime_update_pending")
+            arguments = dict(headers=http.AUTHORIZATION | {"Idempotency-Key": "cancel"})
+            response = client.post(http.PATH + "/" + job_id + "/cancel", **arguments)
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(response.json()["result_state"], "cancel_requested")
+            replay = client.post(http.PATH + "/" + job_id + "/cancel", **arguments)
+            self.assertEqual(replay.json()["result_state"], "duplicate_completed")
+            self.assertTrue(gate.seal_for_update(hold))
+            gate.resume_after_update(hold)
         self.assertEqual(response.status_code, 202)
         driver = self.remount()
         with self.target():
@@ -203,6 +216,65 @@ class SelectedActualRebuildTests(unittest.TestCase):
         self.assertIsNone(state)
         self.assertEqual(snapshot.generation, self.generation)
         self.assertFalse(self.fixture.model_handler_log.exists())
+        self.assertFalse(self.private_database.exists())
+
+    def test_update_waits_for_real_rebuild_and_durable_terminal_before_sealing(self):
+        job_id = self.queue_http()
+        self.remount()
+        entered, release = threading.Event(), threading.Event()
+        original = SelectedMemoryRebuildController.with_transaction
+
+        def pause_after_batch(controller, work):
+            result = original(controller, work)
+            if (
+                not entered.is_set()
+                and type(result) is MemoryRebuildRecord
+                and result.state == "building"
+                and result.checkpoint_sequence > 0
+            ):
+                entered.set()
+                if not release.wait(15):
+                    raise AssertionError("disposable rebuild was not released")
+            return result
+
+        async def exercise():
+            mounted = self.fixture.mounted_runtime
+            await mounted.start()
+            worker = MemoryRevectorizationWakeWorker(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=mounted,
+            )
+            try:
+                await worker.start()
+                self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+                self.assertIsNone(await worker.try_pause_for_update())
+                state, snapshot = await asyncio.to_thread(self.corpus_state, job_id)
+                self.assertEqual(state.state, "building")
+                self.assertEqual(snapshot.generation, self.generation)
+                release.set()
+                await asyncio.wait_for(worker._queue.join(), 15)
+                hold = await worker.try_pause_for_update()
+                self.assertIsNotNone(hold)
+                self.assertTrue(worker.seal_for_update(hold))
+                worker.resume_after_update(hold)
+                later = await worker.try_pause_for_update()
+                self.assertTrue(worker.seal_for_update(later))
+            finally:
+                release.set()
+                await worker.stop()
+                await mounted.stop()
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "with_transaction", pause_after_batch),
+        ):
+            asyncio.run(exercise())
+        self.assert_terminal(job_id, "completed")
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "promoted")
+        self.assertEqual(snapshot.generation, state.target)
+        self.assertEqual(self.model_calls(), 2)
         self.assertFalse(self.private_database.exists())
 
     def model_calls(self):

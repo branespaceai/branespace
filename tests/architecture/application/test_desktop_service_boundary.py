@@ -158,10 +158,56 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
             "Ordinary Open/Start cannot clear this update hold",
             "selected-storage admission",
             "Re-registration grants no download trust",
-            "ADR-175's separate browser confirmation",
+            "Standalone re-registration remains a distinct explicit native operation",
         ):
             self.assertIn(clause, text)
         self.assertIn("re-registration clarification", (ROOT / "docs/adr/README.md").read_text())
+
+    def test_normal_updates_retain_work_storage_and_package_ownership(self):
+        decisions = ROOT / "docs/adr/decisions"
+        runtime = " ".join(
+            (
+                decisions
+                / "surfaces"
+                / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        storage = " ".join(
+            (decisions / "substrate" / "ADR-175-startup-selected-core-storage-adapters.md")
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Owner-approved normal update amendment, 2026-10-16",
+            "Amended by ADR-175 on 2026-10-16",
+            "forceful shutdown is not readiness",
+            "Busy, unreachable or unknown active consumers postpone before mutation",
+            "before loading replaceable code",
+            "pending record surviving hook gaps and reboot",
+            "Only verified completion or explicit repair clears that hold",
+            "neither execute user-supplied commands nor load candidate Python as root",
+            "restart only previously running instances",
+            "No second approval or manual Resume is required for compatible success",
+            "Private instance data remains until a separate explicit deletion action",
+        ):
+            self.assertIn(clause, runtime)
+        for clause in (
+            "Owner-approved in-place amendment, 2026-10-16",
+            "for the already selected provider, destination, namespace and store identity",
+            "backup/recovery prerequisites before replacing files",
+            "Existing maintenance exclusion and canonical admission receipts",
+            "routine compatible success needs no separate browser confirmation or Resume",
+            "destructive/incompatible or unknown migration",
+            "No schema downgrade, restoration or uncertain maintenance replay is delegated",
+            "ADR-174's explicit drain and transaction barrier",
+        ):
+            self.assertIn(clause, storage)
+        self.assertIn(
+            "owner-approved normal update amendment", (ROOT / "docs/adr/README.md").read_text()
+        )
+        self.assertIn("approved normal update boundary", (ROOT / ".github/SECURITY.md").read_text())
 
     def test_prepared_tls_defaults_are_explicit_at_every_python_child_boundary(self):
         for relative in (

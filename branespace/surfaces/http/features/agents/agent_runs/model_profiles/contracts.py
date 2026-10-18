@@ -7,6 +7,10 @@ from typing import Any, Protocol
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
 
 
+class AgentRunCommandAdmissionPaused(RuntimeError):
+    """This command was not admitted while an application update hold was active."""
+
+
 @dataclass(frozen=True, slots=True)
 class AgentRunCommandProjection:
     command_name: str

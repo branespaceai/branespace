@@ -11,6 +11,8 @@ def selected_agent_activity_reader(home, *, storage_provider=None):
 
     def has_pending_activity():
         with provider.session(readonly=True) as session, session.read_snapshot():
-            return session.plugin_activity.has_pending_agent_activity()
+            return session.plugin_activity.has_pending_agent_activity() or bool(
+                session.routing_attempts.pending()
+            )
 
     return has_pending_activity

@@ -14,6 +14,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
+    AgentRunCommandAdmissionPaused,
     AgentRunCommandProjection,
     AgentRunModelAuthorityEndpoint,
     AgentRunModelAuthorityEndpointOutcomeUnknown,
@@ -239,15 +240,18 @@ async def post_agent_run(
         headers=NO_STORE_HEADERS,
     )
 
-    projection = await run_in_threadpool(
-        command.invoke,
-        authority_scope=authority.authority_scope,
-        idempotency_key=validated_idempotency_key,
-        agent_provider_id=agent_provider_id,
-        model_provider_id=model_provider_id,
-        model_id=model_id,
-        request_payload=invocation_request.request.model_dump(mode="json"),
-    )
+    try:
+        projection = await run_in_threadpool(
+            command.invoke,
+            authority_scope=authority.authority_scope,
+            idempotency_key=validated_idempotency_key,
+            agent_provider_id=agent_provider_id,
+            model_provider_id=model_provider_id,
+            model_id=model_id,
+            request_payload=invocation_request.request.model_dump(mode="json"),
+        )
+    except AgentRunCommandAdmissionPaused:
+        raise_http_error(503, "Branespace is preparing an update. This run was not started.")
     response = AgentRunCommandResponse.from_projection(projection)
     return JSONResponse(
         status_code=status_code_for_projection(projection),

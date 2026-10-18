@@ -76,6 +76,37 @@ class LinuxPythonInputTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.output.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((self.output / "PYTHON.json").stat().st_mode), 0o600)
 
+    def test_explicit_x86_64_input_retains_its_own_source_and_native_identity(self):
+        self.metadata["target_triple"] = python_input.X86_64_TARGET
+        self.write_archive(machine=62)
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        with patch.object(python_input, "X86_64_SOURCE_SHA256", digest):
+            report = python_input.capture_python_input(
+                self.archive, self.output, architecture="x86_64"
+            )
+        self.assertEqual(report["architecture"], "x86_64")
+        self.assertEqual(report["target"], python_input.X86_64_TARGET)
+        self.assertEqual(report["source"]["url"], python_input.X86_64_SOURCE_URL)
+        self.assertEqual(report["elf_architecture_ids"], [62])
+        self.assertEqual(report["blockers"], [])
+        with self.assertRaisesRegex(ReleaseValidationError, "identity"):
+            python_input.inspect_python_input(self.archive)
+
+    def test_x86_64_selection_requires_its_pin_and_matching_elf(self):
+        self.metadata["target_triple"] = python_input.X86_64_TARGET
+        self.write_archive(machine=183)
+        with self.assertRaisesRegex(ReleaseValidationError, "digest"):
+            python_input.inspect_python_input(self.archive, architecture="x86_64")
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        with patch.object(python_input, "X86_64_SOURCE_SHA256", digest):
+            report = python_input.inspect_python_input(self.archive, architecture="x86_64").report
+        self.assertIn({"code": "native_architecture_mismatch"}, report["blockers"])
+
+    def test_unknown_architecture_is_rejected_before_reading_an_archive(self):
+        with self.assertRaisesRegex(ReleaseValidationError, "architecture"):
+            python_input.capture_python_input(self.archive, self.output, architecture="x86_64_v3")
+        self.assertFalse(self.output.exists())
+
     def test_changed_archive_fails_before_capturing_anything(self):
         self.write_archive()
         with self.archive.open("ab") as stream:

@@ -281,6 +281,13 @@ the choice applies across engines and releases. No new number, normative compani
 or identity retirement is needed. Their existing scopes remain coherent after
 consolidation review; implementation and qualification remain separate.
 
+Its owner-approved 2026-10-16 amendment permits an exact ADR-162 update action to
+delegate compatible admission of the already selected storage provider and store.
+Forward-maintenance scope and provider backup/recovery prerequisites precede file
+replacement; exclusion and canonical receipts remain mandatory. Other provider or
+destination choices, incompatible/unknown maintenance and uncertain completion
+retain guided recovery. Managed ADR-174 authority and restoration are unchanged.
+
 The 2026-10-05 admission review found three independent decisions: person/resource
 authority, managed deployment ownership and startup persistence trust. Folding
 these into local transport or SQLite mechanics would hide new authority. Their
@@ -1212,20 +1219,31 @@ stays private to the current user. Inert catalogue reads grant no activation;
 root ownership grants no acquisition trust, qualification or personal replacement
 authority over package files. No new ADR identity or companion is introduced.
 
-The 2026-10-14 re-registration clarification binds explicit personal app-update
-review to the inspected old/new selections at unchanged installation paths and
-identity. Verification and settled shutdown precede atomic replacement; a private
-attention hold blocks login and ordinary Open/Start until explicit, storage-checked
-resume. ADR-175 still owns maintenance. No download trust, app file replacement,
-effect replay, rollback, new ADR identity or companion is introduced by re-registration.
-The subsequent owner-directed local replacement amendment admits a distinct native
-operation for one registered personal instance at the fixed user app path. Exact
-old/candidate bytes and registration bind consent; shared registrations or unknown
-active consumers refuse. A verified staged candidate, settled shutdown, runtime
-exclusion and startup hold precede atomic bundle exchange with the previous bundle
-retained. Exact file positions reconcile interruption without blind exchange replay
-or reversal. The private receipt grants no release selection, storage maintenance,
-download trust or package-manager ownership; those existing owners remain unchanged.
+The 2026-10-14 re-registration clarification and single-instance local replacement
+remain bounded standalone helpers. The owner-approved normal update amendment of
+2026-10-16 supersedes their manual re-registration/storage-review/resume sequence
+for compatible updates. One Update or native package command binds exact old/new
+selections and all affected registrations, fences intake, waits for owner settlement,
+replaces files through their installation owner, admits compatible selected storage,
+then re-registers and restarts only previously running instances at stable origins.
+Busy or unreachable consumers postpone before mutation; forceful shutdown is not
+readiness. Shared custody starts before loading replaceable code and spans unpack,
+hook gaps and reboot through a protected pending record. Only verified completion
+or explicit repair releases it. Minimal consumer records contain no private data
+or executable commands; same-user coordinators retain runtime/storage authority.
+Uninstall retires exact startup registrations and retains private data. Downloads,
+channel trust, new permissions, replay and automatic schema rollback are separate.
+
+This coordinated ADR-162/175 amendment passes the admission gate: ordinary native
+updates force the choice now (**concrete pressure**); package custody and bounded
+maintenance delegation are **durable**, independent of a manager or platform
+(**stability**). Manual preparation fails the required experience; immutable
+generations avoid in-place replacement but retain cleanup/schema duties; deferral
+leaves updates unfinished (**alternatives**). Existing installed-runtime and
+selected-storage anchors own the boundaries (**novelty**, **ownership**); ADR-164
+still owns settlement and ADR-174 managed authority. No new or retired identity,
+normative companion or LEGACY-MAP change is needed. Acceptance authorizes R&D
+implementation, not release qualification or repository/channel trust.
 
 The owner-approved 2026-10-14 application acquisition amendment adds a separate
 macOS download boundary before that local replacement. Exact bytes/coordinates,

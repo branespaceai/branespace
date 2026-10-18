@@ -14,6 +14,7 @@ import json
 import platform
 import shutil
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from tools.release_foundation.bundle_io import read_regular_input
@@ -35,10 +36,16 @@ WHEEL_FILENAME = (
 )
 WHEEL_SHA256 = "cf18797a12e70474e1b7f5027deeeccea816372497e3ff2d46b15bec2d18a0cc"
 EXTENSION = "pyodbc.cpython-314-aarch64-linux-gnu.so"
+X86_64_WHEEL_FILENAME = (
+    "pyodbc-5.3.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+)
+X86_64_WHEEL_SHA256 = "08b2439500e212625471d32f8fde418075a5ddec556e095e5a4ba56d61df2dc6"
+X86_64_EXTENSION = "pyodbc.cpython-314-x86_64-linux-gnu.so"
+ARCHITECTURES = ("aarch64", "x86_64")
 LIBRARY = "pyodbc.libs/libodbc.so.2"
 DIST_INFO = "pyodbc-5.3.0.dist-info"
 RPATH = "$ORIGIN/pyodbc.libs"
-CONFIGURE_OPTIONS = (
+_COMMON_CONFIGURE_OPTIONS = (
     "--prefix=/branespace-native",
     "--sysconfdir=/etc",
     "--with-included-ltdl",
@@ -48,6 +55,8 @@ CONFIGURE_OPTIONS = (
     "--disable-gui",
     "CC=/usr/bin/gcc",
     "CXX=/usr/bin/g++",
+)
+CONFIGURE_OPTIONS = _COMMON_CONFIGURE_OPTIONS + (
     "CFLAGS=-O2 -march=armv8-a",
     "CXXFLAGS=-O2 -march=armv8-a",
 )
@@ -63,14 +72,59 @@ _EXTENSION_NEEDED = {
 _EXTENSION_VERSIONS = {"CXXABI_1.3", "GCC_3.0", "GLIBC_2.17"}
 
 
+@dataclass(frozen=True)
+class ODBCInputTarget:
+    architecture: str
+    filename: str
+    sha256: str
+    extension: str
+    elf_machine: int
+    consumer_versions: frozenset[str]
+    manager_versions: frozenset[str]
+    configure_options: tuple[str, ...]
+
+
+def input_for_architecture(architecture: str) -> ODBCInputTarget:
+    """Select examined native bytes and ABI; a filename cannot select its own policy."""
+    if architecture == "aarch64":
+        return ODBCInputTarget(
+            architecture,
+            WHEEL_FILENAME,
+            WHEEL_SHA256,
+            EXTENSION,
+            183,
+            frozenset(_EXTENSION_VERSIONS),
+            frozenset({"GLIBC_2.17"}),
+            CONFIGURE_OPTIONS,
+        )
+    if architecture == "x86_64":
+        return ODBCInputTarget(
+            architecture,
+            X86_64_WHEEL_FILENAME,
+            X86_64_WHEEL_SHA256,
+            X86_64_EXTENSION,
+            62,
+            frozenset({"CXXABI_1.3", "GCC_3.0", "GLIBC_2.2.5", "GLIBC_2.14"}),
+            frozenset({"GLIBC_2.3", "GLIBC_2.3.2", "GLIBC_2.2.5", "GLIBC_2.17", "GLIBC_2.14"}),
+            _COMMON_CONFIGURE_OPTIONS
+            + (
+                "CFLAGS=-O2 -march=x86-64 -mtune=generic",
+                "CXXFLAGS=-O2 -march=x86-64 -mtune=generic",
+            ),
+        )
+    raise ReleaseValidationError("Linux pyodbc input architecture is not supported")
+
+
 def _digest(contents: bytes) -> str:
     return hashlib.sha256(contents).hexdigest()
 
 
-def _require_extension(facts: dict[str, object], *, relocated: bool) -> None:
+def _require_extension(
+    facts: dict[str, object], *, target: ODBCInputTarget, relocated: bool
+) -> None:
     if (
         set(facts["needed"]) != _EXTENSION_NEEDED
-        or set(facts["versions"]) != _EXTENSION_VERSIONS
+        or set(facts["versions"]) != target.consumer_versions
         or facts["search_paths"] != ([RPATH] if relocated else [])
         or facts["sonames"]
     ):
@@ -78,19 +132,20 @@ def _require_extension(facts: dict[str, object], *, relocated: bool) -> None:
 
 
 def prepare_pyodbc(
-    wheel: LockedWheel, *, unixodbc_source: Path, workspace: Path
+    wheel: LockedWheel, *, unixodbc_source: Path, workspace: Path, architecture: str = "aarch64"
 ) -> tuple[LockedWheel, dict[str, object]]:
     """Build and derive from exact inputs, preserving the wheel's existing ABI floor."""
+    target = input_for_architecture(architecture)
     if (
         platform.system() != "Linux"
-        or platform.machine() != "aarch64"
+        or platform.machine() != target.architecture
         or platform.libc_ver()[0] != "glibc"
-        or wheel.filename != WHEEL_FILENAME
-        or wheel.sha256 != WHEEL_SHA256
+        or wheel.filename != target.filename
+        or wheel.sha256 != target.sha256
         or wheel.version != "5.3.0"
     ):
         raise ReleaseValidationError(
-            "Linux pyodbc requires its reviewed native glibc/aarch64 input"
+            f"Linux pyodbc requires its reviewed native glibc/{architecture} input"
         )
     if locked_wheel_scripts(wheel):
         raise ReleaseValidationError("Linux pyodbc must not install standalone scripts")
@@ -104,9 +159,11 @@ def prepare_pyodbc(
     tree.mkdir(mode=0o700)
     with zipfile.ZipFile(io.BytesIO(wheel.contents)) as archive:
         archive.extractall(tree)  # Validated by the complete locked wheel/RECORD check above.
-    extension = tree / EXTENSION
-    before = native.inspect_elf(extension, workspace=work, label="input-extension")
-    _require_extension(before, relocated=False)
+    extension = tree / target.extension
+    before = native.inspect_elf(
+        extension, workspace=work, label="input-extension", expected_machine=target.elf_machine
+    )
+    _require_extension(before, target=target, relocated=False)
     if (tree / "pyodbc.libs").exists():
         raise ReleaseValidationError("pyodbc already contains an unreviewed native directory")
     source = extract_unixodbc_source(contents, work / "source")
@@ -128,17 +185,19 @@ def prepare_pyodbc(
         .strip()
     )
     native.run(
-        [str(source / "configure"), *CONFIGURE_OPTIONS],
+        [str(source / "configure"), *target.configure_options],
         workspace=build,
         label="configure",
-        timeout=120,
+        timeout=240,
     )
     native.run(["/usr/bin/make", "-j2"], workspace=build, label="make", timeout=240)
     built = build / "DriverManager/.libs/libodbc.so.2.0.0"
-    manager = native.inspect_elf(built, workspace=build, label="manager")
+    manager = native.inspect_elf(
+        built, workspace=build, label="manager", expected_machine=target.elf_machine
+    )
     if (
         set(manager["needed"]) != _MANAGER_NEEDED
-        or set(manager["versions"]) != {"GLIBC_2.17"}
+        or set(manager["versions"]) != target.manager_versions
         or manager["search_paths"]
         or manager["sonames"] != ["libodbc.so.2"]
     ):
@@ -152,18 +211,20 @@ def prepare_pyodbc(
         workspace=work,
         label="relocate-extension",
     )
-    after = native.inspect_elf(extension, workspace=work, label="derived-extension")
-    _require_extension(after, relocated=True)
+    after = native.inspect_elf(
+        extension, workspace=work, label="derived-extension", expected_machine=target.elf_machine
+    )
+    _require_extension(after, target=target, relocated=True)
     recipe = {
         "source": {"url": UNIXODBC_URL, "sha256": UNIXODBC_SHA256, "version": UNIXODBC_VERSION},
-        "architecture": "aarch64",
+        "architecture": target.architecture,
         "system_configuration": "/etc",
         "host": {"libc": list(platform.libc_ver()), "kernel": platform.release()},
         "compiler": compiler,
         "patcher": patcher,
         "elf_reader": reader,
         "build": {
-            "configure_options": list(CONFIGURE_OPTIONS),
+            "configure_options": list(target.configure_options),
             "make_arguments": ["-j2"],
             "out_of_tree": True,
         },
@@ -174,7 +235,7 @@ def prepare_pyodbc(
         "release_qualified": False,
         "license_policy_approved": False,
     }
-    changes = {EXTENSION: extension.read_bytes(), LIBRARY: (tree / LIBRARY).read_bytes()}
+    changes = {target.extension: extension.read_bytes(), LIBRARY: (tree / LIBRARY).read_bytes()}
     changes.update(
         source_notice_payloads(
             contents,
@@ -200,6 +261,7 @@ def prepare_pyodbc(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=ARCHITECTURES, default="aarch64")
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--unixodbc-source", type=Path, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
@@ -217,7 +279,10 @@ def main() -> int:
         wheel = LockedWheel(args.wheel.name, "5.3.0", _digest(contents), contents)
         args.workspace.mkdir(mode=0o700)
         derived, report = prepare_pyodbc(
-            wheel, unixodbc_source=args.unixodbc_source, workspace=args.workspace
+            wheel,
+            unixodbc_source=args.unixodbc_source,
+            workspace=args.workspace,
+            architecture=args.architecture,
         )
         args.output.mkdir(mode=0o700)
         artifact = args.output / derived.filename

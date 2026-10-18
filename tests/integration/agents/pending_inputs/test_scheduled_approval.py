@@ -53,7 +53,10 @@ class ScheduledApprovalTests(unittest.TestCase):
     def test_routed_occurrence_links_acceptance_atomically_and_preserves_mcp_consent(self):
         self.exercise(routed=True)
 
-    def exercise(self, *, routed):
+    def test_update_pause_preserves_scheduled_run_http_consent_and_one_effect(self):
+        self.exercise(routed=False, http_pause=True)
+
+    def exercise(self, *, routed, http_pause=False):
         f = worker.FunctionToolHostedWebEndpointTests()
         self.addCleanup(f.doCleanups)
         f.setUp()
@@ -164,6 +167,7 @@ class ScheduledApprovalTests(unittest.TestCase):
         )
         scheduler.start()
         cached = []
+        http_holds = []
 
         def submit(**changes):
             if cached:
@@ -314,10 +318,21 @@ class ScheduledApprovalTests(unittest.TestCase):
             f.f.session = execution._session
             f.f.registry = execution.presentation_registry
             f.f.f.session_id = turn.session_id
+            if http_pause:
+                gate = client.app.state.http_update_admission
+                http_holds.append(gate.pause_for_update())
+                denied = client.post("/api/v1/scheduled-tasks", json=command, headers=headers)
+                self.assertEqual(denied.status_code, 503, denied.text)
+                self.assertEqual(denied.json()["code"], "runtime_update_pending")
             return cached[0]
 
         f.submit = submit
         f.exercise_hosted_tool_worker(retire=False, terminal_from_history=True)
+        if http_pause:
+            gate = client.app.state.http_update_admission
+            self.assertEqual(len(http_holds), 1)
+            self.assertTrue(gate.seal_for_update(http_holds[0]))
+            gate.resume_after_update(http_holds[0])
         # The running clock retires presentation custody after completion.
         # Read the durable result independently, and require old controls to fail.
         deadline = time.monotonic() + 5
@@ -368,6 +383,10 @@ class _ScheduledModelHandler(foundation._OllamaHandler):
             )
         elif self.path in ("/api/generate", "/api/chat"):
             self.server.inference_calls += 1
+            self.server.inference_entered.set()
+            if not self.server.inference_release.wait(20):
+                self.send_error(503)
+                return
             response = "Scheduled answer."
             if body.get("system"):
                 self.server.classifier_calls += 1
@@ -393,11 +412,15 @@ def _scheduled_model():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _ScheduledModelHandler)
     server.inference_calls = 0
     server.classifier_calls = 0
+    server.inference_entered = threading.Event()
+    server.inference_release = threading.Event()
+    server.inference_release.set()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         yield server, f"http://127.0.0.1:{server.server_port}"
     finally:
+        server.inference_release.set()
         server.shutdown()
         server.server_close()
         thread.join(5)
@@ -458,7 +481,7 @@ class _NormalScheduledWorkflow:
     def test_routed_due_turn_completes_once_and_survives_normal_restart(self):
         self.exercise_normal_workflow(revoked=False, routed=True)
 
-    def exercise_normal_workflow(self, *, revoked, routed=False):
+    def exercise_normal_workflow(self, *, revoked, routed=False, update_pause=False):
         roots = foundation.stage_first_run_bundle_catalogs(self.home / "catalogs")
         if routed:
             router_root = self.home / "catalogs/router"
@@ -535,7 +558,26 @@ class _NormalScheduledWorkflow:
                     self.request(
                         client, "DELETE", "/api/v1/agent-runs/model-authority", json=authority
                     )
+                if update_pause:
+                    hold = scheduler.pause_for_update()
+                    self.wait_for_update_pause(scheduler, hold)
                 now[0] += timedelta(hours=1)
+                if update_pause:
+                    scheduler.tick()
+                    time.sleep(1.1)  # Include the real host clock while the task is due.
+                    held = self.request(client, "GET", "/api/v1/scheduled-tasks")
+                    self.assertEqual(held["tasks"][0]["occurrences"], [])
+                    self.assertEqual(model.inference_calls, 0)
+                    model.inference_release.clear()
+                    try:
+                        scheduler.resume_after_update(hold)
+                        self.assertTrue(model.inference_entered.wait(15))
+                        hold = scheduler.pause_for_update()
+                        self.assertFalse(scheduler.update_pause_settled(hold))
+                        admission = client.app.state.services.agent_run_command._lifecycle_admission
+                        self.assertIsNone(admission.try_pause_for_update())
+                    finally:
+                        model.inference_release.set()
                 deadline = time.monotonic() + 75
                 while time.monotonic() < deadline:
                     snapshot = self.request(client, "GET", "/api/v1/scheduled-tasks")
@@ -554,6 +596,12 @@ class _NormalScheduledWorkflow:
                 self.assertEqual(occurrence["state"], expected_state)
                 session_id, turn_id = occurrence["session_id"], occurrence["turn_id"]
                 self.assert_turn(client, session_id, turn_id, revoked=revoked)
+                if update_pause:
+                    self.wait_for_update_pause(scheduler, hold)
+                    agent_hold = admission.try_pause_for_update()
+                    self.assertIsNotNone(agent_hold)
+                    admission.resume_after_update(agent_hold)
+                    scheduler.resume_after_update(hold)
                 scheduler.tick()
                 self.assertEqual(model.inference_calls, expected_calls)
                 self.assertEqual(model.classifier_calls, 1 if routed else 0)
@@ -578,6 +626,12 @@ class _NormalScheduledWorkflow:
                 self.assert_turn(client, session_id, turn_id, revoked=revoked)
                 self.assertEqual(model.inference_calls, expected_calls)
                 self.assertEqual(model.classifier_calls, 1 if routed else 0)
+
+    def wait_for_update_pause(self, scheduler, hold):
+        deadline = time.monotonic() + 5
+        while not scheduler.update_pause_settled(hold) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(scheduler.update_pause_settled(hold))
 
     def onboard(self, client, model_url):
         selection = {
@@ -689,6 +743,12 @@ class _NormalScheduledWorkflow:
 
 
 class NormalSQLiteSchedulingTests(_NormalScheduledWorkflow, unittest.TestCase):
+    def test_postponed_update_during_routing_finishes_exactly_once(self):
+        self.exercise_normal_workflow(revoked=False, routed=True, update_pause=True)
+
+    def test_postponed_update_allows_running_turn_to_finish_and_never_replays_it(self):
+        self.exercise_normal_workflow(revoked=False, update_pause=True)
+
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "home"
         initialize_selected_core(self.home)

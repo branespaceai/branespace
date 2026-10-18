@@ -30,6 +30,7 @@ from branespace.app.services.agents.tools.authority.consent_management import (
 )
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
+    PluginLifecycleUpdatePaused,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProof,
@@ -157,7 +158,7 @@ class AppFunctionToolWebEndpoint:
         _routing_attempt_id=None,
         **surface,
     ):
-        with self._lifecycle_admission.agent_activity(), _errors():
+        with _errors(), self._lifecycle_admission.agent_activity():
             surface = self.require_surface(**surface)
             key = validate_idempotency_key(idempotency_key)
             command = dict(
@@ -583,6 +584,7 @@ def _errors():
         raise FunctionToolWebEndpointConflict() from None
     except (
         FunctionToolWebTurnUnavailable,
+        PluginLifecycleUpdatePaused,
         FunctionToolPresenterUnavailable,
         RememberedConsentManagementUnavailable,
         ComputerArtifactApprovalUnavailable,

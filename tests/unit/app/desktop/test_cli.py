@@ -9,6 +9,7 @@ from branespace.app.cli.commands.desktop import application as command
 from branespace.app.cli.main import main, parse_args
 from branespace.app.runtime.desktop import application
 from branespace.app.runtime.desktop.files import DesktopServiceError
+from branespace.app.runtime.desktop.launchd import LaunchAgent
 from branespace.app.runtime.desktop.runner import read_state
 from tests.unit.app.desktop.fixtures import prepared
 
@@ -41,10 +42,56 @@ class DesktopCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(
             json.loads(output.getvalue()),
-            {"state": "prepared", "reason": "", "start_at_login": False},
+            {
+                "state": "prepared",
+                "reason": "",
+                "start_at_login": False,
+                "background_registered": False,
+            },
         )
         storage.assert_not_called()
         self.assertFalse(paths.selection.exists())
+
+    def test_desktop_disable_uses_existing_removal_without_storage_admission(self):
+        paths, selected = prepared(self)
+        LaunchAgent(paths).publish(selected)
+        output = io.StringIO()
+        with (
+            patch.object(command, "paths_for", return_value=paths),
+            patch.object(application, "app_spec", return_value=selected.spec),
+            patch.object(application.management, "_stop") as stop,
+            patch.object(application, "stop_foreground") as foreground,
+            patch.object(application, "running_origin", return_value=None),
+            patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
+            contextlib.redirect_stdout(output),
+        ):
+            code = main(
+                [
+                    "shell",
+                    "desktop",
+                    "disable",
+                    "--resources",
+                    str(paths.home.parent),
+                    "--home",
+                    str(paths.home),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {
+                "state": "prepared",
+                "reason": "",
+                "start_at_login": False,
+                "background_registered": False,
+            },
+        )
+        self.assertFalse(paths.selection.exists())
+        self.assertFalse(paths.plist.exists())
+        self.assertTrue(paths.home.is_dir())
+        stop.assert_called_once_with(paths)
+        foreground.assert_called_once_with(paths)
+        storage.assert_not_called()
 
     def test_linux_desktop_cannot_inspect_or_execute_macos_bundle_replacement(self):
         paths, _ = prepared(self, platform="linux")

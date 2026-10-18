@@ -53,6 +53,7 @@ def register_app_parser(commands, *, add_home_argument) -> None:
             "status",
             "open",
             "enable",
+            "disable",
             "stop",
             "pair",
             "storage-review",
@@ -117,6 +118,9 @@ def run_app_command(args) -> int:
             result = {"state": "opened"}
         elif args.action == "enable":
             application.enable_background(paths, spec)
+            result = application.observation(paths, spec)
+        elif args.action == "disable":
+            application.disable_background(paths, spec)
             result = application.observation(paths, spec)
         elif args.action == "resume":
             application.resume_background(paths, spec)

@@ -16,6 +16,10 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.update_admission import (
+    update_continuation,
+    update_observation,
+)
 from branespace.surfaces.http.features.agents.agent_runs.sequential.routes import (
     NO_STORE_HEADERS,
     raise_http_error,
@@ -191,6 +195,7 @@ async def read_function_tool_submission(session_id: str, request: Request, contr
     "/api/v1/agent-sessions/{session_id}/function-tool-turns/{turn_id}/initial-consent",
     response_model=FunctionToolInitialResponse,
 )
+@update_observation
 async def initial_function_tool_consent(
     session_id: str, turn_id: str, request: Request, controls: Controls
 ):
@@ -219,6 +224,7 @@ async def initial_function_tool_consent(
     "/api/v1/agent-sessions/{session_id}/function-tool-turns/{turn_id}/initial-consent/{challenge_id}/{decision}",
     response_model=FunctionToolInitialDecisionResponse,
 )
+@update_continuation
 async def decide_initial_function_tool_consent(
     session_id: str,
     turn_id: str,
@@ -255,6 +261,7 @@ async def decide_initial_function_tool_consent(
     "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/presenter-session",
     response_model=FunctionToolPresenterResponse,
 )
+@update_continuation
 async def function_tool_presenter_session(job_id: str, request: Request, controls: Controls):
     _, endpoint, surface = controls
     _id(job_id)
@@ -275,6 +282,7 @@ async def function_tool_presenter_session(job_id: str, request: Request, control
     "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/presenter-session/{tool_presenter_session_id}",
     response_model=FunctionToolPresenterRetirementResponse,
 )
+@update_continuation
 async def retire_function_tool_presenter_session(
     job_id: str, tool_presenter_session_id: str, request: Request, controls: Controls
 ):
@@ -299,6 +307,7 @@ async def retire_function_tool_presenter_session(
     "/api/v1/agent-runs/{job_id}/function-tool-operation-approval",
     response_model=FunctionToolApprovalResponse,
 )
+@update_observation
 async def function_tool_operation_approval(job_id: str, request: Request, controls: Controls):
     _, endpoint, surface = controls
     _id(job_id)
@@ -324,6 +333,7 @@ async def function_tool_operation_approval(job_id: str, request: Request, contro
     "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/{approval_id}/{decision}",
     response_model=FunctionToolOperationDecisionResponse,
 )
+@update_continuation
 async def decide_function_tool_operation(
     job_id: str, approval_id: str, decision: str, request: Request, controls: Controls
 ):
@@ -354,6 +364,7 @@ async def decide_function_tool_operation(
     "/api/v1/agent-runs/{job_id}/computer-artifact-approval",
     response_model=ComputerArtifactApprovalResponse,
 )
+@update_observation
 async def computer_artifact_approval(job_id: str, request: Request, controls: Controls):
     _, endpoint, surface = controls
     _id(job_id)
@@ -379,6 +390,7 @@ async def computer_artifact_approval(job_id: str, request: Request, controls: Co
     "/api/v1/agent-runs/{job_id}/computer-artifact-approvals/{approval_id}/decisions",
     response_model=ComputerArtifactDecisionResponse,
 )
+@update_continuation
 async def decide_computer_artifact(
     job_id: str, approval_id: str, request: Request, controls: Controls
 ):

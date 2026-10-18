@@ -29,12 +29,39 @@ SOURCE_URL = (
     "cpython-3.14.8%2B20261013-aarch64-unknown-linux-gnu-pgo%2Blto-full.tar.zst"
 )
 SOURCE_SHA256 = "45fe97bf0d07d7cef3fee5f1cab6e4a7d7e99a22e0d5f842e005ef61a9656c73"
+X86_64_TARGET = "x86_64-unknown-linux-gnu"
+X86_64_SOURCE_URL = (
+    "https://github.com/astral-sh/python-build-standalone/releases/download/20261013/"
+    "cpython-3.14.8%2B20261013-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst"
+)
+X86_64_SOURCE_SHA256 = "6ea47477c59736c51914214a1608cc4fceb37a238e5b0ba6bb351bb665d6aca6"
+ARCHITECTURES = ("aarch64", "x86_64")
 MAX_MEMBERS = 10_000
 MAX_UNPACKED_BYTES = 512 * 1024 * 1024
 MAX_METADATA_BYTES = 512 * 1024
 MAX_LICENSE_BYTES = 256 * 1024
 _LICENSE_PATH = re.compile(r"licenses/[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 _GLIBC_FEATURE = re.compile(r"glibc-max-symbol-version:([0-9]+\.[0-9]+)\Z")
+
+
+@dataclass(frozen=True)
+class PythonInputTarget:
+    architecture: str
+    triple: str
+    source_url: str
+    source_sha256: str
+    elf_machine: int
+
+
+def input_for_architecture(architecture: str) -> PythonInputTarget:
+    """Select one reviewed input; never infer a target from untrusted metadata."""
+    if architecture == "aarch64":
+        return PythonInputTarget(architecture, TARGET, SOURCE_URL, SOURCE_SHA256, 183)
+    if architecture == "x86_64":
+        return PythonInputTarget(
+            architecture, X86_64_TARGET, X86_64_SOURCE_URL, X86_64_SOURCE_SHA256, 62
+        )
+    raise ReleaseValidationError("Linux Python input architecture is not supported")
 
 
 @dataclass(frozen=True)
@@ -74,14 +101,14 @@ def _read_member(stream: tarfile.TarFile, member: tarfile.TarInfo, maximum: int)
     return contents
 
 
-def _metadata(raw: bytes) -> dict:
+def _metadata(raw: bytes, *, target: str = TARGET) -> dict:
     try:
         value = json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
     except (ValueError, UnicodeError, RecursionError) as error:
         raise ReleaseValidationError("Python metadata is not a unique-key JSON object") from error
     expected = {
         "version": "8",
-        "target_triple": TARGET,
+        "target_triple": target,
         "python_version": PYTHON_VERSION,
         "build_options": "pgo+lto",
         "python_exe": "install/bin/python3.14",
@@ -121,12 +148,13 @@ def _license_references(metadata: dict) -> set[str]:
 
 
 def inspect_python_input(
-    path: Path, *, notice_inputs: NoticeInputs | None = None
+    path: Path, *, notice_inputs: NoticeInputs | None = None, architecture: str = "aarch64"
 ) -> PythonInputInspection:
     """Inspect captured authenticated bytes without importing the candidate Python."""
+    selected = input_for_architecture(architecture)
     contents = read_regular_input(path, label="standalone Linux CPython archive")
     digest = hashlib.sha256(contents).hexdigest()
-    if digest != SOURCE_SHA256:
+    if digest != selected.source_sha256:
         raise ReleaseValidationError("standalone Linux CPython archive digest differs from its pin")
     metadata_bytes = b""
     licenses: dict[str, bytes] = {}
@@ -172,7 +200,7 @@ def inspect_python_input(
                         )
     except (tarfile.TarError, OSError, EOFError) as error:
         raise ReleaseValidationError("standalone Linux CPython archive is unreadable") from error
-    metadata = _metadata(metadata_bytes)
+    metadata = _metadata(metadata_bytes, target=selected.triple)
     references = _license_references(metadata)
     archive_license_paths = sorted(licenses)
     supplement = inspect_source_notices(notice_inputs) if notice_inputs is not None else None
@@ -198,16 +226,17 @@ def inspect_python_input(
     )
     if not valid_crt:
         blockers.append({"code": "unrecognized_crt_declaration", "values": features})
-    if native_images.get("bin/python3.14") != 183 or any(
-        machine != 183 for machine in native_images.values()
+    if native_images.get("bin/python3.14") != selected.elf_machine or any(
+        machine != selected.elf_machine for machine in native_images.values()
     ):
         blockers.append({"code": "native_architecture_mismatch"})
     report: dict[str, object] = {
         "mode": "R&D input preflight",
         "release_qualified": False,
         "publication_eligible": False,
-        "source": {"url": SOURCE_URL, "sha256": digest, "bytes": len(contents)},
-        "target": TARGET,
+        "source": {"url": selected.source_url, "sha256": digest, "bytes": len(contents)},
+        "target": selected.triple,
+        "architecture": selected.architecture,
         "python_version": PYTHON_VERSION,
         "metadata_sha256": hashlib.sha256(metadata_bytes).hexdigest(),
         "archive_members": len(names),
@@ -238,12 +267,18 @@ def inspect_python_input(
 
 
 def capture_python_input(
-    archive: Path, output: Path, *, notice_inputs: NoticeInputs | None = None
+    archive: Path,
+    output: Path,
+    *,
+    notice_inputs: NoticeInputs | None = None,
+    architecture: str = "aarch64",
 ) -> dict[str, object]:
     """Retain exact provenance texts; report known blockers without repairing claims."""
     if not output.is_absolute() or output.parent.resolve(strict=True) != output.parent:
         raise ReleaseValidationError("Python input capture requires a canonical absolute parent")
-    inspection = inspect_python_input(archive, notice_inputs=notice_inputs)
+    inspection = inspect_python_input(
+        archive, notice_inputs=notice_inputs, architecture=architecture
+    )
     output.mkdir(mode=0o700)  # Existing directories and links are deliberately refused.
     (output / "licenses").mkdir(mode=0o700)
     for relative, contents in inspection.licenses.items():
@@ -264,6 +299,7 @@ def capture_python_input(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=ARCHITECTURES, default="aarch64")
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--build-manifest", type=Path)
@@ -280,6 +316,7 @@ def main() -> int:
             args.archive,
             args.output,
             notice_inputs=NoticeInputs(*sources) if all(sources) else None,
+            architecture=args.architecture,
         )
     except (ReleaseValidationError, OSError) as error:
         parser.exit(2, f"Python input preflight failed: {error}\n")

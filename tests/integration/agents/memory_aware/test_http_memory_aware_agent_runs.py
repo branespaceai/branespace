@@ -54,6 +54,55 @@ from tests.support.http.fakes import StaticStatusService
 
 
 class HttpMemoryAwareAgentRunTests(unittest.TestCase):
+    def test_update_pause_refuses_before_memory_or_agent_invocation(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from branespace.app.server.features.agents.agent_runs.composition import (
+            AppMemoryAwareAgentRunCommand,
+        )
+        from branespace.app.services.extensions.management.lifecycle.admission import (
+            PluginLifecycleAdmission,
+        )
+
+        gate = PluginLifecycleAdmission()
+        command = AppMemoryAwareAgentRunCommand(
+            app_home=Path("/tmp/unused-update-memory-fixture"),
+            storage_provider=object(),
+            plugin_source_roots=(),
+            mounted_runtime=object(),
+            lifecycle_admission=gate,
+        )
+        owner = "branespace.app.server.features.agents.agent_runs.composition"
+        with (
+            patch(owner + ".invoke_memory_aware_agent_run_from_local_http") as invoke,
+            patch(
+                owner + ".memory_aware_agent_run_projection_from_result",
+                return_value=_projection(
+                    memory_recall=RECALL_SELECTIONS,
+                    memory_observe=OBSERVE_SELECTIONS,
+                ),
+            ),
+        ):
+            hold = gate.try_pause_for_update()
+            rejected = self._client(command).post(
+                PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=_request_body()
+            )
+            self.assertEqual(rejected.status_code, 503)
+            self.assertEqual(
+                rejected.json()["detail"],
+                "Branespace is preparing an update. This run was not started.",
+            )
+            self.assert_no_store(rejected)
+            self.assertNotIn(PRIVATE_GOAL, rejected.text)
+            invoke.assert_not_called()
+            gate.resume_after_update(hold)
+            accepted = self._client(command).post(
+                PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=_request_body()
+            )
+            self.assertEqual(accepted.status_code, 200)
+            self.assertEqual(invoke.call_count, 1)
+
     def test_strict_request_forwards_exact_ordered_profile_and_returns_typed_output(
         self,
     ) -> None:

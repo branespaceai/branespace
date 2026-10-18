@@ -8,7 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tools.web_shell.linux import desktop_ui as ui
+from tools.web_shell.native import desktop_ui as ui
 
 
 class Child:
@@ -118,6 +118,70 @@ class DesktopWindowTests(unittest.TestCase):
         self.window.close()
         self.assertNotIn("stop", [r[0] for r in self.requests])
         self.assertFalse(child.terminated)
+
+    def test_disable_requires_confirmation_and_observed_registration(self):
+        self.deliver("prepared", start_at_login=False, background_registered=False)
+        self.assertTrue(self.window.buttons["disable"].instate(["disabled"]))
+        self.window.disable()
+        self.window.dialogs.askokcancel.assert_not_called()
+        self.deliver("stopped", start_at_login=False, background_registered=True)
+        self.assertFalse(self.window.buttons["disable"].instate(["disabled"]))
+        self.window.dialogs.askokcancel.return_value = False
+        self.window.buttons["disable"].invoke()
+        self.assertNotIn("disable", [r[0] for r in self.requests])
+        self.window.dialogs.askokcancel.return_value = True
+        self.window.buttons["disable"].invoke()
+        self.assertEqual(self.requests[-1][0], "disable")
+        self.assertTrue(self.window.busy)
+        self.deliver("prepared", kind="disable", start_at_login=False, background_registered=False)
+        self.deliver("prepared", start_at_login=False, background_registered=False)
+        self.assertEqual(self.window.heading.cget("text"), "Background startup is off")
+        self.assertTrue(self.window.buttons["disable"].instate(["disabled"]))
+        self.assertFalse(self.window.buttons["enable"].instate(["disabled"]))
+        self.commands.spawn.assert_not_called()
+        self.window.buttons["open"].invoke()
+        self.assertEqual(self.commands.spawn.call_args.args[0], "open")
+        self.assertTrue(self.commands.spawn.call_args.kwargs["foreground"])
+
+    def test_disable_failure_never_claims_off_or_retries(self):
+        self.deliver("stopped", start_at_login=True, background_registered=True)
+        self.deliver("opened", kind="action")
+        self.window.buttons["disable"].invoke()
+        self.deliver("needs_attention", kind="action", reason="service_stop_unverified")
+        self.assertTrue(self.window.background_registered)
+        self.assertNotEqual(self.window.heading.cget("text"), "Background startup is off")
+        self.assertEqual([r[0] for r in self.requests].count("disable"), 1)
+        self.window.dialogs.showerror.assert_called_once()
+
+    def test_disable_waits_for_its_foreground_launcher_before_allowing_open(self):
+        self.deliver("prepared", background_registered=False)
+        self.window.open()
+        child = self.window.foreground
+        self.deliver("foreground", background_registered=True, start_at_login=True)
+        self.window.disable()
+        self.assertEqual(self.requests[-1][1], "disable")
+        self.deliver("prepared", kind="disable", background_registered=False, start_at_login=False)
+        self.assertTrue(self.window.busy)
+        self.assertTrue(self.window.buttons["open"].instate(["disabled"]))
+        self.assertFalse(child.terminated)
+        child.returncode = 0
+        self.tick()
+        self.assertFalse(self.window.busy)
+        self.assertIsNone(self.window.foreground)
+        self.assertEqual(self.commands.spawn.call_count, 1)
+        self.deliver("prepared", background_registered=False, start_at_login=False)
+        self.window.buttons["open"].invoke()
+        self.assertEqual(self.commands.spawn.call_count, 2)
+
+    def test_disable_is_unavailable_during_review_or_changed_app(self):
+        for state in ("starting", "reviewing_storage", "app_update_required"):
+            with self.subTest(state=state):
+                self.window.state = state
+                self.window.background_registered = True
+                self.window.render()
+                self.assertTrue(self.window.buttons["disable"].instate(["disabled"]))
+                self.window.disable()
+        self.assertNotIn("disable", [r[0] for r in self.requests])
 
     def test_stale_status_after_action_or_instance_change_is_ignored(self):
         self.deliver("setup_required")

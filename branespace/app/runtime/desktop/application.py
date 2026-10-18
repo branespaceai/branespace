@@ -51,8 +51,9 @@ def app_spec(resources: Path, home: Path) -> WebShellLaunchSpec:
     # A copied virtualenv would retain an external base Python. Both the actual
     # interpreter and prefix must belong to this app's portable runtime.
     runtime = resources / "runtime"
+    executable = runtime / ("python.exe" if sys.platform == "win32" else "bin/python3.14")
     if (
-        Path(sys.executable).absolute() != runtime / "bin/python3.14"
+        Path(sys.executable).absolute() != executable
         or Path(sys.base_prefix).resolve() != runtime.resolve()
         or Path(sys.prefix).resolve() != runtime.resolve()
     ):
@@ -92,6 +93,7 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
             "state": "app_update_required",
             "reason": "",
             "start_at_login": True,
+            "background_registered": True,
             "expected_update": _update_digest(old, replacement),
         }
     if registered:
@@ -103,7 +105,10 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
             result = {**result, "state": "foreground", "reason": ""}
         elif result["reason"] == runner.UPDATE_REVIEW_PENDING:
             result = {**result, "state": "update_review_required"}
-        return {key: result[key] for key in ("state", "reason", "start_at_login")}
+        return {
+            **{key: result[key] for key in ("state", "reason", "start_at_login")},
+            "background_registered": True,
+        }
     origin = running_origin(paths)
     config = paths.home / "config"
     metadata = (
@@ -117,7 +122,12 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
         state = "prepared"
     else:
         state = "setup_required"
-    return {"state": state, "reason": "", "start_at_login": False}
+    return {
+        "state": state,
+        "reason": "",
+        "start_at_login": False,
+        "background_registered": False,
+    }
 
 
 def running_origin(paths: ServicePaths) -> str | None:
@@ -163,6 +173,18 @@ def storage_review_spec(paths: ServicePaths, spec: WebShellLaunchSpec) -> WebShe
         management.stop(paths)
     stop_foreground(paths)
     return replace(spec, storage_setup=True)
+
+
+def disable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> None:
+    """Settle the selected workspace and remove only its login registration."""
+    if not require_same_selection(paths, spec):
+        return
+    with locked(paths.directory / "operator.lock"):
+        if not require_same_selection(paths, spec):
+            return
+        management._stop(paths)
+        stop_foreground(paths)
+        management._remove_registration(paths)
 
 
 def resume_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:

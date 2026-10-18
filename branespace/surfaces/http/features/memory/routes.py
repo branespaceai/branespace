@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.update_admission import update_continuation
 from branespace.surfaces.http.features.memory.contracts import (
     MemoryRevectorizationCancelProjection,
     MemoryRevectorizationEndpoint,
@@ -173,6 +174,7 @@ async def post_memory_revectorization(
 
 
 @router.post("/{job_id}/cancel", response_model=MemoryRevectorizationCancelResponse)
+@update_continuation
 async def post_memory_revectorization_cancel(
     job_id: str,
     services: Annotated[HttpServices, Depends(get_http_services)],
