@@ -1,0 +1,473 @@
+"""Exact update inspection through the candidate and native selected-store ports."""
+
+import hashlib
+import importlib
+import json
+import os
+import unittest
+from contextlib import closing
+from dataclasses import replace
+from uuid import uuid4
+
+from branespace.bootstrap.storage.files import read_bindings
+from branespace.bootstrap.storage.maintenance import read_maintenance
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+    CoreStoreIdentity,
+)
+from branespace.plugin_api.infrastructure.maintenance_v1 import (
+    CoreStorageMaintenanceScope,
+    CoreStorageMigration,
+)
+from tests.integration.substrate.runtime import test_core_storage_maintenance as maintenance
+
+PRELUDE = """
+import json, sys
+from dataclasses import replace
+from pathlib import Path
+from branespace.app.runtime.custody.storage import inspect_selected_core_update
+from branespace.app.runtime.storage.selection import _binding_descriptor
+from branespace.bootstrap.storage.files import read_bindings
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+home = Path(sys.argv[1]).resolve()
+before = read_bindings(home)[1]
+after = replace(before, artifact_digest=_binding_descriptor(before, home).artifact_digest,
+                selection_revision=before.selection_revision + 1)
+"""
+
+
+class SQLiteUpdateInspectionTests(unittest.TestCase):
+    setUp = maintenance.CoreStorageMaintenanceTests.setUp
+    cli = maintenance.CoreStorageMaintenanceTests.cli
+    python = maintenance.CoreStorageMaintenanceTests.python
+    upgrade = maintenance.CoreStorageMaintenanceTests.upgrade
+
+    def state(self):
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
+            return (
+                hashlib.sha256(database_path(self.home).read_bytes()).hexdigest(),
+                read_bindings(self.home),
+                connection.execute("SELECT COUNT(*) FROM events").fetchone()[0],
+            )
+
+    def test_candidate_inspects_forward_scope_without_mutating_live_store(self):
+        self.upgrade()
+        before = self.state()
+        result = self.python(
+            PRELUDE
+            + """
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
+with personal_storage_runtime(home, require_existing=True):
+    result = inspect_selected_core_update(home, before=before, after=after)
+print(json.dumps({"pending": [(m.version, m.name) for m in result.storage.pending],
+                  "intent_matches": result.intent.before == before and result.intent.after == after,
+                  "manifest_matches": result.intent.migration_digest == result.storage.migration_digest}))
+"""
+        )
+        self.assertEqual(
+            json.loads(result.stdout),
+            {
+                "pending": [["9999", "maintenance_probe"]],
+                "intent_matches": True,
+                "manifest_matches": True,
+            },
+        )
+        self.assertEqual(self.state(), before)
+        self.assertIsNone(read_maintenance(self.home))
+
+    def test_code_only_candidate_has_no_schema_work(self):
+        self.upgrade(migration=False)
+        before = self.state()
+        self.python(
+            PRELUDE
+            + """
+scope = inspect_selected_core_update(home, before=before, after=after).storage
+assert scope.pending == () and scope.applied_count == len(scope.migrations)
+"""
+        )
+        self.assertEqual(self.state(), before)
+
+    def test_candidate_cannot_retarget_or_substitute_a_reviewed_artifact(self):
+        self.upgrade()
+        self.python(
+            PRELUDE
+            + """
+for candidate in (replace(after, destination="data/other.db"),
+                  replace(after, artifact_digest="f" * 64),
+                  replace(after, selection_revision=after.selection_revision + 1)):
+    try:
+        inspect_selected_core_update(home, before=before, after=candidate)
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError("Unreviewed candidate was admitted")
+"""
+        )
+
+    def test_exclusive_maintenance_refuses_inspection_before_provider_access(self):
+        self.upgrade()
+        self.python(
+            PRELUDE
+            + """
+from unittest.mock import patch
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+with personal_storage_maintenance(home, require_existing=True), patch(
+    'branespace.app.runtime.custody.storage._selected_provider'
+) as provider:
+    try:
+        inspect_selected_core_update(home, before=before, after=after)
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError("Exclusive maintenance was bypassed")
+    provider.assert_not_called()
+"""
+        )
+
+    def test_unsettled_intent_and_stale_selection_are_not_replayed(self):
+        self.upgrade()
+        self.python(
+            PRELUDE
+            + """
+from branespace.bootstrap.storage.maintenance import CoreStorageMaintenance, stage_maintenance
+from branespace.data_layer.sqlite.runtime.provider_selection import migration_manifest_digest
+stage_maintenance(home, CoreStorageMaintenance(before, after, migration_manifest_digest()))
+try:
+    inspect_selected_core_update(home, before=before, after=after)
+except CoreStorageUnavailable:
+    pass
+else:
+    raise AssertionError("Unsettled maintenance was inspected as a new update")
+"""
+        )
+        self.cli("storage-maintain")
+        self.python(
+            PRELUDE
+            + """
+old = replace(before, artifact_digest=before.initial_artifact_digest, selection_revision=1)
+try:
+    inspect_selected_core_update(home, before=old, after=before)
+except CoreStorageUnavailable:
+    pass
+else:
+    raise AssertionError("Stale update was accepted")
+"""
+        )
+
+    def test_rewritten_applied_migration_is_rejected_without_writes(self):
+        self.upgrade()
+        scripts = self.source / "branespace/data_layer/sqlite/migrations"
+        applied = next(scripts.rglob("0001_*.sql"))
+        applied.write_text(applied.read_text() + "\n-- Rewritten applied bytes.\n")
+        before = self.state()
+        result = self.python(
+            PRELUDE
+            + """
+inspect_selected_core_update(home, before=before, after=after)
+""",
+            expected=1,
+        )
+        self.assertIn("checksum mismatch", result.stderr)
+        self.assertEqual(self.state(), before)
+
+    def test_scope_or_artifact_drift_during_provider_inspection_is_rejected(self):
+        self.upgrade()
+        self.python(
+            PRELUDE
+            + """
+from unittest.mock import patch
+from branespace.app.runtime.storage.selection import _selected_provider
+provider = _selected_provider(after, home)
+services = provider.compose(home, after, None)
+original = services.inspect_maintenance
+def inspect(left, right):
+    result = original(left, right)
+    source = Path('branespace/__init__.py')
+    source.write_text(source.read_text() + '\\n# Candidate changed during inspection.\\n')
+    return result
+changed = replace(services, inspect_maintenance=inspect)
+with patch('branespace.app.runtime.custody.storage._selected_provider') as selected:
+    selected.return_value.compose.return_value = changed
+    try:
+        inspect_selected_core_update(home, before=before, after=after)
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError("Changed artifact was accepted")
+"""
+        )
+
+    def test_missing_or_mismatched_adapter_scope_is_not_admitted(self):
+        self.upgrade()
+        self.python(
+            PRELUDE
+            + """
+from unittest.mock import patch
+from branespace.app.runtime.storage.selection import _selected_provider
+provider = _selected_provider(after, home)
+services = provider.compose(home, after, None)
+actual = services.inspect_maintenance(before.admitted_revision, after.admitted_revision)
+wrong = replace(actual, after=replace(actual.after, artifact_digest='e' * 64))
+for inspect in (None, lambda *_: wrong, lambda *_: object()):
+    changed = replace(services, inspect_maintenance=inspect)
+    with patch('branespace.app.runtime.custody.storage._selected_provider') as selected:
+        selected.return_value.compose.return_value = changed
+        try:
+            inspect_selected_core_update(home, before=before, after=after)
+        except CoreStorageUnavailable:
+            pass
+        else:
+            raise AssertionError('Invalid provider scope was accepted')
+"""
+        )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX root package-hook boundary")
+    def test_root_inspection_rejected_before_private_home_access(self):
+        self.upgrade()
+        self.python(
+            PRELUDE
+            + """
+from unittest.mock import patch
+with patch('os.geteuid', return_value=0), patch(
+    'branespace.app.runtime.custody.storage.personal_storage_runtime'
+) as access:
+    try:
+        inspect_selected_core_update(home, before=before, after=after)
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError("Root inspection accepted")
+    access.assert_not_called()
+"""
+        )
+
+
+class MaintenanceScopeContractTests(unittest.TestCase):
+    def revisions(self):
+        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "1" * 64)
+        before = CoreStorageRevision(identity, 1, "2" * 64, identity.bootstrap_digest)
+        return before, replace(
+            before, revision=2, artifact_digest="3" * 64, binding_digest="4" * 64
+        )
+
+    def test_all_five_catalogs_keep_native_migration_identity_and_manifest_digest(self):
+        before, after = self.revisions()
+        for engine in ("sqlite", "postgresql", "oracle", "mysql", "sqlserver"):
+            with self.subTest(engine=engine):
+                module = importlib.import_module(
+                    "branespace.data_layer."
+                    + engine
+                    + ".database."
+                    + ("manager" if engine == "sqlite" else "migrations")
+                )
+                migrations = module.load_migrations()
+                scope = CoreStorageMaintenanceScope(
+                    before,
+                    after,
+                    tuple(
+                        CoreStorageMigration(item.version, item.name, item.checksum)
+                        for item in migrations
+                    ),
+                    len(migrations),
+                )
+                if engine == "sqlite":
+                    from branespace.data_layer.sqlite.runtime.provider_selection import (
+                        migration_manifest_digest,
+                    )
+
+                    expected = migration_manifest_digest()
+                else:
+                    expected = module.manifest_digest()
+                self.assertEqual(scope.migration_digest, expected)
+                self.assertEqual(scope.pending, ())
+
+    def test_unknown_or_malformed_scope_is_never_a_compatibility_claim(self):
+        before, after = self.revisions()
+        first = CoreStorageMigration("0001", "initial", "5" * 64)
+        next_item = CoreStorageMigration("0002", "unclassified_forward_change", "6" * 64)
+        scope = CoreStorageMaintenanceScope(before, after, (first, next_item), 1)
+        self.assertEqual(scope.pending, (next_item,))
+        for mutations in (
+            {"applied_count": 0},
+            {"applied_count": True},
+            {"applied_count": 3},
+            {"migrations": (first, first)},
+            {"after": before},
+            {"after": replace(after, identity=replace(after.identity, history_id=str(uuid4())))},
+        ):
+            with self.subTest(mutations=mutations), self.assertRaises(CoreStorageUnavailable):
+                replace(scope, **mutations)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_TLS_ROOT"), "requires disposable TLS PostgreSQL"
+)
+class PostgreSQLUpdateInspectionTests(maintenance.tls.PostgreSQLTLSFixture, unittest.TestCase):
+    def test_native_history_forward_scope_and_admission_are_bound_to_exact_revision(self):
+        from unittest.mock import patch
+
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.data_layer.postgresql.database.migrations import (
+            PostgreSQLMigration,
+            load_migrations,
+            manifest_digest,
+        )
+        from branespace.data_layer.postgresql.runtime.personal import (
+            PostgreSQLPersonalCoreStorageBootstrap,
+        )
+        from branespace.data_layer.postgresql.transactions.unit_of_work import (
+            postgresql_read_snapshot,
+        )
+
+        runtime = replace(
+            self.operator, user=self.role, password=lambda: self.env["BRANESPACE_BOOT_RUNTIME"]
+        )
+        bootstrap = PostgreSQLPersonalCoreStorageBootstrap(self.operator, runtime)
+        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "1" * 64)
+        bootstrap.initialize(identity)
+        before = CoreStorageRevision(identity, 1, "2" * 64, identity.bootstrap_digest)
+        after = replace(before, revision=2, artifact_digest="3" * 64, binding_digest="4" * 64)
+
+        def snapshot():
+            with (
+                open_connection(self.operator, readonly=True) as connection,
+                postgresql_read_snapshot(connection),
+            ):
+                return (
+                    connection.execute("SELECT COUNT(*) AS total FROM events").fetchone()["total"],
+                    connection.execute(
+                        "SELECT COUNT(*) AS total FROM core_schema_migrations"
+                    ).fetchone()["total"],
+                )
+
+        initial = snapshot()
+        first = bootstrap.inspect_maintenance(before, after)
+        self.assertEqual(first.pending, ())
+        self.assertEqual(first.migration_digest, manifest_digest())
+        pending = PostgreSQLMigration(
+            "9999", "update_inspection_probe", "CREATE TABLE update_inspection_probe (value TEXT);"
+        )
+        with patch(
+            "branespace.data_layer.postgresql.runtime.personal.load_migrations",
+            return_value=load_migrations() + (pending,),
+        ):
+            scope = bootstrap.inspect_maintenance(before, after)
+        self.assertEqual(
+            scope.pending, (CoreStorageMigration(pending.version, pending.name, pending.checksum),)
+        )
+        self.assertEqual(snapshot(), initial)
+        with open_connection(self.operator, readonly=True) as connection:
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT to_regclass('update_inspection_probe') AS table_name"
+                ).fetchone()["table_name"]
+            )
+        bootstrap.maintain(before, after, manifest_digest())
+        with self.assertRaises(CoreStorageUnavailable):
+            bootstrap.inspect_maintenance(before, after)
+        third = replace(after, revision=3, artifact_digest="5" * 64, binding_digest="6" * 64)
+        self.assertEqual(bootstrap.inspect_maintenance(after, third).pending, ())
+
+
+class _NativeReceiptInspection:
+    def exercise_scope(self, engine, prefix, native):
+        from unittest.mock import patch
+
+        def module(path):
+            return importlib.import_module("branespace.data_layer." + engine + "." + path)
+
+        open_connection = module("database.connection").open_connection
+        migrations = module("database.migrations")
+        execute, row = module("database.statements").execute, module("database.statements").row
+        unit_of_work = getattr(module("transactions.unit_of_work"), prefix + "UnitOfWork")
+        bootstrap = getattr(module("runtime.personal"), prefix + "PersonalCoreStorageBootstrap")(
+            native.owner, native.runtime
+        )
+        before = CoreStorageRevision(native.identity, 1, "2" * 64, native.identity.bootstrap_digest)
+        after = replace(before, revision=2, artifact_digest="3" * 64, binding_digest="4" * 64)
+
+        def snapshot():
+            with (
+                open_connection(native.owner) as connection,
+                unit_of_work(connection, readonly=True).read_snapshot(),
+            ):
+                return (
+                    row(connection, "SELECT COUNT(*) AS total FROM events")["total"],
+                    row(connection, "SELECT COUNT(*) AS total FROM core_schema_migrations")[
+                        "total"
+                    ],
+                )
+
+        initial = snapshot()
+        first = bootstrap.inspect_maintenance(before, after)
+        self.assertEqual(first.pending, ())
+        self.assertEqual(first.migration_digest, migrations.manifest_digest())
+        pending = getattr(migrations, prefix + "Migration")(
+            "9999.0001",
+            "update/inspection_probe",
+            "CREATE TABLE update_inspection_probe (value VARCHAR(10));",
+        )
+        candidates = migrations.load_migrations() + (pending,)
+        loader = "branespace.data_layer." + engine + ".runtime.personal.load_migrations"
+        with patch(loader, return_value=candidates):
+            scope = bootstrap.inspect_maintenance(before, after)
+        self.assertEqual(
+            scope.pending, (CoreStorageMigration(pending.version, pending.name, pending.checksum),)
+        )
+        self.assertEqual(snapshot(), initial)
+        bootstrap.maintain(before, after, migrations.manifest_digest())
+        with self.assertRaises(CoreStorageUnavailable):
+            bootstrap.inspect_maintenance(before, after)
+        third = replace(after, revision=3, artifact_digest="5" * 64, binding_digest="6" * 64)
+        self.assertEqual(bootstrap.inspect_maintenance(after, third).pending, ())
+        values = {"version": pending.version, "name": pending.name, "checksum": pending.checksum}
+        placeholders = {
+            "mysql": "%s,%s,%s",
+            "oracle": ":version,:name,:checksum",
+            "sqlserver": "%(version)s,%(name)s,%(checksum)s",
+        }[engine]
+        with open_connection(native.owner) as connection:
+            execute(
+                connection,
+                "INSERT INTO core_schema_migrations (version,name,checksum,outcome) VALUES ("
+                + placeholders
+                + ",'started')",
+                tuple(values.values()) if engine == "mysql" else values,
+            )
+        uncertain = snapshot()
+        with (
+            patch(loader, return_value=candidates),
+            self.assertRaisesRegex(CoreStorageUnavailable, "explicit repair"),
+        ):
+            bootstrap.inspect_maintenance(after, third)
+        self.assertEqual(snapshot(), uncertain)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_MYSQL_FIXTURE"), "requires disposable TLS MySQL"
+)
+class MySQLUpdateInspectionTests(_NativeReceiptInspection, unittest.TestCase):
+    def test_native_scope_refuses_started_ddl_and_stale_admission(self):
+        from tests.support.substrate.mysql import initialize_fixture
+
+        self.exercise_scope("mysql", "MySQL", initialize_fixture(self))
+
+
+@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_ORACLE_FIXTURE"), "requires disposable Oracle")
+class OracleUpdateInspectionTests(_NativeReceiptInspection, unittest.TestCase):
+    def test_native_scope_refuses_started_ddl_and_stale_admission(self):
+        from tests.support.substrate.oracle_identity import initialize_fixture
+
+        self.exercise_scope("oracle", "Oracle", initialize_fixture(self))
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_SQLSERVER_FIXTURE"), "requires disposable SQL Server"
+)
+class SQLServerUpdateInspectionTests(_NativeReceiptInspection, unittest.TestCase):
+    def test_native_scope_refuses_started_ddl_and_stale_admission(self):
+        from tests.support.substrate.sqlserver import initialize_fixture
+
+        self.exercise_scope("sqlserver", "SQLServer", initialize_fixture(self))

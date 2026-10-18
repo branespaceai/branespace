@@ -7765,3 +7765,118 @@ mocked. Shared inventory, running/stopped custody classification, verified owner
 transfer, compatible selected-storage admission and automatic restart still need
 integration. Existing qualification obligations remain open. No development home,
 startup service, release artifact or deployment was changed.
+
+## Selected-storage update inspection checkpoint — 2026-10-18
+
+R&D implementation under the accepted ADR-162/175 normal-update boundary. This
+checkpoint supplies exact pre-replacement database observations; it does not
+complete the normal updater or qualify a release.
+
+The startup storage factory now has an optional typed `inspect_maintenance`
+operation. Each of the SQLite, PostgreSQL, Oracle, MySQL and SQL Server adapters
+implements it inside `data_layer`, using its native read snapshot and canonical
+identity, initial-history, provider-admission and migration-receipt checks. It
+returns the old/candidate revisions, the exact checksummed migration catalog,
+the applied prefix and pending steps. SQL, driver connections, credentials and
+record contents do not cross that interface. The scope is an observation; it
+makes no compatibility, DDL-permission or backup-readiness claim. An adapter
+without the operation cannot silently enter the normal-update path.
+
+`app/runtime/custody/storage.py` composes the operation for an exact selected
+home, prior binding and candidate binding. Only the artifact and next selection
+revision may change; provider, destination and digest, namespace-bearing
+coordinates, store/initialization/history identity and initial binding remain
+fixed. It requires an existing shared private storage gate, settled bootstrap
+state and the instance OS user; POSIX root/package-hook inspection is refused.
+The gate permits ordinary activity while excluding supported maintenance during
+the inspection. Candidate bytes, manifest and bootstrap selection are checked
+again before returning. No intent, admission event, table or selection is written.
+
+The update inspection requests fresh provider artifacts instead of reusing the
+normal runtime descriptor/package cache. A disposable candidate changing its
+source during inspection exposed the cached-observation problem; the regression
+now requires rejection. Normal runtime composition keeps its existing cache.
+Packaged adapters receive the same fresh artifact inspection, while their code
+continues to load through the existing admitted package boundary.
+
+The packaged-adapter test fixture also needed its dependency inventory brought
+up to date: native record-field, relevance-vector and Memory corpus helpers are now copied and
+rewritten into the independent fixture package alongside its existing adapter
+helpers; remote fixtures also include their transport helper. The production
+private-import rejection remains unchanged. The real
+package test inspects a forward migration before invoking the existing explicit
+maintenance operation, and checks that inspection retained the prior binding.
+
+The initial Oracle fixture could not start alongside the development Oracle
+within Docker's approximately 4 GB memory budget. Its instance terminated with
+an out-of-memory event; the fixture was removed. That pressure also stopped the
+disposable MySQL container, which was restarted only after its terminal state
+was confirmed and the Oracle fixture removed. The restarted fixture's assigned
+port was re-read. These are disposable-environment failures, not Oracle runtime
+conformance evidence. SQL Server native inspection is also still unrun.
+
+Remaining normal-update work includes classification of the exact forward steps,
+provider maintenance authority and backup/recovery prerequisites, durable update
+coordination, native custody transfer to the new owner, exact automatic admission,
+re-registration/restart, shared/cross-user consumers, and platform package hooks.
+Unknown or destructive migration work is not made automatically eligible by a
+valid inspection. The main development home and public delivery remain unchanged.
+
+
+Focused verification used `PYTHONPATH=.` and
+`/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B` in this isolated
+checkout, with disposable TLS PostgreSQL/MySQL fixture coordinates:
+
+```text
+-m unittest -q
+  tests.integration.substrate.restore.custody.test_update_inspection
+  tests.integration.substrate.runtime.test_core_storage_maintenance.CoreStorageMaintenanceTests
+  tests.integration.substrate.runtime.test_core_storage_maintenance.PackagedStorageFactoryTests
+  tests.integration.substrate.runtime.test_core_storage_maintenance.NativeStoragePackageTests
+```
+
+That run collected 34 tests in 172.483 seconds: 25 passed, the seven external
+package cases exposed the outdated fixture dependency closure, and the Oracle
+and SQL Server native cases were skipped. After repairing that fixture, its real
+update-inspection scenario passed (1 test, 15.534 seconds); five of the six other
+package cases passed in their 43.598-second run. The remaining PostgreSQL-coordinate
+case identified the remote transport helper omission and passed after its repair
+(1 test, 4.752 seconds). Thus all 32 exercised focused cases pass across these
+runs; the two unrun native cases remain separate. Evidence:
+
+- `/private/tmp/brane-storage-update-inspection-complete-20261018.log`
+- `/private/tmp/brane-storage-update-inspection-package-scenario-20261018.log`
+- `/private/tmp/brane-storage-update-inspection-package-regressions-20261018.log`
+- `/private/tmp/brane-storage-update-inspection-package-coordinates-20261018.log`
+
+The package scenario was run by its exact unittest method selector
+`NativeStoragePackageTests.test_actual_cli_initializes_reopens_and_maintains_an_external_adapter`;
+the six-case rerun loaded `NativeStoragePackageTests` and excluded that already
+passing method. The final method selector was
+`NativeStoragePackageTests.test_adapter_rejects_coordinate_input_before_persistence`.
+The checked fixture closure includes the engine, authorization journal, turn
+custody, native record fields, relevance vectors and Memory corpus; remote
+engines additionally include transport. No host-private import allowance was added.
+
+The architecture command ran these four modules with `-m unittest -q`:
+
+```text
+tests.architecture.application.test_desktop_service_boundary
+tests.architecture.application.test_service_and_cli_layout_boundaries
+tests.architecture.application.test_backup_storage_boundary
+tests.architecture.governance.test_accepted_identity_storage_adrs
+```
+
+It collected 58 checks in 23.035 seconds: 56 passed. Two existing ADR assertions
+failed: ADR-175 has 361 lines against the test's `<350` bound, and an assertion
+expects the old exact ADR-010 grant-persistence sentence. `git diff --quiet HEAD
+-- docs/adr tests/architecture/governance/test_accepted_identity_storage_adrs.py`
+confirmed both the assertions and every ADR source are unchanged from HEAD.
+Neither assertion nor architecture authority was weakened in this slice.
+Evidence: `/private/tmp/brane-storage-update-inspection-boundaries-20261018.log`.
+
+Ruff check/format, diff whitespace, the exact new test-tier entry, and scoped
+source/layout checks passed. Disposable database containers and their temporary
+credentials were removed after their tests. The existing development Oracle was
+confirmed running and healthy. This is focused R&D evidence; it is not a complete
+integrated update rehearsal or release qualification.

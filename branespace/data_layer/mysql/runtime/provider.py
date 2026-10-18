@@ -89,6 +89,7 @@ def compose_core_storage(context):
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
+        inspect_maintenance=bootstrap.inspect_maintenance,
         record_schemas=MySQLRecordSchemaMaintenance(operator, runtime, revision),
         location=f"{target.host}:{target.port}/{target.database}",
     )

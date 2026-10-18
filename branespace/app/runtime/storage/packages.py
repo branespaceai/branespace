@@ -220,9 +220,9 @@ def _captured_package(home, pin):
         raise CoreStorageUnavailable("Admitted storage package artifact is unavailable.") from None
 
 
-def admitted_package(home: Path, provider_id: str):
+def admitted_package(home: Path, provider_id: str, *, fresh: bool = False):
     pin = read_package_pin(home, provider_id)
-    loaded = _captured_package(home, pin)
+    loaded = (_captured_package.__wrapped__ if fresh else _captured_package)(home, pin)
     return loaded.manifest.descriptor(pin.artifact_digest), loaded.compose
 
 

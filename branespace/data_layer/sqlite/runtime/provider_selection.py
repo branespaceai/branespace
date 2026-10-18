@@ -31,6 +31,11 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStoreIdentity,
 )
 from branespace.kernel.services.runtime.storage_admission import require_provider_admission_chain
+from branespace.plugin_api.infrastructure.maintenance_v1 import (
+    CoreStorageMaintenanceScope,
+    CoreStorageMigration,
+    require_maintenance_transition,
+)
 
 
 def migration_manifest_digest() -> str:
@@ -38,15 +43,16 @@ def migration_manifest_digest() -> str:
     return hashlib.sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
 
 
-def _require_forward_history(connection) -> None:
+def _require_forward_history(connection, *, migrations=None) -> int:
     applied = applied_migrations(connection)
-    expected = prepare_migrations(load_migrations())
+    expected = prepare_migrations(load_migrations() if migrations is None else migrations)
     if len(applied) > len(expected):
         raise CoreStorageUnavailable("Core migration history is newer than this artifact.")
     for actual, migration in zip(applied, expected, strict=False):
         if actual.version != migration.version:
             raise CoreStorageUnavailable("Core migration history is not an admitted prefix.")
         validate_applied_migration_matches(actual, migration)
+    return len(applied)
 
 
 def _latest_admission(connection):
@@ -92,6 +98,24 @@ def require_current_selection(path: Path, revision: CoreStorageRevision) -> None
     with closing(connect_readonly_database(path)) as connection, sqlite_read_snapshot(connection):
         require_selected_revision(
             connection, revision, migration_digest=migration_manifest_digest()
+        )
+
+
+def inspect_personal_maintenance(path: Path, before, after) -> CoreStorageMaintenanceScope:
+    require_maintenance_transition(before, after)
+    _require_target_file(path)
+    with closing(connect_readonly_database(path)) as connection, sqlite_read_snapshot(connection):
+        _require_personal_namespace(connection)
+        require_selected_revision(connection, before)
+        expected = prepare_migrations(load_migrations())
+        count = _require_forward_history(connection, migrations=expected)
+        return CoreStorageMaintenanceScope(
+            before,
+            after,
+            tuple(
+                CoreStorageMigration(item.version, item.name, item.checksum) for item in expected
+            ),
+            count,
         )
 
 

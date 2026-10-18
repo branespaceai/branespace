@@ -1189,6 +1189,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.substrate.relations.test_relation_adjacency" = "integration"
 "tests.integration.substrate.relations.test_selected_relation_inspection" = "integration"
 "tests.integration.substrate.restore.custody.test_application" = "integration"
+"tests.integration.substrate.restore.custody.test_update_inspection" = "integration"
 "tests.integration.substrate.restore.custody.test_application_exclusions" = "integration"
 "tests.integration.substrate.restore.custody.test_application_history" = "integration"
 "tests.integration.substrate.restore.custody.test_backup_archive" = "integration"

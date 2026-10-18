@@ -365,7 +365,16 @@ def copy_storage_package(source: Path, engine="sqlite") -> Path:
     package = source / "packaged_storage"
     package.mkdir(parents=True)
     data_layer = Path(__file__).resolve().parents[4] / "branespace/data_layer"
-    components = (engine, "authorization_journal", "turn_custody")
+    components = (
+        engine,
+        "authorization_journal",
+        "turn_custody",
+        "domain_record_fields",
+        "relevance_vectors",
+        "memory_corpus",
+    )
+    if engine != "sqlite":
+        components += ("transport",)
     for name in components:
         shutil.copytree(
             data_layer / name,
@@ -545,7 +554,18 @@ class NativeStoragePackageTests(NativeStoragePackageFixture, unittest.TestCase):
                 )
         migration = self.package / "sqlite/migrations/substrate/9999_admission_probe.sql"
         migration.write_text("CREATE TABLE admission_probe (value TEXT NOT NULL);\n")
-        self.admit(self.inspect())
+        artifact = self.inspect()
+        self.admit(artifact)
+        from branespace.app.runtime.custody.storage import inspect_selected_core_update
+
+        candidate = replace(before, artifact_digest=artifact, selection_revision=2)
+        inspection = inspect_selected_core_update(
+            self.home.resolve(), before=before, after=candidate
+        )
+        self.assertEqual(
+            tuple(item.name for item in inspection.storage.pending), ("admission_probe",)
+        )
+        self.assertEqual(read_bindings(self.home)[1], before)
         self.cli("dev", expected=1)
         self.assertIn("Forward migrations applied this run: 1", self.cli("storage-maintain").stdout)
         after = read_bindings(self.home)[1]

@@ -65,7 +65,9 @@ class _AdmittedProvider:
         return self.factory(CoreStorageContext(binding.admitted_revision, destination, credentials))
 
 
-def _binding_descriptor(binding: CoreStorageBinding, home: Path) -> StorageProviderEligibility:
+def _binding_descriptor(
+    binding: CoreStorageBinding, home: Path, *, fresh: bool = False
+) -> StorageProviderEligibility:
     engines = {
         BUNDLED_SQLITE_PROVIDER: "sqlite",
         BUNDLED_POSTGRESQL_PROVIDER: "postgresql",
@@ -81,9 +83,9 @@ def _binding_descriptor(binding: CoreStorageBinding, home: Path) -> StorageProvi
     if engine is None:
         from .packages import admitted_package
 
-        descriptor, _ = admitted_package(home, binding.provider_id)
+        descriptor, _ = admitted_package(home, binding.provider_id, fresh=fresh)
     else:
-        descriptor = admitted_provider(engine=engine)
+        descriptor = (admitted_provider.__wrapped__ if fresh else admitted_provider)(engine=engine)
     if (binding.provider_id, binding.profile, binding.contract_id, binding.destination) != (
         descriptor.provider_id,
         descriptor.profile,
@@ -98,9 +100,11 @@ def _binding_descriptor(binding: CoreStorageBinding, home: Path) -> StorageProvi
     return descriptor
 
 
-def _selected_provider(binding: CoreStorageBinding, home: Path) -> _AdmittedProvider:
+def _selected_provider(
+    binding: CoreStorageBinding, home: Path, *, fresh: bool = False
+) -> _AdmittedProvider:
     # Deliberate host allow-list: a binding never supplies a module/import path.
-    descriptor = _binding_descriptor(binding, home)
+    descriptor = _binding_descriptor(binding, home, fresh=fresh)
     if binding.artifact_digest != descriptor.artifact_digest:
         raise CoreStorageUnavailable(
             "Selected storage artifact changed; stop Core and run branespace storage-maintain "
@@ -115,7 +119,7 @@ def _selected_provider(binding: CoreStorageBinding, home: Path) -> _AdmittedProv
     ):
         from .packages import admitted_package
 
-        admitted, factory = admitted_package(home, descriptor.provider_id)
+        admitted, factory = admitted_package(home, descriptor.provider_id, fresh=fresh)
         if admitted != descriptor:
             raise CoreStorageUnavailable("Storage package admission changed during selection.")
         return _AdmittedProvider(descriptor, factory)

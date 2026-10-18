@@ -95,6 +95,7 @@ def compose_core_storage(context):
         migration_digest=manifest_digest,
         require_maintenance_target=partial(bootstrap.require_maintenance_target, revision.identity),
         maintain=bootstrap.maintain,
+        inspect_maintenance=bootstrap.inspect_maintenance,
         record_schemas=OracleRecordSchemaMaintenance(operator, runtime, revision),
         native_vector_layouts=OracleNativeVectorLayoutProvisioner(operator, runtime, revision),
         memory_native_vector_layouts=OracleMemoryNativeVectorLayoutProvisioner(

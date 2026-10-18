@@ -1,10 +1,17 @@
 """Independent Core bootstrap and forward maintenance under trusted home custody."""
 
 from branespace.data_layer.postgresql.database.connection import open_connection
-from branespace.data_layer.postgresql.database.migrations import require_migration_history
+from branespace.data_layer.postgresql.database.migrations import (
+    load_migrations,
+    require_migration_history,
+)
 from branespace.data_layer.postgresql.database.schema import (
     _initialization_lock,
     inspect_core_identity,
+)
+from branespace.data_layer.postgresql.runtime.history import (
+    _require_history_admission,
+    inspect_current_history,
 )
 from branespace.data_layer.postgresql.runtime.initialization import PostgreSQLCoreStorageBootstrap
 from branespace.data_layer.postgresql.runtime.privileges import (
@@ -17,6 +24,11 @@ from branespace.data_layer.postgresql.runtime.provider_selection import (
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.plugin_api.infrastructure.maintenance_v1 import (
+    CoreStorageMaintenanceScope,
+    CoreStorageMigration,
+    require_maintenance_transition,
+)
 
 
 def _require_personal_namespace(connection):
@@ -76,6 +88,30 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             if inspect_core_identity(connection, expected_store_id=identity.store_id) != identity:
                 raise CoreStorageUnavailable("PostgreSQL maintenance identity differs.")
             require_migration_history(connection, complete=False)
+
+    def inspect_maintenance(self, before, after) -> CoreStorageMaintenanceScope:
+        require_maintenance_transition(before, after)
+        with (
+            open_connection(self._operator, readonly=True) as connection,
+            postgresql_read_snapshot(connection),
+        ):
+            _require_personal_namespace(connection)
+            _require_history_admission(
+                inspect_current_history(connection, expected_store_id=before.identity.store_id),
+                None,
+            )
+            require_selected_revision(connection, before, current_schema=False)
+            migrations = load_migrations()
+            pending = require_migration_history(connection, complete=False, migrations=migrations)
+            return CoreStorageMaintenanceScope(
+                before,
+                after,
+                tuple(
+                    CoreStorageMigration(item.version, item.name, item.checksum)
+                    for item in migrations
+                ),
+                len(migrations) - len(pending),
+            )
 
     def maintain(self, before, after, migration_digest):
         # Supported personal processes are excluded by their common home owner.

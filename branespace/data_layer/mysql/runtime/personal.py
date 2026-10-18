@@ -1,9 +1,16 @@
 """Personal MySQL bootstrap and maintenance under the host's independent custody."""
 
 from branespace.data_layer.mysql.database.connection import open_connection
-from branespace.data_layer.mysql.database.migrations import require_migration_history
+from branespace.data_layer.mysql.database.migrations import (
+    load_migrations,
+    require_migration_history,
+)
 from branespace.data_layer.mysql.database.schema import _initialization_lock
 from branespace.data_layer.mysql.database.statements import row
+from branespace.data_layer.mysql.runtime.history import (
+    _require_history_admission,
+    inspect_current_history,
+)
 from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
 from branespace.data_layer.mysql.runtime.privileges import (
     grant_runtime_access,
@@ -16,6 +23,11 @@ from branespace.data_layer.mysql.runtime.provider_selection import (
 )
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.plugin_api.infrastructure.maintenance_v1 import (
+    CoreStorageMaintenanceScope,
+    CoreStorageMigration,
+    require_maintenance_transition,
+)
 
 
 def _require_personal_namespace(connection):
@@ -84,6 +96,35 @@ class MySQLPersonalCoreStorageBootstrap:
                 ):
                     raise CoreStorageUnavailable("MySQL maintenance identity differs.")
                 require_migration_history(connection, complete=False)
+
+    def inspect_maintenance(self, before, after) -> CoreStorageMaintenanceScope:
+        require_maintenance_transition(before, after)
+        with open_connection(self._operator) as connection:
+            transactions = MySQLUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                _require_personal_namespace(connection)
+                _require_history_admission(
+                    inspect_current_history(
+                        connection, transactions, expected_store_id=before.identity.store_id
+                    ),
+                    None,
+                )
+                require_selected_revision(
+                    connection, before, transactions=transactions, current_schema=False
+                )
+                migrations = load_migrations()
+                pending = require_migration_history(
+                    connection, complete=False, migrations=migrations
+                )
+                return CoreStorageMaintenanceScope(
+                    before,
+                    after,
+                    tuple(
+                        CoreStorageMigration(item.version, item.name, item.checksum)
+                        for item in migrations
+                    ),
+                    len(migrations) - len(pending),
+                )
 
     def maintain(self, before, after, migration_digest):
         with (
