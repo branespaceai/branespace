@@ -28,12 +28,15 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
             initialize_local_identity_in_session,
         )
         from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.domain_record_fields.preparation import object_facts
         from branespace.data_layer.domain_record_fields.rows import content_identity
         from branespace.data_layer.sqlserver.agents.composition.session import (
             SQLServerConversationProofProvider,
         )
+        from branespace.data_layer.sqlserver.database.catalog import read_catalog
         from branespace.data_layer.sqlserver.database.statements import execute, row
         from branespace.data_layer.sqlserver.extensions.domain_records import SQLServerRecordFields
+        from branespace.data_layer.sqlserver.extensions.record_recovery import record_catalog
         from branespace.data_layer.sqlserver.extensions.record_schema import record_schema_objects
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
         from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
@@ -54,8 +57,18 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
             with self.assertRaises(_RollbackProbe), session.transaction() as scope:
                 identity = initialize_local_identity_in_session(session, scope=scope)
                 principal = PrincipalScope(identity.principal_id, identity.private_space_id)
-                for obj in record_schema_objects(layout, declarations=(layout,)):
+                objects = record_schema_objects(layout, declarations=(layout,))
+                for obj in objects:
                     execute(session._connection, obj.sql)
+                native_catalog = read_catalog(
+                    session._connection,
+                    record_tables=tuple(obj.name for obj in objects if obj.kind == "table"),
+                )
+                observed = record_catalog(native_catalog, object_facts(objects))
+                self.assertEqual(
+                    {row["table_name"] for row in observed["tables"]},
+                    {obj.name for obj in objects if obj.kind == "table"},
+                )
                 registry = BraneRegistryService(
                     branes=session.branes,
                     relations=session.relations,

@@ -849,3 +849,51 @@ formatting, changed-directory structure checks and `git diff --check` passed.
 No development home, running service, release coordinate or public deployment
 changed. The permanent-deletion gap above remains separate from immutable field
 publication.
+
+## SQL Server recovery-validation checkpoint — 2026-10-18
+
+R&D only. SQL Server now has adapter-local readers for exact record preparation
+receipts, canonical layout/preparation events, retained object definitions and
+native catalog digests. The checks require the complete preparation-event set,
+reject unreferenced layouts and partial native objects, and verify exactly the
+runtime account's SELECT/INSERT object grants. Read identifiers are compared
+again as exact Python strings where native SQL string equality could admit a
+padded identity. No retained SQL is executed during recovery inspection.
+
+Native catalog observation accepts an explicitly enumerated generated-table plan.
+That parameter only bounds inspection; it does not itself admit the tables.
+Receipt, object hash and grant verification must follow. Ordinary catalog callers
+still require the existing fixed inventory. A closed record manifest separates
+only its exact table/trigger objects for the later recovery integration; arbitrary
+prefix matches cannot hide additional Core objects.
+
+This is implementation of the verification portion, not working SQL Server
+activation or restore. The normalized journal migration, operator preparation,
+selected-session wiring and backup/restore integration remain unfinished. The
+new readers are not connected to production startup. The pending native field
+integration case now also observes the generated catalog inside its disposable
+transaction, but has not run against the SQL Server fixture.
+
+Focused verification, Python 3.14 with `PYTHONPATH=.`:
+
+```sh
+python -B -m unittest -q \
+  tests.unit.extensions.test_sqlserver_record_recovery \
+  tests.unit.extensions.test_sqlserver_record_fields \
+  tests.unit.extensions.test_native_record_fields \
+  tests.integration.substrate.restore.sqlserver.test_record_fields
+# 46 collected: 45 passed, 1 native integration test skipped.
+
+python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+# 55 passed.
+```
+
+The initial local recovery run exposed a synthetic fixture that returned trigger
+rows for a table-only query; the fixture was corrected and the complete focused
+command above passed. These mocked catalog/receipt checks do not prove native
+SQL Server behavior. The revised Windows compiler probe also remains pending:
+Jump Desktop's window became visible, but input failed with `noWindowsAvailable`.
+Ruff, formatting, four changed-directory structure checks and `git diff --check`
+passed. No live database, grants, service, package or release coordinate changed.

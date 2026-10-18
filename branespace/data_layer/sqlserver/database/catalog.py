@@ -42,13 +42,24 @@ def _normalize_definition(text, namespace):
     return "".join(parts)
 
 
-def read_catalog(connection):
+def read_catalog(connection, *, record_tables=()):
+    # An exact trusted plan bounds inspection; this does not admit these objects.
+    # Production admission separately checks canonical receipts, hashes and grants.
+    if (
+        type(record_tables) is not tuple
+        or any(
+            type(name) is not str or re.fullmatch(r"dr_[a-z2-7]{52}(?:_id)?", name) is None
+            for name in record_tables
+        )
+        or len(record_tables) != len(set(record_tables))
+    ):
+        raise CoreStorageUnavailable("SQL Server record-table inspection plan is invalid.")
     tables = rows(
         connection,
         "SELECT name AS table_name,is_memory_optimized,temporal_type,is_filetable,"
         "is_node,is_edge FROM sys.tables WHERE schema_id=SCHEMA_ID() ORDER BY name",
     )
-    if {t["table_name"] for t in tables} != _SUBSTRATE_TABLES or any(
+    if {t["table_name"] for t in tables} != _SUBSTRATE_TABLES | set(record_tables) or any(
         any(
             t[k]
             for k in ("is_memory_optimized", "temporal_type", "is_filetable", "is_node", "is_edge")

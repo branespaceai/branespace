@@ -1569,6 +1569,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.extensions.test_plugin_settings_domain" = "unit"
 "tests.unit.extensions.test_plugin_views" = "unit"
 "tests.unit.extensions.test_sqlserver_record_fields" = "unit"
+"tests.unit.extensions.test_sqlserver_record_recovery" = "unit"
 "tests.unit.governance.authority.test_local_shell_browser_binding_crypto" = "unit"
 "tests.unit.governance.authority.test_shell_authority_handoff" = "unit"
 "tests.unit.governance.authority.test_trusted_shell_launch_issuer" = "unit"
