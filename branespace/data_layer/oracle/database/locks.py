@@ -5,6 +5,37 @@ from hashlib import sha256
 from threading import get_ident
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionError,
+)
+
+
+def _lock_id(namespace, purpose):
+    return int.from_bytes(
+        sha256(("branespace:" + namespace + ":" + purpose).encode()).digest()[:4], "big"
+    ) & ((1 << 30) - 1)
+
+
+def admit_core_write(connection, namespace, *, defer_unstarted):
+    """Exclude native maintenance until this ordinary writer commits or rolls back."""
+    if not connection.transaction_in_progress:
+        raise TransactionError("Oracle write admission requires its active transaction.")
+    with connection.cursor() as cursor:
+        result = cursor.var(int)
+        cursor.execute(
+            "BEGIN :result := SYS.DBMS_LOCK.REQUEST(id=>:key,lockmode=>4,"
+            "timeout=>0,release_on_commit=>TRUE); END;",
+            result=result,
+            key=_lock_id(namespace, "initialization"),
+        )
+        status = result.getvalue()
+    # Already-owned custody is unchanged: in particular the maintenance owner's
+    # exclusive session lock must survive its own publication transaction.
+    if status in {0, 4}:
+        return
+    error = TransactionAdmissionBusy if status == 1 and defer_unstarted else TransactionError
+    raise error("Core schema maintenance excludes writes.")
 
 
 def _call(connection, operation, key, mode):
@@ -61,9 +92,7 @@ def session_lock(connection, namespace, purpose, *, shared=False):
     # Oracle's user lock number has 30 bits. A collision refuses unrelated
     # availability; it cannot admit two exclusive owners. No allocating routine
     # is used because ALLOCATE_UNIQUE itself commits the caller's transaction.
-    key = int.from_bytes(
-        sha256(("branespace:" + namespace + ":" + purpose).encode()).digest()[:4], "big"
-    ) & ((1 << 30) - 1)
+    key = _lock_id(namespace, purpose)
     mode = 4 if shared else 6
     if _call(connection, "request", key, mode) != 0:
         # In particular, result 4 (already owned) does not create nested custody.

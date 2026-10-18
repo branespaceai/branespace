@@ -8,6 +8,7 @@ from threading import get_ident
 
 from oracledb import Connection, DatabaseError
 
+from branespace.data_layer.oracle.database.locks import admit_core_write
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
@@ -80,7 +81,8 @@ class OracleUnitOfWork:
             # sequence allocation. An independent process uses the same lock.
             record = row(
                 self._connection,
-                "SELECT singleton FROM core_write_serialization WHERE singleton = 1 "
+                "SELECT singleton,SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace "
+                "FROM core_write_serialization WHERE singleton = 1 "
                 + (
                     "FOR UPDATE NOWAIT"
                     if defer_unstarted or not self._wait_for_locks
@@ -89,6 +91,7 @@ class OracleUnitOfWork:
             )
             if record is None:
                 raise TransactionError("Core write serialization is unavailable.")
+            admit_core_write(self._connection, record["namespace"], defer_unstarted=defer_unstarted)
             entered = True
             self._write_generation += 1
             self._admission_step = self._native_step()

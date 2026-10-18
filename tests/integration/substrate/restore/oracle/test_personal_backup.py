@@ -20,7 +20,15 @@ from branespace.app.runtime.storage.selection import (
     select_core_storage,
 )
 from branespace.app.services.agents.conversations import create_text_message
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.backups import personal
+from branespace.app.services.backups.personal_restore import (
+    apply_personal_restore,
+    inspect_personal_restore,
+    prepare_personal_restore,
+    reconcile_personal_restore,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage.history import exclusive_history, read_history_binding
 from branespace.bootstrap.storage.runtime import (
@@ -30,12 +38,18 @@ from branespace.bootstrap.storage.runtime import (
 from branespace.data_layer.oracle.database.connection import open_connection
 from branespace.data_layer.oracle.database.destination import OracleCoreDestination
 from branespace.data_layer.oracle.database.schema import _initialization_lock
+from branespace.data_layer.oracle.database.snapshot import OracleSnapshot
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.runtime import archive
 from branespace.data_layer.oracle.runtime import personal as adapter
 from branespace.data_layer.oracle.runtime.objects import capture_object_roster
+from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
+from branespace.data_layer.oracle.runtime.restoration import OraclePersonalRestoreLease
+from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
@@ -328,3 +342,277 @@ class OraclePersonalBackupTests(PhysicalArtifactBackupContract, unittest.TestCas
         with self.assertRaisesRegex(CoreStorageUnavailable, "conflicting managed lineage"):
             self.create()
         self.assertFalse((self.directory / "manifest.json").exists())
+
+
+@unittest.skipUnless(NATIVE_AVAILABLE, "requires disposable Oracle and Data Pump directory")
+class OraclePersonalRestoreTests(unittest.TestCase):
+    setUp = OraclePersonalBackupTests.setUp
+    select = OraclePersonalBackupTests.select
+    create = OraclePersonalBackupTests.create
+    artifact = PhysicalArtifactBackupContract.artifact
+
+    def later_message(self):
+        self.selected = self.select()
+        return create_text_message(
+            home=self.home,
+            storage_provider=self.selected.conversation_storage(),
+            plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+            text="Synthetic later Oracle message",
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+
+    def prepare(self):
+        return prepare_personal_restore(
+            home=self.home,
+            backup_directory=self.directory,
+            safety_directory=self.root / "safety",
+            vault=self.vault,
+            clock=lambda: 1792340000,
+        )
+
+    def apply(self, record):
+        return apply_personal_restore(
+            home=self.home,
+            restore_id=record.intent.restore_id,
+            review_digest=record.intent.review_ack_digest,
+            vault=self.vault,
+        )
+
+    def reconcile(self, record):
+        return reconcile_personal_restore(
+            home=self.home, restore_id=record.intent.restore_id, vault=self.vault
+        )
+
+    def assert_phase(self, record, phase):
+        self.assertEqual(
+            inspect_personal_restore(
+                home=self.home, restore_id=record.intent.restore_id, vault=self.vault
+            )["phase"],
+            phase,
+        )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.select()
+
+    def test_native_database_and_files_restore_with_new_history_and_fresh_writes(self):
+        content = b"Synthetic physical Oracle backup file\0" * 50_000
+        artifact = self.artifact(content)
+        backup = self.create()
+        later = self.later_message()
+        record = self.prepare()
+        self.assertEqual(record.phase, "prepared")
+        with self.assertRaises(CoreStorageUnavailable):
+            self.select()
+        objects = LocalObjectStore(root=self.home / "objects")
+        objects.delete(ObjectId(artifact.content_object_id))
+        finished = self.apply(record)
+        self.assertEqual(finished.phase, "settled")
+        selected = self.select()
+        self.assertEqual(selected.binding.identity, backup.revision.identity)
+        with (
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.history.current(), finished.admission)
+            self.assertNotEqual(
+                finished.admission.history_id, backup.fingerprint.history.history_id
+            )
+            self.assertIsNotNone(session.branes.get_brane(self.message.message_id))
+            self.assertIsNone(session.branes.get_brane(later.message_id))
+        self.assertEqual(objects.get(ObjectId(artifact.content_object_id)), content)
+        self.later_message()
+        with open_connection(self.runtime) as connection:
+            require_runtime_privileges(connection, self.runtime)
+            self.assertEqual(
+                row(connection, "SELECT COUNT(*) AS n FROM managed_namespace_history")["n"], 0
+            )
+        self.assertEqual(self.reconcile(record), finished)
+
+    def test_writer_commit_rollback_and_same_owner_maintenance_custody(self):
+        def maintenance_available():
+            with (
+                open_connection(self.operator) as owner,
+                _initialization_lock(owner, self.operator.namespace) as lease,
+            ):
+                lease.require_held()
+
+        with open_connection(self.runtime) as writer:
+            transactions = OracleUnitOfWork(writer)
+            with (
+                transactions.transaction(),
+                open_connection(self.operator) as owner,
+                self.assertRaises(CoreStorageUnavailable),
+                _initialization_lock(owner, self.operator.namespace),
+            ):
+                self.fail("Maintenance entered during an ordinary writer")
+            maintenance_available()
+            with (
+                self.assertRaisesRegex(ValueError, "synthetic rollback"),
+                transactions.transaction(),
+            ):
+                raise ValueError("synthetic rollback")
+            maintenance_available()
+        with (
+            open_connection(self.operator) as owner,
+            _initialization_lock(owner, self.operator.namespace) as lease,
+        ):
+            transactions = OracleUnitOfWork(owner)
+            with transactions.transaction():
+                pass
+            lease.require_held()
+            with (
+                self.assertRaisesRegex(ValueError, "synthetic rollback"),
+                transactions.transaction(),
+            ):
+                raise ValueError("synthetic rollback")
+            lease.require_held()
+            with (
+                open_connection(self.runtime) as writer,
+                self.assertRaises(TransactionAdmissionBusy),
+                OracleUnitOfWork(writer).transaction(defer_unstarted=True),
+            ):
+                self.fail("Owner publication released exclusive session custody")
+        self.later_message()
+
+    def test_writer_exclusion_survives_native_table_replacement(self):
+        self.create()
+        self.later_message()
+        record = self.prepare()
+        replace = archive.PreparedNativeReplacement.replace
+        observations = []
+
+        def excluded():
+            with (
+                open_connection(self.runtime) as other,
+                self.assertRaises(TransactionAdmissionBusy),
+                OracleUnitOfWork(other).transaction(defer_unstarted=True),
+            ):
+                self.fail("Writer entered while personal replacement owns exclusion")
+            observations.append(1)
+
+        def observed(prepared):
+            excluded()
+            result = replace(prepared)
+            excluded()
+            return result
+
+        with patch.object(archive.PreparedNativeReplacement, "replace", observed):
+            self.assertEqual(self.apply(record).phase, "settled")
+        self.assertEqual(observations, [1, 1])
+        self.later_message()
+
+    def test_completed_replacement_lost_ack_reconciles_without_replay(self):
+        self.create()
+        self.later_message()
+        record = self.prepare()
+        dispatched = []
+
+        def lose_ack(lease, fingerprint, **options):
+            dispatched.append(fingerprint.digest)
+            raise OSError("Synthetic lost acknowledgement after native replacement")
+
+        with (
+            patch.object(OraclePersonalRestoreLease, "confirm_replacement", lose_ack),
+            self.assertRaises(CoreStorageUnavailable) as failure,
+        ):
+            self.apply(record)
+        self.assertEqual(
+            dispatched, [record.intent.backup.fingerprint_digest], str(failure.exception)
+        )
+        self.assert_phase(record, "entered")
+        fingerprint, stale = OracleSnapshot.fingerprint, []
+
+        def stale_once(snapshot):
+            if not stale:
+                stale.append(1466)
+                raise archive.oracledb.DatabaseError(SimpleNamespace(code=1466))
+            return fingerprint(snapshot)
+
+        with patch.object(archive._Pump, "run", side_effect=AssertionError("replay")):
+            with self.assertRaises(CoreStorageUnavailable):
+                self.apply(record)
+            with patch.object(OracleSnapshot, "fingerprint", stale_once):
+                self.assertEqual(self.reconcile(record).phase, "settled")
+        self.assertEqual(stale, [1466])
+        self.later_message()
+
+    def test_review_archive_guards_and_unconfirmed_replacement_stay_closed(self):
+        self.create()
+        later = self.later_message()
+        record = self.prepare()
+        path = self.directory / "core.dump"
+        original = path.read_bytes()
+        with patch.object(
+            archive.PreparedNativeReplacement, "replace", side_effect=AssertionError("dispatch")
+        ):
+            with self.assertRaises(CoreStorageUnavailable):
+                apply_personal_restore(
+                    home=self.home,
+                    restore_id=record.intent.restore_id,
+                    review_digest="0" * 64,
+                    vault=self.vault,
+                )
+            path.write_bytes(b"Invalid Oracle archive")
+            with self.assertRaises(CoreStorageUnavailable):
+                self.apply(record)
+        self.assert_phase(record, "prepared")
+        path.write_bytes(original)
+        with (
+            patch.object(
+                archive.PreparedNativeReplacement, "replace", side_effect=OSError("interrupted")
+            ),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            self.apply(record)
+        self.assert_phase(record, "entered")
+        with (
+            patch.object(archive._Pump, "run", side_effect=AssertionError("replay")),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            self.reconcile(record)
+        self.assert_phase(record, "entered")
+        with open_connection(self.operator) as connection:
+            self.assertIsNotNone(
+                row(connection, "SELECT id FROM branes WHERE id=:1", (later.message_id,))
+            )
+
+    def test_intervening_native_write_keeps_replacement_unentered(self):
+        self.create()
+        self.later_message()
+        record = self.prepare()
+        with open_connection(self.operator) as connection:
+            transactions = OracleUnitOfWork(connection)
+            with transactions.transaction():
+                OracleEventStore(connection, transactions).append(
+                    event_type="test.out_of_band", source="test", actor_id=None, payload={}
+                )
+        with (
+            patch.object(
+                archive.PreparedNativeReplacement, "replace", side_effect=AssertionError("dispatch")
+            ),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            self.apply(record)
+        self.assert_phase(record, "prepared")
+
+    def test_later_permanent_deletion_remains_hidden_after_native_restore(self):
+        def service():
+            return AgentSessionService(
+                app_home=self.home,
+                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+                storage_provider=self.select().conversation_storage(),
+            )
+
+        arguments = dict(command_origin=LOCAL_CLI_COMMAND_ORIGIN, authority_scope="test:restore")
+        doomed = service().create_session(**arguments, idempotency_key="create").session.session_id
+        self.create()
+        service().archive_session(**arguments, session_id=doomed, idempotency_key="archive")
+        service().delete_archived_session(**arguments, session_id=doomed, idempotency_key="delete")
+        self.apply(self.prepare())
+        with (
+            self.select().conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            identity = session.local_identity.read()
+            scope = PrincipalScope(identity.principal_id, identity.private_space_id)
+            self.assertIsNone(session.conversations.get_private_session(doomed, scope))
+            self.assertIsNone(session.ownership.get_owned(doomed, scope))

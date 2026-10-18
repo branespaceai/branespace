@@ -4,9 +4,10 @@ import hashlib
 import importlib.util
 import io
 import time
+import traceback
 import unittest
 import zipfile
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
@@ -170,6 +171,96 @@ class OracleNativeArchiveTests(unittest.TestCase):
         ):
             with self.assertRaises(CoreStorageUnavailable):
                 self.archive._sequence_counters({**metadata, "sequences": states})
+
+    def test_unknown_replacement_keeps_safe_native_code_without_raw_driver_text_or_retry(self):
+        native_error = self.archive.oracledb.DatabaseError(
+            SimpleNamespace(code=942, message="private SQL and confidential record")
+        )
+        lease, pump = MagicMock(), Mock()
+        lease.confirm_replacement.side_effect = native_error
+        prepared = self.archive.PreparedNativeReplacement(
+            lease,
+            io.BytesIO(),
+            Mock(),
+            {"identities": []},
+            {"tables": []},
+            {"catalog": {"identities": []}, "sequences": []},
+            time.monotonic() + 5,
+        )
+        with (
+            patch.object(self.archive, "_job", return_value="JOB"),
+            patch.object(self.archive, "rows", return_value=[]),
+            patch.object(self.archive, "sequence_states", return_value=[]),
+            patch.object(self.archive, "_native_connection", return_value=nullcontext(Mock())),
+            patch.object(self.archive, "_pump_for", return_value=pump),
+            self.assertRaises(self.archive.NativeRestoreOutcomeUnknown) as caught,
+        ):
+            prepared.replace()
+        rendered = "".join(traceback.format_exception(caught.exception))
+        self.assertIs(type(caught.exception.__cause__), CoreStorageUnavailable)
+        self.assertIn("native code 942", rendered)
+        self.assertIn("stage fingerprint", rendered)
+        self.assertNotIn("private SQL", rendered)
+        self.assertNotIn("confidential record", rendered)
+        self.assertIs(lease._unknown, True)
+        with self.assertRaises(CoreStorageUnavailable):
+            prepared.replace()
+        pump.run.assert_called_once_with("IMPORT", "JOB", "job.dmp")
+
+    def test_post_ddl_snapshot_restart_preserves_deadline_and_nonreplay(self):
+        for code, timeout, repeated, succeeds, expected_reads in (
+            (1466, 30, False, True, 2),
+            (1466, 5, False, False, 1),
+            (942, 30, False, False, 1),
+            (1466, 30, True, False, 2),
+        ):
+            with self.subTest(code=code, timeout=timeout, repeated=repeated):
+                self.check_readback_restart(code, timeout, repeated, succeeds, expected_reads)
+
+    def check_readback_restart(self, code, timeout, repeated, succeeds, expected_reads):
+        from branespace.data_layer.oracle.runtime import restoration
+
+        clock, opened, closed = [0], [], []
+        expected = SimpleNamespace(history=Mock())
+        error = self.archive.oracledb.DatabaseError(SimpleNamespace(code=code))
+
+        @contextmanager
+        def snapshot(*args, **kwargs):
+            self.assertEqual(len(opened), len(closed))
+            opened.append(1)
+
+            def read():
+                # A real full fingerprint can reach a changed table
+                # only after its first read has taken over five seconds.
+                clock[0] = 5 + len(opened)
+                if len(opened) == 1 or repeated:
+                    raise error
+                return expected
+
+            try:
+                yield SimpleNamespace(fingerprint=read)
+            finally:
+                closed.append(1)
+
+        with (
+            patch.object(self.archive, "inspect_native_replacement") as inspect,
+            patch.object(self.archive._Pump, "run", side_effect=AssertionError("replay")),
+            patch.object(restoration, "native_snapshot", side_effect=snapshot),
+            patch.object(restoration.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(restoration.time, "sleep"),
+        ):
+            lease = Mock()
+            if succeeds:
+                self.assertIs(
+                    restoration._inspect_replacement(lease, expected, None, timeout),
+                    expected,
+                )
+            else:
+                with self.assertRaises(self.archive.oracledb.DatabaseError):
+                    restoration._inspect_replacement(lease, expected, None, timeout)
+            inspect.assert_called_once()
+        self.assertEqual(len(opened), expected_reads)
+        self.assertEqual(opened, closed)
 
     def test_payload_hash_uses_bounded_reads_without_file_size_cap(self):
         class Bounded(io.BytesIO):

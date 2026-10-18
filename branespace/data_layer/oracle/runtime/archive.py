@@ -734,16 +734,72 @@ class PreparedNativeReplacement:
             if not isinstance(error, Exception):
                 error.add_note("Oracle replacement requires inspection before further action.")
                 raise
+            cause = (
+                _unavailable(error)
+                if isinstance(error, oracledb.Error)
+                else error
+                if type(error) is CoreStorageUnavailable
+                else None
+            )
             raise NativeRestoreOutcomeUnknown(
                 "Oracle replacement outcome requires exact inspection (stage "
                 + phase
                 + "; "
                 + type(error).__name__
                 + ")."
-            ) from (error if type(error) is CoreStorageUnavailable else None)
+            ) from cause
 
     def close(self):
         self._closed = True
+
+
+@contextmanager
+def _verified_archive(
+    connection,
+    *,
+    archive_path,
+    expected_archive_digest,
+    expected_fingerprint,
+    catalog,
+    runtime_user,
+    deadline,
+):
+    with _archive(archive_path) as source, tempfile.TemporaryFile() as held:
+        while chunk := source.read(_CHUNK):
+            _deadline(deadline)
+            held.write(chunk)
+        held.flush()
+        digest, _ = _hash(held, deadline)
+        if type(expected_archive_digest) is not str or digest != expected_archive_digest:
+            raise CoreStorageUnavailable("Oracle archive differs from retained provenance.")
+        with zipfile.ZipFile(held, "r") as archive:
+            metadata = _read_metadata(
+                archive, expected_fingerprint, connection, catalog, runtime_user
+            )
+            yield held, archive, metadata
+
+
+def verify_core_archive(
+    connection, *, archive_path, archive_digest, fingerprint, catalog, runtime_user
+):
+    """Verify authenticated bytes and native metadata without staging an import."""
+    if type(fingerprint) is not CoreStorageFingerprint:
+        raise CoreStorageUnavailable("Oracle archive requires its exact retained fingerprint.")
+    try:
+        with _verified_archive(
+            connection,
+            archive_path=archive_path,
+            expected_archive_digest=archive_digest,
+            expected_fingerprint=fingerprint,
+            catalog=catalog,
+            runtime_user=runtime_user,
+            deadline=time.monotonic() + 300,
+        ):
+            return fingerprint
+    except (zipfile.BadZipFile, RuntimeError, OSError) as error:
+        if isinstance(error, CoreStorageUnavailable):
+            raise
+        raise CoreStorageUnavailable("Oracle native archive could not be verified.") from None
 
 
 @contextmanager
@@ -767,48 +823,41 @@ def prepare_replacement(
     deadline = time.monotonic() + timeout
     catalog = require_catalog(lease._connection)
     try:
-        with _archive(archive_path) as source, tempfile.TemporaryFile() as held:
-            while chunk := source.read(_CHUNK):
-                _deadline(deadline)
-                held.write(chunk)
-            held.flush()
-            digest, _ = _hash(held, deadline)
-            if type(expected_archive_digest) is not str or digest != expected_archive_digest:
-                raise CoreStorageUnavailable("Oracle archive differs from retained provenance.")
-            with zipfile.ZipFile(held, "r") as archive:
-                metadata = _read_metadata(
-                    archive,
-                    expected_fingerprint,
-                    lease._connection,
-                    catalog,
-                    lease._namespace._runtime.user,
-                )
-                with _staging_pump(lease, deadline) as pump:
-                    name = _job(expected_fingerprint, "R")
-                    filename = name.lower() + ".dmp"
-                    with archive.open("core.dmp", "r") as native:
-                        pump.upload(
-                            filename, native, (metadata["native_digest"], metadata["native_size"])
-                        )
-                    pump.run("IMPORT", _job(expected_fingerprint, "V"), filename, verify=True)
-                prepared = PreparedNativeReplacement(
-                    lease,
-                    held,
-                    expected_fingerprint,
-                    metadata["catalog"],
-                    catalog,
-                    metadata,
-                    deadline,
-                )
-                try:
-                    yield prepared
-                finally:
-                    prepared.close()
-                    # A failed entered replacement may still be running on the
-                    # server. Its file/job survive for exact later inspection.
-                    if not prepared._used:
-                        with _native_connection(lease._namespace._operator) as connection:
-                            _pump_for(lease, connection, time.monotonic() + 20).remove(filename)
+        with _verified_archive(
+            lease._connection,
+            archive_path=archive_path,
+            expected_archive_digest=expected_archive_digest,
+            expected_fingerprint=expected_fingerprint,
+            catalog=catalog,
+            runtime_user=lease._namespace._runtime.user,
+            deadline=deadline,
+        ) as (held, archive, metadata):
+            with _staging_pump(lease, deadline) as pump:
+                name = _job(expected_fingerprint, "R")
+                filename = name.lower() + ".dmp"
+                with archive.open("core.dmp", "r") as native:
+                    pump.upload(
+                        filename, native, (metadata["native_digest"], metadata["native_size"])
+                    )
+                pump.run("IMPORT", _job(expected_fingerprint, "V"), filename, verify=True)
+            prepared = PreparedNativeReplacement(
+                lease,
+                held,
+                expected_fingerprint,
+                metadata["catalog"],
+                catalog,
+                metadata,
+                deadline,
+            )
+            try:
+                yield prepared
+            finally:
+                prepared.close()
+                # A failed entered replacement may still be running on the
+                # server. Its file/job survive for exact later inspection.
+                if not prepared._used:
+                    with _native_connection(lease._namespace._operator) as connection:
+                        _pump_for(lease, connection, time.monotonic() + 20).remove(filename)
     except oracledb.Error as error:
         raise _unavailable(error) from None
     except (zipfile.BadZipFile, RuntimeError, OSError) as error:

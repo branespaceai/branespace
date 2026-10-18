@@ -2,10 +2,14 @@
 
 import time
 from contextlib import contextmanager
+from threading import get_ident
 
 import oracledb
 
+from branespace.data_layer.oracle.agents.composition.session import OracleConversationSession
+from branespace.data_layer.oracle.database.catalog import require_catalog
 from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.schema import _initialization_lock
 from branespace.data_layer.oracle.database.snapshot import native_snapshot
 from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.runtime.exclusions import current_exclusions, publish_exclusions
@@ -15,6 +19,9 @@ from branespace.data_layer.oracle.runtime.history import (
     inspect_current_history,
 )
 from branespace.data_layer.oracle.runtime.namespace import OracleManagedNamespace
+from branespace.data_layer.oracle.runtime.personal import _require_personal_namespace
+from branespace.data_layer.oracle.runtime.privileges import require_maintenance_privileges
+from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryTransition,
@@ -26,6 +33,49 @@ from branespace.kernel.ports.substrate.namespace import (
     NamespaceAdmissionError,
     NamespaceStamp,
 )
+
+
+def _inspect_replacement(lease, fingerprint, revision, timeout):
+    from branespace.data_layer.oracle.runtime.archive import inspect_native_replacement
+
+    deadline = time.monotonic() + timeout
+    inspect_native_replacement(lease, fingerprint, deadline)
+    settling_deadline = min(deadline, time.monotonic() + 5)
+    refreshed = False
+    while True:
+        lease._require_open()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CoreStorageUnavailable("Oracle replacement inspection deadline elapsed.")
+        try:
+            with native_snapshot(
+                lease,
+                lease._connection,
+                fingerprint.history,
+                revision,
+                timeout=max(1, int(remaining)),
+            ) as snapshot:
+                actual = snapshot.fingerprint()
+            break
+        except oracledb.DatabaseError as error:
+            now = time.monotonic()
+            if (
+                error.args[0].code != 1466
+                or now >= deadline
+                or (refreshed and now >= settling_deadline)
+            ):
+                raise
+            # ORA-01466 can expose an older snapshot just after our DDL.
+            # A slow first fingerprint may discover this after the short
+            # settling window. Permit its fresh rolled-back read within the
+            # original overall deadline; never dispatch replacement again.
+            refreshed = True
+            time.sleep(min(0.05, deadline - now))
+    if time.monotonic() >= deadline:
+        raise CoreStorageUnavailable("Oracle replacement inspection deadline elapsed.")
+    if actual != fingerprint:
+        raise CoreStorageUnavailable("Oracle replacement differs from its exact backup.")
+    return actual
 
 
 class OracleCaptureLease:
@@ -56,10 +106,6 @@ class OracleRestoreLease:
     """One owned connection; no automatic replacement or READY publication."""
 
     def __init__(self, namespace, connection, candidate_history, departed, *, locks):
-        from branespace.data_layer.oracle.agents.composition.session import (
-            OracleConversationSession,
-        )
-
         self._namespace, self._connection, self._locks = namespace, connection, locks
         self._candidate_history, self.departed = candidate_history, departed
         self._session = OracleConversationSession(
@@ -111,37 +157,9 @@ class OracleRestoreLease:
             current.anchor_digest,
         ):
             raise CoreStorageUnavailable("Oracle backup belongs to another deployment.")
-        deadline = time.monotonic() + timeout
-        from branespace.data_layer.oracle.runtime.archive import inspect_native_replacement
-
-        inspect_native_replacement(self, expected_fingerprint, deadline)
-        settling_deadline = min(deadline, time.monotonic() + 5)
-        while True:
-            self._require_open()
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise CoreStorageUnavailable("Oracle replacement inspection deadline elapsed.")
-            try:
-                with native_snapshot(
-                    self,
-                    self._connection,
-                    expected,
-                    self._namespace.expected_revision,
-                    timeout=max(1, int(remaining)),
-                ) as snapshot:
-                    actual = snapshot.fingerprint()
-                break
-            except oracledb.DatabaseError as error:
-                if error.args[0].code != 1466 or time.monotonic() >= settling_deadline:
-                    raise
-                # ORA-01466 can expose an older snapshot just after our DDL.
-                # The read-only scope has rolled back. Only restart inspection;
-                # replacement and its external effects are never dispatched here.
-                time.sleep(min(0.05, max(0, settling_deadline - time.monotonic())))
-        if time.monotonic() >= deadline:
-            raise CoreStorageUnavailable("Oracle replacement inspection deadline elapsed.")
-        if actual != expected_fingerprint:
-            raise CoreStorageUnavailable("Oracle replacement differs from its exact backup.")
+        actual = _inspect_replacement(
+            self, expected_fingerprint, self._namespace.expected_revision, timeout
+        )
         self._candidate_history = expected
         self._session._expected_history = expected
         return actual
@@ -325,3 +343,202 @@ class OracleManagedRestoreLease:
             admission = self._lease.publish_history(transition, scope=scope)
             publish_exclusions(session, scope, transition=transition, retention=retention)
         return admission
+
+
+class OraclePersonalCoreRestoration:
+    """Personal native recovery under independent host-held history admission."""
+
+    def __init__(self, operator, runtime, revision):
+        self._operator, self._runtime, self._revision = operator, runtime, revision
+
+    def _selection(self, connection, history, transactions):
+        _require_personal_namespace(connection)
+        require_session_admission(
+            connection,
+            expected_store_id=self._revision.identity.store_id,
+            expected_revision=self._revision,
+            expected_history=history,
+            transactions=transactions,
+        )
+
+    def verify_backup(
+        self, *, native_tool_directory, archive_path, archive_digest, fingerprint, tool_version
+    ):
+        from branespace.data_layer.oracle.runtime.archive import TOOL_VERSION, verify_core_archive
+
+        if (
+            native_tool_directory is not None
+            or tool_version != TOOL_VERSION
+            or type(fingerprint) is not CoreStorageFingerprint
+            or fingerprint.history.identity != self._revision.identity
+        ):
+            raise CoreStorageUnavailable("Oracle backup identity or tool profile is unsupported.")
+        with open_connection(self._operator, maintenance=True) as connection:
+            transactions = OracleUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                current = inspect_current_history(connection, transactions)
+                self._selection(connection, current, transactions)
+                return verify_core_archive(
+                    connection,
+                    archive_path=archive_path,
+                    archive_digest=archive_digest,
+                    fingerprint=fingerprint,
+                    catalog=require_catalog(connection, transactions=transactions),
+                    runtime_user=self._runtime.user,
+                )
+
+    def current_history(self):
+        with open_connection(self._operator, maintenance=True) as connection:
+            transactions = OracleUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                current = inspect_current_history(connection, transactions)
+                self._selection(connection, current, transactions)
+                return current
+
+    def verify_publication(self, admission, retention):
+        with open_connection(self._operator, maintenance=True) as connection:
+            transactions = OracleUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                self._selection(connection, admission, transactions)
+                if current_exclusions(connection, transactions) != retention.exclusions:
+                    raise CoreStorageUnavailable(
+                        "Personal restoration exclusions differ from review."
+                    )
+
+    @contextmanager
+    def restoration(self, *, expected_fingerprint, transition):
+        if type(expected_fingerprint) is not CoreStorageFingerprint:
+            raise CoreStorageUnavailable("Personal restoration requires an exact current snapshot.")
+        expected = expected_fingerprint.history
+        if (
+            type(transition) is not CoreHistoryTransition
+            or transition.identity != self._revision.identity
+            or expected.identity != transition.identity
+            or expected.history_id
+            not in {transition.departed_history_id, transition.backup_history_id}
+            or (expected.anchor_id, expected.anchor_digest)
+            != (transition.anchor_id, transition.anchor_digest)
+            or transition.departed_generation != 0
+        ):
+            raise CoreStorageUnavailable("Personal restoration requires its exact fixed intent.")
+        with (
+            open_connection(self._operator, maintenance=True) as connection,
+            _initialization_lock(connection, self._operator.namespace) as lock,
+        ):
+            transactions = OracleUnitOfWork(connection)
+            with transactions.transaction(defer_unstarted=True):
+                self._selection(connection, expected, transactions)
+                require_maintenance_privileges(connection, self._runtime)
+            lease = OraclePersonalRestoreLease(self, connection, lock, expected, transition)
+            try:
+                if expected_fingerprint.digest == transition.fingerprint_digest:
+                    # An imported backup may still have invalidated views when
+                    # acknowledgement was lost before native readback. Inspect
+                    # the exact job and use the same bounded fresh-snapshot
+                    # handling as confirmation; never repeat replacement.
+                    _inspect_replacement(lease, expected_fingerprint, self._revision, 300)
+                else:
+                    with lease.snapshot(expected) as snapshot:
+                        if snapshot.fingerprint() != expected_fingerprint:
+                            raise CoreStorageUnavailable(
+                                "Personal database changed after restore preparation."
+                            )
+                yield lease
+                lease._require_open()
+            finally:
+                lease._closed = True
+
+
+class OraclePersonalRestoreLease:
+    def __init__(self, owner, connection, lock, history, transition):
+        self._namespace, self._connection, self._lock = owner, connection, lock
+        self._candidate_history, self._transition = history, transition
+        self._thread, self._deadline = get_ident(), time.monotonic() + 300
+        self._closed, self._unknown, self._confirmed = False, False, None
+
+    def _require_open(self):
+        if (
+            self._closed
+            or self._unknown
+            or self._thread != get_ident()
+            or time.monotonic() >= self._deadline
+        ):
+            raise CoreStorageUnavailable("Personal Oracle restoration custody is unavailable.")
+        self._lock.require_held()
+
+    def snapshot(self, history, *, timeout=300):
+        self._require_open()
+        return native_snapshot(
+            self,
+            self._connection,
+            history,
+            self._namespace._revision,
+            timeout=min(timeout, int(self._deadline - time.monotonic())),
+        )
+
+    def _require_fingerprint(self, expected):
+        if (
+            type(expected) is not CoreStorageFingerprint
+            or expected.digest != self._transition.fingerprint_digest
+            or expected.history.identity != self._transition.identity
+            or expected.history.history_id != self._transition.backup_history_id
+            or (expected.event_id, expected.event_sequence)
+            != (self._transition.backup_event_id, self._transition.backup_event_sequence)
+        ):
+            raise CoreStorageUnavailable("Oracle replacement differs from its exact backup intent.")
+
+    def prepare_replacement(
+        self, *, native_tool_directory, archive_path, archive_digest, fingerprint, tool_version
+    ):
+        from branespace.data_layer.oracle.runtime.archive import TOOL_VERSION, prepare_replacement
+
+        self._require_open()
+        self._require_fingerprint(fingerprint)
+        if (
+            native_tool_directory is not None
+            or tool_version != TOOL_VERSION
+            or archive_digest != self._transition.backup_digest
+        ):
+            raise CoreStorageUnavailable("Oracle replacement archive identity is unsupported.")
+        return prepare_replacement(
+            self,
+            archive_path=archive_path,
+            expected_archive_digest=archive_digest,
+            expected_fingerprint=fingerprint,
+            timeout=min(300, int(self._deadline - time.monotonic())),
+        )
+
+    def confirm_replacement(self, expected, *, timeout=300):
+        self._require_open()
+        self._require_fingerprint(expected)
+        if type(timeout) is not int or not 1 <= timeout <= 300:
+            raise CoreStorageUnavailable("Oracle replacement inspection deadline is invalid.")
+        actual = _inspect_replacement(self, expected, self._namespace._revision, timeout)
+        self._candidate_history, self._confirmed = expected.history, expected
+        return actual
+
+    def publish_history(self, transition, retention):
+        self._require_open()
+        if transition != self._transition or self._confirmed is None:
+            raise CoreStorageUnavailable("Oracle history publication lacks confirmed replacement.")
+        session = OracleConversationSession(
+            self._connection,
+            self._namespace._revision.identity.store_id,
+            expected_revision=self._namespace._revision,
+            expected_history=self._candidate_history,
+        )
+        try:
+            with session.transactions.transaction() as scope:
+                session.require_participants(scope)
+                admission = OracleHistoryStore(self._connection, session.transactions).publish(
+                    transition, scope=scope
+                )
+                session._expected_history = admission
+                publish_exclusions(session, scope, transition=transition, retention=retention)
+                session.require_participants(scope)
+                self._require_open()
+            self._candidate_history = admission
+            return admission
+        except BaseException:
+            self._unknown = True
+            raise

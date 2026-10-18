@@ -9655,3 +9655,127 @@ personal restoration, remaining server history guards, public recovery controls,
 Windows custody and integrated normal updates remain open. No exhaustive suite,
 release qualification, repin, public deployment or Oracle performance benchmark ran.
 The main checkout, dev home and user's Oracle instance were not changed.
+
+### R&D checkpoint: personal Oracle native restoration (2026-10-19)
+
+Oracle now supplies the existing typed personal restoration port. The host keeps
+the independent admission anchor, review and physical-file archive; the adapter
+owns selected-database validation, Data Pump, native exclusion and history
+publication. This implements the accepted ADR-175 personal recovery boundary
+without managed enrollment, a new storage interface or ordinary-runtime DDL.
+Native archives reuse the existing private streamed copy, hash and catalog checks.
+
+Ordinary Oracle writers now acquire a shared native initialization lock for their
+transaction, after the existing writer row. Commit and rollback release it. The
+maintenance owner's exclusive session lock remains held across table replacement
+and its own publication transaction. A writer cannot enter simply because Data
+Pump replaced the writer table. Recovery verifies exact current and restored
+fingerprints, preserves permanent-deletion exclusions, and publishes a new history
+before the host reopens admission. An entered uncertain replacement cannot be
+dispatched again.
+
+The real lost-acknowledgement scenario exposed an ordering defect: imported views
+can remain invalid until native readback recompiles their existing definitions.
+Personal recovery now performs that existing exact-job inspection before the full
+catalog check. This does not start or resume an import. A separate deterministic
+check exposed a five-second settling window expiring during a slow first
+fingerprint. An `ORA-01466` may now receive its first fresh read within the original
+overall deadline; other errors and exhausted deadlines still refuse recovery.
+The previous read scope must close first. This follows Oracle's documented
+[stale-snapshot error handling](https://docs.oracle.com/en/error-help/db/ora-01466/)
+without retrying replacement. Native replacement errors now retain sanitized
+Oracle codes as their cause, without raw SQL or record text.
+
+Focused checks used
+`/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B` in this worktree.
+The real-server launcher was
+`/private/tmp/branespace-personal-restore-oracle-oopsm0gn/run_tests.py`, followed by
+the fully qualified unittest names listed below. It loaded those names through
+`unittest.defaultTestLoader.loadTestsFromNames`, with fail-fast verbose results.
+`BRANESPACE_TEST_ORACLE_FIXTURE` and `BRANESPACE_TEST_ORACLE_PUMP_DIRECTORY`
+selected only the owned loopback Oracle Free fixture, native version
+**23.26.3.0.0**. Generated credentials remained private. The disposable catalog
+profile was used; no canonical profile or release coordinate was repinned.
+
+- All seven scenarios in
+  `tests.integration.substrate.restore.oracle.test_personal_backup.OraclePersonalRestoreTests`
+  have passing focused results: native database/file restoration and fresh writes;
+  writer commit/rollback and owner-lock survival; exclusion across actual table
+  replacement; completed replacement with lost acknowledgement; wrong review,
+  corrupt archive and unconfirmed replacement; an intervening native write; and
+  retention of a later permanent deletion. The normal round trip passed in
+  **143.141 seconds**, including a physical file larger than 1 MiB. The corrected
+  lost-acknowledgement scenario passed in **140.087 seconds**. Its injected failure
+  must now be observed before reconciliation, preventing an earlier native failure
+  from masquerading as the intended scenario.
+- The strengthened `test_writer_commit_rollback_and_same_owner_maintenance_custody`,
+  `test_review_archive_guards_and_unconfirmed_replacement_stay_closed` and
+  `test_intervening_native_write_keeps_replacement_unentered`, followed by
+  `OraclePersonalBackupTests.test_writer_custody_loss_after_capture_cannot_publish_completion`
+  from that same module: **4 passed in 301.503 seconds**. The lock-release checks
+  keep the writer connection open, so connection closure cannot hide a leaked lock.
+- `OraclePersonalRestoreTests.test_later_permanent_deletion_remains_hidden_after_native_restore`,
+  then `tests.integration.substrate.restore.oracle.test_native_data_pump.OracleNativeDataPumpTests`
+  methods `test_exact_archive_custody_and_once_only_replacement` and
+  `test_completed_replacement_is_inspected_without_replay`:
+  **3 passed in 330.652 seconds**.
+- `tests.integration.substrate.runtime.test_runtime_adapters.OracleRuntimeAdapterTests`
+  methods `test_independent_writers_allocate_one_ordered_move_and_event_each`,
+  `test_event_failure_rolls_back_runtime_graph_and_all_prior_facts` and
+  `test_lost_commit_ack_retains_one_job_without_replay`, followed by two bounded
+  repetitions of
+  `tests.integration.substrate.restore.oracle.test_record_archive.OracleRecordArchiveTests.test_backup_restore_preserves_native_fields_without_plugin_sources`:
+  **5 executions passed in 284.942 seconds**. The record case also passed alone in
+  **124.794 seconds**. Repetition investigated an observed intermittent failure;
+  these are not five distinct cases or release qualification.
+- `-m unittest -v tests.unit.substrate.storage.test_oracle_native_archive`:
+  **13 passed in 0.423 seconds**, including late stale-snapshot readback, unchanged
+  overall deadline, unrelated/repeated error refusal, sanitized diagnostics,
+  non-replay, and bounded streaming without a total archive-size cap.
+- `-m unittest -v tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **9 passed in 1.170 seconds**.
+
+Early attempts were affected by fixture resource failures: the initial 2 GiB
+container killed Oracle workers; reducing the SGA too far then caused `ORA-04031`.
+Only the disposable fixture was adjusted, to a 2.5 GiB container with a 768 MiB
+SGA, 128 MiB PGA target and 64 MiB vector area. The ordinary round trip and writer
+checks had already passed, but these failed runs were not used as conformance proof.
+The first implementation attempt had correctly reproduced the missing personal
+recovery route after a real backup in **116.439 seconds**.
+
+The original vector-then-record regression batch passed its vector case but failed
+record readback in **226.194 seconds**, before safe native codes were retained.
+Replaying that order later captured `ORA-01466` during fingerprint row retrieval.
+The temporary diagnostic logger then incorrectly tried to relativize an external
+driver path, masking it with `ValueError`; that test-only logger was corrected.
+The deterministic slow-read check failed before the timing correction and passes
+afterward. The final original-order sequence,
+`tests.integration.substrate.restore.native_vectors.test_oracle.OracleIndexedArchiveTests.test_native_ivf_vectors_and_catalog_survive_actual_replacement`
+then the native record-archive case named above, passed **2 tests in 241.050 seconds**.
+The vector case observed a real `ORA-01466` after a 4.413-second fingerprint read,
+closed that snapshot, and then succeeded. Its 16 vectors at 768 dimensions prove
+exact vector/index preservation, not ANN accuracy or search performance. The record
+case preserved native fields, empty CLOB distinctions and runtime access without
+plugin sources. Personal restoration entry now shares the same readback helper as
+confirmation. The strengthened
+`OraclePersonalRestoreTests.test_completed_replacement_lost_ack_reconciles_without_replay`
+then passed in **162.989 seconds**, injecting both lost native acknowledgement and
+a stale first reconciliation snapshot while forbidding any import dispatch.
+
+The final combined unit/architecture command
+`-m unittest -v tests.unit.substrate.storage.test_oracle_native_archive tests.architecture.application.test_backup_storage_boundary tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`
+passed **22 tests in 1.416 seconds**. Across the focused runs there are **37 distinct
+passing checks**: seven personal-restore cases, eight existing native/runtime
+regressions, thirteen archive unit cases and nine architecture checks. Scoped Ruff,
+formatting, structure and diff checks passed. Review covered native lock ordering,
+selected identity/history, archive custody, view validation, read-only retries,
+restored runtime grants, deletion exclusions and preservation of uncertain outcomes.
+
+This is focused R&D evidence. SQL Server personal restoration, remaining server
+history guards, public recovery controls, Windows archive custody and integrated
+normal updates remain open. The existing bounded native archive profiles remain
+R&D limits. No exhaustive suite, release qualification, compatibility-lock rebuild,
+public deployment or end-to-end Oracle performance benchmark ran.
+The owned Oracle container and its private generated credentials were removed
+after the checks. The main checkout, dev home and user's Oracle instance were
+not changed.
