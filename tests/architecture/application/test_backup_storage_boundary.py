@@ -83,6 +83,33 @@ class BackupStorageBoundaryTests(unittest.TestCase):
         self.assertIn("Amended by ADR-175 on 2026-10-18", runtime)
         self.assertIn("It never delegates restoration or managed-service enrollment", runtime)
 
+    def test_personal_restore_preserves_fresh_pairing_without_old_browser_authority(self):
+        root = PACKAGE_ROOT.parent
+        decision = " ".join(
+            (
+                root
+                / "docs/adr/decisions/surfaces"
+                / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        companion = " ".join(
+            (root / "docs/adr/companions/2026-09-05-local-shell-browser-binding-v2-contract.md")
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Prior-history registrations remain historical facts",
+            "active-binding quotas use only registrations canonically created in the admitted current history",
+            "existing trusted launch and dual-proof pairing flow",
+            "Restoration itself creates no pairing",
+        ):
+            self.assertIn(clause, decision)
+        self.assertIn("canonically verified transition event sequence", companion)
+        self.assertIn("an exact registration replay conflicts", companion)
+        self.assertIn("no wire fields or signing frame change", companion)
+
     def test_selected_sessions_expose_captured_history_without_implicit_adoption(self):
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
         from branespace.kernel.ports.extensions.configuration import PluginConfigurationSession

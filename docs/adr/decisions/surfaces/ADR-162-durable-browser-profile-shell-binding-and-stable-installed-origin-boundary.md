@@ -19,7 +19,7 @@ Owner-approved in-place amendment, 2026-10-14: personal OS-user login startup wr
 
 Packaging clarification, 2026-10-14: prepared public TLS roots are explicit at entry and clean-exec launch.
 Owner-approved normal update amendment, 2026-10-16: one installation-owner operation coordinates settled replacement, registration and restart, superseding the 2026-10-14 manual re-registration/resume requirement for compatible updates. Amended by ADR-175 on 2026-10-16 for bounded compatible-storage admission within that operation.
-Amended by ADR-175 on 2026-10-18: normal updates may capture a required personal selected-database backup; explicit same-instance restoration remains a separate native-owner action.
+Amended by ADR-175 on 2026-10-18: normal updates may capture a required personal selected-database backup; explicit same-instance restoration remains a separate native-owner action. Its personal-recovery clarification below preserves fresh native pairing and excludes historical browser authority.
 Owner-approved download amendment, 2026-10-14: separate macOS application acquisition authenticates an exact release before executing it; local replacement grants no acquisition authority.
 Owner-approved ownership amendment, 2026-10-15: distributed application inputs may be root-owned and publicly readable on macOS/Linux instead of requiring current-user ownership and private metadata; private instance/service custody is unchanged.
 Owner-approved Windows amendment, 2026-10-15: local-only, explicitly user-protected named pipes replace the Windows native-control deferral; verified peer identity and bounded I/O preserve the existing installed-runtime authority.
@@ -244,11 +244,11 @@ Under exclusive maintenance and coordinator fencing, rebuild validates the event
 clears derived rows, replays registration/revocation and verifies the projection in one transaction.
 Publication follows commit; no unconditional trigger may prevent that controlled delete.
 
-The installation bootstrap file holds only installation id, loopback host/port,
-schema version and an optional non-authorizing initial-pairing marker; binding
-truth stays in Core SQLite. Stopped-node whole-home snapshots copy configuration
-and data together for disaster recovery, not selective export. Same-machine restore
-may preserve identity/bindings; portable import needs a new identity and pairing.
+The installation bootstrap file holds only installation id, loopback host/port, schema version and an optional non-authorizing initial-pairing marker.
+Binding truth lives in the selected Core database; ADR-175 coordinates database, file and configuration recovery, preserving installation identity.
+Prior-history registrations remain historical facts with recorded lifecycle unchanged. Under recognized personal recovery, ordinary access, renewal, pairing approval, management and active-binding quotas use only registrations canonically created in the admitted current history.
+Replaying an old registration identity cannot create a new binding. The native owner uses the existing trusted launch and dual-proof pairing flow for a fresh binding.
+Restoration itself creates no pairing, bearer, presenter or permission grant; Origin and proof formats are unchanged. Portable import needs new identity and pairing.
 
 ### HTTP And Compatibility Boundary
 

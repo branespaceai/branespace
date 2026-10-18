@@ -9139,3 +9139,65 @@ scale/deadline treatment remain open. Existing 10,000-reference, 256-table and
 the physical backup archive has no 1 MiB file-size cap. No other-provider native
 restore, real dev home, main checkout, release qualification, repinning, public
 deployment or user prompt replay was performed in this slice.
+
+
+### R&D checkpoint — browser pairing after personal SQLite restoration (2026-10-18)
+
+The selected SQLite binding adapter now admits fresh native-owner pairing after a
+recognized personal restore. Canonically verified registration sequence determines
+current-history eligibility within the same transaction as selection/history checks.
+Historical registrations keep their original lifecycle facts but cannot renew,
+approve pairing, consume the current active quota, enter current inventory or receive
+last-use updates. Retained registration identities cannot be replayed as new grants.
+Projection rebuilding retains all canonical history without making old keys current.
+No wire contract, key algorithm, permission grant or new recovery authority was added.
+The register, ADR-162/175 reciprocal clarification, existing exact companion and
+security guidance record this consequence of the approved personal recovery boundary.
+
+The initial disposable native-restore reproduction failed at the old blanket
+`Restored browser authority is not admitted` guard. It now passes. A real coordinator
+scenario performs ECDSA/HMAC pairing and signed renewal, captures the native SQLite
+backup, revokes the binding, restores the older database, rejects the old key, pairs
+a fresh key, and renews it again after coordinator restart. The other challenges
+cover stale storage selections, collisions with historical registration identifiers,
+current quota after rebuild, unchanged historical lifecycle and a forged current
+projection pointing at an older event. The latter still fails before a new binding
+can evade quota. All homes, keys and data were disposable; this was protocol-level
+integration, not an interactive installed-desktop rehearsal.
+
+Focused commands and outcomes (Python was the main checkout's `.venv/bin/python -B`):
+
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_browser_recovery`:
+  six scenarios pass across the focused runs. The first expanded run had four passes
+  and two fixture errors: a missing constant import and a corruption fixture that
+  violated native constraints before reaching the intended challenge. The exact
+  `test_real_pairing_and_renewal_after_native_restore_and_normal_restart` and
+  `test_current_projection_cannot_hide_from_quota_by_using_historical_event` methods
+  were rerun after correcting the fixtures; each passed. Constraints were not disabled.
+- `python -B -m unittest -v tests.integration.governance.authority.test_local_shell_browser_binding_store.LocalShellBrowserBindingStoreTests tests.integration.governance.authority.test_local_shell_browser_binding_store.SQLiteNativeBrowserBindingTests tests.integration.governance.authority.test_local_shell_browser_binding_coordinator.LocalShellBrowserBindingCoordinatorTests tests.architecture.application.test_backup_storage_boundary`:
+  **44 passed in 22.868 seconds**.
+- `tests.architecture.repository.test_project_metadata`: the six structural checks
+  `test_adrs_have_valid_dates_core_sections_and_statuses`, `test_adr_references_resolve`,
+  `test_current_decision_spine_contains_only_accepted_adrs`,
+  `test_current_decision_spine_is_the_complete_accepted_corpus`,
+  `test_cross_adr_amendments_have_reciprocal_metadata` and
+  `test_normative_companions_are_exact_single_layer_and_status_bound`, plus the eight
+  `AcceptedBrowserShellBindingAdrTests` checks and the identity/storage ADR check
+  `test_restoration_keeps_external_admission_and_canonical_lineage_distinct`, passed.
+  The first run exposed ADR-162's 300-line bound; consolidating its obsolete SQLite-only
+  recovery paragraph kept the decision within that bound, and its exact check passed.
+- In `shell/web`, `./node_modules/.bin/vitest run --environment jsdom src/bootstrap/trustedShellBootstrap.test.ts -t 'fresh explicit pairing replaces|bare renewal of a revoked binding|explicit pairing retains a valid sibling'`:
+  **6 passed, 21 unselected**, 765 ms. Existing active-key recovery uses a new key only
+  on an explicit trusted launch; a bare renewal cannot mint pairing authority.
+- Scoped Ruff, formatting, three affected Python-directory structural checks and
+  `git diff --check` passed. There are **65 distinct passing Python/architecture
+  checks and 6 selected Shell checks**, not exhaustive or release qualification.
+
+This closes the selected SQLite adapter's blanket browser-access refusal. The public
+personal recovery command/native UI, queue/turn history separation, historical deletion
+cleanup, other providers' personal restoration ports, Windows custody and normal-update
+integration remain open. The final workflow review also identified an untested case:
+a browser left with a pending registration whose commit was captured before restoration.
+The active-key scenario above does not qualify that interrupted-pairing recovery path.
+No real dev home, main checkout, other-provider native restore, public deployment,
+release artifact or user prompt was changed or replayed.

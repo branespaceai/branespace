@@ -604,6 +604,17 @@ The bounded inventory orders every active binding before the newest retained
 revoked history, so historical rows can never hide an active binding from
 management or origin-rebind revocation.
 
+For recognized personal restoration under ADR-175, the current-history eligibility
+cutoff is the canonically verified transition event sequence, not a timestamp or a
+mutable binding flag. A registration must follow that cutoff to authorize ordinary
+get/renewal, pairing, management or observational-use updates, and to enter the
+current inventory or active quota. The selected store validates registration/event
+provenance before returning a binding. Old registration identities remain reserved:
+an exact registration replay conflicts instead of renewing historical authority.
+Projection rebuild preserves historical lifecycle records but cannot make them
+current. Initial history retains the existing behavior. Fresh pairing still needs
+the existing trusted launch and dual proof; no wire fields or signing frame change.
+
 Revocation proof:
 
 ```text

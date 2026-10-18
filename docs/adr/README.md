@@ -294,6 +294,11 @@ to the same manifest. Exclusive custody, independent history anchor, complete cu
 tail, known-deletion exclusions, new-history admission and uncertainty rules remain.
 Updates may create the required recovery point, never restore it automatically. Selected
 sessions expose the already captured history pin; this cannot adopt database history.
+ADR-162 clarifies the existing personal recovery consequence: prior-history browser
+registrations stay historical; the native owner may use ordinary fresh dual-proof
+pairing. Current-history eligibility also bounds active quotas and cannot be minted
+by replaying a prior registration. No new pairing mechanism, grant, identity or
+normative companion follows; ADR-162's existing exact companion records the lookup rule.
 Personal remote update recovery is the concrete consumer; retained identity, ownership
 and recovery authority are durable. Managed conversion and deferral were the alternatives.
 This engine-independent choice fits ADR-175 with reciprocal ADR-162 metadata, not a new

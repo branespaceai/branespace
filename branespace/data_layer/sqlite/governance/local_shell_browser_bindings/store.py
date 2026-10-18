@@ -80,6 +80,7 @@ class SQLiteLocalShellBrowserBindingStore:
                             self._expected_revision,
                             expected_history=self._expected_history,
                         )
+                    cutoff = 0
                     if any(
                         value is not None
                         for value in (
@@ -91,22 +92,21 @@ class SQLiteLocalShellBrowserBindingStore:
                         history = SQLiteHistoryReader(connection, transactions).require_current(
                             self._expected_history
                         )
-                        if history.history_id != history.identity.history_id:
-                            raise BindingStoreError("Restored browser authority is not admitted.")
-                    yield connection
+                        cutoff = history.transition_sequence or 0
+                    yield connection, cutoff
         except sqlite3.Error, ValueError, CoreStorageUnavailable:
             raise BindingStoreError("browser-binding persistence is unavailable.") from None
 
     def get(self, binding_id: str) -> LocalShellBrowserBinding | None:
-        with self._session(readonly=True) as connection:
-            return _verified_binding_by_column(connection, "binding_id", binding_id)
+        with self._session(readonly=True) as (connection, cutoff):
+            return _verified_binding_by_column(connection, "binding_id", binding_id, cutoff=cutoff)
 
     def get_by_registration_request(
         self, registration_request_id: str
     ) -> LocalShellBrowserBinding | None:
-        with self._session(readonly=True) as connection:
+        with self._session(readonly=True) as (connection, cutoff):
             return _verified_binding_by_column(
-                connection, "registration_request_id", registration_request_id
+                connection, "registration_request_id", registration_request_id, cutoff=cutoff
             )
 
     def is_active(self, binding_id: str, *, installation_id: str, shell_origin: str) -> bool:
@@ -123,8 +123,8 @@ class SQLiteLocalShellBrowserBindingStore:
     ) -> tuple[LocalShellBrowserBinding, ...]:
         if type(limit) is not int or not 1 <= limit <= 16:
             raise ValueError("binding inventory limit is invalid.")
-        with self._session(readonly=True) as connection:
-            return _inventory(connection, installation_id, limit)
+        with self._session(readonly=True) as (connection, cutoff):
+            return _inventory(connection, installation_id, limit, cutoff=cutoff)
 
     def register(
         self,
@@ -137,14 +137,17 @@ class SQLiteLocalShellBrowserBindingStore:
         if type(active_binding_limit) is not int or not 1 <= active_binding_limit <= 1024:
             raise ValueError("active binding limit is invalid.")
         try:
-            with self._session() as connection:
+            with self._session() as (connection, cutoff):
                 existing = _registration_collision(connection, registration)
                 if existing is not None:
-                    if _same_registration(existing, registration):
+                    current = _verified_binding_by_column(
+                        connection, "binding_id", existing.binding_id, cutoff=cutoff
+                    )
+                    if current is not None and _same_registration(existing, registration):
                         return LocalShellBrowserBindingMutation(existing, created=False)
                     raise BindingConflictError("browser-binding registration conflicts.")
                 active_count = _active_bindings(
-                    connection, registration.installation_id, maximum=1024
+                    connection, registration.installation_id, maximum=1024, cutoff=cutoff
                 )
                 if active_count >= active_binding_limit:
                     raise BindingQuotaExceededError("active browser-binding quota exceeded.")
@@ -173,9 +176,9 @@ class SQLiteLocalShellBrowserBindingStore:
         if type(revocation) is not LocalShellBrowserBindingRevocation:
             raise TypeError("revocation must be exact.")
         try:
-            with self._session() as connection:
+            with self._session() as (connection, cutoff):
                 binding = _verified_binding_by_column(
-                    connection, "binding_id", revocation.binding_id
+                    connection, "binding_id", revocation.binding_id, cutoff=cutoff
                 )
                 if binding is None:
                     raise BindingNotFoundError("browser binding was not found.")
@@ -231,8 +234,12 @@ class SQLiteLocalShellBrowserBindingStore:
 
     def record_last_used(self, *, binding_id: str) -> None:
         try:
-            with self._session() as connection:
-                _verified_binding_by_column(connection, "binding_id", binding_id)
+            with self._session() as (connection, cutoff):
+                if (
+                    _verified_binding_by_column(connection, "binding_id", binding_id, cutoff=cutoff)
+                    is None
+                ):
+                    return
                 connection.execute(
                     "UPDATE local_shell_browser_bindings SET last_used_at = ? "
                     "WHERE binding_id = ? AND lifecycle_state = 'active'",
@@ -244,7 +251,7 @@ class SQLiteLocalShellBrowserBindingStore:
 
     def rebuild_projection(self) -> int:
         try:
-            with self._session() as connection:
+            with self._session() as (connection, _cutoff):
                 rebuilt = _canonical_bindings(connection)
                 connection.execute("DELETE FROM local_shell_browser_bindings")
                 for binding in rebuilt.values():
@@ -285,7 +292,7 @@ def _registered_candidates(connection, column, value):
     return tuple(event_from_row(row) for row in rows)
 
 
-def _verified_binding_by_column(connection, column, value):
+def _verified_binding_by_column(connection, column, value, *, cutoff=0):
     projected = _binding_by_column(connection, column, value)
     facts = _registered_candidates(connection, column, value)
     if not facts and projected is None:
@@ -342,7 +349,7 @@ def _verified_binding_by_column(connection, column, value):
         or replace(binding, last_used_at=None) != canonical.get(binding_id)
     ):
         raise BindingProjectionError("browser-binding projection contradicts canonical history.")
-    return binding
+    return binding if facts[0].sequence > cutoff else None
 
 
 def _registration_collision(connection, value):
@@ -387,18 +394,20 @@ _CANONICAL_REVOKED = """EXISTS (
 )"""
 
 
-def _active_bindings(connection, installation_id, *, maximum):
+def _active_bindings(connection, installation_id, *, maximum, cutoff=0):
     # Candidate selection uses canonical lifecycle heads, including missing rows.
     canonical = connection.execute(
         "SELECT json_extract(r.payload_json, '$.binding_id') AS binding_id FROM events r "
         "WHERE r.event_type = ? AND json_extract(r.payload_json, '$.installation_id') = ? "
-        "AND NOT " + _CANONICAL_REVOKED + " LIMIT ?",
-        (BINDING_REGISTERED_EVENT_TYPE, installation_id, maximum + 1),
+        "AND r.sequence > ? AND NOT " + _CANONICAL_REVOKED + " LIMIT ?",
+        (BINDING_REGISTERED_EVENT_TYPE, installation_id, cutoff, maximum + 1),
     ).fetchall()
     projected = connection.execute(
-        "SELECT binding_id FROM local_shell_browser_bindings "
-        "WHERE installation_id = ? AND lifecycle_state = 'active' LIMIT ?",
-        (installation_id, maximum + 1),
+        "SELECT b.binding_id FROM local_shell_browser_bindings b "
+        "LEFT JOIN events r ON r.id = b.registered_event_id "
+        "WHERE b.installation_id = ? AND b.lifecycle_state = 'active' "
+        "AND (r.sequence > ? OR r.sequence IS NULL) LIMIT ?",
+        (installation_id, cutoff, maximum + 1),
     ).fetchall()
     if len(canonical) > maximum or len(projected) > maximum:
         raise BindingStoreError("active browser-binding projection exceeds its closed limit.")
@@ -415,18 +424,21 @@ def _active_bindings(connection, installation_id, *, maximum):
     return len(canonical_ids)
 
 
-def _inventory(connection, installation_id, limit):
-    _active_bindings(connection, installation_id, maximum=1024)
+def _inventory(connection, installation_id, limit, *, cutoff=0):
+    _active_bindings(connection, installation_id, maximum=1024, cutoff=cutoff)
     canonical = connection.execute(
         "SELECT json_extract(r.payload_json, '$.binding_id') AS binding_id FROM events r "
         "WHERE r.event_type = ? AND json_extract(r.payload_json, '$.installation_id') = ? "
+        "AND r.sequence > ? "
         "ORDER BY " + _CANONICAL_REVOKED + " ASC, r.created_at DESC, binding_id LIMIT ?",
-        (BINDING_REGISTERED_EVENT_TYPE, installation_id, limit),
+        (BINDING_REGISTERED_EVENT_TYPE, installation_id, cutoff, limit),
     ).fetchall()
     projected = connection.execute(
-        "SELECT binding_id FROM local_shell_browser_bindings WHERE installation_id = ? "
-        "ORDER BY (lifecycle_state = 'active') DESC, registered_at DESC, binding_id LIMIT ?",
-        (installation_id, limit),
+        "SELECT b.binding_id FROM local_shell_browser_bindings b "
+        "LEFT JOIN events r ON r.id = b.registered_event_id "
+        "WHERE b.installation_id = ? AND (r.sequence > ? OR r.sequence IS NULL) "
+        "ORDER BY (b.lifecycle_state = 'active') DESC, b.registered_at DESC, b.binding_id LIMIT ?",
+        (installation_id, cutoff, limit),
     ).fetchall()
     canonical_ids = tuple(row["binding_id"] for row in canonical)
     projected_ids = tuple(row["binding_id"] for row in projected)

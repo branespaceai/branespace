@@ -666,6 +666,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   maintenance, complete current-tail/deletion preservation and exact new-history
   publication remain mandatory; unknown replacement is never retried. A normal update
   may capture its required recovery point but cannot restore it automatically.
+  Prior-history browser registrations cannot renew access or consume current-history
+  active-binding quota. The native owner uses ordinary fresh trusted-launch pairing;
+  neither restoration nor an old registration replay creates browser authority.
 - ADR-175's bounded online vector provisioning exception uses only the selected
   trusted adapter and separate operator credentials. Ordinary runtime and feature
   plugins retain no DDL authority. Exact space/generation scope, adapter-chosen
