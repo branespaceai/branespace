@@ -6,6 +6,7 @@ from branespace.data_layer.domain_record_fields.preparation import (
     LAYOUT_BRANE_TYPE,
     PREPARATION_BRANE_TYPE,
     layout_facts,
+    materialization_layouts,
     object_facts,
 )
 from branespace.data_layer.oracle.database.connection import open_connection
@@ -219,9 +220,16 @@ class SchemaJournal(SchemaCatalog):
             for layout, objects in zip(plan.layouts, plan.objects, strict=True)
             for i, obj in enumerate(objects)
         ]
+        ranks = {
+            layout.layout_digest: i
+            for i, layout in enumerate(materialization_layouts(plan.layouts))
+        }
+        work.sort(key=lambda item: ranks[item[0].layout_digest])
         identities = {(layout.root.name + "_id").upper() for layout in plan.layouts}
+        roots = {layout.root.name.upper() for layout in plan.layouts}
         ordered = [item for item in work if item[1][item[2]].name in identities]
-        ordered.extend(item for item in work if item[1][item[2]].name not in identities)
+        ordered.extend(item for item in work if item[1][item[2]].name in roots)
+        ordered.extend(item for item in work if item[1][item[2]].name not in identities | roots)
         for layout, objects, ordinal in ordered:
             self.perform_step(layout, objects, ordinal, "object", require_current)
         for layout, objects, ordinal in ordered:

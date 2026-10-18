@@ -22,6 +22,7 @@ from branespace.app.services.extensions.domain_records.command_results import (
     DOMAIN_RECORD_TOMBSTONE_COMMAND,
     _duplicate_result,
     _known_failure_result,
+    _lifecycle_payload,
     _success_result,
 )
 from branespace.app.services.extensions.domain_records.dtos import (
@@ -35,6 +36,7 @@ from branespace.kernel.domain.domain_records.projections import (
     DomainRecordProjectionConflict,
 )
 from branespace.kernel.domain.extensions.domain_records import (
+    DomainRecordReferenceDeclaration,
     DomainRecordValidationError,
     project_domain_record_text,
     validate_domain_record_action_id,
@@ -63,6 +65,10 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.services.extensions.records.references import (
+    HistoricalReferenceUnavailable,
+    create_historical_relations,
+)
 
 DOMAIN_RECORD_ACTOR_ID = "local.node.operator"
 DOMAIN_RECORD_IDEMPOTENCY_TTL = timedelta(hours=24)
@@ -218,6 +224,16 @@ def create_domain_record(
                     projections=projections,
                     actor_id=actor_id,
                 )
+                create_historical_relations(
+                    session,
+                    branes,
+                    activated.schema_request,
+                    activated.declaration,
+                    version.id,
+                    frozen,
+                    transaction,
+                    actor_id,
+                )
                 event = events.append(
                     event_type=activated.declaration.created_event_type,
                     actor_id=actor_id,
@@ -281,6 +297,10 @@ def create_domain_record(
                     row=row,
                     corpus_revision=corpus_revision,
                 )
+        except HistoricalReferenceUnavailable as exc:
+            raise DomainRecordCommandRejected(
+                "An exact historical reference is unavailable or invalid."
+            ) from exc
         except TransactionOutcomeUnknownError as exc:
             raise DomainRecordCommandOutcomeUnknown(
                 "Domain-record create outcome is unknown; inspect the action before retrying."
@@ -559,6 +579,16 @@ def _mutate_existing(
                         projections=projections,
                         actor_id=actor_id,
                     )
+                    create_historical_relations(
+                        session,
+                        branes,
+                        activated.schema_request,
+                        activated.declaration,
+                        version.id,
+                        reference_document,
+                        transaction,
+                        actor_id,
+                    )
                     next_revision = expected_revision + 1
                     event_type = activated.declaration.replaced_event_type
                     event = events.append(
@@ -642,6 +672,10 @@ def _mutate_existing(
                     row=row,
                     corpus_revision=corpus_revision,
                 )
+        except HistoricalReferenceUnavailable as exc:
+            raise DomainRecordCommandRejected(
+                "An exact historical reference is unavailable or invalid."
+            ) from exc
         except TransactionOutcomeUnknownError as exc:
             raise DomainRecordCommandOutcomeUnknown(
                 "Domain-record mutation outcome is unknown; inspect the action before retrying."
@@ -696,6 +730,8 @@ def _preflight(
         activated = matches[0]
         reference_targets: dict[str, ActivatedDomainRecordType] = {}
         for reference in activated.declaration.record_references:
+            if type(reference) is not DomainRecordReferenceDeclaration:
+                continue
             target_matches = tuple(
                 item
                 for item in catalog
@@ -844,6 +880,8 @@ def _create_version_relations(
         actor_id=actor_id,
     )
     for reference in activated.declaration.record_references:
+        if type(reference) is not DomainRecordReferenceDeclaration:
+            continue
         target_id = document.get(reference.field)
         if target_id is None:
             continue
@@ -907,28 +945,6 @@ def _create_version_relations(
         ),
         actor_id=actor_id,
     )
-
-
-def _lifecycle_payload(
-    *,
-    activated: ActivatedDomainRecordType,
-    action_id: str,
-    record_id: str,
-    revision: int,
-    version_id: str,
-    content_object_id: str,
-) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "declaring_plugin_id": activated.declaring_plugin_id,
-        "record_type_id": activated.declaration.record_type_id,
-        "declaration_digest": activated.declaration_digest,
-        "action_id": action_id,
-        "record_id": record_id,
-        "revision": revision,
-        "version_brane_id": version_id,
-        "content_object_id": content_object_id,
-    }
 
 
 def _mutation_precondition_failure(

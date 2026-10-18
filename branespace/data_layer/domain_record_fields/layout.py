@@ -13,6 +13,7 @@ from branespace.kernel.domain.domain_records.storage import (
     RecordFieldsIntegrityError as RecordFieldsIntegrityError,
 )
 from branespace.kernel.domain.extensions.domain_records import (
+    DomainRecordReferenceDeclaration,
     DomainRecordTypeDeclaration,
     domain_record_declaration_digest,
 )
@@ -62,6 +63,8 @@ class Reference:
     column: str
     target_record_type_id: str
     relation_type: str
+    table: str
+    revision_column: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +90,7 @@ def compile_record_layout(plugin_id: str, declaration: DomainRecordTypeDeclarati
         canonical_json_bytes({"compiler": COMPILER_ID, "declaration_digest": digest})
     ).hexdigest()
     tables: list[Table] = []
+    by_path = {}
     allocated = 0
 
     def build(schema, path, parent, keys):
@@ -122,18 +126,27 @@ def compile_record_layout(plugin_id: str, declaration: DomainRecordTypeDeclarati
                 fields.append(Field(field_name, column, presence, field_schema, child))
         table = Table(name, kind, keys, tuple(fields), parent, schema)
         tables.append(table)
+        by_path[path] = table
         return table
 
     root = build(declaration.record_schema, (), None, ("version_id",))
-    fields_by_name = {field.name: field for field in root.fields}
-    references = tuple(
-        Reference(
-            fields_by_name[reference.field].column,
-            reference.target_record_type_id,
-            reference.relation_type,
+    references = []
+    for reference in declaration.record_references:
+        if type(reference) is DomainRecordReferenceDeclaration:
+            source, name, revision_name = root, reference.field, None
+        else:
+            source = by_path[reference.record_id_path[:-1]]
+            name, revision_name = reference.record_id_path[-1], reference.revision_path[-1]
+        fields_by_name = {field.name: field for field in source.fields}
+        references.append(
+            Reference(
+                fields_by_name[name].column,
+                reference.target_record_type_id,
+                reference.relation_type,
+                source.name,
+                None if revision_name is None else fields_by_name[revision_name].column,
+            )
         )
-        for reference in declaration.record_references
-    )
     return RecordLayout(
         plugin_id,
         declaration,
@@ -142,7 +155,7 @@ def compile_record_layout(plugin_id: str, declaration: DomainRecordTypeDeclarati
         root,
         # Parents precede children; a shared array position is part of the key.
         tuple(reversed(tables)),
-        references,
+        tuple(references),
     )
 
 

@@ -291,6 +291,73 @@ describe("trusted domain-record bridge", () => {
     })).rejects.toThrow();
   });
 
+  test("retains exact historical paths without making them editable stable references", async () => {
+    const base = catalog().record_types[0];
+    const record = {
+      ...base, presentations: [],
+      record_schema: { ...base.record_schema, properties: {
+        ...base.record_schema.properties,
+        captures: { type: "array", maxItems: 5, items: {
+          type: "object", additionalProperties: false,
+          properties: {
+            record_id: { type: "string", maxLength: 36 },
+            revision: { type: "integer", minimum: 1 },
+          }, required: ["record_id", "revision"],
+        } },
+      } },
+      record_references: [{
+        record_id_path: ["captures", null, "record_id"],
+        revision_path: ["captures", null, "revision"],
+        target_record_type_id: RECORD_TYPE_ID,
+        relation_type: "example.record.captures_version",
+      }],
+    };
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue({ schema_version: 1, record_types: [record] });
+    const parse = () => createDomainRecordOperations({ get } as unknown as TrustedRouteClient).listDomainRecordTypes();
+    const parsed = await parse();
+    expect(parsed.recordTypes[0].references).toEqual([]);
+    expect(parsed.recordTypes[0].historicalReferences).toEqual([{
+      recordIdPath: ["captures", null, "record_id"],
+      revisionPath: ["captures", null, "revision"],
+      targetRecordTypeId: RECORD_TYPE_ID,
+      relationType: "example.record.captures_version",
+    }]);
+    record.record_references[0].target_record_type_id = "example.absent.v1";
+    await expect(parse()).rejects.toThrow();
+    record.record_references[0].target_record_type_id = RECORD_TYPE_ID;
+    record.record_schema.properties.captures.items.required = ["record_id"];
+    await expect(parse()).rejects.toThrow();
+    record.record_schema.properties.captures.items.required = ["record_id", "revision"];
+    record.record_references[0].revision_path = ["elsewhere", null, "revision"];
+    await expect(parse()).rejects.toThrow();
+  });
+
+  test("validates exact historical pairs declared at the root", async () => {
+    const base = catalog().record_types[0];
+    const record = {
+      ...base, presentations: [],
+      record_schema: { ...base.record_schema, properties: {
+        ...base.record_schema.properties,
+        target_id: { type: "string", maxLength: 36 },
+        target_revision: { type: "integer", minimum: 1 },
+      }, required: [...base.record_schema.required, "target_id", "target_revision"] },
+      record_references: [{
+        record_id_path: ["target_id"], revision_path: ["target_revision"],
+        target_record_type_id: RECORD_TYPE_ID,
+        relation_type: "example.record.captures_version",
+      }],
+    };
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue({ schema_version: 1, record_types: [record] });
+    const parse = () => createDomainRecordOperations({ get } as unknown as TrustedRouteClient).listDomainRecordTypes();
+    expect((await parse()).recordTypes[0].historicalReferences).toEqual([{
+      recordIdPath: ["target_id"], revisionPath: ["target_revision"],
+      targetRecordTypeId: RECORD_TYPE_ID,
+      relationType: "example.record.captures_version",
+    }]);
+    record.record_schema.required = [...base.record_schema.required, "target_id"];
+    await expect(parse()).rejects.toThrow();
+  });
+
   test("cross-validates record references and bounded integer controls", async () => {
     const value = relationalCatalog();
     const operations = createDomainRecordOperations({

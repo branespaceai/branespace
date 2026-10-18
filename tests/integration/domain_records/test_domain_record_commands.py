@@ -475,6 +475,124 @@ class DomainRecordCommandTests(unittest.TestCase):
                     record_id=contact_id,
                 )
 
+    def test_historical_array_references_keep_exact_versions_and_duplicate_positions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app_home = initialized_home(root)
+            source_root = root / "sources"
+            _write_relational_plugin(source_root)
+            path = source_root / "catalog_item" / "plugin.json"
+            manifest = json.loads(path.read_text())
+            contact = manifest["domain_record_types"][1]
+            contact["record_schema"]["properties"].pop("account_id")
+            contact["record_schema"]["properties"]["captures"] = {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "record_id": {"type": "string", "minLength": 36, "maxLength": 36},
+                        "revision": {"type": "integer", "minimum": 1},
+                    },
+                    "required": ["record_id", "revision"],
+                },
+            }
+            contact["record_schema"]["required"] = ["name", "captures"]
+            contact["record_references"] = [
+                {
+                    "record_id_path": ["captures", None, "record_id"],
+                    "revision_path": ["captures", None, "revision"],
+                    "target_record_type_id": "example.account.v1",
+                    "relation_type": "example.contact.belongs_to_account",
+                }
+            ]
+            path.write_text(json.dumps(manifest))
+            install_enable_activate_plugin(app_home, PLUGIN_ID, source_root)
+            catalog = {
+                item.declaration.record_type_id: item
+                for item in list_activated_domain_record_types(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                )
+            }
+
+            def identity(kind):
+                return dict(
+                    app_home=app_home,
+                    plugin_source_roots=(source_root,),
+                    declaring_plugin_id=PLUGIN_ID,
+                    record_type_id=kind,
+                    declaration_digest=catalog[kind].declaration_digest,
+                )
+
+            def mutate(operation, kind, **values):
+                action = str(uuid.uuid4())
+                return operation(
+                    **identity(kind),
+                    authority_scope="local-test-authority",
+                    action_id=action,
+                    idempotency_key=action,
+                    **values,
+                )
+
+            target = mutate(
+                create_domain_record, "example.account.v1", document={"name": "Original"}
+            )
+            mutate(
+                replace_domain_record,
+                "example.account.v1",
+                record_id=target.record_id,
+                expected_revision=1,
+                document={"name": "Changed"},
+            )
+            mutate(
+                tombstone_domain_record,
+                "example.account.v1",
+                record_id=target.record_id,
+                expected_revision=2,
+            )
+            captures = [
+                {"record_id": target.record_id, "revision": revision} for revision in (1, 2, 1)
+            ]
+            result = mutate(
+                create_domain_record,
+                "example.contact.v1",
+                document={"name": "Report", "captures": captures},
+            )
+            saved = read_domain_record(**identity("example.contact.v1"), record_id=result.record_id)
+            self.assertEqual([dict(row) for row in saved.document["captures"]], captures)
+            with closing(connect_readonly_database(database_path(app_home))) as connection:
+                roles = connection.execute(
+                    "SELECT p.role FROM relation_participants p JOIN relations r ON r.id=p.relation_id "
+                    "WHERE r.relation_type='example.contact.belongs_to_account' AND p.position=1 ORDER BY p.role"
+                ).fetchall()
+                self.assertEqual(
+                    [row[0] for row in roles], ["version[0]", "version[1]", "version[2]"]
+                )
+                before = connection.execute("SELECT count(*) FROM events").fetchone()[0]
+            for invalid in (3, 999):
+                with self.subTest(revision=invalid), self.assertRaises(DomainRecordCommandRejected):
+                    mutate(
+                        create_domain_record,
+                        "example.contact.v1",
+                        document={
+                            "name": "Invalid",
+                            "captures": [{"record_id": target.record_id, "revision": invalid}],
+                        },
+                    )
+            with closing(connect_readonly_database(database_path(app_home))) as connection:
+                self.assertEqual(
+                    connection.execute("SELECT count(*) FROM events").fetchone()[0], before
+                )
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                connection.execute(
+                    "DELETE FROM relations WHERE id IN (SELECT relation_id FROM relation_participants "
+                    "WHERE role='version[2]')"
+                )
+            with self.assertRaises(DomainRecordQueryUnavailable):
+                read_domain_record(**identity("example.contact.v1"), record_id=result.record_id)
+
 
 def _write_plugin(source_root: Path) -> None:
     plugin_dir = source_root / "catalog_item"

@@ -351,7 +351,8 @@ def validate_manifest(records, *, table_names=None, runtime_user=None):
         require(all(re.fullmatch(r"dr_[a-z2-7]{52}(?:_id)?", name) for name in record["tables"]))
         require(
             all(
-                re.fullmatch(r"dr_[a-z2-7]{52}(?:_id)?_[gm]f", name) for name in record["functions"]
+                re.fullmatch(r"dr_[a-z2-7]{52}(?:_id)?_[gmr]f", name)
+                for name in record["functions"]
             )
         )
         for key, size in (("triggers", 2), ("constraints", 3)):

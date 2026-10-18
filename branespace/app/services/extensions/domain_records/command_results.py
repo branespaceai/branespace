@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.domain_records.dtos import DomainRecordMutationResult
 from branespace.kernel.domain.domain_records.projections import (
@@ -149,3 +151,25 @@ def _known_failure_result(
         corpus_revision=None,
         replayed=False,
     )
+
+
+def _lifecycle_payload(
+    *,
+    activated: ActivatedDomainRecordType,
+    action_id: str,
+    record_id: str,
+    revision: int,
+    version_id: str,
+    content_object_id: str,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "declaring_plugin_id": activated.declaring_plugin_id,
+        "record_type_id": activated.declaration.record_type_id,
+        "declaration_digest": activated.declaration_digest,
+        "action_id": action_id,
+        "record_id": record_id,
+        "revision": revision,
+        "version_brane_id": version_id,
+        "content_object_id": content_object_id,
+    }

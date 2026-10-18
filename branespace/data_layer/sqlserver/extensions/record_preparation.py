@@ -9,6 +9,7 @@ from branespace.data_layer.domain_record_fields.preparation import (
     PREPARATION_BRANE_TYPE,
     digest,
     layout_facts,
+    materialization_layouts,
     object_facts,
 )
 from branespace.data_layer.sqlserver.database.catalog import read_catalog
@@ -187,10 +188,17 @@ class SchemaJournal(SchemaCatalog):
             require(state is not None and state["runtime_user"] == self.runtime.user)
             if state["completion_event_id"] is None:
                 pending.append((layout, objects, state))
+        ranks = {
+            layout.layout_digest: i
+            for i, layout in enumerate(materialization_layouts(plan.layouts))
+        }
+        pending.sort(key=lambda item: ranks[item[0].layout_digest])
         identities = {layout.root.name + "_id" for layout, _, _ in pending}
         objects = [obj for _, items, _ in pending for obj in items]
+        roots = {layout.root.name for layout, _, _ in pending}
         ordered = [obj for obj in objects if obj.name in identities]
-        ordered += [obj for obj in objects if obj.name not in identities]
+        ordered += [obj for obj in objects if obj.name in roots]
+        ordered += [obj for obj in objects if obj.name not in identities | roots]
         for obj in ordered:
             execute(self._connection, obj.sql)
         new_tables = [obj.name for obj in objects if obj.kind == "table"]

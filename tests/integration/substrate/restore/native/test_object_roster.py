@@ -350,3 +350,128 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
                 )
         with self.assertRaisesRegex(CoreStorageUnavailable, "differs from the local owner"):
             self.capture()
+
+
+class PostgreSQLHistoricalFieldTests(fixture.PostgreSQLRestoreFixture):
+    def test_native_exact_version_foreign_key_through_selected_port(self):
+        from psycopg.errors import ForeignKeyViolation
+
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.domain_record_fields.rows import content_identity
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.domain_records.storage import (
+            RecordSchemaRequest,
+            RecordVersion,
+        )
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
+        from branespace.kernel.services.branes.service import BraneRegistryService
+        from tests.unit.extensions.test_historical_record_references import report_declaration
+        from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
+
+        target, report = record_declaration("target"), report_declaration()
+        request = RecordSchemaRequest(PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (report, target))
+        self.namespace.drain()
+        with self.namespace.maintenance() as custody:
+            custody.prepare_record_schema(request)
+        storage = self.provider()
+        with storage.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+            principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+
+        def publish(declaration, document):
+            with storage.session() as session, session.transaction() as scope:
+                registry = BraneRegistryService(
+                    branes=session.branes,
+                    relations=session.relations,
+                    events=session.events,
+                    transactions=session.transactions,
+                )
+                record = registry.create_brane_in_current_transaction(
+                    scope=scope,
+                    brane_type=declaration.stable_brane_type,
+                    actor_id=principal.principal_id,
+                )
+                record_resource_ownership(
+                    registry=registry,
+                    ownership=session.ownership,
+                    transaction_scope=scope,
+                    principal_scope=principal,
+                    resource_id=record.id,
+                    actor_id=principal.principal_id,
+                )
+                version = registry.create_brane_in_current_transaction(
+                    scope=scope,
+                    brane_type=declaration.version_brane_type,
+                    actor_id=principal.principal_id,
+                )
+                session.structured_content.publish(
+                    brane_id=version.id,
+                    schema_id=declaration.record_schema_id,
+                    scope=scope,
+                    content=canonical_json_bytes(
+                        {"record_schema_id": declaration.record_schema_id, "value": document}
+                    ),
+                )
+                event = session.events.append(
+                    event_type=declaration.created_event_type,
+                    actor_id=principal.principal_id,
+                    source="fixture.native_history",
+                    payload={"record_id": record.id},
+                )
+                coordinate = RecordVersion(
+                    record.id,
+                    1,
+                    version.id,
+                    content_identity(compile_record_layout(PLUGIN, declaration), document),
+                    event.id,
+                )
+                session.record_fields.for_private_scope(principal).publish(
+                    request=request,
+                    record_type_id=declaration.record_type_id,
+                    version=coordinate,
+                    document=document,
+                    scope=scope,
+                )
+                return coordinate
+
+        captured = publish(target, {"label": "Native target"})
+        document = {
+            "label": "Report",
+            "captures": [{"record_id": captured.record_id, "revision": 1}],
+        }
+        saved = publish(report, document)
+        with storage.session(readonly=True) as session, session.read_snapshot():
+            fields = session.record_fields.for_private_scope(principal)
+            self.assertEqual(
+                fields.resolve_version(
+                    request=request,
+                    record_type_id=target.record_type_id,
+                    record_id=captured.record_id,
+                    revision=1,
+                ),
+                captured,
+            )
+            self.assertEqual(
+                dict(
+                    fields.read(
+                        request=request, record_type_id=report.record_type_id, version=saved.key
+                    )
+                ),
+                document,
+            )
+        with self.assertRaises(ConversationStorageError) as raised:
+            publish(
+                report, document | {"captures": [{"record_id": captured.record_id, "revision": 2}]}
+            )
+        error, seen = raised.exception, set()
+        while error is not None and id(error) not in seen:
+            seen.add(id(error))
+            if isinstance(error, ForeignKeyViolation):
+                break
+            error = error.__cause__ or error.__context__
+        self.assertIsInstance(error, ForeignKeyViolation)

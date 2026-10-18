@@ -131,15 +131,24 @@ def record_schema_objects(layout: RecordLayout, *, declarations: tuple[RecordLay
                 "REFERENCES structured_content_references(brane_id,object_id)",
                 "FOREIGN KEY(lifecycle_event_id) REFERENCES events(id)",
             ]
-            for reference in layout.references:
-                target = identifier(by_type[reference.target_record_type_id].root.name + "_id")
-                constraints.append(
-                    f"FOREIGN KEY({identifier(reference.column)}) REFERENCES {target}(record_id)"
-                )
         else:
             parent = tables[table.parent]
             keys = ",".join(map(identifier, parent.keys))
             constraints.append(f"FOREIGN KEY({keys}) REFERENCES {identifier(parent.name)}({keys})")
+        for reference in layout.references:
+            if reference.table != table.name:
+                continue
+            target = by_type[reference.target_record_type_id].root.name
+            columns_to_target = [identifier(reference.column)]
+            target_columns = "record_id"
+            if reference.revision_column is None:
+                target += "_id"
+            else:
+                columns_to_target.append(identifier(reference.revision_column))
+                target_columns += ",revision"
+            constraints.append(
+                f"FOREIGN KEY({','.join(columns_to_target)}) REFERENCES {identifier(target)}({target_columns})"
+            )
         if table.kind == "array":
             columns.append(
                 f"item_count INTEGER NOT NULL CHECK (item_count BETWEEN {table.schema.get('minItems', 0)} "
@@ -170,6 +179,8 @@ def record_schema_objects(layout: RecordLayout, *, declarations: tuple[RecordLay
         f"brane_type={text_literal(layout.declaration.version_brane_type)})"
     ]
     for reference in layout.references:
+        if reference.table != layout.root.name:
+            continue
         value = "NEW." + identifier(reference.column)
         checks.append(
             f"({value} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM resource_ownerships source "
@@ -187,6 +198,30 @@ def record_schema_objects(layout: RecordLayout, *, declarations: tuple[RecordLay
             "BEGIN SELECT RAISE(ABORT,'Native record reference mismatch'); END",
         )
     )
+    for table in layout.tables:
+        if table is layout.root:
+            continue
+        child_checks = []
+        for reference in layout.references:
+            if reference.table == table.name:
+                child_checks.append(
+                    "NOT EXISTS (SELECT 1 FROM resource_ownerships source "
+                    "JOIN resource_ownerships target ON target.principal_id=source.principal_id "
+                    "AND target.private_space_id=source.private_space_id "
+                    f"JOIN {identifier(layout.root.name)} parent ON parent.record_id=source.resource_id "
+                    f"WHERE parent.version_id=NEW.version_id AND target.resource_id=NEW.{identifier(reference.column)})"
+                )
+        if child_checks:
+            name = table.name + "_r"
+            objects.append(
+                NativeRecordObject(
+                    name,
+                    "trigger",
+                    f"CREATE TRIGGER {identifier(name)} BEFORE INSERT ON {identifier(table.name)} "
+                    f"WHEN {' OR '.join(child_checks)} "
+                    "BEGIN SELECT RAISE(ABORT,'Native record reference owner differs'); END",
+                )
+            )
     return (*objects, *mutation_guards(layout))
 
 

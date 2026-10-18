@@ -72,8 +72,33 @@ def build_schema_plan(request, object_factory):
     if type(request) is not RecordSchemaRequest:
         raise RecordSchemaUnavailable("An exact native record request is required.")
     layouts = tuple(compile_record_layout(request.plugin_id, item) for item in request.declarations)
+    materialization_layouts(layouts)  # Validate the dependency profile before any intent.
     return SchemaPlan(
         request,
         layouts,
         tuple(object_factory(layout, declarations=layouts) for layout in layouts),
     )
+
+
+def materialization_layouts(layouts):
+    pending, ordered = list(layouts), []
+    while pending:
+        available = {layout.declaration.record_type_id for layout in ordered}
+        ready = [
+            layout
+            for layout in pending
+            if all(
+                ref.revision_column is None
+                or ref.table != layout.root.name
+                or ref.target_record_type_id in available
+                or ref.target_record_type_id == layout.declaration.record_type_id
+                for ref in layout.references
+            )
+        ]
+        if not ready:
+            raise RecordSchemaUnavailable(
+                "Cyclic historical root-table dependencies are unsupported."
+            )
+        ordered.extend(ready)
+        pending = [layout for layout in pending if layout not in ready]
+    return tuple(ordered)

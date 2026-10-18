@@ -176,14 +176,23 @@ def record_schema_objects(layout, *, declarations):
                 "REFERENCES structured_content_references(brane_id,object_id)",
                 "FOREIGN KEY(lifecycle_event_id) REFERENCES events(id)",
             ]
-            for ref in layout.references:
-                target = by_type[ref.target_record_type_id].root.name + "_id"
-                constraints.append(
-                    f"FOREIGN KEY({identifier(ref.column)}) REFERENCES {identifier(target)}(record_id)"
-                )
         else:
             keys = ",".join(map(identifier, tables[table.parent].keys))
             constraints.append(f"FOREIGN KEY({keys}) REFERENCES {identifier(table.parent)}({keys})")
+        for ref in layout.references:
+            if ref.table != table.name:
+                continue
+            target = by_type[ref.target_record_type_id].root.name
+            columns_to_target = [identifier(ref.column)]
+            target_columns = "record_id"
+            if ref.revision_column is None:
+                target += "_id"
+            else:
+                columns_to_target.append(identifier(ref.revision_column))
+                target_columns += ",revision"
+            constraints.append(
+                f"FOREIGN KEY({','.join(columns_to_target)}) REFERENCES {identifier(target)}({target_columns})"
+            )
         if table.kind == "array":
             columns.append(
                 f"item_count BIGINT NOT NULL CHECK (item_count BETWEEN "
@@ -212,6 +221,8 @@ def record_schema_objects(layout, *, declarations):
         f"AND brane_type={literal(layout.declaration.version_brane_type)})"
     ]
     for ref in layout.references:
+        if ref.table != layout.root.name:
+            continue
         value = "NEW." + identifier(ref.column)
         checks.append(
             f"({value} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM resource_ownerships source "
@@ -260,6 +271,28 @@ def record_schema_objects(layout, *, declarations):
                         f"NOT EXISTS (SELECT 1 FROM {identifier(parent.name)} p WHERE {match} AND {extra})",
                         "Native record child membership differs",
                     ),
+                )
+            )
+    for table in layout.tables:
+        if table is layout.root:
+            continue
+        checks = []
+        for ref in layout.references:
+            if ref.table == table.name:
+                checks.append(
+                    "NOT EXISTS (SELECT 1 FROM resource_ownerships source "
+                    "JOIN resource_ownerships target ON target.principal_id=source.principal_id "
+                    "AND target.private_space_id=source.private_space_id "
+                    f"JOIN {identifier(layout.root.name)} parent ON parent.record_id=source.resource_id "
+                    f"WHERE parent.version_id=NEW.version_id AND target.resource_id=NEW.{identifier(ref.column)})"
+                )
+        if checks:
+            objects.extend(
+                _trigger(
+                    table.name + "_r",
+                    table.name,
+                    "INSERT",
+                    _deny(" OR ".join(checks), "Native record reference owner differs"),
                 )
             )
     return tuple(objects)

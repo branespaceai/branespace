@@ -1,6 +1,9 @@
+import { parseRecordReference } from "./domainRecordReferences";
 import { DomainRecordAuthorityConflictError } from "../../contracts/records/domainRecords";
 import type {
   DomainRecord,
+  DomainRecordReference,
+  DomainRecordHistoricalReference,
   DomainRecordAuthorityExpectation,
   DomainRecordControlKind,
   DomainRecordLifecycleState,
@@ -329,7 +332,7 @@ function parseCatalog(value: unknown): DomainRecordTypeCatalog {
     items.map((item) => [typeKey(item.declaringPluginId, item.recordTypeId), item]),
   );
   for (const item of items) {
-    for (const reference of item.references) {
+    for (const reference of [...item.references, ...(item.historicalReferences ?? [])]) {
       if (
         !byType.has(typeKey(item.declaringPluginId, reference.targetRecordTypeId))
       ) {
@@ -396,19 +399,21 @@ function parseRecordType(value: unknown): DomainRecordType {
   const schema = parseRecordSchema(record.record_schema);
   parseDisplaySelection(record.display, schema);
   parseFieldSelection(record.semantic_fields, schema, "Semantic fields");
-  const references = record.record_references === undefined
+  const allReferences = record.record_references === undefined
     ? []
     : requireArray(
       record.record_references,
       MAX_FIELDS,
       "Domain record references",
     ).map((item) => parseRecordReference(item, schema));
+  const references = allReferences.filter((item): item is DomainRecordReference => "fieldId" in item);
+  const historicalReferences = allReferences.filter((item): item is DomainRecordHistoricalReference => "recordIdPath" in item);
   requireUnique(
-    references.map((item) => item.fieldId),
+    allReferences.map((item) => JSON.stringify("fieldId" in item ? [item.fieldId] : item.recordIdPath)),
     "Domain record references contain duplicate fields.",
   );
   requireUnique(
-    references.map((item) => item.relationType),
+    allReferences.map((item) => item.relationType),
     "Domain record references contain duplicate relation identities.",
   );
   const presentations = requireArray(
@@ -453,36 +458,11 @@ function parseRecordType(value: unknown): DomainRecordType {
     recordSchemaId,
     fields,
     references,
+    ...(historicalReferences.length ? { historicalReferences } : {}),
     presentations,
   };
 }
 
-function parseRecordReference(
-  value: unknown,
-  schema: ParsedRecordSchema,
-): DomainRecordType["references"][number] {
-  const record = requireRecord(value, "Domain record reference");
-  requireKeys(record, ["field", "target_record_type_id", "relation_type"]);
-  const fieldId = requireRouteId(record.field, "Record reference field");
-  const property = requireRecord(
-    schema.properties[fieldId],
-    "Record reference field schema",
-  );
-  if (property.type !== "string") {
-    throw new TypeError("Record references require string schema fields.");
-  }
-  return {
-    fieldId,
-    targetRecordTypeId: requireRouteId(
-      record.target_record_type_id,
-      "Record reference target type",
-    ),
-    relationType: requireRouteId(
-      record.relation_type,
-      "Record reference relation type",
-    ),
-  };
-}
 
 interface ParsedRecordSchema {
   readonly properties: Readonly<Record<string, unknown>>;

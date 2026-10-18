@@ -252,20 +252,6 @@ def record_schema_objects(layout, *, declarations):
                 + literal(layout.declaration.version_brane_type)
                 + ")=0"
             )
-            for ref in layout.references:
-                target = by_type[ref.target_record_type_id].root.name + "_id"
-                built.constraint("R", (ref.column,), target=target, target_columns=("record_id",))
-                value = ":NEW." + identifier(ref.column)
-                guard += (
-                    f"IF {value} IS NOT NULL THEN "
-                    + _exists(
-                        "resource_ownerships source JOIN resource_ownerships target "
-                        "ON target.principal_id=source.principal_id "
-                        "AND target.private_space_id=source.private_space_id "
-                        f"WHERE source.resource_id=:NEW.record_id AND target.resource_id={value}"
-                    )
-                    + " END IF;"
-                )
         else:
             parent = tables[table.parent]
             built.constraint("R", parent.keys, target=parent.name, target_columns=parent.keys)
@@ -281,6 +267,33 @@ def record_schema_objects(layout, *, declarations):
                     f"p.{identifier(key)}=:NEW.{identifier(key)}" for key in parent.keys
                 )
                 guard += _exists(f"{identifier(parent.name)} p WHERE {match} AND {extra}")
+        for ref in layout.references:
+            if ref.table != table.name:
+                continue
+            target = by_type[ref.target_record_type_id].root.name
+            columns_to_target, target_columns = (ref.column,), ("record_id",)
+            if ref.revision_column is None:
+                target += "_id"
+            else:
+                columns_to_target += (ref.revision_column,)
+                target_columns += ("revision",)
+            built.constraint("R", columns_to_target, target=target, target_columns=target_columns)
+            owner_record = (
+                ":NEW.record_id"
+                if table is layout.root
+                else f"(SELECT record_id FROM {identifier(layout.root.name)} WHERE version_id=:NEW.version_id)"
+            )
+            value = ":NEW." + identifier(ref.column)
+            guard += (
+                f"IF {value} IS NOT NULL THEN "
+                + _exists(
+                    "resource_ownerships source JOIN resource_ownerships target "
+                    "ON target.principal_id=source.principal_id "
+                    "AND target.private_space_id=source.private_space_id "
+                    f"WHERE source.resource_id={owner_record} AND target.resource_id={value}"
+                )
+                + " END IF;"
+            )
         if table.kind == "array":
             built.column("item_count", "NUMBER(19)", required=True)
             built.constraint(
@@ -298,8 +311,9 @@ def record_schema_objects(layout, *, declarations):
                         condition=f"{identifier(field.presence_column)} IN (0,1)",
                     )
                 if field.child is None:
-                    reference = table is layout.root and any(
-                        ref.column == field.column for ref in layout.references
+                    reference = any(
+                        ref.table == table.name and ref.column == field.column
+                        for ref in layout.references
                     )
                     guard += _scalar(built, field, reference=reference)
         objects.extend((built.finish(), _guard(table.name, guard)))

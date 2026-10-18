@@ -157,6 +157,29 @@ class MySQLNativeRecordFieldFixture(MySQLRestoreFixture):
 
 
 class MySQLNativeRecordFieldTests(MySQLNativeRecordFieldFixture):
+    def test_exact_historical_child_foreign_key_and_selected_resolution(self):
+        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from tests.unit.extensions.test_historical_record_references import report_declaration
+
+        self.layout = compile_record_layout(PLUGIN, report_declaration())
+        self.prepare_layouts((self.layout, self.target))
+        target = self.publish({"label": "Target"}, layout=self.target)
+        document = {"label": "Report", "captures": [{"record_id": target.record_id, "revision": 1}]}
+        report = self.publish(document)
+        self.assertEqual(dict(self.read(report)), document)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.record_fields.for_private_scope(self.principal).resolve_version(
+                    request=self.request,
+                    record_type_id=self.target.declaration.record_type_id,
+                    record_id=target.record_id,
+                    revision=1,
+                ),
+                target,
+            )
+        with self.native_failure():
+            self.publish(document | {"captures": [{"record_id": target.record_id, "revision": 2}]})
+
     def test_native_values_preserve_empty_null_unicode_order_and_exact_numbers(self):
         for document in (
             sample_document(),

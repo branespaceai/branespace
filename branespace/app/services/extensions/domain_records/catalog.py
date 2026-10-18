@@ -13,6 +13,7 @@ from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
     configuration_facts_for_session,
 )
+from branespace.kernel.domain.domain_records.references import reference_identity
 from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityDeclaration,
@@ -237,7 +238,7 @@ def _validate_active_identity_roles(
         for reference in declaration.record_references:
             owner = (
                 declaration.record_type_id,
-                f"record_reference:{reference.field}",
+                f"record_reference:{reference_identity(reference)}",
             )
             existing = role_owners.setdefault(reference.relation_type, owner)
             if existing != owner:

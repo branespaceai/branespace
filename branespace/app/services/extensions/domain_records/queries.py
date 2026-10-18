@@ -35,6 +35,7 @@ from branespace.kernel.domain.domain_records.projections import (
 )
 from branespace.kernel.domain.domain_records.storage import RecordFieldsIntegrityError
 from branespace.kernel.domain.extensions.domain_records import (
+    DomainRecordReferenceDeclaration,
     DomainRecordTypeDeclaration,
     DomainRecordValidationError,
     project_domain_record_text,
@@ -54,6 +55,7 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.branes import BraneReadError, BraneStore
 from branespace.kernel.ports.substrate.events import EventReadError
 from branespace.kernel.ports.substrate.relations import RelationReadError, RelationStore
+from branespace.kernel.services.extensions.records.references import require_historical_relations
 
 MAX_DOMAIN_RECORD_PAGE_ITEMS = 50
 MAX_DOMAIN_RECORD_CURSOR_BYTES = 1_024
@@ -574,6 +576,18 @@ def _require_graph_matches_declaration(
         version_id=created_version_id,
         content_object_id=created_content_object_id,
     )
+    try:
+        require_historical_relations(
+            session,
+            activated.schema_request,
+            declaration,
+            row.current_version_brane_id,
+            document,
+        )
+    except (RecordFieldsIntegrityError, ValueError) as exc:
+        raise DomainRecordQueryUnavailable(
+            "The historical reference graph is unavailable."
+        ) from exc
     _require_reference_graph(
         branes=branes,
         relations=relations,
@@ -599,6 +613,8 @@ def _require_reference_graph(
 ) -> None:
     try:
         for reference in declaration.record_references:
+            if type(reference) is not DomainRecordReferenceDeclaration:
+                continue
             target_id = document.get(reference.field)
             if target_id is None:
                 continue
@@ -672,6 +688,8 @@ def _reference_target_brane_types_from_catalog(
 ) -> Mapping[str, str]:
     target_types: dict[str, str] = {}
     for reference in activated.declaration.record_references:
+        if type(reference) is not DomainRecordReferenceDeclaration:
+            continue
         target = active_by_key.get((activated.declaring_plugin_id, reference.target_record_type_id))
         if target is None:
             raise DomainRecordQueryUnavailable(

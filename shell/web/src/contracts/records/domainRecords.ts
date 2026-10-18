@@ -42,6 +42,13 @@ export interface DomainRecordReference {
   readonly relationType: string;
 }
 
+export interface DomainRecordHistoricalReference {
+  readonly recordIdPath: readonly (string | null)[];
+  readonly revisionPath: readonly (string | null)[];
+  readonly targetRecordTypeId: string;
+  readonly relationType: string;
+}
+
 export interface DomainRecordPresentationField {
   readonly name: string;
   readonly label: string;
@@ -74,6 +81,7 @@ export interface DomainRecordType {
   readonly recordSchemaId: string;
   readonly fields: readonly DomainRecordTypeField[];
   readonly references: readonly DomainRecordReference[];
+  readonly historicalReferences?: readonly DomainRecordHistoricalReference[];
   readonly presentations: readonly DomainRecordPresentation[];
 }
 

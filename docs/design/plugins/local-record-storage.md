@@ -1012,3 +1012,103 @@ its explicit historical-reference declarations, native foreign keys and bounded
 query model remain unfinished. Permanent record deletion also remains the
 separate gap documented above; this rehearsal exercises tombstoning only. No
 running development home, release artifact or public deployment changed.
+
+
+## Declared historical references checkpoint — 2026-10-18
+
+R&D only. The approved exact historical-reference boundary now has an inert
+manifest representation, host graph validation and native composite foreign
+keys. A declaration supplies `record_id_path`, `revision_path`,
+`target_record_type_id` and `relation_type`. Paths contain named fields and
+`null` array-item steps; they never contain SQL or executable selectors. For
+example, `["rows", null, "record_id"]` and `["rows", null, "revision"]` describe
+one required ID/revision pair in each bounded report row. Root and nested
+object pairs are supported too. The target must be declared by the same plugin.
+
+The selected adapter stores the source pair in its normalized root or child
+table and creates a foreign key to the target's retained `(record_id, revision)`
+key. Native owner guards require the same private owner. Core resolves and
+checks the exact version, content relation and lifecycle event in the caller's
+transaction; it never substitutes the latest version. Repeated captures retain
+their source array positions, including repeated references to one revision.
+The relation roles encode only those ordinals. A request-local lookup cache
+avoids re-resolving duplicate targets; it does not cache authorization across
+requests or transactions. Read and mutation share the typed history check.
+
+All five adapters emit these constraints. Preparation creates stable identity
+tables first, version-root tables next, and remaining children/guards afterward.
+The dependency order is separate from canonical receipt order. Historical
+references between child arrays may form cycles. Mutually dependent historical
+root-table references currently fail before a preparation intent is recorded;
+this bounded implementation does not silently disable foreign keys or retry
+partial DDL. PostgreSQL recovery recognizes the additional generated owner-guard
+function while retaining exact catalog and journal comparisons.
+
+The Web Shell validates both reference forms. Historical references have a
+separate typed catalog field and are not passed to editable stable-record
+selectors. This checkpoint does not change visual presentation.
+
+Observed focused results:
+
+```sh
+PYTHONPATH=. python -B -m unittest -q \
+  tests.unit.extensions.test_domain_records \
+  tests.unit.extensions.test_historical_record_references \
+  tests.unit.extensions.test_sqlserver_record_fields \
+  tests.unit.extensions.test_sqlserver_record_preparation \
+  tests.unit.extensions.test_sqlserver_record_recovery \
+  tests.unit.extensions.test_native_record_fields \
+  tests.integration.domain_records.test_domain_record_commands
+# 93 passed before the final root-dependency regression below was added.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.unit.extensions.test_historical_record_references
+# 9 passed, including the one additional root-dependency/cycle case.
+# Together these two commands cover 94 distinct backend checks.
+
+PYTHONPATH=. python -B /private/tmp/brane-run-schedule-postgresql-restore.py \
+  tests.integration.substrate.restore.native.test_object_roster.PostgreSQLHistoricalFieldTests.test_native_exact_version_foreign_key_through_selected_port
+# 1 passed on disposable PostgreSQL 17.
+
+PYTHONPATH=. python -B /private/tmp/brane-run-oracle-worker-observed.py \
+  tests.integration.substrate.restore.oracle.test_record_fields.OracleNativeRecordFieldTests.test_exact_historical_child_foreign_key_and_selected_resolution
+# 1 passed using isolated temporary schemas in the local Oracle fixture.
+
+PYTHONPATH=. python -B /private/tmp/brane-run-mysql-record-2g.py \
+  tests.integration.substrate.restore.mysql.test_record_fields.MySQLNativeRecordFieldTests.test_exact_historical_child_foreign_key_and_selected_resolution
+# 1 passed on disposable MySQL 8.4. Native missing-revision FK refusal was 1452.
+
+PYTHONPATH=. python -B -m unittest -q \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs
+# 55 passed with fixture-write access to the isolated worktree.
+
+cd shell/web
+npm run typecheck
+npm run test:interaction -- src/bridge/records/domainRecordClient.test.ts
+# TypeScript passed; 21 interaction checks passed.
+```
+
+The actual command rehearsal creates two target revisions, tombstones the
+target, and records captures of revisions 1, 2 and 1. Their order and duplicate
+positions survive reads. An absent revision rejects the whole mutation without
+committing its events; a removed canonical relation makes inspection fail.
+SQLite native checks also reject foreign ownership, wrong target types and
+removal of a referenced retained version. Native PostgreSQL, Oracle and MySQL
+checks exercise prepared selected storage and real database FK refusal.
+
+Two PostgreSQL failures during implementation exposed canonical receipt-order
+drift and the new guard function's recovery allowlist. Both were corrected
+before the final native pass. An architecture invocation without worktree-write
+permission failed to create its temporary fixtures; the properly authorized
+rerun passed all 55 cases. Successful native runners removed only their owned
+containers or temporary schemas. Ruff, formatting, 17 changed-directory
+structural checks and `git diff --check` passed.
+
+No native SQL Server run or complete integrated rehearsal was performed for
+this slice. The actual CRM report still uses its previous report schema and
+`query_json`; replacing it with the bounded structured query and historical
+reference model is the next feature slice. Plugin-owner normalization review,
+idle-service preparation coordination, backup/restore integration and the
+permanent-deletion contract remain unfinished. The dev home, official plugin
+source checkout, release artifacts and public deployments were not changed.

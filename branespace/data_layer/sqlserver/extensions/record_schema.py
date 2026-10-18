@@ -249,17 +249,6 @@ def record_schema_objects(layout, *, declarations):
                 + ")",
                 "Native record version type differs",
             )
-            for ref in layout.references:
-                target = by_type[ref.target_record_type_id].root.name + "_id"
-                built.constraint("R", (ref.column,), target=target, target_columns=("record_id",))
-                value = "n." + identifier(ref.column)
-                checks += _deny_rows(
-                    f"{value} IS NULL OR EXISTS (SELECT 1 FROM [__core__].[resource_ownerships] source "
-                    "JOIN [__core__].[resource_ownerships] target ON target.principal_id=source.principal_id "
-                    "AND target.private_space_id=source.private_space_id "
-                    f"WHERE source.resource_id=n.record_id AND target.resource_id={value})",
-                    "Native record private reference differs",
-                )
         else:
             parent = tables[table.parent]
             built.constraint("R", parent.keys, target=parent.name, target_columns=parent.keys)
@@ -278,6 +267,30 @@ def record_schema_objects(layout, *, declarations):
                     f"EXISTS (SELECT 1 FROM {qualified(parent.name)} p WHERE {match} AND {extra})",
                     "Native record child membership differs",
                 )
+        for ref in layout.references:
+            if ref.table != table.name:
+                continue
+            target = by_type[ref.target_record_type_id].root.name
+            columns_to_target, target_columns = (ref.column,), ("record_id",)
+            if ref.revision_column is None:
+                target += "_id"
+            else:
+                columns_to_target += (ref.revision_column,)
+                target_columns += ("revision",)
+            built.constraint("R", columns_to_target, target=target, target_columns=target_columns)
+            owner_record = (
+                "n.record_id"
+                if table is layout.root
+                else f"(SELECT record_id FROM {qualified(layout.root.name)} WHERE version_id=n.version_id)"
+            )
+            value = "n." + identifier(ref.column)
+            checks += _deny_rows(
+                f"{value} IS NULL OR EXISTS (SELECT 1 FROM [__core__].[resource_ownerships] source "
+                "JOIN [__core__].[resource_ownerships] target ON target.principal_id=source.principal_id "
+                "AND target.private_space_id=source.private_space_id "
+                f"WHERE source.resource_id={owner_record} AND target.resource_id={value})",
+                "Native record private reference differs",
+            )
         if table.kind == "array":
             built.column("item_count", "BIGINT", required=True)
             built.constraint(
