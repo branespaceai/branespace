@@ -16,9 +16,11 @@ encoding; reads no longer decode that encoding. SQLite, PostgreSQL, Oracle and
 MySQL also have actual CRM recovery evidence from disposable rehearsals. The native archive
 checks use fresh-schema test profiles; release fingerprints remain unchanged.
 
-SQL Server has selected-session field and operator-preparation wiring, but its
-fresh native database workflow has not run. Its admitted catalog fingerprint
-still predates the unified schema; complete native recovery and changing-catalog
+SQL Server has selected-session field and operator-preparation wiring. Its
+generated record constraints pass 29 native cases, and its UTC timestamp expression
+returns the required whole-second format. The full fresh native database workflow
+has not run. Its admitted catalog fingerprint still predates the unified schema;
+complete native recovery and changing-catalog
 backup/restore remain unfinished. It has no serialized fallback. The existing
 `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
 projection, separate from complete native business fields. Automatic idle-service
@@ -1435,3 +1437,47 @@ returned `cgWindowNotFound` on this turn's access check; no remote action ran.
 The complete installation/update/recovery workflow, automatic idle schema
 preparation, plugin-owner normalization review and permanent deletion remain
 open. These focused archive results do not establish complete release readiness.
+
+
+## Native SQL Server record constraints and UTC clock — 2026-10-18
+
+R&D only. After Jump Desktop input became available, the current generated
+`tests.integration.substrate.restore.sqlserver.test_record_shapes.probe_plan()`
+ran through the inspected .NET SQL client runner on Windows Server 2025 and
+SQL Server 2025 Express (`17.00.1000`). The plan was generated from Core commit
+`b62a8f3c4`; its JSON SHA-256 was verified on Windows before execution:
+
+```text
+0051e67cfffe302dca90dc5253880ca4b3db0ddfbcd0344aaf72a79bf478cf05
+```
+
+The runner used local shared-memory transport and the existing integrated account,
+created one random schema in `tempdb` inside a transaction, and ran 49 setup
+statements followed by 29 cases. It checked exact values, expected native error
+numbers, foreign references, private ownership, immutable revisions, nested field
+positions, Unicode and terminal-NUL handling. Each case rolled back to its
+savepoint; the final transaction rollback removed the complete probe schema.
+The observed command and final output were:
+
+```powershell
+Test-BraneRecordProbe '0051e67cfffe302dca90dc5253880ca4b3db0ddfbcd0344aaf72a79bf478cf05'
+# Native cases passed: 29
+# CLEANUP: transaction rolled back; probe schema absent
+```
+
+A separate read-only command exercised the exact SQL expression used by
+`SQLServerConversationSession.transaction_utc_timestamp`:
+
+```sql
+SELECT CONVERT(nvarchar(19),SYSUTCDATETIME(),126)+N'Z' AS value
+```
+
+It returned `2026-10-18T10:31:59Z` and passed the case-sensitive whole-second UTC
+format check. The connection and command were disposed. No existing application
+database, IIS configuration, server login or permission was changed.
+
+These results close the pending native record-shape and timestamp-expression
+checks. They do not prove the full Python/ODBC/TLS path, complete fresh schema,
+CRM worker flow, maintenance admission, backup/recovery or Windows service
+lifecycle. Those remain separate native integration work. No release profile,
+artifact, qualification evidence or development home changed.
