@@ -26,6 +26,35 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 @unittest.skipUnless(os.name == "posix", "Disposable POSIX child and runtime lock")
 class SupervisorSettlementCustodyTests(unittest.TestCase):
+    def test_failed_control_start_cleans_staged_native_holder(self):
+        from uuid import uuid4
+
+        staged = Mock()
+        with (
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.prepare_update_handoff",
+                return_value=staged,
+            ),
+            patch("threading.Thread.start", side_effect=RuntimeError("fixture start failure")),
+            self.assertRaisesRegex(RuntimeError, "fixture start failure"),
+        ):
+            WebShellSession(
+                children=[],
+                materialized=Mock(),
+                runtime_parent=Path("/fixture"),
+                core_listener=Mock(),
+                shell_listener=Mock(),
+                runtime_lock=Mock(),
+                control_listener=Mock(),
+                shell_origin="http://127.0.0.1:9000",
+                spec=Mock(),
+                release=Mock(),
+                installation_id=str(uuid4()),
+                supervisor_lifetime_id=str(uuid4()),
+                storage_runtime_gate=Mock(),
+            )
+        staged.close.assert_called_once_with()
+
     @contextmanager
     def running(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -45,6 +74,7 @@ class SupervisorSettlementCustodyTests(unittest.TestCase):
             )
             child = _Child("Core", process, write_fd, Mock(), Mock())
             owner = object.__new__(WebShellSession)
+            owner._native_handoff = None
             owner._closed = False
             owner._shutdown_requested = threading.Event()
             owner._lifecycle_lock, owner._lock = threading.Lock(), threading.Lock()
@@ -246,6 +276,7 @@ class PreparedUpdateShutdownTests(unittest.TestCase):
 
     def session(self, children):
         session = object.__new__(WebShellSession)
+        session._native_handoff = None
         session._children = children
         session._lifecycle_lock, session._lock = threading.Lock(), threading.Lock()
         session._closed = False

@@ -31,6 +31,29 @@ class StorageMaintenanceCustody:
             raise CoreStorageUnavailable("Core maintenance custody is unavailable.")
 
 
+class StorageRuntimeCustody:
+    """Same-process shared gate; native handoff duplicates its existing handles."""
+
+    def __init__(self, home: Path, directory: int, descriptor: int, *, _key):
+        if _key is not _MAINTENANCE_KEY:
+            raise CoreStorageUnavailable("Core runtime custody is unavailable.")
+        self._home = home
+        self._owner = (os.getpid(), threading.get_ident())
+        self._directory = directory
+        self._descriptor = descriptor
+        self._active = True
+
+    def duplicate_native_handles(self) -> tuple[int, int]:
+        if not self._active or self._owner != (os.getpid(), threading.get_ident()):
+            raise CoreStorageUnavailable("Core runtime custody is unavailable.")
+        directory = os.dup(self._directory)
+        try:
+            return directory, os.dup(self._descriptor)
+        except BaseException:
+            os.close(directory)
+            raise
+
+
 def require_storage_maintenance(custody: StorageMaintenanceCustody, home: Path) -> None:
     if type(custody) is not StorageMaintenanceCustody:
         raise CoreStorageUnavailable("Core maintenance custody is unavailable.")
@@ -107,8 +130,11 @@ def _runtime_custody(home: Path, *, shared: bool, require_existing: bool = False
         ) != (named_config.st_dev, named_config.st_ino):
             raise CoreStorageUnavailable("Core runtime custody changed during admission.")
         admitted = True
-        if not shared:
-            custody = StorageMaintenanceCustody(home, _key=_MAINTENANCE_KEY)
+        custody = (
+            StorageRuntimeCustody(home, directory, descriptor, _key=_MAINTENANCE_KEY)
+            if shared
+            else StorageMaintenanceCustody(home, _key=_MAINTENANCE_KEY)
+        )
         yield custody
     except OSError as exc:
         if admitted:

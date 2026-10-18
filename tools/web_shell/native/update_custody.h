@@ -1,0 +1,8 @@
+#ifndef BRANESPACE_UPDATE_CUSTODY_H
+#define BRANESPACE_UPDATE_CUSTODY_H
+int branespace_validate_update_image(void);
+int branespace_validate_update_custody(int directory, int runtime, int storage,
+                                     int control, int core, int shell);
+int branespace_update_control_client(int client);
+int branespace_close_other_descriptors(const int *retained, int count);
+#endif

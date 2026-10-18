@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.runtime.custody.handoff import prepare_update_handoff
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
     RuntimeControlListener,
@@ -122,6 +123,7 @@ class WebShellSession:
         "_lifecycle_lock",
         "_lock",
         "_materialized",
+        "_native_handoff",
         "_runtime_lock",
         "_runtime_parent",
         "_restart_history",
@@ -150,7 +152,8 @@ class WebShellSession:
         release: VerifiedWebShellRelease,
         installation_id: str,
         supervisor_lifetime_id: str,
-        storage_runtime_gate: AbstractContextManager[None],
+        storage_runtime_gate: AbstractContextManager[object],
+        native_storage_custody=None,
     ) -> None:
         self._children = children
         self._update_shutdown = None
@@ -166,6 +169,12 @@ class WebShellSession:
         self._installation_id = installation_id
         self._supervisor_lifetime_id = supervisor_lifetime_id
         self._storage_runtime_gate = storage_runtime_gate
+        self._native_handoff = prepare_update_handoff(
+            directory=runtime_parent,
+            runtime_gate=runtime_lock,
+            storage_gate=native_storage_custody,
+            listeners=(control_listener.socket, core_listener, shell_listener),
+        )
         self._restart_history: deque[float] = deque()
         self._shutdown_requested = threading.Event()
         self._closed = False
@@ -176,7 +185,13 @@ class WebShellSession:
             name="web-shell-runtime-control",
             daemon=True,
         )
-        self._control_thread.start()
+        try:
+            self._control_thread.start()
+        except BaseException:
+            if self._native_handoff is not None:
+                with suppress(OSError):
+                    self._native_handoff.close()
+            raise
 
     def __repr__(self) -> str:
         return "WebShellSession(processes=<private>, trusted_launch=<not retained>)"
@@ -196,7 +211,10 @@ class WebShellSession:
                     children = list(self._children)
                     update = self._update_shutdown
                 if update is not None:
-                    update.result()
+                    result = update.result()
+                    if self._native_handoff is not None:
+                        with self._lifecycle_lock:
+                            self._native_handoff.perform(result)
                     self._shutdown_requested.wait(WEB_SHELL_PROCESS_POLL_SECONDS)
                     continue
                 for child in children:
@@ -388,6 +406,8 @@ class WebShellSession:
                 self._storage_runtime_gate.__exit__(None, None, None)
                 with suppress(OSError):
                     materialized.close()
+                if self._native_handoff is not None:
+                    self._native_handoff.close()
                 with suppress(OSError):
                     os.chmod(runtime_parent, 0o700)
                     os.rmdir(runtime_parent)
@@ -639,10 +659,11 @@ def start_web_shell(
     children: list[_Child] = []
     supervisor_lifetime_id = str(uuid4())
     storage_runtime_gate = None
+    native_storage_custody = None
     try:
         if not setup_requested:
             storage_runtime_gate = personal_storage_runtime(spec.app_home)
-            storage_runtime_gate.__enter__()
+            native_storage_custody = storage_runtime_gate.__enter__()
         runtime_lock = _acquire_installed_runtime_lock(spec.app_home)
         control_listener = bind_installed_runtime_control(spec.app_home)
         materialized = materialize_verified_web_shell(release, parent=runtime_parent)
@@ -717,7 +738,7 @@ def start_web_shell(
             if not continued:
                 return None
             storage_runtime_gate = personal_storage_runtime(spec.app_home)
-            storage_runtime_gate.__enter__()
+            native_storage_custody = storage_runtime_gate.__enter__()
 
         core, core_ready_read = _spawn_core(
             spec=spec,
@@ -781,6 +802,7 @@ def start_web_shell(
             installation_id=installed_runtime.installation_id,
             supervisor_lifetime_id=supervisor_lifetime_id,
             storage_runtime_gate=storage_runtime_gate,
+            native_storage_custody=native_storage_custody,
         )
         children = []
         materialized = None

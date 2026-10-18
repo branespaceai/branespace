@@ -7386,3 +7386,87 @@ manager hooks, compatible storage admission and automatic restart. No package wa
 updated, signed, notarized, repinned or qualified. Advisory leases coordinate
 cooperating native entries and installers; they are not code authentication or
 containment against arbitrary same-user or administrator file mutation.
+
+
+## Native update custody handoff checkpoint — 2026-10-18
+
+R&D only. This implements the macOS same-user handoff within the accepted normal
+update design. The installed supervisor stages a private, byte-checked copy of
+its currently leased native CLI before exposing the session. Only the existing
+exact Core update exit and actual Shell exit make the handoff eligible. On its
+main thread, the supervisor duplicates its already-owned runtime/storage gates
+and control/Core/Shell listeners, then replaces itself with that private native
+image. Successful `exec` closes the old application lease; failure retains the
+original gates and records one content-free failure without automatic retries.
+A failed control-thread start removes its staged native image. Source/venv sessions without a native application lease keep their existing path.
+
+The native holder validates its mapped private image, exact named gate inodes,
+private configuration directory, local listening sockets, and same-user control
+peers. It preserves the same process and open-file descriptions, including the
+shared storage gate: it receives no schema-maintenance authority. Its existing
+update protocol admits bounded canonical JSON inspection and idempotent queries
+for the held generation/update/selection tuple. Malformed requests, other tuples
+and cancellation cannot release custody. It has no operation to install files,
+clear pending state, start replacement Python or admit a new storage artifact.
+Unrelated inherited descriptors are closed using the actual native FD table,
+including descriptors above a subsequently lowered soft file limit; standard IO
+and the six admitted custody descriptors remain.
+
+The disposable test uses the actual Core application with a minimal Shell EOF
+fixture. Core settles normally, the fixture exits, the old application image
+becomes exclusively lockable, and the original supervisor PID remains alive as
+the native holder. Both instance gates still exclude competitors, both loopback
+ports remain bound, and inspection works across the handoff. This is focused
+process/lock evidence, not a packaged-Shell or complete installer rehearsal.
+Terminating the owned holder in test cleanup is not update completion evidence.
+
+An empirical macOS check found that `SO_ACCEPTCONN` through `getsockopt` rejects
+these inherited listeners. The new native holder instead inspects each exact FD
+with `proc_pidfdinfo`, then checks the socket type and bound address. Existing
+Core listener-inspection code outside this slice is unchanged.
+
+Verification commands and outcomes:
+
+```text
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.release.web_shell_distribution.test_desktop_app
+  tests.unit.app.development.test_storage_runtime_admission
+  tests.unit.app.server.test_supervisor_settlement
+  tests.unit.app.runtime.test_web_shell_supervisor_restart_safety
+  tests.integration.onboarding.test_server_update_preparation
+65 passed, no skips; 20.554 seconds.
+Log: /private/tmp/brane-native-handoff-verified-focused-20261018.log
+
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.architecture.application.test_service_and_cli_layout_boundaries
+  tests.architecture.application.test_app_service_package_layout
+  tests.architecture.application.test_desktop_service_boundary
+  tests.architecture.plugins.test_runtime_activation_boundaries
+48 collected: 46 passed, 2 pre-existing failures; 27.300 seconds.
+Log: /private/tmp/brane-native-handoff-boundaries-20261018.log
+```
+
+The two failures remain the subprocess-owner inventory and existing Agent-worker
+diagnostic import noted in the preceding checkpoint. The current and `HEAD`
+failures match after normalizing shifted source line numbers. That read-only
+comparison substitutes the previous content of all three changed tracked Core
+modules and represents the new handoff module as absent at `HEAD`:
+`/private/tmp/brane-native-handoff-boundary-baseline-20261018.log`. No allowlist
+was relaxed; neither failure is counted as passing qualification evidence.
+
+The real Core handoff also passed its dedicated high-FD check in 6.498 seconds
+(`/private/tmp/brane-native-handoff-fd-custody-20261018.log`). Actual native GUI
+and CLI compilation passed with Clang `-Wall -Wextra -Werror` and Swift 5;
+`otool -L` found only system libraries in the copied CLI. These builds are
+disposable outputs without Developer ID signing or notarization under `/private/tmp/brane-native-handoff-build-*`.
+Ruff check, format check, diff check and the four previous scoped structure
+checks passed. No installed application, dev home or startup service changed.
+
+The stopped response alone does not authorize file replacement: an installer
+must also acquire exclusive custody of all relevant application images. The
+remaining workflow includes GUI closure, protected intent/registration inventory,
+package-manager replacement, verified new-owner handoff, compatible selected
+storage admission and automatic restart. Applicable database-helper descendants
+and Linux/Windows native entrypoints also remain. This holder deliberately stays
+in its held state until the future verified completion path takes custody. No
+package was updated, signed, notarized, repinned or release-qualified.

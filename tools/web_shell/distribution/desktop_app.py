@@ -208,24 +208,27 @@ def build_app(
             "SWIFT_MODULECACHE_PATH": str(workspace / "swift-cache"),
         }
         native = Path(__file__).resolve().parent.parent / "native"
-        lease_object = workspace / "application-lease.o"
-        _run(
-            [
-                "/usr/bin/xcrun",
-                "clang",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-O2",
-                "-c",
-                str(native / "application_lease.c"),
-                "-o",
-                str(lease_object),
-            ],
-            cwd=workspace,
-            environment=environment,
-            timeout=60,
-        )
+        native_objects = []
+        for implementation in ("application_lease", "update_custody"):
+            output_object = workspace / f"{implementation}.o"
+            _run(
+                [
+                    "/usr/bin/xcrun",
+                    "clang",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-O2",
+                    "-c",
+                    str(native / f"{implementation}.c"),
+                    "-o",
+                    str(output_object),
+                ],
+                cwd=workspace,
+                environment=environment,
+                timeout=60,
+            )
+            native_objects.append(str(output_object))
         for source, destination, framework in (
             ("DesktopApp.swift", executable, "AppKit"),
             # Distinct beyond case: default macOS volumes equate Branespace/branespace.
@@ -242,7 +245,7 @@ def build_app(
                     framework,
                     "-import-objc-header",
                     str(native / "application_lease.h"),
-                    str(lease_object),
+                    *native_objects,
                     str(Path(__file__).with_name(source)),
                     "-o",
                     str(destination),

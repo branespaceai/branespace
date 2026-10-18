@@ -1,5 +1,6 @@
 """Actual filesystem exclusion across the public runtime composition entrypoints."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -274,3 +275,42 @@ assert not any(name.split('.')[0] in blocked for name in sys.modules)
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
+    def test_shared_native_export_survives_context_exit_without_granting_maintenance(self):
+        from branespace.bootstrap.storage.runtime import require_storage_maintenance
+
+        with personal_storage_runtime(self.home) as custody:
+            with self.assertRaises(CoreStorageUnavailable):
+                require_storage_maintenance(custody, self.home)
+            directory, descriptor = custody.duplicate_native_handles()
+        try:
+            self.assert_runtime_held()
+            with self.assertRaises(CoreStorageUnavailable):
+                custody.duplicate_native_handles()
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+        self.assert_runtime_released()
+
+    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
+    def test_installed_gate_export_survives_context_exit_and_closed_owner_cannot_reexport(self):
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+        from branespace.app.runtime.web_shell.processes import (
+            WebShellLaunchError,
+            WebShellRuntimeAlreadyActiveError,
+        )
+
+        with _acquire_installed_runtime_lock(self.home) as custody:
+            descriptor = custody.duplicate_native_handle()
+        try:
+            with self.assertRaises(WebShellRuntimeAlreadyActiveError):
+                _acquire_installed_runtime_lock(self.home)
+            with self.assertRaises(WebShellLaunchError):
+                custody.duplicate_native_handle()
+        finally:
+            os.close(descriptor)
+        with _acquire_installed_runtime_lock(self.home):
+            pass

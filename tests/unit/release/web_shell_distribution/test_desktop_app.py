@@ -248,23 +248,26 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         cls.binary = Path(cls.build.name) / "branespace"
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"
         cls.native = native
-        lease_object = Path(cls.build.name) / "application-lease.o"
-        subprocess.run(
-            [
-                "/usr/bin/xcrun",
-                "clang",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-c",
-                str(native / "application_lease.c"),
-                "-o",
-                str(lease_object),
-            ],
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
+        native_objects = []
+        for implementation in ("application_lease", "update_custody"):
+            output_object = Path(cls.build.name) / f"{implementation}.o"
+            subprocess.run(
+                [
+                    "/usr/bin/xcrun",
+                    "clang",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-c",
+                    str(native / f"{implementation}.c"),
+                    "-o",
+                    str(output_object),
+                ],
+                capture_output=True,
+                check=True,
+                timeout=30,
+            )
+            native_objects.append(str(output_object))
         # A disposable constructor pauses before production entry so a test can
         # replace the executable while the original native image is mapped.
         pause_source = Path(cls.build.name) / "pause.c"
@@ -290,7 +293,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
                 str(Path(cls.build.name) / "module-cache"),
                 "-import-objc-header",
                 str(native / "application_lease.h"),
-                str(lease_object),
+                *native_objects,
                 str(pause_object),
                 str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
                 "-o",
@@ -648,3 +651,220 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         result = self.invoke(self.command)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
         self.assertEqual(result.stdout, b"native-agent-ready\n")
+
+    def test_stopped_real_core_execs_native_holder_and_preserves_instance_custody(self):
+        import fcntl
+        import resource
+        import socket
+        import time
+        from dataclasses import replace
+        from uuid import uuid4
+
+        from branespace.app.runtime.web_shell.control import (
+            WebShellControlUnavailableError,
+            WebShellUpdateRequest,
+            _connect_control,
+            request_installed_runtime_control,
+        )
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+        from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        home_parent = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="bnh-", dir="/private/tmp"))
+        ).resolve()
+        _, hard_limit = resource.getrlimit(resource.RLIMIT_NOFILE)
+        high_descriptor = (
+            1024 if hard_limit == resource.RLIM_INFINITY else min(1024, hard_limit - 1)
+        )
+        self.assertGreaterEqual(high_descriptor, 255)
+        sentinel_read, sentinel_write = os.pipe()
+        self.addCleanup(os.close, sentinel_read)
+        source_root = str(Path(desktop_app.__file__).resolve().parents[3])
+        self.runtime.write_text(
+            f"#!{sys.executable}\n"
+            "import json,os,resource,sys\n"
+            f"sys.path.insert(0,{source_root!r})\n"
+            "from tests.integration.onboarding.test_server_update_preparation import NativeUpdateShutdownTests\n"
+            "case=NativeUpdateShutdownTests()\n"
+            f"with case.installed_pair(start_waiter=False,parent={str(home_parent)!r}) as values:\n"
+            " home,session,waiter,core,shell=values\n"
+            " _,hard=resource.getrlimit(resource.RLIMIT_NOFILE)\n"
+            f" resource.setrlimit(resource.RLIMIT_NOFILE,({high_descriptor + 1},hard))\n"
+            f" os.dup2({sentinel_write},{high_descriptor},inheritable=True)\n"
+            f" os.close({sentinel_write})\n"
+            f" resource.setrlimit(resource.RLIMIT_NOFILE,({min(512, high_descriptor // 2)},hard))\n"
+            " print(json.dumps({'home':str(home),'generation':session._supervisor_lifetime_id,"
+            "'core_port':session._core_listener.getsockname()[1],"
+            "'shell_port':session._shell_listener.getsockname()[1]}),flush=True)\n"
+            " session.wait()\n"
+        )
+        process = subprocess.Popen(
+            [str(self.command)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            pass_fds=(sentinel_write,),
+        )
+        os.close(sentinel_write)
+        self.addCleanup(self.settle_process, process)
+        ready, _, _ = select.select([process.stdout], [], [], 15)
+        self.assertTrue(ready, "real Core fixture must report its native endpoint")
+        raw = process.stdout.readline()
+        if not raw:
+            _, error = process.communicate(timeout=5)
+            self.fail(
+                "native fixture exited before handoff preparation: "
+                + error.decode(errors="replace")[-1000:]
+            )
+        details = json.loads(raw)
+        home = Path(details["home"])
+        self.assertTrue(home.is_relative_to(home_parent))
+        current = request_installed_runtime_control(
+            home, WebShellUpdateRequest(str(uuid4()), "inspect_update")
+        )
+        request = WebShellUpdateRequest(
+            str(uuid4()), "prepare_update", current.generation_id, str(uuid4()), "a" * 64
+        )
+        request_installed_runtime_control(home, request)
+        inspect = replace(request, operation="inspect_update")
+        deadline = time.monotonic() + 10
+        while request_installed_runtime_control(home, inspect).state != "ready":
+            self.assertLess(time.monotonic(), deadline, "Core must finish reversible preparation")
+            time.sleep(0.02)
+        stop = replace(request, operation="stop_update")
+        request_installed_runtime_control(home, stop)
+        # Inspection may lose one response when exec retires the Python control
+        # thread. Re-observe this read; never replay the shutdown operation.
+        with self.command.open("rb") as image:
+            deadline = time.monotonic() + 15
+            while True:
+                self.assertIsNone(process.poll(), "native holder must retain the original process")
+                try:
+                    fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), deadline, "old application code must exit")
+                    time.sleep(0.02)
+            while True:
+                if process.poll() is not None:
+                    _, error = process.communicate(timeout=5)
+                    self.fail("native holder exited: " + error.decode(errors="replace")[-1000:])
+                try:
+                    observed = request_installed_runtime_control(home, inspect, timeout_seconds=0.5)
+                    break
+                except WebShellControlUnavailableError:
+                    self.assertLess(
+                        time.monotonic(), deadline, "native inspection must become available"
+                    )
+                    time.sleep(0.02)
+            self.assertEqual(observed.state, "stopped")
+            readable, _, _ = select.select([sentinel_read], [], [], 1)
+            self.assertTrue(readable, "native holder must close unrelated inherited descriptors")
+            self.assertEqual(os.read(sentinel_read, 1), b"")
+            self.assertEqual(request_installed_runtime_control(home, stop).state, "stopped")
+            self.assertEqual(
+                request_installed_runtime_control(
+                    home, replace(stop, operation="cancel_update")
+                ).state,
+                "unavailable",
+            )
+            self.assertEqual(
+                request_installed_runtime_control(
+                    home, replace(inspect, generation_id=str(uuid4()))
+                ).state,
+                "unavailable",
+            )
+            with self.assertRaises(WebShellRuntimeAlreadyActiveError):
+                _acquire_installed_runtime_lock(home)
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
+                self.fail("native holder must still fence storage maintenance")
+            for port in (details["core_port"], details["shell_port"]):
+                with socket.socket() as competing, self.assertRaises(OSError):
+                    competing.bind(("127.0.0.1", port))
+            valid = inspect.to_payload()
+            corrupt = [
+                {**valid, "version": True},
+                {**valid, "extra": "rejected"},
+                {**valid, "operation": "release_update"},
+                {**valid, "request_id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"},
+            ]
+            frames = [
+                json.dumps(item, sort_keys=True, separators=(",", ":")).encode() for item in corrupt
+            ]
+            canonical = json.dumps(valid, sort_keys=True, separators=(",", ":")).encode()
+            frames.extend((b"{" + canonical[1:-1] + b',"version":1}', b"\xff", b""))
+            for frame in frames:
+                with _connect_control(home, 1) as channel:
+                    channel.sendall(len(frame).to_bytes(4, "big") + frame)
+                    self.assertEqual(channel.recv(1), b"")
+            self.assertEqual(request_installed_runtime_control(home, inspect).state, "stopped")
+            self.assertIsNone(process.poll())
+        process.terminate()  # Owned R&D holder only; not installer completion.
+        process.communicate(timeout=5)
+        with _acquire_installed_runtime_lock(home), personal_storage_maintenance(home):
+            pass
+
+    def test_failed_native_exec_keeps_original_gates_and_does_not_repeat(self):
+        import socket
+        from contextlib import ExitStack
+        from uuid import uuid4
+
+        from branespace.app.runtime.custody.application import LEASE_ENV
+        from branespace.app.runtime.custody.handoff import prepare_update_handoff
+        from branespace.app.runtime.web_shell.control import (
+            WebShellUpdateResult,
+            bind_installed_runtime_control,
+        )
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+        from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
+        from branespace.bootstrap.home.paths import ensure_home
+        from branespace.bootstrap.storage.runtime import (
+            personal_storage_maintenance,
+            personal_storage_runtime,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with ExitStack() as stack:
+            directory = Path(
+                stack.enter_context(tempfile.TemporaryDirectory(prefix="bnh-", dir="/private/tmp"))
+            )
+            home = ensure_home(directory / "home")
+            runtime = stack.enter_context(_acquire_installed_runtime_lock(home))
+            storage = stack.enter_context(personal_storage_runtime(home))
+            control = bind_installed_runtime_control(home)
+            stack.callback(control.close)
+            listeners = [control.socket]
+            for _ in range(2):
+                listener = stack.enter_context(socket.socket())
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                listeners.append(listener)
+            image = stack.enter_context(self.command.open("rb"))
+            value = os.fstat(image.fileno())
+            identity = f"{image.fileno()}:{value.st_dev}:{value.st_ino}"
+            stack.enter_context(patch.dict(os.environ, {LEASE_ENV: identity}))
+            holder = prepare_update_handoff(
+                directory=directory, runtime_gate=runtime, storage_gate=storage, listeners=listeners
+            )
+            stack.callback(holder.close)
+            result = WebShellUpdateResult(
+                str(uuid4()), "stop_update", str(uuid4()), str(uuid4()), "a" * 64, "stopped"
+            )
+            with patch("os.execve", side_effect=OSError("fixture exec failure")) as execute:
+                with self.assertLogs(
+                    "branespace.app.runtime.custody.handoff", level="ERROR"
+                ) as logged:
+                    holder.perform(result)
+                holder.perform(result)
+                self.assertEqual(execute.call_count, 1)
+                self.assertEqual(len(logged.records), 1)
+            with self.assertRaises(WebShellRuntimeAlreadyActiveError):
+                _acquire_installed_runtime_lock(home)
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
+                self.fail("failed exec released original storage custody")

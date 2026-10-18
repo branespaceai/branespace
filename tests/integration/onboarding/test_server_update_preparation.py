@@ -193,12 +193,13 @@ class ServerUpdatePreparationTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "posix", "Installed native Core process rehearsal")
 class NativeUpdateShutdownTests(unittest.TestCase):
     @contextmanager
-    def installed_pair(self):
+    def installed_pair(self, *, start_waiter=True, parent=None):
         import subprocess
         import sys
         from contextlib import ExitStack
         from unittest.mock import Mock
 
+        from branespace.app.runtime.custody.application import application_child
         from branespace.app.runtime.web_shell.control import bind_installed_runtime_control
         from branespace.app.runtime.web_shell.installed_endpoints import (
             _acquire_installed_runtime_lock,
@@ -212,16 +213,17 @@ class NativeUpdateShutdownTests(unittest.TestCase):
         )
         from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
-        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+        with tempfile.TemporaryDirectory(dir=parent) as directory, ExitStack() as stack:
             home = ensure_home(Path(directory) / "home")
             initialize_selected_core(home)
             runtime_lock = stack.enter_context(_acquire_installed_runtime_lock(home))
             storage_gate = stack.enter_context(ExitStack())
-            storage_gate.enter_context(personal_storage_runtime(home))
+            native_storage = storage_gate.enter_context(personal_storage_runtime(home))
             core_listener = stack.enter_context(socket.socket())
             shell_listener = stack.enter_context(socket.socket())
             for listener in (core_listener, shell_listener):
                 listener.bind(("127.0.0.1", 0))
+            shell_listener.listen()
             metadata = InstalledRuntimeMetadata.create(shell_port=shell_listener.getsockname()[1])
             persist_installed_runtime_metadata(home, metadata)
             lifetime = str(uuid4())
@@ -267,7 +269,15 @@ class NativeUpdateShutdownTests(unittest.TestCase):
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=log,
-                    pass_fds=(core_listener.fileno(), ready_write, death_read, remote.fileno()),
+                    **application_child(
+                        dict(os.environ),
+                        descriptors=(
+                            core_listener.fileno(),
+                            ready_write,
+                            death_read,
+                            remote.fileno(),
+                        ),
+                    ),
                     start_new_session=True,
                 )
                 children.append(_Child("Core", core, death_write, Mock(), Mock(), local))
@@ -289,6 +299,7 @@ class NativeUpdateShutdownTests(unittest.TestCase):
                     stdin=shell_read,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    **application_child(dict(os.environ)),
                     start_new_session=True,
                 )
                 children.append(_Child("Shell", shell, shell_write, Mock(), Mock()))
@@ -296,7 +307,7 @@ class NativeUpdateShutdownTests(unittest.TestCase):
                 owned.remove(shell_read)
                 os.close(shell_read)
                 materialized = Path(directory) / "materialized"
-                materialized.mkdir()
+                materialized.mkdir(mode=0o700)
                 session = WebShellSession(
                     children=children,
                     materialized=Mock(),
@@ -311,9 +322,11 @@ class NativeUpdateShutdownTests(unittest.TestCase):
                     installation_id=metadata.installation_id,
                     supervisor_lifetime_id=lifetime,
                     storage_runtime_gate=storage_gate,
+                    native_storage_custody=native_storage,
                 )
-                waiter = threading.Thread(target=session.wait, daemon=True)
-                waiter.start()
+                if start_waiter:
+                    waiter = threading.Thread(target=session.wait, daemon=True)
+                    waiter.start()
                 yield home, session, waiter, core, shell
             finally:
                 for child in children:

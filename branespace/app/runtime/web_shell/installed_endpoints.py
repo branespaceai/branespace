@@ -6,6 +6,7 @@ import http.client
 import os
 import socket
 import stat
+import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -87,6 +88,27 @@ def _probe_shell(port: int) -> None:
             time.sleep(WEB_SHELL_PROCESS_POLL_SECONDS)
 
 
+class InstalledRuntimeCustody(ExitStack):
+    """Retain the exact process lock; exporting duplicates never unlocks it."""
+
+    def __init__(self):
+        super().__init__()
+        self._native_descriptor = None
+        self._native_owner = (os.getpid(), threading.get_ident())
+
+    def duplicate_native_handle(self) -> int:
+        if self._native_descriptor is None or self._native_owner != (
+            os.getpid(),
+            threading.get_ident(),
+        ):
+            raise WebShellLaunchError("Installed runtime custody is unavailable.")
+        return os.dup(self._native_descriptor)
+
+    def __exit__(self, *arguments):
+        self._native_descriptor = None
+        return super().__exit__(*arguments)
+
+
 def _acquire_installed_runtime_lock(home: Path) -> ExitStack:
     """Retain native lock custody until the returned stack is explicitly closed."""
     if os.name == "nt":
@@ -124,7 +146,7 @@ def _acquire_installed_runtime_lock(home: Path) -> ExitStack:
     app_home = ensure_home(home)
     config = app_home / "config"
     flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW
-    with ExitStack() as custody:
+    with InstalledRuntimeCustody() as custody:
         descriptor = os.open(
             config / WEB_SHELL_RUNTIME_LOCK_FILENAME,
             flags,
@@ -147,4 +169,6 @@ def _acquire_installed_runtime_lock(home: Path) -> ExitStack:
             raise WebShellRuntimeAlreadyActiveError(
                 "installed Web Shell runtime is already active."
             ) from None
-        return custody.pop_all()
+        retained = custody.pop_all()
+        retained._native_descriptor = descriptor
+        return retained

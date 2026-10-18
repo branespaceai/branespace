@@ -586,6 +586,7 @@ class WebShellStorageSetupTransitionTests(unittest.TestCase):
 
 def _restart_session(children: list[object]) -> WebShellSession:
     session = object.__new__(WebShellSession)
+    session._native_handoff = None
     session._update_shutdown = None
     session._shutdown_requested = threading.Event()
     session._lock = threading.Lock()
