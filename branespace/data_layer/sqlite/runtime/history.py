@@ -84,6 +84,12 @@ class SQLiteHistoryReader:
             return SQLiteHistoryStore(self._connection, self._transactions)._inspect()
 
     def require_fact_history(self, history_id, event_sequence, *, last_sequence=None, scope=None):
+        historical = self.fact_history(event_sequence, last_sequence=last_sequence, scope=scope)
+        if historical.history_id != history_id:
+            raise CoreStorageUnavailable("Historical fact belongs to another history.")
+
+    def fact_history(self, event_sequence, *, last_sequence=None, scope=None):
+        """Native provenance lookup; the result never adopts history or grants dispatch."""
         last = event_sequence if last_sequence is None else last_sequence
         if (
             type(event_sequence) is not int
@@ -105,8 +111,7 @@ class SQLiteHistoryReader:
                     at_sequence=event_sequence
                 )
             if (
-                historical.history_id != history_id
-                or self._connection.execute(
+                self._connection.execute(
                     "SELECT 1 FROM events WHERE event_type = ? AND sequence > ? "
                     "AND sequence <= ? LIMIT 1",
                     (CORE_HISTORY_TRANSITION_EVENT, event_sequence, last),
@@ -114,6 +119,7 @@ class SQLiteHistoryReader:
                 is not None
             ):
                 raise CoreStorageUnavailable("Historical fact belongs to another history.")
+            return historical
 
     def require_current(self, expected_history, *, scope=None):
         current = self.current(scope=scope)

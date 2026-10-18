@@ -6,6 +6,8 @@ Date: 2026-08-22
 
 Accepted
 
+Amended by ADR-175 on 2026-10-18 for owner-approved personal recovery: historical turns and pending inputs remain inspectable but cannot resume; new personal work belongs to the admitted current history without managed enrollment or a managed Resume arm.
+
 Amended by ADR-174 on 2026-10-05 for exact origin-node/attempt ownership in managed mode with separate retained evidence authority; another client startup is not interruption evidence and uncertainty is never replayed or silently rewritten. Its owner-confirmed pending-input clarification requires an exact human-session Resume arm and fresh human/enrolled-origin proof for new promotion after sign-out, expiry or restart; accepted attempts retain their custody. Recognized restoration preserves historical facts while current-history cohorts bound new admission and controls.
 
 Amended in place on 2026-10-04 on the owner’s request for queued prompts and
@@ -494,7 +496,13 @@ cancellation, settlement or replay. Historical reads require current membership,
 private ownership and verified history lineage, never an old proof or Resume arm.
 The existing one-active-turn fence remains exact within the current history;
 restoration cannot retarget an old input, invent a removed/held/terminal fact or
-make another node recover its attempt. Personal queues are unchanged.
+make another node recover its attempt. Under ADR-175's owner-approved personal
+recovery extension, the same history separation applies to personal work: current
+worker selection, active-turn exclusion and pending-input capacity exclude historical
+work without altering its facts. Historical reads retain private ownership and verified
+lineage; mutation and dispatch require the admitted current history. New personal
+controls retain their ordinary initial defaults, without managed enrollment or a
+managed Resume arm. Initial-history behavior and ordinary permission checks are unchanged.
 
 Failure, cancellation and outcome_unknown pause remaining inputs until explicit
 operator review, including routing attempts that end before a turn exists.

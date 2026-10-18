@@ -110,6 +110,22 @@ class BackupStorageBoundaryTests(unittest.TestCase):
         self.assertIn("an exact registration replay conflicts", companion)
         self.assertIn("no wire fields or signing frame change", companion)
 
+    def test_personal_recovery_preserves_history_without_dispatch_authority(self):
+        root = PACKAGE_ROOT.parent
+        turn = " ".join(
+            (root / "docs/adr/ADR-134-durable-agent-session-and-conversation-turn-boundary.md")
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Amended by ADR-175 on 2026-10-18",
+            "Historical reads retain private ownership and verified lineage",
+            "mutation and dispatch require the admitted current history",
+            "without managed enrollment or a managed Resume arm",
+            "Initial-history behavior and ordinary permission checks are unchanged",
+        ):
+            self.assertIn(clause, turn)
+
     def test_selected_sessions_expose_captured_history_without_implicit_adoption(self):
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
         from branespace.kernel.ports.extensions.configuration import PluginConfigurationSession

@@ -9201,3 +9201,55 @@ a browser left with a pending registration whose commit was captured before rest
 The active-key scenario above does not qualify that interrupted-pairing recovery path.
 No real dev home, main checkout, other-provider native restore, public deployment,
 release artifact or user prompt was changed or replayed.
+
+
+### R&D checkpoint — personal SQLite turn history after restoration (2026-10-18)
+
+Native backup/restore retains prior turns, including queued or running work. The
+selected SQLite adapter now keeps those facts inspectable while selecting only
+current-history work for mutation, worker claims, active-turn exclusion and session
+active metadata. A derived, foreign-keyed history-transition column is checked
+against canonical acceptance; native constraints prevent relabeling a historical
+turn or mutating it into current work. One current active turn per conversation
+remains enforced. No prior state is rewritten as cancelled, held or completed.
+The existing idle proof includes the derived history column in its candidate
+fingerprint. Canonical validation still detects missing or contradictory historical
+projections before excluding them from worker selection.
+
+The first native-restore reproduction reached the former `Personal turns require
+initial Core history` refusal. It now passes: a queued turn survives native capture
+and restoration unchanged, cannot be claimed, and a fresh turn in the same retained
+conversation can be accepted and claimed. Tests also cover a second restore, native
+mutation/relabeling attempts, duplicate current active turns and missing historical
+projections. ADR-134/175, the decision spine, security guidance and reciprocal
+structural assertions record the already approved personal recovery consequence.
+
+Focused commands and outcomes (Python was the main checkout's `.venv/bin/python -B`):
+
+- `python -B -m unittest -q tests.integration.substrate.restore.sqlite.test_personal_turn_recovery`:
+  **5 passed in 9.227 seconds** against real disposable SQLite native backups.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_turn_recovery.PersonalTurnRecoveryTests.test_second_restore_keeps_each_prior_history_inert tests.integration.substrate.restore.sqlite.test_personal_turn_recovery.PersonalTurnRecoveryTests.test_missing_historical_projection_cannot_be_silently_omitted tests.integration.substrate.persistence.test_personal_turn_storage.SQLitePersonalTurnTests`:
+  **31 passed in 19.955 seconds**, including 29 existing custody regression checks.
+- `python -B -m unittest -q tests.integration.agents.pending_inputs.test_selected_queue.SQLiteSelectedQueueTests tests.integration.agents.session_workers.test_native_idle_proof.SQLiteIdleProofTests`:
+  the 16 idle-proof checks passed; all eight selected-worker cases initially stopped
+  at the missing external Engine fixture. Rerunning the selected-queue class with
+  `BRANESPACE_TEST_ENGINE_ROOT=/Users/ivansivak/dev/projects/branespace_plugins`
+  gave **8 passed in 27.455 seconds**. These use deterministic test model handlers.
+- `tests.architecture.application.test_backup_storage_boundary` and the six
+  `ProjectMetadataTests` ADR status/reference/spine/reciprocal/companion checks,
+  together with the identity/storage ADR tests
+  `test_decisions_pass_admission_and_reciprocal_spine` and
+  `test_restored_queue_cohorts_preserve_historical_state_without_new_authority`:
+  **16 passed in 0.080 seconds** after adding ADR-134 to the reciprocal target set.
+- `python -B -m unittest -q tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer`:
+  **3 passed in 7.437 seconds**. Scoped Ruff, formatting, six directory-structure
+  checks and `git diff --check` passed. This is **77 distinct focused passing checks**,
+  not an exhaustive suite or release qualification.
+
+This is a turn-storage and worker-custody slice. Personal pending-input controls,
+routing/intake selection, scheduling and historical deletion cleanup still need their
+restored-history treatment before a complete restored chat workflow can pass. Public
+personal recovery controls, other providers' personal restoration ports, Windows
+archive custody and normal-update integration remain open. No real dev home, main
+checkout, release artifact, external model request or user prompt was changed or
+replayed. The database backup and streamed ZIP64 physical-file archive remain separate.

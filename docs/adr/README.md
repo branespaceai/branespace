@@ -299,6 +299,10 @@ registrations stay historical; the native owner may use ordinary fresh dual-proo
 pairing. Current-history eligibility also bounds active quotas and cannot be minted
 by replaying a prior registration. No new pairing mechanism, grant, identity or
 normative companion follows; ADR-162's existing exact companion records the lookup rule.
+ADR-134 applies that approved recovery boundary to personal work: canonical current
+history bounds worker selection, active-turn exclusion and input capacity; historical
+facts remain inspectable without mutation or replay. New personal work retains ordinary
+control defaults and permission checks, without managed enrollment or Resume authority.
 Personal remote update recovery is the concrete consumer; retained identity, ownership
 and recovery authority are durable. Managed conversion and deferral were the alternatives.
 This engine-independent choice fits ADR-175 with reciprocal ADR-162 metadata, not a new

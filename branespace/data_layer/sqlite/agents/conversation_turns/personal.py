@@ -7,6 +7,10 @@ from itertools import groupby
 from branespace.data_layer.sqlite.agents.conversation_turns.attachments import (
     first_appearance_attachment_versions,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.cohorts import (
+    require_current,
+    require_projection,
+)
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.turn_custody.idle_proof import NoWorkWitness
@@ -68,10 +72,6 @@ class SQLitePersonalTurnStore:
         ):
             require_local_scope(self._identities.read(), principal_scope)
             current = self._history.require_current(self._expected_history, scope=scope)
-            if current.history_id != current.identity.history_id:
-                raise AgentSessionTurnValidationError(
-                    "Personal turns require initial Core history."
-                )
             yield current
 
     def _facts(self, turn_id, before_sequence=None):
@@ -89,7 +89,7 @@ class SQLitePersonalTurnStore:
             ).fetchall()
         )
 
-    def _validate(self, record, events, principal_scope, current):
+    def _validate(self, record, events, principal_scope, current, *, projected=True):
         managed = require_turn_facts(record, events)
         owner = (
             principal_scope
@@ -99,14 +99,18 @@ class SQLitePersonalTurnStore:
         self._ownership.require_private_scope(owner)
         if self._ownership.get_owned(record.conversation_id, owner) is None:
             raise AgentSessionTurnValidationError("Personal turn has no canonical private owner.")
-        history_id = current.identity.history_id
-        if managed is not None:
-            if managed.store_id != current.identity.store_id:
-                raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
-            history_id = managed.history_id
-        self._history.require_fact_history(
-            history_id, events[0].sequence, last_sequence=events[-1].sequence
+        historical = self._history.fact_history(
+            events[0].sequence, last_sequence=events[-1].sequence
         )
+        if managed is not None and (
+            managed.store_id != current.identity.store_id
+            or managed.history_id != historical.history_id
+        ):
+            raise AgentSessionTurnValidationError(
+                "Managed turn belongs to another store or history."
+            )
+        if projected:
+            require_projection(self._connection, record.turn_id, historical)
         return record
 
     def _read(self, turn_id, principal_scope, current, *, before_sequence=None):
@@ -136,10 +140,12 @@ class SQLitePersonalTurnStore:
             return None if record is None else self._require_selected(record, allowed_profiles)
 
     def require_personal_turn(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
-        record = self.get(
-            turn_id, principal_scope=principal_scope, allowed_profiles=allowed_profiles, scope=scope
-        )
-        return self._require_selected(record, allowed_profiles)
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            record = self._require_selected(
+                self._read(turn_id, principal_scope, current), allowed_profiles
+            )
+            require_current(record, current)
+            return record
 
     def _require_terminal_closure(self, events, current):
         # Only a complete canonical closure can omit a missing projection from
@@ -152,14 +158,18 @@ class SQLitePersonalTurnStore:
             preset_id=accepted.get("preset_id"),
             preset_revision=accepted.get("preset_revision"),
         )
-        if managed is not None:
-            if managed.store_id != current.identity.store_id:
-                raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
-            if managed.history_id != current.history_id:
-                raise CoreStorageUnavailable("Historical fact belongs to another history.")
-        # _snapshot already requires initial history, with no restore transition.
-        # Facts were read on that same connection/snapshot, proving endpoint
-        # existence; the canonical validator proves their interval and ordering.
+        historical = current
+        if current.transition_sequence is not None:
+            historical = self._history.fact_history(
+                events[0].sequence, last_sequence=events[-1].sequence
+            )
+        if managed is not None and (
+            managed.store_id != current.identity.store_id
+            or managed.history_id != historical.history_id
+        ):
+            raise CoreStorageUnavailable("Historical fact belongs to another history.")
+        # Initial history has no transition; facts share the caller's snapshot.
+        return historical
 
     @contextmanager
     def _active_candidates(self, principal_scope, current):
@@ -202,14 +212,18 @@ class SQLitePersonalTurnStore:
                 first["candidate_projected"]
                 and first["candidate_state"] not in TERMINAL_AGENT_SESSION_TURN_STATES
             ):
-                yield self._read(turn_id, principal_scope, current)
+                record = self._read(turn_id, principal_scope, current)
+                if record.accepted_event_sequence > (current.transition_sequence or 0):
+                    yield record
             else:
                 if first["id"] is None:
                     raise AgentSessionTurnValidationError(
                         "Personal turn has no canonical evidence."
                     )
                 events = (event_from_row(first), *(event_from_row(row) for row in group))
-                self._require_terminal_closure(events, current)
+                historical = self._require_terminal_closure(events, current)
+                if first["candidate_projected"]:
+                    require_projection(self._connection, turn_id, historical)
                 if (
                     first["candidate_projected"]
                     and first["candidate_state"] != events[-1].event_type.rsplit(".", 1)[1]
@@ -233,7 +247,7 @@ class SQLitePersonalTurnStore:
             f"FROM events WHERE event_type IN ({placeholders}) "
             "UNION SELECT turn_id FROM conversation_agent_turns) "
             "SELECT candidates.turn_id, projected.turn_id IS NOT NULL AS projected, "
-            "projected.state FROM candidates "
+            "projected.state, projected.history_transition_id FROM candidates "
             "LEFT JOIN conversation_agent_turns projected ON projected.turn_id = candidates.turn_id "
             "ORDER BY candidates.turn_id"
         )
@@ -249,7 +263,12 @@ class SQLitePersonalTurnStore:
                     digest.update(
                         bytes.fromhex(
                             storage_payload_digest(
-                                [turn_id, bool(row["projected"]), row["state"]]
+                                [
+                                    turn_id,
+                                    bool(row["projected"]),
+                                    row["state"],
+                                    row["history_transition_id"],
+                                ]
                             ).removeprefix("sha256:")
                         )
                     )
@@ -257,7 +276,8 @@ class SQLitePersonalTurnStore:
                     if row["projected"] and row["state"] not in TERMINAL_AGENT_SESSION_TURN_STATES:
                         record = self._read(turn_id, principal_scope, current)
                         if (
-                            record.command_origin in LOCAL_TURN_ORIGINS
+                            record.accepted_event_sequence > (current.transition_sequence or 0)
+                            and record.command_origin in LOCAL_TURN_ORIGINS
                             and record.execution_profile in allowed_profiles
                             and record.state == "queued"
                             and (
@@ -495,7 +515,10 @@ class SQLitePersonalTurnStore:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
             self._require_selected(record, allowed_profiles)
-            self._validate(record, self._facts(record.turn_id), principal_scope, current)
+            self._validate(
+                record, self._facts(record.turn_id), principal_scope, current, projected=False
+            )
+            require_current(record, current)
             return self._turns.insert_queued(
                 record, attachment_relation_ids=attachment_relation_ids
             )
@@ -533,6 +556,7 @@ class SQLitePersonalTurnStore:
                 before_sequence=values["event_sequence"],
             )
             self._require_selected(previous, allowed_profiles)
+            require_current(previous, current)
             with self._atomic_projection():
                 result = getattr(self._turns, method)(**values)
                 return self._validate(result, self._facts(result.turn_id), principal_scope, current)

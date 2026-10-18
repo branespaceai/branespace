@@ -4,6 +4,10 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.data_layer.sqlite.agents.conversation_turns.cohorts import (
+    CURRENT_TRANSITION,
+    TRANSITION_BEFORE,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
@@ -53,9 +57,9 @@ class SQLiteAgentSessionTurnStore:
             raise AgentSessionTurnValidationError("only a queued turn can be inserted.")
         selection = record.selection
         self._connection.execute(
-            """
+            f"""
             INSERT INTO conversation_agent_turns (
-                turn_id,
+                history_transition_id, turn_id,
                 conversation_id,
                 submitted_message_id,
                 submitted_content_object_id,
@@ -93,12 +97,13 @@ class SQLiteAgentSessionTurnStore:
                 terminal_at
             )
             VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                {TRANSITION_BEFORE}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'queued', 1, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                 ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL
             )
             """,
             (
+                record.accepted_event_sequence,
                 record.turn_id,
                 record.conversation_id,
                 record.submitted_message_id,
@@ -532,6 +537,7 @@ class SQLiteAgentSessionTurnStore:
         row = self._connection.execute(
             _TURN_SELECT
             + " WHERE conversation_id = ? "
+            + f"AND history_transition_id IS {CURRENT_TRANSITION} "
             + "AND state IN ('queued', 'running', 'cancellation_requested') "
             + "ORDER BY accepted_event_sequence LIMIT 1",
             (conversation_id,),
@@ -540,7 +546,8 @@ class SQLiteAgentSessionTurnStore:
 
     def next_queued(self) -> AgentSessionTurnRecord | None:
         row = self._connection.execute(
-            _TURN_SELECT + " WHERE state = 'queued' ORDER BY accepted_event_sequence LIMIT 1"
+            _TURN_SELECT + f" WHERE history_transition_id IS {CURRENT_TRANSITION} "
+            "AND state = 'queued' ORDER BY accepted_event_sequence LIMIT 1"
         ).fetchone()
         return None if row is None else self._record_from_row(row)
 
@@ -548,7 +555,8 @@ class SQLiteAgentSessionTurnStore:
         _validate_limit(limit)
         rows = self._connection.execute(
             _TURN_SELECT
-            + " WHERE state IN ('running', 'cancellation_requested') "
+            + f" WHERE history_transition_id IS {CURRENT_TRANSITION} "
+            + "AND state IN ('running', 'cancellation_requested') "
             + "ORDER BY accepted_event_sequence LIMIT ?",
             (limit,),
         ).fetchall()
@@ -565,11 +573,12 @@ class SQLiteAgentSessionTurnStore:
         exact_preset_id = validate_preset_id(preset_id)
         exact_preset_revision = validate_preset_revision(preset_revision)
         row = self._connection.execute(
-            """
+            f"""
             SELECT 1
             FROM conversation_agent_turns
             WHERE preset_id = ?
               AND preset_revision = ?
+              AND history_transition_id IS {CURRENT_TRANSITION}
               AND state IN ('queued', 'running', 'cancellation_requested')
             LIMIT 1
             """,
@@ -829,7 +838,7 @@ SELECT
 FROM conversation_agent_turns
 """
 
-_SESSION_SELECT = """
+_SESSION_SELECT = f"""
 SELECT
     b.id AS conversation_id,
     b.source_event_id AS source_event_id,
@@ -863,12 +872,14 @@ SELECT
     (SELECT t.turn_id
      FROM conversation_agent_turns AS t
      WHERE t.conversation_id = b.id
+       AND t.history_transition_id IS {CURRENT_TRANSITION}
        AND t.state IN ('queued', 'running', 'cancellation_requested')
      ORDER BY t.accepted_event_sequence
      LIMIT 1) AS active_turn_id,
     (SELECT t.state
      FROM conversation_agent_turns AS t
      WHERE t.conversation_id = b.id
+       AND t.history_transition_id IS {CURRENT_TRANSITION}
        AND t.state IN ('queued', 'running', 'cancellation_requested')
      ORDER BY t.accepted_event_sequence
      LIMIT 1) AS active_turn_state,

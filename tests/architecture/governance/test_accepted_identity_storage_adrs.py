@@ -785,6 +785,7 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
                 "121",
                 "122",
                 "126",
+                "134",
                 "143",
                 "150",
                 "156",
