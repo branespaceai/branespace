@@ -11,7 +11,7 @@ from branespace.app.runtime.web_shell.control import (
 )
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
-from .files import DesktopServiceError, is_locked, locked, remove_file
+from .files import DesktopServiceError, is_locked, locked, registration_locked, remove_file
 from .launchd import LaunchAgent
 from .runner import UPDATE_REVIEW_PENDING, read_state, record
 from .selection import ServicePaths, load, save, select
@@ -46,7 +46,7 @@ def install(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     if spec.app_home != paths.home:
         raise DesktopServiceError("installation_changed")
     paths.prepare()
-    with locked(paths.directory / "operator.lock"):
+    with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
         if _origin(paths) and not _runner_active(paths):
             raise DesktopServiceError("foreground_runtime_active")
         save(paths, selection)
@@ -137,13 +137,13 @@ def _stop(paths: ServicePaths) -> None:
 
 
 def remove(paths: ServicePaths) -> None:
-    with locked(paths.directory / "operator.lock"):
+    with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
         _stop(paths)
         _remove_registration(paths)
 
 
 def _remove_registration(paths: ServicePaths) -> None:
-    # Caller holds operator custody and has confirmed shutdown.
+    # Caller holds registration and operator custody and has confirmed shutdown.
     manager(paths).remove()
     # Keep the lock directory so a concurrent native caller cannot create a
     # different lock inode. No Core home, installed artifact or binding is removed.

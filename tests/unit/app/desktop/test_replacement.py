@@ -51,6 +51,12 @@ class AppReplacementTests(unittest.TestCase):
     def _bundle(root, marker):
         resources = root / "Contents/Resources"
         resources.mkdir(parents=True, mode=0o700)
+        native = root / "Contents/MacOS/BranespaceCLI"
+        native.parent.mkdir(mode=0o700)
+        # Inert native-entry metadata for unit publication; never executed.
+        # Actual compiled image custody is exercised by native guard tests.
+        native.write_bytes(bytes.fromhex("cffaedfe"))
+        native.chmod(0o700)
         (root / "Contents/Info.plist").write_bytes(
             plistlib.dumps(
                 {

@@ -24,7 +24,7 @@ from branespace.bootstrap.home.installed_runtime import load_installed_runtime_m
 
 from . import inputs, management, runner
 from .catalog import catalog_roots
-from .files import DesktopServiceError, json_bytes, locked, write_bytes
+from .files import DesktopServiceError, json_bytes, locked, registration_locked, write_bytes
 from .selection import DesktopSelection, ServicePaths, load, select
 
 APP_SCHEMA = "branespace.desktop_app.v1"
@@ -179,7 +179,7 @@ def disable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> None:
     """Settle the selected workspace and remove only its login registration."""
     if not require_same_selection(paths, spec):
         return
-    with locked(paths.directory / "operator.lock"):
+    with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
         if not require_same_selection(paths, spec):
             return
         management._stop(paths)
@@ -234,7 +234,7 @@ def app_update_review_spec(
     """Explicitly re-register a replaced app, then enter existing storage review."""
     if type(expected_update) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_update):
         raise DesktopServiceError("update_selection_changed")
-    with locked(paths.directory / "operator.lock"):
+    with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
         old, replacement = _update_selection(paths, spec)
         if _update_digest(old, replacement) != expected_update:
             raise DesktopServiceError("update_selection_changed")

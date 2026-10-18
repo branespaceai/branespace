@@ -11,7 +11,15 @@ from branespace.app.runtime.web_shell.installed_endpoints import _acquire_instal
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
 from . import application, bundles, management, runner
-from .files import DesktopServiceError, directory, json_bytes, locked, read_json, write_bytes
+from .files import (
+    DesktopServiceError,
+    directory,
+    json_bytes,
+    locked,
+    read_json,
+    registration_locked,
+    write_bytes,
+)
 from .launchd import LaunchAgent
 from .selection import DesktopSelection, ServicePaths, load, parse
 
@@ -170,7 +178,11 @@ def apply(
         raise DesktopServiceError("replacement_changed")
     root = workspace(paths)
     directory(root, private=True, create=True)
-    with locked(root / "operator.lock"), locked(paths.directory / "operator.lock"):
+    with (
+        locked(root / "operator.lock"),
+        registration_locked(paths.directory.parent),
+        locked(paths.directory / "operator.lock"),
+    ):
         shown = inspect(paths, spec)
         if shown.get("expected_update") != expected_update:
             raise DesktopServiceError("replacement_changed")

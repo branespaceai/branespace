@@ -7692,3 +7692,76 @@ this internal component. The existing standalone replacement helper has not
 been substituted for the approved normal update. Dev homes/startup services,
 release artifacts, deployment and qualification remain untouched; the complete
 five-part goal remains open.
+
+
+## Private saved-consumer inventory checkpoint — 2026-10-18
+
+R&D only. `app/runtime/custody/registrations.py` captures the current macOS
+user's saved startup registrations for one application, including stopped and
+attention-held instances. It compares the exact saved launchd definition,
+installation identity and selected release. Application aliases cannot hide an
+affected consumer. Orphan startup definitions, changed selections and indirect
+registration directories fail instead of silently disappearing from the scan.
+Private instance metadata is read without opening the selected database.
+
+The current service index now has a private content-free registration gate under
+`.coordination`. Existing service install/removal, native background disable,
+standalone re-registration and local replacement acquire it before per-instance
+operator custody. The snapshot holds the same gate and affected operator locks.
+Fresh inspection must match before its digest is used; leaving the context
+retires the snapshot's currentness proof. Its bounded evidence contains only
+registration/installation identifiers and selection/definition digests, not home
+paths, commands or credentials. Privileged callers cannot inspect private
+selections through this personal-user path.
+
+This is the private saved-registration part of inventory, not the complete native
+shared-package inventory. It does not enumerate other OS users, prove live
+launchd state, establish running/foreground settlement, authenticate a candidate,
+or authorize package replacement. The approved public minimal records and native
+cross-user proof remain required before package-manager integration. Linux and
+Windows inventory admission is not supplied by this macOS reader; the shared
+registration gate uses the existing platform-specific private lock operations.
+
+Verification:
+
+```text
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.app.desktop.test_selection
+  tests.unit.app.desktop.test_management
+  tests.unit.app.desktop.test_application
+  tests.unit.app.desktop.test_app_update
+  tests.unit.app.desktop.test_replacement
+  tests.unit.app.desktop.test_systemd
+  tests.unit.app.desktop.test_windows
+118 collected: 107 passed, 11 platform-specific skips; 0.675 seconds.
+Log: /private/tmp/brane-registration-inventory-verified-20261018.log
+
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.unit.app.desktop.test_selection.RegisteredConsumerInventoryTests.test_registration_gate_excludes_another_process_until_snapshot_closes
+1 additional actual separate-process check passed; 0.716 seconds.
+Log: /private/tmp/brane-registration-inventory-process-20261018.log
+
+PYTHONPATH=. <venv>/bin/python -B -m unittest -q
+  tests.architecture.application.test_desktop_service_boundary
+  tests.architecture.application.test_service_and_cli_layout_boundaries
+  tests.architecture.shell.test_runtime_restart_boundary
+27 passed; 21.794 seconds.
+Log: /private/tmp/brane-registration-inventory-boundaries-20261018.log
+```
+
+The wider run exposed 14 pre-existing replacement-fixture failures: the old
+fixture lacked the native launcher required by the already committed startup
+boundary. Executing that module with the four changed desktop production modules
+loaded from HEAD reproduced all 14 failures without resetting the checkout
+(`/private/tmp/brane-registration-replacement-baseline-20261018.log`). Its inert
+fixture now includes native-entry metadata; it is never executed or presented as
+a valid release. Production launcher checks were not weakened. Actual compiled
+native custody remains covered by the separate native-guard scenarios.
+
+Ruff, formatting, diff and the three affected structure checks passed. The new
+checks exercise real private registration/startup files and an independent OS
+process; native service-manager effects in the unit lifecycle fixtures remain
+mocked. Shared inventory, running/stopped custody classification, verified owner
+transfer, compatible selected-storage admission and automatic restart still need
+integration. Existing qualification obligations remain open. No development home,
+startup service, release artifact or deployment was changed.

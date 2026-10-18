@@ -4,6 +4,7 @@ import plistlib
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
@@ -226,3 +227,267 @@ class DesktopSelectionTests(unittest.TestCase):
         )
         command = plistlib.loads(definition(paths, changed))["ProgramArguments"]
         self.assertEqual(command[0], str(renamed / "Contents/MacOS/BranespaceCLI"))
+
+
+@unittest.skipUnless(
+    os.name == "posix" and os.getuid() != 0, "Personal native inventory requires an OS user"
+)
+class RegisteredConsumerInventoryTests(unittest.TestCase):
+    def setUp(self):
+        from branespace.app.runtime.desktop import application
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+        from branespace.app.runtime.desktop.launchd import definition
+
+        self.paths, old = prepared(self)
+        self.application = self.paths.user_home / "Applications/Branespace.app"
+        resources = self.application / "Contents/Resources"
+        resources.mkdir(parents=True)
+        self.selection = replace(
+            old,
+            interpreter=resources / "runtime/bin/python3.14",
+            spec=replace(
+                old.spec,
+                **{
+                    field: resources / "release" / filename
+                    for field, filename in application.RELEASE_FILES.items()
+                },
+                plugin_source_roots=(resources / "plugins",),
+            ),
+        )
+        write_bytes(self.paths.selection, json_bytes(self.selection.payload()), replace=True)
+        write_bytes(self.paths.plist, definition(self.paths, self.selection))
+
+    def add_consumer(self, name="other", *, different_app=False):
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+        from branespace.app.runtime.desktop.launchd import definition
+        from branespace.bootstrap.home.installed_runtime import (
+            InstalledRuntimeMetadata,
+            persist_installed_runtime_metadata,
+        )
+        from branespace.bootstrap.home.paths import ensure_home
+
+        home = ensure_home(self.paths.home.parent / name)
+        metadata = persist_installed_runtime_metadata(
+            home, InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued()
+        )
+        paths = replace(self.paths, home=home)
+        paths.prepare()
+        selected = replace(
+            self.selection,
+            installation_id=metadata.installation_id,
+            spec=replace(self.selection.spec, app_home=home),
+        )
+        if different_app:
+            value = selected.payload()
+            old = str(self.application)
+            new = str(self.application.with_name("Another.app"))
+            value["interpreter"] = value["interpreter"].replace(old, new)
+            value["release"] = {
+                key: (
+                    [item.replace(old, new) for item in item_value]
+                    if type(item_value) is list
+                    else item_value.replace(old, new)
+                )
+                for key, item_value in value["release"].items()
+            }
+            from branespace.app.runtime.desktop.selection import parse
+
+            selected = parse(value)
+        write_bytes(paths.selection, json_bytes(selected.payload()))
+        write_bytes(paths.plist, definition(paths, selected))
+        return paths, selected
+
+    def snapshot(self):
+        from branespace.app.runtime.custody.registrations import registered_consumers
+
+        return registered_consumers(self.paths, self.application)
+
+    def test_stopped_and_other_saved_consumers_are_captured_without_opening_database(self):
+        from branespace.app.runtime.desktop import runner
+        from branespace.app.runtime.desktop.files import json_bytes
+
+        second, _ = self.add_consumer()
+        other, _ = self.add_consumer("another-app", different_app=True)
+        runner.record(self.paths, "stopped", attempts=[])
+        runner.record(second, "needs_attention", attempts=[], reason="interrupted_start")
+        with self.snapshot() as snapshot:
+            snapshot.require_current()
+            self.assertEqual(
+                {consumer.paths.home for consumer in snapshot.consumers},
+                {self.paths.home, second.home},
+            )
+            self.assertNotIn(other.home, {consumer.paths.home for consumer in snapshot.consumers})
+            self.assertEqual(len(snapshot.sha256), 64)
+            for consumer in snapshot.consumers:
+                raw = json_bytes(consumer.evidence())
+                self.assertNotIn(str(consumer.paths.home).encode(), raw)
+                self.assertNotIn(b"ProgramArguments", raw)
+        with self.assertRaisesRegex(DesktopServiceError, "registration_inventory_unavailable"):
+            snapshot.require_current()
+
+    def test_inventory_excludes_new_publication_removal_and_reregistration(self):
+        from branespace.app.runtime.desktop import application, management
+        from branespace.app.runtime.desktop.files import read_bytes
+
+        before = (read_bytes(self.paths.selection), read_bytes(self.paths.plist))
+        with (
+            self.snapshot(),
+            patch.object(management, "select", return_value=self.selection),
+            patch.object(management, "_stop") as stop,
+            patch.object(management, "_start") as start,
+        ):
+            calls = (
+                lambda: management.install(self.paths, self.selection.spec),
+                lambda: management.remove(self.paths),
+                lambda: application.app_update_review_spec(
+                    self.paths, self.selection.spec, expected_update="a" * 64
+                ),
+            )
+            for call in calls:
+                with (
+                    self.subTest(call=call),
+                    self.assertRaisesRegex(DesktopServiceError, "service_busy"),
+                ):
+                    call()
+            start.assert_not_called()
+            stop.assert_not_called()
+        self.assertEqual((read_bytes(self.paths.selection), read_bytes(self.paths.plist)), before)
+
+    def test_out_of_band_selection_or_definition_drift_invalidates_snapshot(self):
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+        with self.snapshot() as snapshot:
+            changed = replace(
+                self.selection,
+                spec=replace(
+                    self.selection.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64
+                ),
+            )
+            write_bytes(self.paths.selection, json_bytes(changed.payload()), replace=True)
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                snapshot.require_current()
+            write_bytes(self.paths.selection, json_bytes(self.selection.payload()), replace=True)
+            self.paths.plist.write_bytes(self.paths.plist.read_bytes() + b"changed")
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                snapshot.require_current()
+
+    def test_orphan_definition_and_missing_definition_are_not_silently_ignored(self):
+        contents = self.paths.selection.read_bytes()
+        self.paths.selection.unlink()
+        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"), self.snapshot():
+            self.fail("orphan startup entry was ignored")
+        self.paths.selection.write_bytes(contents)
+        self.paths.selection.chmod(0o600)
+        self.paths.plist.unlink()
+        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"), self.snapshot():
+            self.fail("missing startup entry was accepted")
+
+    def test_retargeted_home_identity_invalidates_private_selection(self):
+        old = load_installed_runtime_metadata(self.paths.home)
+        replace_installed_runtime_metadata(
+            self.paths.home,
+            expected=old,
+            replacement=replace(old, installation_id=str(uuid4())),
+        )
+        with self.assertRaisesRegex(DesktopServiceError, "installation_changed"), self.snapshot():
+            self.fail("changed instance identity was accepted")
+
+    def test_busy_instance_operator_releases_the_registration_gate(self):
+        from branespace.app.runtime.desktop.files import locked, registration_locked
+
+        with (
+            locked(self.paths.directory / "operator.lock"),
+            self.assertRaisesRegex(DesktopServiceError, "service_busy"),
+            self.snapshot(),
+        ):
+            self.fail("busy registration was admitted")
+        with registration_locked(self.paths.directory.parent):
+            pass
+        with self.snapshot() as snapshot:
+            snapshot.require_current()
+
+    def test_foreign_thread_cannot_reuse_inventory_custody(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with self.snapshot() as snapshot, ThreadPoolExecutor(max_workers=1) as executor:
+            self.assertIsInstance(
+                executor.submit(snapshot.require_current).exception(timeout=1), DesktopServiceError
+            )
+
+    def test_symlink_reference_cannot_hide_a_consumer(self):
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+        from branespace.app.runtime.desktop.launchd import definition
+        from branespace.app.runtime.desktop.selection import parse
+
+        alias = self.application.with_name("Alias.app")
+        alias.symlink_to(self.application, target_is_directory=True)
+        raw = json_bytes(self.selection.payload()).replace(
+            str(self.application).encode(), str(alias).encode()
+        )
+        selected = parse(json.loads(raw))
+        write_bytes(self.paths.selection, raw, replace=True)
+        write_bytes(self.paths.plist, definition(self.paths, selected), replace=True)
+        with self.snapshot() as snapshot:
+            self.assertEqual(len(snapshot.consumers), 1)
+            self.assertEqual(snapshot.consumers[0].selection, selected)
+
+    def test_symlinked_registration_directory_is_refused(self):
+        previous = self.paths.directory.with_name(self.paths.directory.name + "-retained")
+        self.paths.directory.rename(previous)
+        self.paths.directory.symlink_to(previous, target_is_directory=True)
+        with self.assertRaises(DesktopServiceError), self.snapshot():
+            self.fail("indirect registration directory was admitted")
+
+    def test_new_saved_consumer_invalidates_snapshot_even_when_added_out_of_band(self):
+        with self.snapshot() as snapshot:
+            self.add_consumer()
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                snapshot.require_current()
+
+    def test_privileged_package_hook_cannot_inspect_private_selections(self):
+        from branespace.app.runtime.custody import registrations
+
+        with (
+            patch.object(registrations.os, "getuid", return_value=0),
+            patch.object(registrations, "read_json") as read,
+        ):
+            with (
+                self.assertRaisesRegex(DesktopServiceError, "registration_inventory_unavailable"),
+                self.snapshot(),
+            ):
+                self.fail("privileged private inspection was admitted")
+            read.assert_not_called()
+
+    def test_registration_gate_excludes_another_process_until_snapshot_closes(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        source = Path(__file__).resolve().parents[4]
+        script = (
+            "from pathlib import Path\n"
+            "import sys\n"
+            "from branespace.app.runtime.desktop.files import DesktopServiceError,registration_locked\n"
+            "try:\n"
+            " with registration_locked(Path(sys.argv[1])): pass\n"
+            "except DesktopServiceError as error:\n"
+            " print(str(error))\n"
+            " raise SystemExit(17)\n"
+        )
+
+        def attempt():
+            return subprocess.run(
+                [sys.executable, "-B", "-c", script, str(self.paths.directory.parent)],
+                cwd=source,
+                env={"PYTHONPATH": str(source)},
+                capture_output=True,
+                timeout=5,
+            )
+
+        with self.snapshot() as snapshot:
+            result = attempt()
+            self.assertEqual(result.returncode, 17, result.stderr)
+            self.assertEqual(result.stdout.strip(), b"service_busy")
+            snapshot.require_current()
+        result = attempt()
+        self.assertEqual(result.returncode, 0, result.stderr)

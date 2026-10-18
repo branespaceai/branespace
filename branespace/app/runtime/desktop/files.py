@@ -173,6 +173,20 @@ def locked(path: Path):
         os.close(descriptor)
 
 
+@contextmanager
+def registration_locked(root: Path):
+    """Serialize native registration publication/removal and inventory capture.
+
+    Acquire before per-instance operator custody. The coordination directory
+    contains only a content-free operational gate, never domain data.
+    """
+    directory(root, private=True)
+    coordination = root / ".coordination"
+    directory(coordination, private=True, create=True)
+    with locked(coordination / "registrations.lock"):
+        yield
+
+
 def is_locked(path: Path) -> bool:
     try:
         with locked(path):
