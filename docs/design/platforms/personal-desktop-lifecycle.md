@@ -10214,3 +10214,64 @@ This is focused R&D, not release qualification or a performance benchmark.
 Native/UI backup controls, automatic idle schema preparation, update integration
 and the complete installed workflow remain. The owner's development home and
 Windows IIS/MSSQL application were not changed.
+
+### R&D checkpoint: server-adapter archive files on Windows (2026-10-19)
+
+A native Windows probe reproduced an `AttributeError` before PostgreSQL could
+create an archive: its file opener required POSIX `os.O_NOFOLLOW`. Oracle, MySQL
+and SQL Server duplicated that opener. All four now use one data-layer private
+archive primitive. Windows retains the existing private NTFS file and parent
+handles; POSIX retains exclusive, no-follow, private regular-file admission and
+now consistently rejects hard links. The primitive streams bytes without a size
+cap and keeps incomplete output after interruption. Unbuffered streams preserve
+the shared offset when a native tool consumes or produces archive bytes.
+
+PostgreSQL and MySQL native children now receive Windows' required `SYSTEMROOT`
+alongside their explicit environment; unrelated ambient values remain excluded.
+PostgreSQL timeout cleanup terminates and reaps the exact Windows child instead
+of calling POSIX process-group APIs. Exact tool-version checks accept either one
+LF or one CRLF line ending. No database schema, runtime credential authority or
+selected-provider behavior changes.
+
+Under the dedicated non-administrator CodexBuddy account, Python 3.14 ran:
+
+```text
+python.exe -B -m unittest -v
+  tests.unit.substrate.storage.test_native_archive_files
+  tests.integration.substrate.restore.native.test_native_process
+```
+
+Result: **10 passed, 1 POSIX-only case skipped in 2.543 seconds**. The archive
+cases use each of the four actual adapter imports and exercise child/parent
+descriptor offsets, binary payloads over 8 MiB, exclusive creation, retained
+partial output, private permissions, hard-link and alternate-stream rejection,
+and Windows replacement exclusion. Process cases check environment isolation,
+timeout cleanup and exact version matching. Logs remain in `attempt13.stdout`
+and `attempt13.stderr` under `branespace-rnd/recovery-native-20261019`.
+The transferred patch archive was hash-verified before extraction:
+`8ef8d6b206023474f888da6aa4f3e98c9d5ceda0564fe9488fce66376d1a9c37`.
+
+The local focused command was:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q
+  tests.unit.substrate.storage.test_native_archive_files
+  tests.integration.substrate.restore.native.test_native_process
+  tests.integration.substrate.restore.mysql.test_native_tools.NativeMySQLProcessTests
+  tests.integration.substrate.restore.sqlserver.test_native_tools.NativeSQLServerProcessTests
+  tests.unit.substrate.storage.test_oracle_native_archive
+  tests.architecture.application.test_backup_storage_boundary
+  tests.architecture.repository.test_import_and_core_boundaries
+```
+
+Result: **87 passed, 1 Windows-only case skipped in 38.960 seconds**. Scoped Ruff,
+formatting, structure and diff checks passed. Review covered descriptor ownership,
+native child lifetime, private error output, data-layer imports and uncertain
+archive outcomes.
+
+This is native file/process evidence, not a full Windows server-database
+backup/recovery rehearsal: real `pg_dump`, `mysqldump`, BCP and Data Pump execution
+remain untested on that host. Native/UI controls, browser-coordinated schema
+preparation, update integration and the complete installed workflow remain.
+No performance benchmark, release qualification, repin or public deployment ran;
+the owner's development home and Windows IIS/MSSQL application were untouched.

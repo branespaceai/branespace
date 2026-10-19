@@ -5,7 +5,6 @@ import json
 import os
 import re
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +14,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
+from branespace.data_layer.native_files.archive import private_archive as _archive
 from branespace.data_layer.postgresql.database.archive_envelope import MAGIC, pack, unpack
 from branespace.data_layer.postgresql.database.catalog import require_catalog
 from branespace.data_layer.postgresql.database.connection import (
@@ -71,6 +71,9 @@ class PostgreSQLTools:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise CoreStorageUnavailable("Native PostgreSQL deadline elapsed.")
+        child_environment = dict({"LC_ALL": "C"} if environment is None else environment)
+        if os.name == "nt" and os.environ.get("SYSTEMROOT"):
+            child_environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         process = None
         with tempfile.TemporaryFile() as captured:
             try:
@@ -79,7 +82,7 @@ class PostgreSQLTools:
                     stdin=subprocess.DEVNULL if source is None else source,
                     stdout=captured if output is None else output,
                     stderr=subprocess.DEVNULL,
-                    env={"LC_ALL": "C"} if environment is None else environment,
+                    env=child_environment,
                     close_fds=True,
                     start_new_session=True,
                 )
@@ -100,7 +103,10 @@ class PostgreSQLTools:
             finally:
                 if process is not None and process.poll() is None:
                     with suppress(ProcessLookupError):
-                        os.killpg(process.pid, signal.SIGKILL)
+                        if os.name == "posix":
+                            os.killpg(process.pid, signal.SIGKILL)
+                        else:
+                            process.kill()
                     # A second interruption must not abandon a child which can
                     # still read credentials or modify the selected namespace.
                     while process.poll() is None:
@@ -112,7 +118,8 @@ class PostgreSQLTools:
     def qualify(self, *, deadline):
         for kind in ("pg_dump", "pg_restore"):
             actual = self._run(kind, ["--version"], deadline=deadline)
-            if actual != f"{kind} (PostgreSQL) {TOOL_VERSION}\n".encode():
+            expected = f"{kind} (PostgreSQL) {TOOL_VERSION}".encode()
+            if actual not in (expected + b"\n", expected + b"\r\n"):
                 raise CoreStorageUnavailable("Native PostgreSQL tool version is unsupported.")
 
 
@@ -170,30 +177,6 @@ def _target(owner, destination):
     expected = owner._namespace._operator
     if destination != expected:
         raise CoreStorageUnavailable("Native archive destination differs from owned custody.")
-
-
-@contextmanager
-def _archive(path, *, create=False):
-    if not isinstance(path, Path) or not path.is_absolute():
-        raise CoreStorageUnavailable("Native archive requires an absolute protected path.")
-    flags = os.O_NOFOLLOW | os.O_NONBLOCK
-    flags |= os.O_RDWR | os.O_CREAT | os.O_EXCL if create else os.O_RDONLY
-    descriptor = None
-    try:
-        descriptor = os.open(path, flags, 0o600)
-        facts = os.fstat(descriptor)
-        if not stat.S_ISREG(facts.st_mode) or facts.st_uid != os.getuid() or facts.st_mode & 0o077:
-            raise CoreStorageUnavailable("Native archive custody is unavailable.")
-        # Native children consume the descriptor offset, so Python buffering
-        # must never leave a different logical offset after hashing/TOC reads.
-        with os.fdopen(descriptor, "r+b" if create else "rb", buffering=0) as stream:
-            descriptor = None
-            yield stream
-    except OSError:
-        raise CoreStorageUnavailable("Native archive custody is unavailable.") from None
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
 
 
 def _hash(stream, deadline):

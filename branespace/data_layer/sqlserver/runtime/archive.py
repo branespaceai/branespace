@@ -15,6 +15,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.data_layer.native_files.archive import private_archive as _archive
 from branespace.data_layer.sqlserver.database.catalog import (
     identifier,
     require_catalog,
@@ -197,33 +198,6 @@ def _tools(directory=None):
     if found is None or not Path(found).is_absolute():
         raise CoreStorageUnavailable("Install Microsoft BCP tools or select their directory.")
     return SQLServerTools(Path(found))
-
-
-@contextmanager
-def _archive(path, *, create=False):
-    if not isinstance(path, Path) or not path.is_absolute():
-        raise CoreStorageUnavailable("SQL Server archive requires an absolute private path.")
-    flags = os.O_NOFOLLOW | os.O_NONBLOCK
-    flags |= os.O_RDWR | os.O_CREAT | os.O_EXCL if create else os.O_RDONLY
-    descriptor = None
-    try:
-        descriptor = os.open(path, flags, 0o600)
-        facts = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(facts.st_mode)
-            or facts.st_uid != os.getuid()
-            or facts.st_mode & 0o077
-            or facts.st_nlink != 1
-        ):
-            raise CoreStorageUnavailable("SQL Server archive custody is unavailable.")
-        with os.fdopen(descriptor, "r+b" if create else "rb") as stream:
-            descriptor = None
-            yield stream
-    except OSError:
-        raise CoreStorageUnavailable("SQL Server archive custody is unavailable.") from None
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
 
 
 def _hash(stream, deadline):

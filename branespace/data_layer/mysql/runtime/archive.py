@@ -7,7 +7,6 @@ import re
 import shutil
 import signal
 import ssl
-import stat
 import subprocess
 import tempfile
 import time
@@ -30,6 +29,7 @@ from branespace.data_layer.mysql.extensions.record_recovery import (
 )
 from branespace.data_layer.mysql.runtime.privileges import RUNTIME_ROUTINES
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
+from branespace.data_layer.native_files.archive import private_archive as _archive
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageFingerprint,
@@ -75,6 +75,9 @@ class MySQLTools:
 
     def _run(self, kind, arguments, *, deadline, source=None, output=None):
         _deadline(deadline)
+        environment = {"LC_ALL": "C", "PATH": os.defpath}
+        if os.name == "nt" and os.environ.get("SYSTEMROOT"):
+            environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         process = None
         with tempfile.TemporaryFile() as captured, tempfile.TemporaryFile() as errors:
             try:
@@ -83,7 +86,7 @@ class MySQLTools:
                     stdin=subprocess.DEVNULL if source is None else source,
                     stdout=captured if output is None else output,
                     stderr=errors,
-                    env={"LC_ALL": "C", "PATH": os.defpath},
+                    env=environment,
                     close_fds=True,
                     start_new_session=True,
                 )
@@ -205,34 +208,6 @@ def _configuration(destination):
             if stream.write(raw) != len(raw):
                 raise CoreStorageUnavailable("Native MySQL configuration write was incomplete.")
         yield ["--defaults-file=" + str(path), "--no-login-paths"]
-
-
-@contextmanager
-def _archive(path, *, create=False):
-    if not isinstance(path, Path) or not path.is_absolute():
-        raise CoreStorageUnavailable("Native MySQL archive requires an absolute private path.")
-    flags = os.O_NOFOLLOW | os.O_NONBLOCK
-    flags |= os.O_RDWR | os.O_CREAT | os.O_EXCL if create else os.O_RDONLY
-    descriptor = None
-    try:
-        descriptor = os.open(path, flags, 0o600)
-        facts = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(facts.st_mode)
-            or facts.st_uid != os.getuid()
-            or facts.st_mode & 0o077
-            or facts.st_nlink != 1
-        ):
-            raise CoreStorageUnavailable("Native MySQL archive custody is unavailable.")
-        # The native child writes to this same offset. Do not buffer its header.
-        with os.fdopen(descriptor, "r+b" if create else "rb", buffering=0) as stream:
-            descriptor = None
-            yield stream
-    except OSError:
-        raise CoreStorageUnavailable("Native MySQL archive custody is unavailable.") from None
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
 
 
 def _hash(stream, deadline):
