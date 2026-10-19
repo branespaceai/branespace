@@ -112,7 +112,9 @@ def copy_python_base(base: Path, expected_digest: str, payload: Path) -> dict:
     return record
 
 
-def inspect_native_runtime(runtime: Path, workspace: Path) -> dict[str, dict]:
+def inspect_native_runtime(
+    runtime: Path, workspace: Path, *, label_prefix: str = "runtime"
+) -> dict[str, dict]:
     """Measure dependencies of every installed image; do not infer an OS range."""
     images = {}
     for path in sorted(runtime.rglob("*")):
@@ -121,7 +123,7 @@ def inspect_native_runtime(runtime: Path, workspace: Path) -> dict[str, dict]:
         with path.open("rb") as stream:
             if stream.read(4) != b"\x7fELF":
                 continue
-        label = f"runtime-native-{len(images)}"
+        label = f"{label_prefix}-native-{len(images)}"
         facts = native.inspect_elf(path, workspace=workspace, label=label)
         search_entries = [entry for paths in facts["search_paths"] for entry in paths.split(":")]
         search_entries.extend(name for name in facts["needed"] if "/" in name)
@@ -236,10 +238,11 @@ def prepare_runtime(
             runtime, workspace=workspace, wheels=wheels, starter_inventory=json.loads(starter_bytes)
         )
         tls = prepare_tls_bundle(runtime, wheels=wheels)
-        launcher.install_launcher(payload)
+        launcher.install_launcher(payload, workspace=workspace)
         desktop_files = desktop_entry.install_desktop(payload)
         command_files = runtime_inventory(payload / "bin")
         native_images = inspect_native_runtime(runtime, workspace)
+        command_images = inspect_native_runtime(payload / "bin", workspace, label_prefix="command")
         private_tree(runtime)
         files = runtime_inventory(runtime)
         record = {
@@ -257,10 +260,11 @@ def prepare_runtime(
                 for name, w in sorted(wheels.items())
             },
             "wheel_native_images": native_images,
+            "command_native_images": command_images,
             "observed_system_libraries": sorted(
                 {
                     name
-                    for image in native_images.values()
+                    for image in (*native_images.values(), *command_images.values())
                     for name, filename in image["resolved_libraries"].items()
                     if not Path(filename).resolve(strict=True).is_relative_to(runtime)
                 }
@@ -274,7 +278,7 @@ def prepare_runtime(
             "limits": [
                 "No desktop login, OS-range qualification or database connection was exercised.",
                 "System zlib and the recorded libc/C++ libraries remain installer prerequisites.",
-                "The command launcher requires /bin/sh and GNU /usr/bin/readlink.",
+                "Native commands require Linux /proc/self/exe and the recorded libc libraries.",
                 "The desktop window requires X11, the recorded Xft/fontconfig library closure and installed fonts.",
                 "Actual graphical login, font selection and display scaling need independent native checks.",
             ],

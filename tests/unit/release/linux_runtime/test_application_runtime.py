@@ -76,12 +76,30 @@ class LinuxApplicationPreparationTests(unittest.TestCase):
         self.assertEqual(list(self.payload.iterdir()), [])
 
     def test_launcher_is_private_captured_and_never_overwrites_existing_commands(self):
-        record = app.launcher.install_launcher(self.payload)
+        def compiler(command, **kwargs):
+            Path(command[-1]).write_bytes(elf_bytes())
+
+        with (
+            patch.object(app.launcher.sys, "platform", "linux"),
+            patch.object(app.launcher, "run_step", side_effect=compiler) as build,
+        ):
+            record = app.launcher.install_launcher(self.payload, workspace=self.root)
+            with self.assertRaises(FileExistsError):
+                app.launcher.install_launcher(self.payload, workspace=self.root)
+        self.assertEqual(build.call_count, 1)
         self.assertEqual(record, runtime_inventory(self.payload / "bin"))
         self.assertEqual(record["branespace"]["mode"], 0o700)
-        with self.assertRaises(FileExistsError):
-            app.launcher.install_launcher(self.payload)
-        self.assertEqual(record, runtime_inventory(self.payload / "bin"))
+
+    def test_non_native_launcher_output_is_rejected(self):
+        def compiler(command, **kwargs):
+            Path(command[-1]).write_bytes(b"#!/bin/sh\nexit 0\n")
+
+        with (
+            patch.object(app.launcher.sys, "platform", "linux"),
+            patch.object(app.launcher, "run_step", side_effect=compiler),
+            self.assertRaisesRegex(ReleaseValidationError, "ELF64"),
+        ):
+            app.launcher.install_launcher(self.payload, workspace=self.root)
 
     def test_launcher_probe_requires_the_exact_core_version(self):
         with patch.object(app.launcher, "run_step", return_value=b"branespace 0.1.0\n"):

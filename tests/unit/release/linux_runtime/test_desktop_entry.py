@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.linux import desktop_entry as entry
+from tools.web_shell.linux.launcher import install_launcher
 
 
 class DesktopEntryTests(unittest.TestCase):
@@ -19,6 +20,11 @@ class DesktopEntryTests(unittest.TestCase):
         self.application = self.root / "Branespace user's app"
         self.application.mkdir(mode=0o700)
         (self.application / "bin").mkdir(mode=0o700)
+        # Inert preparation tests use an ELF header fixture; the Linux subclass
+        # below replaces this with the real compiled native entry.
+        command = self.application / "bin/branespace"
+        command.write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 57)
+        command.chmod(0o700)
         self.output = self.root / "branespace.desktop"
 
     def test_payload_and_entry_are_private_inert_and_never_overwritten(self):
@@ -27,6 +33,11 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertEqual(inventory["desktop_ui.py"]["mode"], 0o600)
         launcher = self.application / "bin/branespace-desktop"
         self.assertEqual(launcher.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(launcher.read_bytes(), (self.application / "bin/branespace").read_bytes())
+        self.assertEqual(launcher.stat().st_nlink, 1)
+        self.assertNotEqual(
+            launcher.stat().st_ino, (self.application / "bin/branespace").stat().st_ino
+        )
         entry.write_entry(self.application, self.output)
         raw = self.output.read_bytes()
         self.assertIn(b"Terminal=false", raw)
@@ -54,6 +65,20 @@ class DesktopEntryTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "linux", "Native Linux desktop command")
 class NativeDesktopEntryTests(DesktopEntryTests):
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory(prefix="brane-linux-desktop-entry-")
+        cls.addClassCleanup(cls.build.cleanup)
+        workspace = Path(cls.build.name).resolve()
+        payload = workspace / "application"
+        payload.mkdir(mode=0o700)
+        install_launcher(payload, workspace=workspace)
+        cls.binary = payload / "bin/branespace"
+
+    def setUp(self):
+        super().setUp()
+        shutil.copyfile(self.binary, self.application / "bin/branespace")
+
     def test_relocated_launcher_uses_its_exact_interpreter_and_literal_arguments(self):
         entry.install_desktop(self.application)
         python = self.application / "runtime/bin/python3.14"

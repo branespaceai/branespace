@@ -228,15 +228,13 @@ class NativeCommands:
     def spawn(self, action: str, home: Path, *, foreground=False, expected_update=None):
         if action not in ACTIONS:
             raise ValueError("Unknown desktop action")
+        entry = (
+            [str(self.resources / "runtime/python.exe"), "-I", "-B", "-m", "branespace"]
+            if self.windows
+            else [str(self.resources / "bin/branespace")]
+        )
         command = [
-            str(
-                self.resources
-                / ("runtime/python.exe" if self.windows else "runtime/bin/python3.14")
-            ),
-            "-I",
-            "-B",
-            "-m",
-            "branespace",
+            *entry,
             "shell",
             "desktop",
             action,

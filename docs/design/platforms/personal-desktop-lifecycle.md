@@ -10356,3 +10356,77 @@ admission provenance; preserved physical files; deletion and pending-work behavi
 and interruption/readback without replacement replay. An adapter remains
 ineligible for an update transition until its native rehearsal passes. Broader
 release qualification and public distribution remain separate owner decisions.
+
+## Linux native application entry custody — R&D 2026-10-19
+
+This implements ADR-162's accepted native-entry requirement. It does not add
+package replacement authority or qualify APT/DNF updates. The previous shell
+launchers entered replaceable Python without retaining an application-file lock.
+The Linux command and desktop entries are now separately copied ELF executables
+compiled from one source. They retain a shared lock on their actual mapped image
+before entering the paired interpreter, reject a pending-update entry of any
+file type, and refuse a changed, hard-linked or publicly writable image.
+Explicit Core children retain the descriptor through the existing application
+custody interface. This is cooperative installation exclusion, not an
+administrator or hostile same-user isolation boundary.
+
+The packaged systemd unit and desktop window's commands now enter that same
+native command. Source/venv fixtures remain distinct. Missing packaged entries
+cannot fall back to Python; startup registration can still be retired after
+application files go missing. The macOS native-input reader is shared with this
+second concrete consumer without changing its ownership or format checks.
+Preparation records the native commands' library requirements and applies the
+existing architecture/glibc checks to them as well as the Python runtime.
+
+The relevant operating-system mechanics are documented in Linux's
+[mapped-executable interface](https://man7.org/linux/man-pages/man5/proc_pid_exe.5.html)
+and [open-file-description locks](https://man7.org/linux/man-pages/man2/flock.2.html).
+A paused old-image fixture was replaced before acquiring its lock: it refused
+entry, while a new invocation used the replacement. Another real child retained
+exclusion after its parent closed its descriptor. Desktop actions were also
+checked through the real native binary with a pending-update marker.
+
+Focused native testing used the disposable arm64 image
+`sha256:73c755bc9e5e242a869a2e1690c5c6dbb7c89bfd78987af94fbf1b150060f3e4`,
+UID/GID 65534, no network/capabilities, a read-only root/source tree, and an
+executable temporary build filesystem. GCC/libc development files were added
+only to this test image. No host package or prepared application was replaced.
+The runner was `/private/tmp/brane-linux-entry-builder-20261019/run_tests.py`;
+it invoked Python 3.14 with `-I -B`, the read-only `/core` source path, and:
+
+```text
+unittest -v
+  tests.unit.release.linux_runtime.test_launcher
+  tests.unit.release.linux_runtime.test_desktop_entry
+  tests.unit.release.linux_runtime.test_desktop_protocol
+  tests.unit.release.linux_runtime.test_application_runtime
+```
+
+Result: **43 passed, 1 skipped in 0.462 seconds**. The skipped case requires GIO
+and `desktop-file-validate`, absent from this compiler image. Log:
+`/private/tmp/brane-linux-native-entry-final.log`. Separate local checks passed:
+
+```text
+python -B -m unittest -v
+  tests.unit.app.desktop.test_systemd
+  tests.unit.app.desktop.test_selection.DesktopSelectionTests
+  tests.unit.app.desktop.test_inputs.SharedApplicationInputsTests
+  tests.architecture.application.test_desktop_service_boundary
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopCommandLauncherTests.test_child_allowlist_retains_lease_after_native_parent_is_killed
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopCommandLauncherTests.test_inherited_descriptor_identity_cannot_be_rebound_or_forged_by_child_environment
+```
+
+That command passed **51 checks**; after moving Linux's image check to startup
+instead of cleanup, all **15 systemd checks** passed again, including stale
+registration removal. Logs: `/private/tmp/brane-native-entry-services-final.log`
+and `/private/tmp/brane-linux-service-entry-final.log`. The existing Windows
+desktop command/environment regression also passed separately; it is a logic
+check on macOS, not native Windows evidence. Scoped Ruff, formatting, diff and
+seven affected structure checks passed.
+
+The Windows server still closed the CodexBuddy connection during sign-in; the
+pending native checks remain unclaimed. Shared package-manager coordination,
+native installed systemd restart with these new entries, full backup/update
+integration, ABI/OS-range qualification and final distribution remain unfinished.
+No performance benchmark, release build/repin, qualification or public deployment
+ran. The owner's development home and Windows IIS/MSSQL application were untouched.

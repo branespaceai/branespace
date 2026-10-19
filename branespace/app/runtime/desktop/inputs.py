@@ -44,6 +44,40 @@ def _regular(info: os.stat_result) -> None:
         raise DesktopServiceError("invalid_app_bundle")
 
 
+def native_executable(path: Path, *, magic: set[bytes]) -> None:
+    """Inspect a distributed native entry without loading its replaceable code."""
+    try:
+        directory(path.parent)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(descriptor, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            _regular(before)
+            if (
+                before.st_mode & (stat.S_ISUID | stat.S_ISGID)
+                or not before.st_mode & 0o111
+                or not 4 <= before.st_size <= 16 * 1024 * 1024
+                or stream.read(4) not in magic
+            ):
+                raise DesktopServiceError("invalid_app_bundle")
+            after = os.fstat(stream.fileno())
+            if any(
+                getattr(before, key) != getattr(after, key)
+                for key in (
+                    "st_dev",
+                    "st_ino",
+                    "st_mode",
+                    "st_uid",
+                    "st_nlink",
+                    "st_size",
+                    "st_mtime_ns",
+                    "st_ctime_ns",
+                )
+            ):
+                raise DesktopServiceError("invalid_app_bundle")
+    except OSError as exc:
+        raise DesktopServiceError("invalid_app_bundle") from exc
+
+
 def _read_posix(path: Path) -> bytes:
     directory(path.parent)
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)

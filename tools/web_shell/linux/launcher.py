@@ -1,24 +1,43 @@
 """Install and inspect the relocatable command in a private Linux R&D payload."""
 
+import sys
 from pathlib import Path
 
-from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.linux.native import private_directory
+from tools.web_shell.linux.native import file_facts, private_directory
 from tools.web_shell.linux.python_archive import runtime_inventory
 from tools.web_shell.native.commands import run_step
 
 
-def install_launcher(payload: Path) -> dict:
+def install_launcher(payload: Path, *, workspace: Path) -> dict:
     private_directory(payload)
+    private_directory(workspace)
+    if sys.platform != "linux":
+        raise ReleaseValidationError("The Linux command must be built on native Linux")
     binary = payload / "bin"
     binary.mkdir(mode=0o700)  # Refuse replacement, including redirected paths.
     path = binary / "branespace"
-    path.write_bytes(
-        read_regular_input(
-            Path(__file__).with_name("branespace.sh"), label="Linux command launcher"
-        )
+    run_step(
+        [
+            "/usr/bin/cc",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-O2",
+            "-fPIE",
+            "-pie",
+            "-Wl,-z,relro,-z,now",
+            str(Path(__file__).with_name("Branespace.c")),
+            "-o",
+            str(path),
+        ],
+        workspace=workspace,
+        label="native-command-build",
+        timeout=30,
     )
+    if file_facts(path, label="Linux command launcher").header[:7] != b"\x7fELF\x02\x01\x01":
+        raise ReleaseValidationError("The Linux command build did not produce an ELF64 image")
     path.chmod(0o700)
     return runtime_inventory(binary)
 

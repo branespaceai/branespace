@@ -1,4 +1,4 @@
-"""Keep a native macOS application lease in explicitly spawned children.
+"""Keep a native macOS/Linux application lease in explicitly spawned children.
 
 This descriptor is operational custody, not release authentication or authority
 for data, effects, installation or storage maintenance. It never enters a plugin
@@ -13,7 +13,7 @@ import stat
 import sys
 
 LEASE_ENV = "BRANESPACE_APPLICATION_LEASE"
-_IDENTITY = re.compile(r"([0-9]{1,10}):([0-9]{1,10}):([0-9]{1,20})\Z", re.ASCII)
+_IDENTITY = re.compile(r"([0-9]{1,10}):([0-9]{1,20}):([0-9]{1,20})\Z", re.ASCII)
 _MACHO = {
     b"\xcf\xfa\xed\xfe",
     b"\xfe\xed\xfa\xcf",
@@ -36,10 +36,12 @@ def application_child(environment: dict[str, str], *, descriptors: tuple[int, ..
     if identity is None:
         return {"env": child_environment, "pass_fds": descriptors}
     match = _IDENTITY.fullmatch(identity)
-    if sys.platform != "darwin" or match is None:
+    if sys.platform not in {"darwin", "linux"} or match is None:
         raise ApplicationCustodyError("The native application lease is unavailable.")
     descriptor, device, inode = map(int, match.groups())
-    if not (3 <= descriptor <= 2**31 - 1 and device < 2**32 and 0 < inode < 2**64):
+    device_limit = 2**32 if sys.platform == "darwin" else 2**64
+    image_magic = _MACHO if sys.platform == "darwin" else {b"\x7fELF"}
+    if not (3 <= descriptor <= 2**31 - 1 and device < device_limit and 0 < inode < 2**64):
         raise ApplicationCustodyError("The native application lease is unavailable.")
     try:
         import fcntl
@@ -52,7 +54,7 @@ def application_child(environment: dict[str, str], *, descriptors: tuple[int, ..
             or value.st_uid not in {0, os.getuid()}
             or value.st_mode & (stat.S_ISUID | stat.S_ISGID | 0o022)
             or not value.st_mode & 0o111
-            or os.pread(descriptor, 4, 0) not in _MACHO
+            or os.pread(descriptor, 4, 0) not in image_magic
         ):
             raise ApplicationCustodyError("The native application lease is unavailable.")
         # Reassert shared custody on the inherited open-file description. Never

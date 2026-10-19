@@ -17,17 +17,24 @@ from tools.web_shell.linux.python_archive import runtime_inventory
 def install_desktop(payload: Path) -> dict:
     private_directory(payload)
     private_directory(payload / "bin")
+    command = read_regular_input(payload / "bin/branespace", label="Linux native command")
+    if command[:7] != b"\x7fELF\x02\x01\x01":
+        raise ReleaseValidationError("The desktop entry requires the prepared native Linux command")
     desktop = payload / "desktop"
     desktop.mkdir(mode=0o700)
     for source, destination, mode in (
         (Path(__file__).parents[1] / "native/desktop_ui.py", desktop / "desktop_ui.py", 0o600),
         (
-            Path(__file__).with_name("branespace-desktop.sh"),
+            payload / "bin/branespace",
             payload / "bin/branespace-desktop",
             0o700,
         ),
     ):
-        raw = read_regular_input(source, label="Linux desktop source")
+        raw = (
+            command
+            if source == payload / "bin/branespace"
+            else read_regular_input(source, label="Linux desktop source")
+        )
         with destination.open("xb") as stream:
             stream.write(raw)
         destination.chmod(mode)

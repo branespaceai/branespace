@@ -84,11 +84,7 @@ class DesktopProtocolTests(unittest.TestCase):
         self.assertEqual(
             args[0],
             [
-                "/private application/runtime/bin/python3.14",
-                "-I",
-                "-B",
-                "-m",
-                "branespace",
+                "/private application/bin/branespace",
                 "shell",
                 "desktop",
                 "open",

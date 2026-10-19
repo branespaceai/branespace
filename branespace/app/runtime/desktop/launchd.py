@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import os
 import plistlib
-import stat
 import subprocess
 import time
 from pathlib import Path
 
 from .files import DesktopServiceError, read_bytes, write_bytes
-from .inputs import directory as application_directory
+from .inputs import native_executable
 from .selection import DesktopSelection, ServicePaths, load
 
 
@@ -37,46 +36,17 @@ def _require_launch_inputs(selection: DesktopSelection) -> None:
     executable = _native_launcher(selection)
     if executable is None:
         return
-    try:
-        application_directory(executable.parent)
-        descriptor = os.open(executable, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        with os.fdopen(descriptor, "rb") as stream:
-            before = os.fstat(stream.fileno())
-            if (
-                not stat.S_ISREG(before.st_mode)
-                or before.st_nlink != 1
-                or before.st_uid not in {0, os.getuid()}
-                or before.st_mode & 0o6022
-                or not before.st_mode & 0o111
-                or not 4 <= before.st_size <= 16 * 1024 * 1024
-            ):
-                raise DesktopServiceError("invalid_app_bundle")
-            if stream.read(4) not in {
-                b"\xcf\xfa\xed\xfe",
-                b"\xfe\xed\xfa\xcf",
-                b"\xca\xfe\xba\xbe",
-                b"\xbe\xba\xfe\xca",
-                b"\xca\xfe\xba\xbf",
-                b"\xbf\xba\xfe\xca",
-            }:
-                raise DesktopServiceError("invalid_app_bundle")
-            after = os.fstat(stream.fileno())
-            if any(
-                getattr(before, key) != getattr(after, key)
-                for key in (
-                    "st_dev",
-                    "st_ino",
-                    "st_mode",
-                    "st_uid",
-                    "st_nlink",
-                    "st_size",
-                    "st_mtime_ns",
-                    "st_ctime_ns",
-                )
-            ):
-                raise DesktopServiceError("invalid_app_bundle")
-    except OSError as exc:
-        raise DesktopServiceError("invalid_app_bundle") from exc
+    native_executable(
+        executable,
+        magic={
+            b"\xcf\xfa\xed\xfe",
+            b"\xfe\xed\xfa\xcf",
+            b"\xca\xfe\xba\xbe",
+            b"\xbe\xba\xfe\xca",
+            b"\xca\xfe\xba\xbf",
+            b"\xbf\xba\xfe\xca",
+        },
+    )
 
 
 def _entry(selection: DesktopSelection) -> list[str]:

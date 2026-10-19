@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from pathlib import Path
 
 from .files import DesktopServiceError, read_bytes, write_bytes
-from .selection import DesktopSelection, ServicePaths
+from .inputs import native_executable
+from .selection import DesktopSelection, ServicePaths, load
 
 _PROPERTIES = (
     "LoadState",
@@ -27,13 +29,38 @@ def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
 
 
+def _native_launcher(selection: DesktopSelection) -> Path | None:
+    if (
+        selection.interpreter.parent.name != "bin"
+        or selection.interpreter.parent.parent.name != "runtime"
+    ):
+        # Explicit source/venv service fixtures have no distributed application
+        # lease. A packaged runtime must never fall back after a missing entry.
+        return None
+    application = selection.spec.compatibility_record_path.parent.parent
+    if (
+        selection.interpreter != application / "runtime/bin/python3.14"
+        or selection.spec.compatibility_record_path.parent.name != "release"
+    ):
+        raise DesktopServiceError("invalid_app_bundle")
+    return application / "bin/branespace"
+
+
+def _require_launch_inputs(selection: DesktopSelection) -> None:
+    executable = _native_launcher(selection)
+    if executable is not None:
+        native_executable(executable, magic={b"\x7fELF"})
+
+
 def definition(paths: ServicePaths, selection: DesktopSelection) -> bytes:
+    executable = _native_launcher(selection)
+    entry = (
+        [str(executable)]
+        if executable is not None
+        else [str(selection.interpreter), "-I", "-B", "-m", "branespace"]
+    )
     arguments = [
-        str(selection.interpreter),
-        "-I",
-        "-B",
-        "-m",
-        "branespace",
+        *entry,
         "shell",
         "service",
         "run",
@@ -156,6 +183,7 @@ class SystemdUserService:
             raise DesktopServiceError("registration_changed")
 
     def publish(self, selection: DesktopSelection) -> None:
+        _require_launch_inputs(selection)
         self.require_login_profile()
         write_bytes(self.paths.unit, definition(self.paths, selection))
         self._checked("daemon-reload")
@@ -165,6 +193,7 @@ class SystemdUserService:
             raise DesktopServiceError("registration_changed")
 
     def start(self) -> None:
+        _require_launch_inputs(load(self.paths))
         self.require_login_profile()
         state = self._state()
         if (

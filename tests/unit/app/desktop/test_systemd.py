@@ -5,9 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.desktop import management, runner
+from branespace.app.runtime.desktop import management, runner, systemd
 from branespace.app.runtime.desktop.files import DesktopServiceError, write_bytes
-from branespace.app.runtime.desktop.selection import load, paths_for
+from branespace.app.runtime.desktop.selection import load, paths_for, save
 from branespace.app.runtime.desktop.systemd import SystemdUserService, definition
 from tests.unit.app.desktop.fixtures import prepared
 
@@ -31,6 +31,94 @@ def result(text="", code=0):
 
 
 class SystemdUserServiceTests(unittest.TestCase):
+    def packaged(self):
+        paths, selected = prepared(self, platform="linux")
+        application = paths.user_home / "Branespace application"
+        (application / "bin").mkdir(mode=0o700, parents=True)
+        executable = application / "bin/branespace"
+        executable.write_bytes(b"\x7fELFfixture")
+        executable.chmod(0o700)
+        selected = replace(
+            selected,
+            interpreter=application / "runtime/bin/python3.14",
+            spec=replace(
+                selected.spec,
+                compatibility_record_path=application / "release/shell-compatibility.json",
+            ),
+        )
+        paths.selection.unlink()  # Replace only this disposable fixture's source selection.
+        save(paths, selected)
+        return paths, selected, executable
+
+    def test_packaged_service_enters_native_launcher_before_the_runtime(self):
+        paths, selected, executable = self.packaged()
+        raw = definition(paths, selected).decode()
+        self.assertIn(f'ExecStart=:"{executable}" "shell" "service" "run"', raw)
+        self.assertNotIn(str(selected.interpreter), raw)
+        systemd._require_launch_inputs(selected)
+        with (
+            patch.object(SystemdUserService, "require_login_profile"),
+            patch.object(SystemdUserService, "_checked"),
+            patch.object(SystemdUserService, "_state", return_value=state(paths)),
+            patch.object(SystemdUserService, "enabled", return_value=True),
+        ):
+            SystemdUserService(paths).publish(selected)
+        self.assertEqual(paths.unit.read_text(), raw)
+
+    def test_missing_or_unsafe_native_launcher_cannot_publish_a_python_fallback(self):
+        paths, selected, executable = self.packaged()
+        original = executable.read_bytes()
+        for case in ("missing", "script", "writable", "link"):
+            with self.subTest(case=case):
+                executable.unlink()
+                if case == "link":
+                    executable.symlink_to(Path("missing-entry"))
+                elif case != "missing":
+                    executable.write_bytes(b"#!/bin/sh\n" if case == "script" else original)
+                    executable.chmod(0o722 if case == "writable" else 0o700)
+                with (
+                    patch.object(SystemdUserService, "_command") as command,
+                    self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"),
+                ):
+                    SystemdUserService(paths).publish(selected)
+                command.assert_not_called()
+                self.assertFalse(paths.unit.exists())
+                executable.unlink(missing_ok=True)
+                executable.write_bytes(original)
+                executable.chmod(0o700)
+
+    def test_packaged_interpreter_and_release_must_belong_to_the_same_application(self):
+        paths, selected, _executable = self.packaged()
+        for interpreter in (
+            selected.interpreter.with_name("python3"),
+            paths.user_home / "other/runtime/bin/python3.14",
+        ):
+            with (
+                self.subTest(interpreter=interpreter),
+                self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"),
+            ):
+                definition(paths, replace(selected, interpreter=interpreter))
+
+    def test_missing_native_image_blocks_start_but_not_exact_registration_cleanup(self):
+        paths, selected, executable = self.packaged()
+        write_bytes(paths.unit, definition(paths, selected))
+        executable.unlink()
+        agent = SystemdUserService(paths)
+        with (
+            patch.object(agent, "_command") as command,
+            self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"),
+        ):
+            agent.start()
+        command.assert_not_called()
+        with (
+            patch.object(agent, "_state", return_value=state(paths)),
+            patch.object(agent, "_checked"),
+            patch.object(agent, "enabled", return_value=False),
+        ):
+            agent.require_definition(selected)
+            agent.remove()
+        self.assertFalse(paths.unit.exists())
+
     def test_platform_paths_keep_macos_identity_and_linux_private_registration_separate(self):
         paths, selected = prepared(self, platform="linux")
         self.assertEqual(paths.unit.parent, paths.user_home / ".config/systemd/user")
