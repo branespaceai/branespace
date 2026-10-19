@@ -10562,3 +10562,71 @@ passed the existing inspection case and skipped the Windows case in **5.379
 seconds**. Scoped Ruff, formatting, affected-directory structure and diff checks
 passed. The new test and its exact native before/after outcome were reviewed;
 the remaining complete installed/package workflow is still unverified.
+
+### Linux native updater protocol R&D (2026-10-19)
+
+The Linux native command now exposes the existing application-guard protocol
+before loading Python. The same-user updater stages an authenticated copy as
+`BranespacePackageGuard` outside the installed application, in a private
+directory. Native entry checks its mapped image, exact mode/owner, lack of hard
+links, and staging path independently of the Python client. This implements the
+Accepted ADR-162 normal-update boundary; it adds no architecture decision.
+
+The helper consumes a closed, bounded request and retains the existing native
+exclusive file/pending-intent custody. It compares the previous tree on begin,
+the candidate on verification, and the candidate again before completion.
+The native tree digest matches `desktop.bundles`' canonical file bytes, modes,
+relative links and Unicode path encoding. Its private streaming SHA-256 code
+avoids loading a crypto library from the application being replaced; it is
+byte comparison, not a new signing or acquisition mechanism. Application-tree
+bounds remain separate from instance uploads and backup file sizes.
+
+Loss of the controller leaves the pending record. Exact resume works even in
+the gap where application files are absent. A completion receipt is read back
+only with the same intent, matching candidate bytes and no intervening pending
+update. An incorrect candidate, changed consumer selection, malformed command
+or unknown outcome cannot clear the hold. No helper path executes Python or
+reads a private home/database. The current helper deliberately rejects root;
+privileged package hooks and cross-user coordination are still separate work.
+
+Focused commands used Python 3.14 and the existing disposable offline Linux
+compiler image, with the checkout mounted read-only, UID 65534, no capabilities
+or network, and temporary executable output only:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_application_guard
+# 8 passed, 0.333 seconds
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_native_guard_client
+# 11 passed, 0.449 seconds
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_launcher \
+  tests.unit.release.linux_runtime.test_desktop_entry \
+  tests.unit.release.linux_runtime.test_application_runtime
+# 32 passed, 1 native Desktop Entry tools skip; 0.621 seconds
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests
+# 8 passed on macOS, 3.765 seconds
+```
+
+Thus **59 distinct cases passed and one case skipped**. The eleven new native
+protocol cases also passed in **0.653 seconds** with address/undefined-behavior
+sanitizers through the disposable `run_sanitized_tests.py` variant (leak checking
+disabled; undefined behavior/address errors terminate the test process). SHA-256
+known-answer and block-boundary inputs were compared with Python `hashlib`.
+Tree coverage includes Unicode/escaped names, contained links, invalid UTF-8,
+escaping links, hard links, special files and writable files. Review added the
+native ancestor-permission check and rejection coverage. Scoped Ruff/format,
+diff and all three affected source-directory structure checks passed.
+
+This is native helper/client evidence, not a complete Linux updater. No APT/DNF
+hooks, shared consumer registry, service-manager update/reboot rehearsal, signed
+release build, compatibility repin or qualification ran. Those remain required
+before claiming ordinary package-manager updates work.

@@ -48,13 +48,19 @@ class ApplicationUpdateIntent:
             valid = (
                 isinstance(self.application, Path)
                 and self.application.is_absolute()
-                and self.application.name.endswith(".app")
+                and (
+                    (sys.platform == "darwin" and self.application.name.endswith(".app"))
+                    or (sys.platform == "linux" and bool(self.application.name))
+                )
                 # A controller may return after package removal but before
                 # replacement. Exact native resume must still retain the hold.
                 and self.application.parent.resolve(strict=True) == self.application.parent
                 and self.application.resolve(strict=False) == self.application
                 and not any(ord(character) < 32 for character in str(self.application))
-                and self.owner in ("direct", "homebrew")
+                and self.owner
+                in (
+                    ("direct", "homebrew") if sys.platform == "darwin" else ("direct", "apt", "dnf")
+                )
                 and type(self.update_id) is str
                 and str(UUID(self.update_id)) == self.update_id
                 and self.previous_sha256 != self.candidate_sha256
@@ -92,7 +98,7 @@ class ApplicationUpdateIntent:
 class NativeApplicationGuard:
     """One process/attempt, with explicit readback via a new resume client.
 
-    The helper is an already authenticated copy of BranespaceCLI, named
+    The helper is an already authenticated copy of the native command, named
     BranespacePackageGuard, in the updater's private staging directory. Its native
     entry independently checks that image and retains the OS file locks. Neither
     its exit nor a closed pipe alone establishes application completion.
@@ -120,7 +126,7 @@ class NativeApplicationGuard:
 
     def _validate_helper(self):
         if (
-            sys.platform != "darwin"
+            sys.platform not in ("darwin", "linux")
             or os.getuid() == 0
             or os.getuid() != os.geteuid()
             or os.getgid() != os.getegid()

@@ -2,6 +2,7 @@
  * This cooperative file lease is not release authentication or administrator
  * isolation. Package owners must retain exclusive custody during replacement. */
 #define _GNU_SOURCE
+#include "fingerprint.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -90,6 +91,8 @@ int main(int argc, char **argv) {
     char python[PATH_MAX], script[PATH_MAX];
     if (getuid() != geteuid() || getgid() != getegid())
         fail("Branespace cannot start through a privileged launcher.");
+    if (argc > 1 && !strcmp(argv[1], "--branespace-application-guard"))
+        branespace_linux_application_guard(argc, argv);
     ssize_t size = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
     if (size <= 0 || (size_t)size >= sizeof(executable) - 1)
         fail("Branespace could not locate its native command launcher.");
