@@ -122,13 +122,15 @@ def native_resume_fixture(root_path, real_python):
     from unittest.mock import Mock, patch
 
     from branespace.app.runtime.custody import native_resume
+    from branespace.app.runtime.desktop import runner
     from branespace.app.runtime.desktop.selection import ServicePaths
     from branespace.app.runtime.web_shell import processes, supervisor
     from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
 
     args = sys.argv[1:]
     prefix = ["-I", "-B", "-m", "branespace.app.runtime.custody.native_resume"]
-    if args[:4] != prefix:
+    service = args[:7] == ["-I", "-B", "-m", "branespace", "shell", "service", "run"]
+    if args[:4] != prefix and not service:
         os.execv(real_python, [real_python, *args])  # The packaged Shell bootstrap.
     root = Path(root_path)
     settings = json.loads((root / "fixture-release.json").read_text())
@@ -169,7 +171,10 @@ def native_resume_fixture(root_path, real_python):
             ]
         return spawn(command, **kwargs)
 
-    (root / "resume-process.json").write_text(json.dumps({"pid": os.getpid(), "args": args[:4]}))
+    if not service:
+        (root / "resume-process.json").write_text(
+            json.dumps({"pid": os.getpid(), "args": args[:4]})
+        )
     sys.executable = settings["interpreter"]
     sys.argv = [prefix[-1], *args[4:]]
     with (
@@ -180,6 +185,8 @@ def native_resume_fixture(root_path, real_python):
         patch.object(processes, "_popen", side_effect=from_source),
         patch.object(native_resume, "resume", side_effect=observed_resume),
     ):
+        if service:
+            raise SystemExit(runner.run(ServicePaths(root / "home", root / "user")))
         raise SystemExit(native_resume.main())
 
 

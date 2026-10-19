@@ -6,7 +6,7 @@ import json
 import signal
 from pathlib import Path
 
-from branespace.app.runtime.custody import personal_backup
+from branespace.app.runtime.custody import direct_update, personal_backup
 from branespace.app.runtime.desktop import application, management, replacement, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.selection import paths_for
@@ -34,6 +34,13 @@ _REASONS = frozenset(
         "update_review_required",
         "update_incomplete",
         "invalid_update_registration",
+        "update_postponed",
+        "update_storage_recovery_required",
+        "invalid_application_update",
+        "application_guard_unconfirmed",
+        "application_guard_unavailable",
+        "application_candidate_unverified",
+        "storage_selection_changed",
         "replacement_changed",
         "replacement_shared_app",
         "replacement_unverified",
@@ -66,6 +73,8 @@ def register_app_parser(commands, *, add_home_argument) -> None:
             "resume",
             "replacement-plan",
             "replace-app",
+            "normal-update-plan",
+            "normal-update",
             "backup",
         ),
     )
@@ -88,7 +97,8 @@ def run_app_command(args) -> int:
     try:
         paths = paths_for(
             resolve_home(args.home),
-            macos_only=args.action in {"replacement-plan", "replace-app"},
+            macos_only=args.action
+            in {"replacement-plan", "replace-app", "normal-update-plan", "normal-update"},
         )
         spec = application.app_spec(args.resources, paths.home)
         if args.action == "verify":
@@ -101,6 +111,10 @@ def run_app_command(args) -> int:
             result = replacement.inspect(paths, spec)
         elif args.action == "replace-app":
             result = replacement.apply(paths, spec, expected_update=args.expected_update)
+        elif args.action == "normal-update-plan":
+            result = direct_update.inspect_update(paths, spec)
+        elif args.action == "normal-update":
+            result = direct_update.apply_update(paths, spec, expected_update=args.expected_update)
         elif args.action == "status":
             result = application.observation(paths, spec)
         elif args.action in {"open", "storage-review", "update-review"}:
@@ -167,6 +181,9 @@ def run_app_command(args) -> int:
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except KeyboardInterrupt:
+        if args.action == "normal-update":
+            print('{"state":"needs_attention","reason":"update_incomplete"}')
+            return 1
         if args.action == "backup":
             print('{"state":"needs_attention","reason":"backup_failed"}')
             return 1
@@ -178,7 +195,10 @@ def run_app_command(args) -> int:
         reason = str(error) if isinstance(error, DesktopServiceError) else "operation_failed"
         if reason not in _REASONS:
             reason = "operation_failed"
-        print(json.dumps({"state": "needs_attention", "reason": reason}))
+        result = {"state": "needs_attention", "reason": reason}
+        if isinstance(error, direct_update.DirectUpdateIncomplete):
+            result.update(update_id=error.update_id, phase=error.phase)
+        print(json.dumps(result))
         return 1
     finally:
         signal.signal(signal.SIGTERM, previous)

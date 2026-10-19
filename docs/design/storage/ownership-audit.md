@@ -2221,3 +2221,61 @@ schema-changing forward-recovery route remain unfinished. Windows controls
 became reachable, but the server closed the CodexBuddy connection during sign-in;
 reconnection is requested, and the pending Windows test edit remains separate.
 The dev environment, release pins and artifacts remain untouched.
+
+### Coordinated direct macOS update — 2026-10-19
+
+The candidate application now composes the already approved normal-update flow
+for the fixed, current-user `~/Applications/Branespace.app` installation. Its
+review binds the complete saved private consumer inventory, both applications,
+each instance's running state and selected-database admission scope. Apply
+rechecks that observation, stages the candidate outside installed files,
+prepares every running instance, holds stopped instances and swaps application
+files once under native exclusion. Compatible code-only storage admission,
+private registration publication and native completion precede restart. Only
+previously running instances continue through the retained native service PID;
+stopped instances preserve their state, including an existing attention state.
+Browser pairing and database identity remain unchanged.
+
+The native installer's Update action now uses this composition instead of the
+earlier manual replacement/review/resume sequence. Active work postpones the
+update. A database schema change that requires a backup is refused before
+staging or stopping until its forward recovery path is available. This is not
+automatic restoration or authority for the still-Proposed forward-recovery
+design. Lost exchange, registration or restart evidence preserves an incomplete
+update; application replacement and effectful commands are not silently retried
+or reversed. The private attempt records contain operational coordinates, not
+database rows, prompts, file contents or credentials.
+
+Focused verification used the existing Python 3.14 environment with
+`-B -m unittest -v`:
+
+- `tests.unit.app.desktop.test_replacement`,
+  `tests.unit.app.desktop.test_cli`,
+  `tests.unit.release.web_shell_delivery.test_native_custody_restart.NativeServiceResumeTests`
+  and `tests.architecture.application.test_desktop_service_boundary` passed
+  **55 checks**, `/private/tmp/brane-direct-update-regression.log`. These include
+  actual compiled native guards, atomic directory exchange, a running Core and
+  Web Shell, unchanged service PID/ports/pairing, a mixed running/stopped update,
+  multiple stopped registrations with real code-only SQLite admission, and
+  changed-candidate, busy-instance, lost-acknowledgement and partial-publication
+  rejection. The private CLI is exercised end to end. Schema-backup refusal
+  uses a typed inspected pending-migration fixture; it does not claim an applied
+  schema update or recovery.
+- Earlier focused fixtures passed in
+  `/private/tmp/brane-direct-update-first.log` (4 checks),
+  `/private/tmp/brane-direct-update-running-second.log` (1),
+  `/private/tmp/brane-direct-update-multiple-first.log` (2), and
+  `/private/tmp/brane-direct-update-entry.log` (14). The initial running fixture
+  called the pairing metadata helper with incorrect arguments; the preserved
+  failure is `/private/tmp/brane-direct-update-running-first.log`.
+- Scoped Ruff and formatting, whitespace, all five affected code-directory
+  structure checks and Swift GUI typechecking passed. No exhaustive suite,
+  benchmark, repin or release-artifact build was run.
+
+This is R&D evidence. Native fixtures substitute packaged runtime coordinates
+and release authentication and start their service directly; a live launchd
+job, signed installer UI and full interrupted-update repair are not yet
+rehearsed. The entry requires an already authenticated explicit local candidate;
+it does not discover or download a trusted update. Shared/package-manager and
+cross-user coordination remain separate unfinished work. Windows reconnection
+remains pending. The owner's dev home and release artifacts remain untouched.

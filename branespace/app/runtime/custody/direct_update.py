@@ -1,0 +1,433 @@
+"""Same-user direct macOS update, composed by the verified candidate application.
+
+The candidate runs outside the installed application throughout this operation.
+Acquisition/signature verification precedes entry; this module grants no download
+trust or package-manager authority. It coordinates every saved consumer of the
+fixed personal application and keeps private custody through replacement,
+selected-storage admission, registration and readiness. Unknown effects are not
+retried or reversed. Shared/package installations need their owning coordinator.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import sys
+import time
+from contextlib import ExitStack, suppress
+from dataclasses import dataclass, replace
+from pathlib import Path
+from uuid import uuid4
+
+from branespace.app.runtime.desktop import application, bundles, management, runner
+from branespace.app.runtime.desktop.files import (
+    DesktopServiceError,
+    directory,
+    json_bytes,
+    locked,
+    write_bytes,
+)
+from branespace.app.runtime.desktop.launchd import _native_launcher
+from branespace.app.runtime.desktop.selection import ServicePaths
+from branespace.app.runtime.storage.selection import _binding_descriptor, select_core_storage
+from branespace.app.runtime.web_shell.control import WebShellControlError
+from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
+from branespace.bootstrap.storage.runtime import (
+    borrow_native_storage_maintenance,
+    personal_storage_maintenance,
+    personal_storage_runtime,
+)
+
+from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard
+from .receiver import inspect_native_update_custody, receive_native_update_custody
+from .registration_update import (
+    RegistrationUpdatePlan,
+    complete_stopped_registration_update,
+    publish_registration_update,
+    require_no_registration_update,
+)
+from .registrations import registered_consumers
+from .storage import (
+    SelectedStorageUpdateScope,
+    admit_selected_core_update,
+    inspect_selected_core_update,
+)
+from .updates import InstanceUpdateGroup
+
+
+class DirectUpdateIncomplete(DesktopServiceError):
+    """Closed operational coordinates; never raw provider exceptions or data."""
+
+    def __init__(self, update_id, phase):
+        super().__init__("update_incomplete")
+        self.update_id, self.phase = update_id, phase
+
+
+@dataclass(frozen=True, slots=True)
+class _Inspection:
+    intent: ApplicationUpdateIntent
+    plans: tuple[RegistrationUpdatePlan, ...]
+    scopes: tuple[SelectedStorageUpdateScope | None, ...]
+    worker: Path
+
+    @property
+    def digest(self):
+        # Review does not reserve an update identifier or mutate an instance.
+        # A fresh apply must match every meaningful observation, including
+        # prior running state and each adapter's inspected migration scope.
+        intent = self.intent.payload()
+        intent.pop("update_id")
+        consumers = []
+        for plan, scope in zip(self.plans, self.scopes, strict=True):
+            value = plan.evidence()
+            value.pop("update_id")
+            value["migration_digest"] = None if scope is None else scope.intent.migration_digest
+            consumers.append(value)
+        return hashlib.sha256(
+            json_bytes({"application": intent, "consumers": consumers})
+        ).hexdigest()
+
+
+def _target(anchor):
+    if (
+        type(anchor) is not ServicePaths
+        or anchor.platform != "darwin"
+        or sys.platform != "darwin"
+        or os.getuid() == 0
+        or os.getuid() != os.geteuid()
+        or os.getgid() != os.getegid()
+    ):
+        raise DesktopServiceError("macos_user_required")
+    return anchor.user_home / "Applications/Branespace.app"
+
+
+def _running(paths):
+    active, origin = management._runner_active(paths), management._origin(paths)
+    if not active and origin is not None:
+        raise DesktopServiceError("foreground_runtime_active")
+    state = runner.read_state(paths)
+    if (active and (origin is None or state["state"] != "running")) or (
+        not active and state["state"] not in ("stopped", "needs_attention")
+    ):
+        raise DesktopServiceError("update_postponed")
+    if state["reason"] == runner.UPDATE_REVIEW_PENDING:
+        raise DesktopServiceError("update_review_required")
+    return active
+
+
+def _replacement(selected, spec, target):
+    return replace(
+        selected,
+        spec=replace(
+            spec,
+            **{
+                key: target / "Contents/Resources/release" / name
+                for key, name in application.RELEASE_FILES.items()
+            },
+            app_home=selected.spec.app_home,
+            plugin_source_roots=(target / "Contents/Resources/plugins",),
+        ),
+    )
+
+
+def _inspect(anchor, spec, snapshot):
+    target = _target(anchor)
+    marker = target.parent / f".{target.name}.branespace-update-pending"
+    if marker.exists() or marker.is_symlink():
+        raise DesktopServiceError("update_incomplete")
+    if type(spec) is not WebShellLaunchSpec:
+        raise DesktopServiceError("invalid_app_bundle")
+    resources = spec.compatibility_record_path.parent.parent
+    worker = resources.parent.parent
+    if (
+        resources != worker / "Contents/Resources"
+        or worker == target
+        or worker.is_relative_to(target)
+        or target.is_relative_to(worker)
+        or application.app_spec(resources, anchor.home) != spec
+    ):
+        raise DesktopServiceError("invalid_app_bundle")
+    # app_spec checks this process's actual portable runtime. Release checks
+    # bind that runtime/Core to the candidate before any service is interrupted.
+    verify_web_shell_release(
+        **{key: getattr(spec, key) for key in application.RELEASE_FILES},
+        expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+    )
+    if not 1 <= len(snapshot.consumers) <= 64:
+        raise DesktopServiceError("service_registration_required")
+    for consumer in snapshot.consumers:
+        require_no_registration_update(consumer.paths)
+    if all(
+        _replacement(consumer.selection, spec, target) == consumer.selection
+        for consumer in snapshot.consumers
+    ):
+        if bundles.fingerprint(target) != bundles.fingerprint(worker):
+            raise DesktopServiceError("replacement_changed")
+        snapshot.require_current()
+        return None
+    update_id, plans, scopes = str(uuid4()), [], []
+    for consumer in snapshot.consumers:
+        paths, selected = consumer.paths, consumer.selection
+        require_no_registration_update(paths)
+        if _native_launcher(selected) != target / "Contents/MacOS/BranespaceCLI":
+            raise DesktopServiceError("registration_changed")
+        running = _running(paths)
+        after = _replacement(selected, spec, target)
+        with personal_storage_runtime(paths.home, require_existing=True):
+            before_storage = capture_settled_binding(paths.home)
+            digest = _binding_descriptor(before_storage, paths.home, fresh=True).artifact_digest
+            scope = None
+            after_storage = before_storage
+            if digest != before_storage.artifact_digest:
+                after_storage = replace(
+                    before_storage,
+                    artifact_digest=digest,
+                    selection_revision=before_storage.selection_revision + 1,
+                )
+                scope = inspect_selected_core_update(
+                    paths.home, before=before_storage, after=after_storage
+                )
+                scope.storage.require_compatible_forward()
+                if scope.storage.database_backup_required:
+                    raise DesktopServiceError("update_storage_recovery_required")
+            elif select_core_storage(paths.home).binding != before_storage:
+                raise DesktopServiceError("storage_selection_changed")
+        plans.append(
+            RegistrationUpdatePlan(
+                update_id, selected, after, before_storage, after_storage, running
+            )
+        )
+        scopes.append(scope)
+    snapshot.require_current()
+    return _Inspection(
+        ApplicationUpdateIntent(
+            target,
+            "direct",
+            update_id,
+            bundles.fingerprint(target),
+            bundles.fingerprint(worker),
+            snapshot.sha256,
+        ),
+        tuple(plans),
+        tuple(scopes),
+        worker,
+    )
+
+
+def inspect_update(anchor: ServicePaths, candidate_spec: WebShellLaunchSpec) -> dict:
+    """Inspect the already authenticated, explicit local candidate without stopping."""
+    with registered_consumers(anchor, _target(anchor)) as snapshot:
+        inspected = _inspect(anchor, candidate_spec, snapshot)
+        if inspected is None:
+            return {"state": "already_installed"}
+        return {
+            "state": "update_ready",
+            "expected_update": inspected.digest,
+            "instances": len(inspected.plans),
+            "running_instances": sum(plan.was_running for plan in inspected.plans),
+        }
+
+
+def _stage(anchor, inspected):
+    workspace = inspected.intent.application.parent / ".branespace-app-updates"
+    directory(workspace, private=True, create=True)
+    attempt = workspace / ("normal-" + inspected.intent.update_id)
+    attempt.mkdir(mode=0o700)  # Never reopen or silently replay an earlier attempt.
+    staged = attempt / "Retained.app"
+    bundles.copy(inspected.worker, staged, user_home=anchor.user_home)
+    if bundles.fingerprint(staged, flush=True) != inspected.intent.candidate_sha256:
+        raise DesktopServiceError("replacement_changed")
+    helper = attempt / "BranespacePackageGuard"
+    shutil.copyfile(inspected.worker / "Contents/MacOS/BranespaceCLI", helper)
+    helper.chmod(0o500)
+    with helper.open("rb") as stream:
+        os.fsync(stream.fileno())
+    if bundles.fingerprint(inspected.worker) != inspected.intent.candidate_sha256:
+        raise DesktopServiceError("replacement_changed")
+    write_bytes(
+        attempt / "intent.json",
+        json_bytes(
+            {
+                "schema": "branespace.direct_application_update.v1",
+                "application": inspected.intent.payload(),
+                "expected_update": inspected.digest,
+                "registrations": [plan.evidence() for plan in inspected.plans],
+            }
+        ),
+    )
+    return attempt, staged, helper
+
+
+def _phase(attempt, phase):
+    write_bytes(
+        attempt / "state.json",
+        json_bytes({"schema": "branespace.direct_application_update_state.v1", "phase": phase}),
+        replace=True,
+    )
+
+
+def _receive(observation):
+    # An ordinary stopped observation may precede the old Python -> native exec.
+    # Inspect until that exact holder is ready, then request descriptors once.
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            if inspect_native_update_custody(observation) == "retained":
+                return receive_native_update_custody(observation)
+        except WebShellControlError:
+            pass
+        if time.monotonic() >= deadline:
+            raise DesktopServiceError("update_incomplete")
+        time.sleep(0.05)
+
+
+def _restart(received, observations, intent):
+    for home, custody in received.items():
+        # Observe the independent completion pipe even after a lost socket
+        # acknowledgement; never resend this one-shot command.
+        with suppress(WebShellControlError):
+            custody.resume_service(observations[home], intent.payload())
+    deadline = time.monotonic() + 65
+    pending = dict(received)
+    while pending:
+        for home, custody in tuple(pending.items()):
+            state = custody.inspect_takeover(timeout_seconds=0.05)
+            if state == "service_running":
+                del pending[home]
+            elif state != "pending":
+                raise DesktopServiceError("update_restart_unconfirmed")
+        if pending and time.monotonic() >= deadline:
+            raise DesktopServiceError("update_restart_unconfirmed")
+
+
+def apply_update(
+    anchor: ServicePaths, candidate_spec: WebShellLaunchSpec, *, expected_update: str
+) -> dict:
+    """One exact direct update; exceptions after settlement retain inspectable holds."""
+    if type(expected_update) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_update):
+        raise DesktopServiceError("update_selection_changed")
+    with registered_consumers(anchor, _target(anchor)) as snapshot:
+        inspected = _inspect(anchor, candidate_spec, snapshot)
+        if inspected is None or inspected.digest != expected_update:
+            raise DesktopServiceError("update_selection_changed")
+        attempt, staged, helper = _stage(anchor, inspected)
+        phase, group, stopping = "staged", None, False
+        try:
+            _phase(attempt, phase)
+            with ExitStack() as stack:
+                storage, runtimes, received, runner_gates = {}, {}, {}, {}
+                for consumer, plan in zip(snapshot.consumers, inspected.plans, strict=True):
+                    if not plan.was_running:
+                        home = consumer.paths.home
+                        runner_gates[home] = stack.enter_context(ExitStack())
+                        runner_gates[home].enter_context(
+                            locked(consumer.paths.directory / "runner.lock")
+                        )
+                        runtimes[home] = stack.enter_context(_acquire_installed_runtime_lock(home))
+                        storage[home] = stack.enter_context(
+                            personal_storage_maintenance(home, require_existing=True)
+                        )
+                running = tuple(
+                    plan.before.spec.app_home for plan in inspected.plans if plan.was_running
+                )
+                if running:
+                    group = InstanceUpdateGroup(
+                        running,
+                        update_id=inspected.intent.update_id,
+                        selection_digest=inspected.intent.selection_digest,
+                    )
+                    if group.prepare(timeout_seconds=15) != "ready":
+                        raise DesktopServiceError("update_postponed")
+                snapshot.require_current()
+                if (
+                    bundles.fingerprint(inspected.intent.application)
+                    != inspected.intent.previous_sha256
+                    or bundles.fingerprint(staged) != inspected.intent.candidate_sha256
+                ):
+                    raise DesktopServiceError("replacement_changed")
+                for plan in inspected.plans:
+                    if capture_settled_binding(plan.before.spec.app_home) != plan.storage_before:
+                        raise DesktopServiceError("storage_selection_changed")
+                if group is not None:
+                    phase, stopping = "stopping", True
+                    _phase(attempt, phase)
+                    stopped = group.stop(timeout_seconds=30)
+                    if stopped == "postponed":
+                        stopping = False
+                        raise DesktopServiceError("update_postponed")
+                    if stopped != "stopped":
+                        raise DesktopServiceError("update_incomplete")
+                    for observation in group.observations:
+                        home = observation.home
+                        received[home] = stack.enter_context(_receive(observation))
+                        directory_fd, _, storage_fd, _, _, _ = received[home].descriptors
+                        storage[home] = stack.enter_context(
+                            borrow_native_storage_maintenance(
+                                home, directory=directory_fd, descriptor=storage_fd
+                            )
+                        )
+                with NativeApplicationGuard(helper, inspected.intent) as guard:
+                    phase, stopping = "replacing", True
+                    _phase(attempt, phase)
+                    snapshot.require_current()
+                    bundles.swap(inspected.intent.application, staged)
+                    guard.verify_candidate()
+                    phase = "admitting_storage"
+                    _phase(attempt, phase)
+                    for plan, scope in zip(inspected.plans, inspected.scopes, strict=True):
+                        if scope is not None:
+                            admit_selected_core_update(
+                                plan.after.spec.app_home,
+                                custody=storage[plan.after.spec.app_home],
+                                expected=scope,
+                            )
+                    phase = "registering"
+                    _phase(attempt, phase)
+                    for plan in inspected.plans:
+                        publish_registration_update(
+                            snapshot, plan, custody=storage[plan.after.spec.app_home]
+                        )
+                    guard.complete()
+                    phase = "restarting"
+                    _phase(attempt, phase)
+                    # The selected private journal now fences ordinary login.
+                    # Release this runner gate before the completion function
+                    # takes it; runtime/storage exclusion remains continuous.
+                    for consumer, plan in zip(snapshot.consumers, inspected.plans, strict=True):
+                        if not plan.was_running:
+                            runner_gates[consumer.paths.home].close()
+                            complete_stopped_registration_update(
+                                snapshot,
+                                plan,
+                                custody=storage[consumer.paths.home],
+                                runtime_custody=runtimes[consumer.paths.home],
+                                application_guard=guard,
+                            )
+                    _restart(
+                        received,
+                        {} if group is None else {item.home: item for item in group.observations},
+                        inspected.intent,
+                    )
+                    snapshot.require_current()
+                    _phase(attempt, "completed")
+            return {
+                "state": "updated",
+                "update_id": inspected.intent.update_id,
+                "instances": len(inspected.plans),
+                "restarted_instances": len(received),
+            }
+        except BaseException as error:
+            if not stopping and group is not None:
+                try:
+                    if group.cancel(timeout_seconds=15) != "postponed":
+                        raise DirectUpdateIncomplete(inspected.intent.update_id, phase) from error
+                except WebShellControlError:
+                    raise DirectUpdateIncomplete(inspected.intent.update_id, phase) from error
+            if stopping:
+                raise DirectUpdateIncomplete(inspected.intent.update_id, phase) from error
+            raise

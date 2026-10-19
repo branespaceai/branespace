@@ -202,9 +202,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "Background startup is not registered for this instance. Open Branespace and enable background startup to finish."
         case "update_selection_changed":
             return "The app or its registration changed after the update was shown. Review the current app update again. No different selection was accepted."
+        case "update_postponed":
+            return "An instance is still working or is not ready to update. Let its work finish, then try Update again. The installed app has not been replaced."
+        case "update_storage_recovery_required":
+            return "This update needs a database backup and recovery path that is not ready yet. The installed app and your selected database have been retained."
         case "update_review_required":
             return "Finish the storage review, then explicitly resume background startup. Your workspace has been retained."
-        case "update_incomplete", "invalid_update_registration":
+        case "update_incomplete", "invalid_update_registration", "application_guard_unconfirmed", "application_guard_unavailable", "application_candidate_unverified":
             return "The application update has not finished. Complete or repair that update before starting Branespace. Your workspace has been retained."
         case "replacement_shared_app":
             return "Another instance also uses this installed app. This updater currently handles one registered personal instance. The app and all instance data have been retained."
@@ -469,33 +473,30 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if NSWorkspace.shared.runningApplications.contains(where: {
             $0.bundleURL?.standardizedFileURL == destination.standardizedFileURL
         }) {
-            showError("Close the installed Branespace window", "Close the app in Applications, then return here. Its background workspace may keep running; this updater will stop the selected instance after you confirm.")
+            showError("Close the installed Branespace window", "Close the app in Applications, then return here. Its background instances may keep running; this updater will coordinate them after you confirm.")
             return
         }
         busy = true
         render()
-        request("replacement-plan") { reply in
+        request("normal-update-plan") { reply in
             self.busy = false
             self.render()
             let state = reply["state"] as? String
             if state == "already_installed" { self.openInstalled(); return }
-            guard ["replacement_ready", "replacement_replaced"].contains(state ?? ""),
+            guard state == "update_ready",
                   let inspected = reply["expected_update"] as? String else {
                 self.showError("App update needs attention", self.message(reply["reason"] as? String ?? ""))
                 return
             }
-            let completed = state == "replacement_replaced"
-            guard self.confirm(completed ? "Finish this app update?" : "Update installed Branespace?",
-                completed
-                    ? "The app files were already replaced. Branespace will confirm the retained previous app and open the installed app for review. It will not replace the files again."
-                    : "Branespace will stop the selected instance, retain the previous app, and replace it with this checked local app. Your database and browser pairing stay in place. The installed app will then guide you through update review before background startup resumes.",
-                completed ? "Finish and open" : "Stop and update") else { return }
+            guard self.confirm("Update installed Branespace?",
+                "Branespace will update this app and its registered instances, then restart the instances that are running now. Active work postpones the update. Your selected databases, workspaces and browser pairing stay in place. Stopped instances will stay stopped.",
+                "Update") else { return }
             self.busy = true
             self.render()
-            self.request("replace-app", expectedUpdate: inspected) { result in
+            self.request("normal-update", expectedUpdate: inspected) { result in
                 self.busy = false
                 self.render()
-                if result["state"] as? String == "replaced" { self.openInstalled() }
+                if result["state"] as? String == "updated" { self.openInstalled() }
                 else { self.showError("App update needs attention", self.message(result["reason"] as? String ?? "")) }
             }
         }

@@ -16,6 +16,46 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopCliTests(unittest.TestCase):
+    def test_normal_update_failure_protocol_is_closed_and_never_reports_stopped(self):
+        from uuid import uuid4
+
+        paths, selected = prepared(self)
+        update_id = str(uuid4())
+        cases = (
+            (
+                command.direct_update.DirectUpdateIncomplete(update_id, "registering"),
+                "update_incomplete",
+            ),
+            (RuntimeError("private-provider-detail"), "operation_failed"),
+            (KeyboardInterrupt("private-provider-detail"), "update_incomplete"),
+        )
+        for error, reason in cases:
+            output = io.StringIO()
+            with (
+                self.subTest(error=type(error).__name__),
+                patch.object(command, "paths_for", return_value=paths),
+                patch.object(application, "app_spec", return_value=selected.spec),
+                patch.object(command.direct_update, "apply_update", side_effect=error),
+                contextlib.redirect_stdout(output),
+            ):
+                code = main(
+                    [
+                        "shell",
+                        "desktop",
+                        "normal-update",
+                        "--resources",
+                        str(paths.home.parent),
+                        "--home",
+                        str(paths.home),
+                        "--expected-update",
+                        "a" * 64,
+                    ]
+                )
+            expected = {"state": "needs_attention", "reason": reason}
+            if isinstance(error, command.direct_update.DirectUpdateIncomplete):
+                expected.update(update_id=update_id, phase="registering")
+            self.assertEqual((code, json.loads(output.getvalue())), (1, expected))
+
     def test_native_backup_passes_exact_app_and_returns_closed_result(self):
         paths, selected = prepared(self)
         for service_state in ("running", "stopped", "needs_attention"):
@@ -177,7 +217,7 @@ class DesktopCliTests(unittest.TestCase):
 
     def test_linux_desktop_cannot_inspect_or_execute_macos_bundle_replacement(self):
         paths, _ = prepared(self, platform="linux")
-        for action in ("replacement-plan", "replace-app"):
+        for action in ("replacement-plan", "replace-app", "normal-update-plan", "normal-update"):
             output = io.StringIO()
             with (
                 self.subTest(action=action),
