@@ -29,9 +29,15 @@ from branespace.app.services.extensions.management.settings import replace_plugi
 from branespace.app.services.relevance.maintenance.worker_protocol import (
     validate_relevance_host_projection_worker_recovery,
 )
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    connect_readonly_database,
+    database_path,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
     message_content_bytes_from_text,
@@ -137,6 +143,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
 
     def message(self, conversation, text):
         identity = str(uuid4())
+        turn_id = str(uuid4())
         content = PreparedMessageContent(message_content_bytes_from_text(text))
         with (
             sqlite_storage_provider(self.home).session() as session,
@@ -147,8 +154,18 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
                 actor_id="local.node.operator",
                 source="kernel.conversation.runtime",
                 payload={
+                    "schema_version": 1,
+                    "command_origin": "local.cli",
+                    "preset_id": "preset_" + uuid4().hex,
+                    "preset_revision": "rev_" + uuid4().hex,
+                    "execution_profile": AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+                    "agent_provider_id": "fixture.agent",
+                    "agent_provider_plugin_id": "ai.branespace.fixture.agent",
+                    "model_provider_id": embedding.FIXTURE_PROVIDER_ID,
+                    "model_provider_plugin_id": embedding.FIXTURE_PROVIDER_PLUGIN_ID,
+                    "model_id": embedding.FIXTURE_MODEL_ID,
                     "conversation_id": conversation,
-                    "turn_id": str(uuid4()),
+                    "turn_id": turn_id,
                     "submitted_message_id": identity,
                     "submitted_content_object_id": content.object_id.value,
                 },
@@ -163,6 +180,20 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
                 schema_id=MESSAGE_CONTENT_SCHEMA_ID,
                 content=content.content,
                 scope=scope,
+            )
+            # Index existing messages without leaving synthetic queued work that
+            # would correctly prevent subsequent native schema preparation.
+            session.events.append(
+                event_type="kernel.conversation.turn.cancelled",
+                actor_id="local.node.operator",
+                source="kernel.conversation.runtime",
+                payload={
+                    "schema_version": 1,
+                    "conversation_id": conversation,
+                    "turn_id": turn_id,
+                    "previous_revision": 1,
+                    "reason_code": "cancelled_by_user",
+                },
             )
         return identity
 
@@ -262,13 +293,15 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         self.fail("maintenance did not reach idle within 24 bounded transitions")
 
     def vectors(self):
-        path = plugin_database_path(self.home, plugin_id=VECTOR)
-        with closing(connect_database(path)) as connection:
+        self.assertFalse((self.home / "data" / "plugins").exists())
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
             return tuple(
                 tuple(row)
                 for row in connection.execute(
-                    "SELECT index_generation,target_brane_id,vector_data "
-                    "FROM relevance_local_vector_documents ORDER BY index_generation,target_brane_id"
+                    "SELECT job_id,message_id,vector_data FROM relevance_message_vectors "
+                    "UNION ALL SELECT v.job_id,r.record_id,v.vector_data "
+                    "FROM relevance_record_vectors v JOIN relevance_vector_record_versions r "
+                    "ON r.version_id=v.version_id ORDER BY 1,2,3"
                 )
             )
 
@@ -282,17 +315,17 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         )
 
     def generation_material(self, record):
-        path = plugin_database_path(self.home, plugin_id=VECTOR)
-        with closing(connect_database(path)) as connection:
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
             return tuple(
                 tuple(row)
                 for row in connection.execute(
-                    "SELECT d.target_brane_id,d.facet_id,d.evidence_digest,d.vector_data "
-                    "FROM relevance_local_vector_documents d "
-                    "JOIN relevance_local_vector_generations g "
-                    "ON g.projection_key=d.projection_key AND g.index_generation=d.index_generation "
-                    "WHERE g.target_generation_digest=? ORDER BY d.target_brane_id,d.facet_id",
-                    (record.authorization.target_generation.digest,),
+                    "SELECT r.record_id,r.version_id,f.facet_id,v.facet_digest,"
+                    "r.content_object_id,v.vector_data "
+                    "FROM relevance_record_vectors v JOIN relevance_vector_record_versions r "
+                    "ON r.version_id=v.version_id JOIN relevance_vector_facets f "
+                    "ON f.facet_digest=v.facet_digest "
+                    "WHERE v.job_id=? ORDER BY r.record_id,f.facet_id",
+                    (record.job_id,),
                 )
             )
 

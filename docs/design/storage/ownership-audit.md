@@ -1273,3 +1273,49 @@ pass through the existing presenter, startup admission remains outermost, and
 no failed activation is retried. The Windows eligibility change is awaiting its
 native run and is not counted as Windows evidence. No exhaustive suite,
 benchmark, release qualification, package repin or live-home change ran.
+
+## Vector and CLI Memory fixtures use selected storage — 2026-10-19
+
+The rebuild-start fixture now seeds a complete synthetic vector descriptor,
+observation, generation and item through `MemoryCorpusStore`. Its pin resolver
+uses the public scoped snapshot, and its manifest no longer declares private
+SQL. The reacquisition tests no longer need to rewrite that fixture at runtime.
+The real CLI response-construction scenario now checks its declined observation
+in the selected database and refuses a private plugin directory.
+
+The real Local Vector release-reuse scenario now inspects selected message and
+record vectors. Its CRM comparison retains exact record version, facet identity,
+content identity and vector bytes across the successor generation. Seeded
+conversation messages have a valid terminal cancellation instead of orphaned
+accepted-turn events; the latter correctly prevented idle schema preparation.
+No production idle check was relaxed. These changes remove three more direct
+imports of the private migration backend; nine test/support importers remain.
+
+Focused commands used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python
+-B -m unittest -q`:
+
+- `tests.integration.memory.revectorization_lifecycle.test_memory_revectorization_start_commands`
+  and `tests.integration.memory.revectorization_execution.test_memory_revectorization_reacquisition`:
+  **37 passed in 31.916 seconds**.
+- With `BRANESPACE_RELEVANCE_PLUGIN_ROOT=/private/tmp/branespace-unified-plugin-storage-20261017`,
+  four `EmbeddingReleaseReuseWorkflowTests` cases in
+  `tests.integration.relevance.context.test_embedding_release_reuse` passed in
+  46.321 seconds: `test_compatible_release_reuses_promoted_vectors_then_incremental_growth_and_restart`,
+  `test_unchanged_domain_source_settings_save_reuses_vectors_with_fresh_grants`,
+  `test_vector_dimension_change_requires_explicit_reindex`, and
+  `test_provider_upgrade_cannot_restart_an_unknown_partial_generation`.
+  The CRM case passed again in 16.841 seconds after strengthening the exact
+  version/facet comparison. The recovery-required diagnostic in this selection
+  belongs to the intentional unknown-outcome scenario.
+- `tests.system.agents.runs.response_construction.test_cli_memory_runtime`:
+  **one passed in 3.408 seconds** through the real CLI and bound Memory lane.
+
+There are **42 distinct passing cases**, not a whole-suite or release result.
+The initial private-table/activation failures, intermediate synthetic-active-turn
+failure and final results remain in `/private/tmp/brane-reuse-selected-*`,
+`/private/tmp/brane-revector-fixture-*` and `/private/tmp/brane-cli-memory-selected-*`.
+Scoped Ruff lint/format, unchanged structure and diff checks pass. The challenge
+pass checked precise generation/version comparisons, real selected-store receipt
+readback, valid idle evidence and preservation of revoked/unknown outcomes.
+No compatibility import, performance measurement, artifact rebuild, native
+multi-engine run or live-home change was part of this fixture correction.

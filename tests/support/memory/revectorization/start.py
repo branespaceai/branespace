@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import shutil
+import struct
 from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 import branespace.app.services.memory.revectorizations.operator.start as start_commands
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -38,10 +40,6 @@ from branespace.app.services.models.embedding.bindings import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
@@ -53,10 +51,16 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_EMBED_REQUIRED_RISK_CLASS,
-    MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
+    ModelEmbeddingVectorSpace,
 )
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.memory.corpus import (
+    MemoryCorpusGeneration,
+    MemoryCorpusOwner,
+    MemoryObservationIdentity,
+    MemoryRetainedItem,
+)
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.support.memory.providers.plugin import _base_manifest, model_selector_schema
 from tests.support.models import embedding_provider as embedding_fixtures
@@ -82,7 +86,6 @@ MEMORY_SCOPE_ID = "fixture.memory.revectorization.scope.v1"
 GENERATION_PIN = "private-generation-pin-never-persist"
 SOURCE_PROVIDER_ID = "fixture.source.embedding.provider"
 SOURCE_MODEL_ID = "fixture.source.embedding.model.v1"
-SOURCE_VECTOR_DIGEST = "sha256:" + ("a" * 64)
 CONNECTION_TYPE_ID = "fixture.local.embedding.connection.v1"
 CONNECTION_TYPE_DIGEST = "sha256:" + ("b" * 64)
 
@@ -240,21 +243,6 @@ def _write_memory_provider(
 ) -> None:
     plugin_dir = source_root / "memory_revectorization_start"
     plugin_dir.mkdir()
-    migration_dir = plugin_dir / "migrations"
-    migration_dir.mkdir()
-    (migration_dir / "001_active_generations.sql").write_text(
-        """
-        CREATE TABLE active_generations (
-            memory_scope_id TEXT PRIMARY KEY NOT NULL,
-            generation_pin TEXT NOT NULL,
-            embedding_provider_id TEXT NOT NULL,
-            embedding_model_id TEXT NOT NULL,
-            vector_space_schema_id TEXT NOT NULL,
-            vector_space_digest TEXT NOT NULL
-        );
-        """.strip(),
-        encoding="utf-8",
-    )
     embedding_fixtures._write_json(
         plugin_dir / "plugin.json",
         _base_manifest(
@@ -285,7 +273,7 @@ def _write_memory_provider(
                     }
                 ],
             },
-            migrations=["migrations/001_active_generations.sql"],
+            migrations=[],
             runtime_artifacts=["runtime.py"],
             settings_schema={
                 "type": "object",
@@ -307,7 +295,7 @@ def _write_memory_provider(
 
 
 def _memory_runtime_source(*, memory_handler_log: Path, pin_read_log: Path) -> str:
-    return f'''from __future__ import annotations
+    return f"""from __future__ import annotations
 
 MEMORY_HANDLER_LOG = {str(memory_handler_log)!r}
 PIN_READ_LOG = {str(pin_read_log)!r}
@@ -322,17 +310,13 @@ def handle_revectorize(_request, _context):
 def resolve_active_generation(query, context):
     with open(PIN_READ_LOG, "a", encoding="utf-8") as stream:
         stream.write("read\\n")
-    row = context.provider_database.fetch_one(
-        """
-        SELECT generation_pin,
-               embedding_provider_id,
-               embedding_model_id,
-               vector_space_schema_id,
-               vector_space_digest
-        FROM active_generations
-        WHERE memory_scope_id = ?
-        """.strip(),
-        (query.memory_scope_id,),
+    generation = context.provider_database.snapshot().generation
+    row = None if generation is None else (
+        generation.generation_pin,
+        generation.vector_space.payload['provider_id'],
+        generation.vector_space.model_id,
+        generation.vector_space.payload['schema_id'],
+        generation.vector_space.digest,
     )
     if row is None:
         return {{
@@ -372,7 +356,7 @@ def register(context):
         provider_id={MEMORY_PROVIDER_ID!r},
         resolver=resolve_active_generation,
     )
-'''
+"""
 
 
 def _settings_document() -> dict[str, Any]:
@@ -390,37 +374,39 @@ def _insert_active_generation(
     scope_id: str = MEMORY_SCOPE_ID,
     same_as_target: bool = False,
 ) -> None:
-    provider_id = fixture.target_binding.provider_id if same_as_target else SOURCE_PROVIDER_ID
-    model_id = fixture.target_binding.model_id if same_as_target else SOURCE_MODEL_ID
-    vector_digest = (
-        fixture.target_binding.vector_space_digest if same_as_target else SOURCE_VECTOR_DIGEST
-    )
-    connection = connect_plugin_database(
-        plugin_database_path(fixture.app_home, plugin_id=MEMORY_PLUGIN_ID)
-    )
-    try:
-        connection.execute(
-            """
-            INSERT INTO active_generations (
-                memory_scope_id,
-                generation_pin,
-                embedding_provider_id,
-                embedding_model_id,
-                vector_space_schema_id,
-                vector_space_digest
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                scope_id,
-                GENERATION_PIN,
-                provider_id,
-                model_id,
-                MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
-                vector_digest,
-            ),
+    vector_space = fixture.target_binding.vector_space
+    if not same_as_target:
+        vector_space = ModelEmbeddingVectorSpace.from_payload(
+            {
+                **vector_space.payload,
+                "provider_id": SOURCE_PROVIDER_ID,
+                "model_id": SOURCE_MODEL_ID,
+            }
         )
-    finally:
-        connection.close()
+    generation = MemoryCorpusGeneration(GENERATION_PIN, vector_space, fixture.settings_revision)
+    owner = MemoryCorpusOwner(MEMORY_PLUGIN_ID, scope_id)
+    observation = MemoryObservationIdentity(str(uuid4()), "sha256:" + "a" * 64, str(uuid4()))
+    dimensions = vector_space.payload["dimensions"]
+    item = MemoryRetainedItem(
+        str(uuid4()),
+        1,
+        "Synthetic rebuild source item.",
+        struct.pack("<" + "f" * dimensions, 1.0, *([0.0] * (dimensions - 1))),
+    )
+    with fixture.storage_provider.session() as session, session.transaction() as scope:
+        session.memory_corpus.reserve(
+            owner=owner, observation=observation, expected_generation_pin=None, scope=scope
+        )
+        session.memory_corpus.retain(
+            owner=owner,
+            observation=observation,
+            expected_generation_pin=None,
+            generation=generation,
+            items=(item,),
+            scope=scope,
+        )
+    if (fixture.app_home / "data" / "plugins").exists():
+        raise AssertionError("Memory rebuild fixture created a private database")
 
 
 def _grant_target(fixture: _Fixture) -> None:

@@ -20,10 +20,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
-)
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.runtime import JobState
@@ -99,33 +95,20 @@ class SequentialResponseConstructionCliBoundMemoryRuntimeTests(unittest.TestCase
                     for event in SQLiteEventStore(connection).list_events()
                     if "memory" in event.event_type or "observation" in event.event_type
                 )
-            with closing(
-                connect_plugin_database(
-                    plugin_database_path(app_home, plugin_id=PROVIDER_ONE_PLUGIN_ID)
-                )
-            ) as connection:
-                provider_tables = tuple(
-                    row[0]
+                provider_observations = tuple(
+                    tuple(row)
                     for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+                        "SELECT o.observation_id,o.disposition FROM memory_corpus_observations o "
+                        "JOIN memory_corpus_scopes s ON s.scope_key=o.scope_key "
+                        "WHERE s.plugin_id=? ORDER BY o.observation_id",
+                        (PROVIDER_ONE_PLUGIN_ID,),
                     ).fetchall()
-                )
-                provider_observations = (
-                    tuple(
-                        row[0]
-                        for row in connection.execute(
-                            "SELECT observation_id FROM memory_observations ORDER BY observation_id"
-                        ).fetchall()
-                    )
-                    if "memory_observations" in provider_tables
-                    else ()
                 )
             evidence = (
                 result,
                 stderr.getvalue(),
                 memory_calls,
                 memory_facts,
-                provider_tables,
                 provider_observations,
             )
             self.assertEqual(exit_code, 0, evidence)
@@ -152,8 +135,9 @@ class SequentialResponseConstructionCliBoundMemoryRuntimeTests(unittest.TestCase
                 (SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE, None, None, None, "succeeded"),
                 memory_facts,
             )
-            self.assertIn("memory_observations", provider_tables)
             self.assertEqual(len(provider_observations), 1)
+            self.assertEqual(provider_observations[0][1], "declined")
+            self.assertFalse((app_home / "data" / "plugins").exists())
             self.assertEqual((stdout.buffer.write_calls, stdout.buffer.flush_calls), (1, 1))
             self.assertEqual(stderr.getvalue(), "")
             with closing(connect_existing_database(database_path(app_home))) as connection:

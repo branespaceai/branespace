@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import struct
 import tempfile
 import unittest
@@ -64,7 +63,6 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 from tests.integration.memory.provider_database.test_selected_corpus import MemoryCorpusContract
-from tests.support.memory.revectorization import start as fixture_source
 from tests.support.memory.revectorization.start import (
     GENERATION_PIN,
     MEMORY_PLUGIN_ID,
@@ -91,45 +89,7 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
-        original_source = fixture_source._memory_runtime_source
-        original_write = fixture_source._write_memory_provider
-
-        def selected_source(**kwargs):
-            text = original_source(**kwargs)
-            start = text.index("    row = context.provider_database.fetch_one(")
-            end = text.index("    if row is None:", start)
-            return (
-                text[:start]
-                + (
-                    "    generation = context.provider_database.snapshot().generation\n"
-                    "    row = None if generation is None else (\n"
-                    "        generation.generation_pin, generation.vector_space.payload['provider_id'],\n"
-                    "        generation.vector_space.model_id, generation.vector_space.payload['schema_id'],\n"
-                    "        generation.vector_space.digest,\n"
-                    "    )\n"
-                )
-                + text[end:]
-            )
-
-        def selected_provider(source_root, **kwargs):
-            original_write(source_root, **kwargs)
-            # Locate the declared fixture before removing its obsolete migration.
-            paths = [
-                path
-                for path in source_root.glob("*/plugin.json")
-                if json.loads(path.read_text())["id"] == MEMORY_PLUGIN_ID
-            ]
-            self.assertEqual(len(paths), 1)
-            path = paths[0]
-            manifest = json.loads(path.read_text())
-            manifest["migrations"] = []
-            path.write_text(json.dumps(manifest))
-
-        with (
-            patch.object(fixture_source, "_memory_runtime_source", side_effect=selected_source),
-            patch.object(fixture_source, "_write_memory_provider", side_effect=selected_provider),
-        ):
-            self.fixture = _build_fixture(Path(temporary_directory.name))
+        self.fixture = _build_fixture(Path(temporary_directory.name))
         self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
         self.provider = self.fixture.storage_provider
         self.owner = MemoryCorpusOwner(MEMORY_PLUGIN_ID, MEMORY_SCOPE_ID)
