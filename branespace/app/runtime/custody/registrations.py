@@ -1,8 +1,8 @@
-"""Private saved-registration inventory for a same-user macOS/Linux update.
+"""Saved-registration custody and the same-user native package inventory client.
 
-This is not the shared package inventory: it neither discovers other OS users
-nor proves foreground/runtime settlement. It supplies exact saved consumers to
-the installation owner, retaining registration/operator exclusion while held.
+Private snapshots neither discover other OS users nor prove runtime settlement.
+The Linux client sends only this user's inert registration coordinates to the
+native inventory; Python never opens its shared files or another user's home.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import subprocess
 import threading
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.inputs import directory as application_directory
+from branespace.app.runtime.desktop.inputs import native_executable
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, parse
 
 _LABEL = re.compile(r"ai\.branespace\.desktop\.[0-9a-f]{24}")
@@ -49,6 +51,134 @@ def _startup_definition(paths: ServicePaths, selection: DesktopSelection):
     if paths.platform == "darwin":
         return paths.plist, launchd.definition(paths, selection)
     raise DesktopServiceError("registration_inventory_unavailable")
+
+
+class SharedPackageRegistration:
+    """Exact same-user facts; OS custody and cross-user enumeration stay native.
+
+    Callers hold private registration/operator custody around mutations. The
+    native child retains application and inventory leases while doing one CAS.
+    A preparing/retiring record prevents package coordination between those
+    short operations. No command here authorizes application replacement.
+    """
+
+    def __init__(self, command: Path, paths: ServicePaths, selection: DesktopSelection):
+        self._command = command
+        self._registration = paths.label
+        self._facts = (
+            "branespace.package_consumer.v1",
+            str(os.getuid()),
+            paths.label,
+            selection.installation_id,
+            _digest(json_bytes(selection.payload())),
+            _digest(systemd.definition(paths, selection)),
+        )
+
+    @classmethod
+    def for_selection(cls, paths: ServicePaths, selection: DesktopSelection):
+        if paths.platform != "linux":
+            return None
+        command = systemd._native_launcher(selection)
+        if command is None:
+            return None
+        try:
+            application_directory(command.parent.parent)
+            if command.parent.parent.lstat().st_uid != 0:
+                # A direct installation belongs to the current OS user and is
+                # governed by the private registration snapshot below.
+                return None
+            if os.getuid() == 0:
+                raise DesktopServiceError("desktop_user_required")
+            native_executable(command, magic={b"\x7fELF"})
+        except OSError as error:
+            raise DesktopServiceError("package_registration_unavailable") from error
+        return cls(command, paths, selection)
+
+    def _record(self, state: str | None) -> bytes:
+        if state is None:
+            return b""
+        if state not in {"preparing", "active", "retiring"}:
+            raise DesktopServiceError("package_registration_incomplete")
+        return ("\n".join((*self._facts, state)) + "\n").encode("ascii")
+
+    def _request(self, *arguments: str, payload: bytes = b"") -> tuple[int, bytes]:
+        try:
+            result = subprocess.run(
+                [str(self._command), "--branespace-package-consumers", *arguments],
+                input=payload,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+                cwd="/",
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            # A timed-out/failed acknowledgment can follow a committed CAS.
+            # Retain the record and let a later explicit operation observe it.
+            raise DesktopServiceError("service_operation_unverified") from error
+        code, separator, body = result.stdout.partition(b"\n")
+        if result.returncode or not separator or len(result.stdout) > 515:
+            raise DesktopServiceError("service_operation_unverified")
+        failure = {
+            b"-1": "package_registration_unavailable",
+            b"-2": "service_busy",
+            b"-3": "registration_changed",
+            b"-4": "update_incomplete",
+            b"-5": "package_registration_incomplete",
+        }
+        if code in failure and not body:
+            raise DesktopServiceError(failure[code])
+        if code not in {b"1", b"2"}:
+            raise DesktopServiceError("service_operation_unverified")
+        return int(code), body
+
+    def _observe(self) -> str | None:
+        code, body = self._request("observe", self._registration)
+        if code == 2 and not body:
+            return None
+        if code == 1:
+            for state in ("preparing", "active", "retiring"):
+                if body == self._record(state):
+                    return state
+        raise DesktopServiceError("registration_changed")
+
+    def _change(self, before: str | None, after: str | None) -> None:
+        old, new = self._record(before), self._record(after)
+        if self._request("change", str(len(old)), str(len(new)), payload=old + new) != (1, b""):
+            raise DesktopServiceError("service_operation_unverified")
+
+    def prepare(self) -> None:
+        current = self._observe()
+        if current is None:
+            self._change(None, "preparing")
+        elif current not in {"preparing", "active"}:
+            raise DesktopServiceError("package_registration_incomplete")
+        # An explicit install can finish an exact interrupted preparation. It
+        # still writes/verifies the private selection and OS startup definition.
+
+    def activate(self) -> None:
+        current = self._observe()
+        if current == "preparing":
+            self._change("preparing", "active")
+        elif current != "active":
+            raise DesktopServiceError("package_registration_incomplete")
+
+    def require_active(self) -> None:
+        if self._observe() != "active":
+            raise DesktopServiceError("package_registration_incomplete")
+
+    def retire(self) -> None:
+        current = self._observe()
+        if current in {"preparing", "active"}:
+            self._change(current, "retiring")
+        elif current != "retiring":
+            raise DesktopServiceError("package_registration_incomplete")
+
+    def remove_retired(self) -> None:
+        if self._observe() != "retiring":
+            raise DesktopServiceError("package_registration_incomplete")
+        self._change("retiring", None)
 
 
 @dataclass(frozen=True, slots=True)

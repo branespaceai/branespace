@@ -84,6 +84,13 @@ MESSAGES = {
     "service_operation_unverified": (
         "The operation could not be confirmed. Refresh the status before trying another action."
     ),
+    "package_registration_unavailable": (
+        "The package's startup registration store is unavailable. Repair the package installation."
+    ),
+    "package_registration_incomplete": (
+        "Background startup registration is unfinished. Complete its installation or removal "
+        "before updating the application. Your instance data has been retained."
+    ),
     "operation_unverified": (
         "The operation could not be confirmed. It has not been repeated. Refresh the "
         "status before trying another action."

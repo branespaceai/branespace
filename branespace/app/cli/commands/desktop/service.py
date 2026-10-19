@@ -55,6 +55,13 @@ _MESSAGES = {
     "service_operation_unverified": (
         "The OS did not confirm the operation. Check shell service status before retrying."
     ),
+    "package_registration_unavailable": (
+        "The package's startup registration store is unavailable. Repair the package installation."
+    ),
+    "package_registration_incomplete": (
+        "Background startup registration is unfinished. Complete its installation or removal "
+        "before updating the application. Instance data has been retained."
+    ),
 }
 
 

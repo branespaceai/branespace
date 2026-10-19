@@ -8,6 +8,7 @@ from branespace.app.runtime.custody.registration_update import (
     registration_update_pending,
     require_no_registration_update,
 )
+from branespace.app.runtime.custody.registrations import SharedPackageRegistration
 from branespace.app.runtime.web_shell.control import (
     WebShellControlRequest,
     WebShellControlUnavailableError,
@@ -54,9 +55,14 @@ def install(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
         require_no_registration_update(paths)
         if _origin(paths) and not _runner_active(paths):
             raise DesktopServiceError("foreground_runtime_active")
+        shared = SharedPackageRegistration.for_selection(paths, selection)
+        if shared is not None:
+            shared.prepare()
         save(paths, selection)
         agent = manager(paths)
         agent.publish(selection)
+        if shared is not None:
+            shared.activate()
         return _start(paths, agent)
 
 
@@ -72,6 +78,9 @@ def _start(
     selection = load(paths)
     selection.verify_release()
     agent.require_definition(selection)
+    shared = SharedPackageRegistration.for_selection(paths, selection)
+    if shared is not None:
+        shared.require_active()
     if read_state(paths)["reason"] == UPDATE_REVIEW_PENDING:
         raise DesktopServiceError("update_review_required")
     active = _runner_active(paths)
@@ -106,6 +115,9 @@ def status(paths: ServicePaths) -> dict[str, object]:
     agent = manager(paths)
     agent.require_definition(selection)
     selection.require_home()
+    shared = SharedPackageRegistration.for_selection(paths, selection)
+    if shared is not None:
+        shared.require_active()
     registered = agent.registered()
     active = _runner_active(paths)
     origin = _origin(paths) if active else None
@@ -154,7 +166,12 @@ def remove(paths: ServicePaths) -> None:
 def _remove_registration(paths: ServicePaths) -> None:
     # Caller holds registration and operator custody and has confirmed shutdown.
     require_no_registration_update(paths)
+    shared = SharedPackageRegistration.for_selection(paths, load(paths))
+    if shared is not None:
+        shared.retire()
     manager(paths).remove()
+    if shared is not None:
+        shared.remove_retired()
     # Keep the lock directory so a concurrent native caller cannot create a
     # different lock inode. No Core home, installed artifact or binding is removed.
     for path in (paths.selection, paths.state):

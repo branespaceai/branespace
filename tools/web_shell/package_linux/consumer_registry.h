@@ -11,6 +11,7 @@
 #define BRANE_CONSUMER_RECORD_LIMIT 512
 enum brane_consumer_result {
     BRANE_CONSUMERS_OK = 1,
+    BRANE_CONSUMERS_ABSENT = 2,
     BRANE_CONSUMERS_UNAVAILABLE = -1,
     BRANE_CONSUMERS_BUSY = -2,
     BRANE_CONSUMERS_CHANGED = -3,
@@ -40,6 +41,12 @@ struct brane_consumer_snapshot {
  * need no elevation to manage their own private records. Native file ownership
  * proves UID; other-user files cannot be replaced or retired by a caller. */
 int branespace_consumer_registry_initialize(const char *application);
+/* Bounded inert wire codec for the native same-user client. */
+int branespace_consumer_record_encode(const struct brane_package_consumer *record,
+    char raw[BRANE_CONSUMER_RECORD_LIMIT]);
+int branespace_consumer_record_decode(char *raw, size_t size, struct brane_package_consumer *record);
+int branespace_consumer_registry_observe(const char *application, const char *registration,
+    struct brane_package_consumer *record);
 /* Exact compare-and-set; NULL before creates preparing, NULL after removes
  * retiring. Interrupted writes remain visible and block package coordination.
  * This never repairs, retries, or removes an unrecognized/unfinished record. */
@@ -53,4 +60,6 @@ int branespace_consumer_registry_freeze(const char *application,
     struct brane_consumer_snapshot *snapshot);
 int branespace_consumer_registry_current(const struct brane_consumer_snapshot *snapshot);
 void branespace_consumer_registry_release(struct brane_consumer_snapshot *snapshot);
+_Noreturn void branespace_linux_consumer_command(int argc, char **argv,
+    const char *application, const char *executable);
 #endif

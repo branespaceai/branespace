@@ -374,8 +374,9 @@ def _rpm_header(artifact: Path, workspace: Path, facts: dict, expected: dict) ->
     ).decode()
     if identity != f"branespace-rd\n0\n0.0.0\n0.rd1\n{arch}":
         _reject("Native RPM package coordinates differ")
+    if query("--scripts", "rpm-scripts") != package.rpm_scripts().strip():
+        _reject("Native RPM contains unadmitted installation behavior")
     for field in (
-        "scripts",
         "triggers",
         "filetriggers",
         "conflicts",
@@ -479,6 +480,7 @@ def inspect_package(
                 ".": {"directory": True, "mode": 0o755},
                 "control": _bytes_record(package.deb_control(facts).encode()),
                 "md5sums": _bytes_record(_debian_checksums(checksums)),
+                "postinst": {**_bytes_record(package.deb_postinst().encode()), "mode": 0o755},
             }
             control = _payload(
                 ["/usr/bin/dpkg-deb", "--ctrl-tarfile", str(captured)],

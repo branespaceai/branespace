@@ -283,6 +283,8 @@ class LinuxLauncherTests(unittest.TestCase):
                 str(source.parents[1] / "native/update_custody.c"),
                 str(source.parents[1] / "native/application_lease.c"),
                 str(source.parents[1] / "native/update_holder.c"),
+                str(source.parents[1] / "package_linux/consumer_registry.c"),
+                str(source.parents[1] / "package_linux/consumer_command.c"),
                 "-o",
                 str(self.launcher),
             ],

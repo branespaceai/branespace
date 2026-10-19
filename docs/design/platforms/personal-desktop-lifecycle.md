@@ -11282,3 +11282,96 @@ explicit interrupted-record repair and APT/DNF hook wiring remain unfinished.
 No privileged helper was installed, private home or database was opened, native
 package was changed, release artifact rebuilt or compatibility repository repinned.
 Full integrated rehearsal and release qualification remain open.
+
+## R&D checkpoint: Linux package registration in service workflows (2026-10-19)
+
+The native inventory now has a closed command in the actual Linux launcher,
+before Python or the desktop UI loads. Root can initialize its fixed adjacent
+store; ordinary users can observe or compare-and-set only their own bounded
+records. The command derives the application from its mapped executable, retains
+the native application lease, bounds its input frame and wait, and never accepts
+a home, command, application override or credential. The desktop launcher does
+not expose this administrative command.
+
+Root-owned packaged Linux installations now use this command from the existing
+same-user service owner. Installation records `preparing` before saving a private
+selection or publishing the systemd unit, then records `active` after publication
+and enablement are verified. Start, status and quiet login require exact active
+selection and startup-definition hashes. Removal records `retiring` before
+removing the OS registration, removes its shared record only after that operation
+succeeds, and retains private selection/state until afterward. Direct user-owned
+applications keep their existing private inventory; no instance data has moved
+into this operational store.
+
+An explicit service install can finish an identical interrupted preparation;
+an unconfirmed disable retains both the startup definition and the retiring
+record for an explicit removal retry. A failure after deleting the unit but
+before confirming its retirement remains visible and preserves the selection.
+That latter reconciliation, partial native record repair and acknowledgment-loss
+recovery are still required work, not claimed complete by these checks.
+
+The R&D DEB `postinst configure` and RPM `%post` now call only the fixed native
+initializer. Reconfiguration is idempotent and retains existing user records;
+Debian abort actions do not initialize or repair anything. Archive inspection
+admits this exact hook/interpreter and rejects additional script content or
+triggers. The previous preparation-report assertion that all runtime scripts
+were absent is replaced by `package_consumer_initialization_only`. Native
+package-manager update/removal coordination is still not wired: these remain
+initial-install R&D packages, not qualified distribution artifacts. The hook
+semantics follow [Debian's maintainer-script contract](https://www.debian.org/doc/debian-policy/ch-maintainerscripts.html)
+and [RPM's scriptlet contract](https://rpm.org/docs/latest/manual/scriptlet_expansion).
+
+Focused verification:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_management tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_systemd \
+  tests.unit.release.web_shell_delivery.test_linux_package \
+  tests.architecture.application.test_desktop_service_boundary
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_sanitized_tests.py \
+  tests.system.package_lifecycle.test_consumer_registry \
+  tests.system.package_lifecycle.test_consumer_command \
+  tests.system.package_lifecycle.test_initial_package
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_tests.py \
+  tests.system.package_lifecycle.test_registration_workflow
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_launcher \
+  tests.unit.release.linux_runtime.test_desktop_protocol \
+  tests.unit.app.desktop.test_systemd
+```
+
+The macOS command passed 82 checks, with one native Linux set-ID check skipped.
+The native inventory/command/hooks passed 25 ASan/UBSan checks; the composed
+same-user workflows passed eight more checks against actual native records and
+private service files. Their systemd bus and release/runtime admission are
+fixtures, not a claim of a real package-manager/service rehearsal. The additional
+38 Linux checks had one fixture link failure: the paused launcher needed the new
+native source files. After adding those sources, its exact replacement-race case
+passed; the other 37 had already passed. The initial lease-observation test also
+had a harness race; observing pipe consumption now establishes custody without
+racing an exclusive lock against entry.
+
+Actual native tools built and inspected a 2,682-byte inert DEB and 9,344-byte inert
+RPM. Both matched their exact payload and hook, and both rejected an added hook
+command. These tiny fixtures contain no runnable Branespace release and were not
+installed. Container-only Python traversal and missing compiler/cpio issues were
+diagnosed before completing that check. Native execution stayed in the separate
+compiler fixture; the archive fixture reused the cached cpio tool temporarily.
+The reused container's permissions/tool changes were restored and it was stopped.
+Reports, source snapshot and probe remain under
+`/private/tmp/branespace-linux-consumers-20261019`.
+
+Review covered registration ordering, exact-coordinate admission, malformed
+frames, other-user mutation, application leases, failure visibility and native
+hook admission. Scoped Ruff, formatting, diff and affected structure checks
+passed without adding exclusions. No live home/database, public endpoint,
+compatibility pin, qualified release artifact or production deployment changed.
+The same-user package coordinator, interrupted-operation reconciliation, complete
+APT/DNF update/uninstall integration and full integrated rehearsal remain open.

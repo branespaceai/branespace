@@ -5,6 +5,7 @@
 #include "fingerprint.h"
 #include "../native/application_lease.h"
 #include "../native/update_holder.h"
+#include "../package_linux/consumer_registry.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -46,6 +47,10 @@ int main(int argc, char **argv) {
     if (!name || strcmp(name, "/bin"))
         fail("Keep the branespace command inside its complete application; link to it instead of copying it.");
     *name = '\0';
+    if (argc > 1 && !strcmp(argv[1], "--branespace-package-consumers")) {
+        if (desktop) fail("Package registration requires the native command launcher.");
+        branespace_linux_consumer_command(argc, argv, application, executable);
+    }
     int lease = branespace_application_lease(executable, application, 1);
     if (lease < 0) fail(branespace_application_lease_error(lease));
     int length = snprintf(python, sizeof(python), "%s/runtime/bin/python3.14", application);

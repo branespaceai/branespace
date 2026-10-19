@@ -52,7 +52,7 @@ static int valid(const struct brane_package_consumer *record) {
            !strcmp(record->state, "retiring");
 }
 
-static int encode(const struct brane_package_consumer *record, char raw[BRANE_CONSUMER_RECORD_LIMIT]) {
+int branespace_consumer_record_encode(const struct brane_package_consumer *record, char raw[BRANE_CONSUMER_RECORD_LIMIT]) {
     if (!valid(record)) return 0;
     int size = snprintf(raw, BRANE_CONSUMER_RECORD_LIMIT, "%s%u\n%s\n%s\n%s\n%s\n%s\n",
         record_schema, (unsigned)record->uid, record->registration, record->installation,
@@ -74,9 +74,10 @@ static int line(char **cursor, char *value, size_t capacity) {
     return 1;
 }
 
-static int decode(char *raw, size_t size, struct brane_package_consumer *record) {
+int branespace_consumer_record_decode(char *raw, size_t size, struct brane_package_consumer *record) {
     char uid[16], canonical[BRANE_CONSUMER_RECORD_LIMIT];
-    if (strlen(raw) != size || strncmp(raw, record_schema, sizeof(record_schema) - 1)) return 0;
+    if (!raw || !record || !size || size >= BRANE_CONSUMER_RECORD_LIMIT ||
+        strnlen(raw, size + 1) != size || strncmp(raw, record_schema, sizeof(record_schema) - 1)) return 0;
     char *cursor = raw + sizeof(record_schema) - 1;
     if (!line(&cursor, uid, sizeof(uid)) || uid[0] < '1' || uid[0] > '9') return 0;
     uint64_t number = 0;
@@ -90,7 +91,7 @@ static int decode(char *raw, size_t size, struct brane_package_consumer *record)
         !line(&cursor, record->selection_sha256, sizeof(record->selection_sha256)) ||
         !line(&cursor, record->definition_sha256, sizeof(record->definition_sha256)) ||
         !line(&cursor, record->state, sizeof(record->state)) || *cursor) return 0;
-    int length = encode(record, canonical);
+    int length = branespace_consumer_record_encode(record, canonical);
     return length > 0 && (size_t)length == size && !memcmp(raw, canonical, size);
 }
 
@@ -192,7 +193,7 @@ static int read_record(int directory, const char *name, struct brane_package_con
         offset += (size_t)count;
     }
     raw[offset] = '\0';
-    if (!decode(raw, offset, record) || record->uid != before.st_uid || !record_name(record, expected) ||
+    if (!branespace_consumer_record_decode(raw, offset, record) || record->uid != before.st_uid || !record_name(record, expected) ||
         strcmp(expected, name) || fstat(fd, &after) || !same(&before, &after) ||
         before.st_mode != after.st_mode || before.st_uid != after.st_uid || after.st_nlink != 1 ||
         before.st_size != after.st_size || before.st_mtim.tv_sec != after.st_mtim.tv_sec ||
@@ -205,8 +206,32 @@ done:
 
 static int equal(const struct brane_package_consumer *a, const struct brane_package_consumer *b) {
     char left[BRANE_CONSUMER_RECORD_LIMIT], right[BRANE_CONSUMER_RECORD_LIMIT];
-    int size = encode(a, left);
-    return size && encode(b, right) == size && !memcmp(left, right, (size_t)size);
+    int size = branespace_consumer_record_encode(a, left);
+    return size && branespace_consumer_record_encode(b, right) == size && !memcmp(left, right, (size_t)size);
+}
+
+int branespace_consumer_registry_observe(const char *application, const char *registration,
+    struct brane_package_consumer *record) {
+    if (getuid() == 0 || !record || !registration || strncmp(registration, "ai.branespace.desktop.", 22) ||
+        !lower_hex(registration + 22, 24)) return BRANE_CONSUMERS_UNAVAILABLE;
+    struct brane_consumer_snapshot held;
+    int result = lock_registry(application, &held);
+    if (result != BRANE_CONSUMERS_OK) goto done;
+    char name[80], temporary[90];
+    struct stat facts;
+    snprintf(name, sizeof(name), "%u-%s", (unsigned)getuid(), registration);
+    snprintf(temporary, sizeof(temporary), "%s.next", name);
+    if (fstatat(held.directory, temporary, &facts, AT_SYMLINK_NOFOLLOW) != -1 || errno != ENOENT) {
+        result = BRANE_CONSUMERS_UNSETTLED; goto done;
+    }
+    if (fstatat(held.directory, name, &facts, AT_SYMLINK_NOFOLLOW)) {
+        result = errno == ENOENT ? BRANE_CONSUMERS_ABSENT : BRANE_CONSUMERS_UNAVAILABLE;
+        goto done;
+    }
+    if (!read_record(held.directory, name, record)) result = BRANE_CONSUMERS_CHANGED;
+done:
+    branespace_consumer_registry_release(&held);
+    return result;
 }
 
 static int transition(const struct brane_package_consumer *before, const struct brane_package_consumer *after) {
@@ -245,7 +270,7 @@ int branespace_consumer_registry_change(const char *application,
     if (!after) {
         if (unlinkat(held.directory, name, 0) || fsync(held.directory)) goto done;
     } else {
-        int size = encode(after, raw);
+        int size = branespace_consumer_record_encode(after, raw);
         fd = openat(held.directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
         if (fd < 0 || fchmod(fd, 0600)) goto done;
         size_t offset = 0;
@@ -307,7 +332,7 @@ static int scan(struct brane_consumer_snapshot *snapshot) {
     brane_sha256_update(&hash, schema, sizeof(schema) - 1);
     for (size_t i = 0; i < snapshot->count; i++) {
         char raw[BRANE_CONSUMER_RECORD_LIMIT];
-        int size = encode(&snapshot->records[i], raw);
+        int size = branespace_consumer_record_encode(&snapshot->records[i], raw);
         if (!size) goto done;
         brane_sha256_update(&hash, raw, (size_t)size);
     }

@@ -111,8 +111,13 @@ def _run_owned(
             # or failed startup. Only explicit start/open clears this latch.
             return 0
         if paths.platform == "linux":
+            from branespace.app.runtime.custody.registrations import SharedPackageRegistration
+
             from .systemd import SystemdUserService
 
+            shared = SharedPackageRegistration.for_selection(paths, selection)
+            if shared is not None:
+                shared.require_active()
             SystemdUserService(paths).require_login_profile()
         floor = time.time() - START_WINDOW_SECONDS
         attempts = [stamp for stamp in state["attempts"] if stamp > floor]

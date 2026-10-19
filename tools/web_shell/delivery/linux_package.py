@@ -32,6 +32,34 @@ COMMAND = Path("/usr/bin/branespace-rd")
 MENU = Path("/usr/share/applications/branespace-rd.desktop")
 
 
+def initialize_consumers_script() -> str:
+    """Fixed native initialization only; never run Python as the package owner."""
+    return (
+        "set -eu\n"
+        f'result=$("{TARGET}/bin/branespace" --branespace-package-consumers initialize)\n'
+        'if [ "$result" != 1 ]; then\n'
+        "    printf '%s\\n' 'Branespace package registration could not be initialized.' >&2\n"
+        "    exit 1\n"
+        "fi\n"
+    )
+
+
+def deb_postinst() -> str:
+    return (
+        '#!/bin/sh\nset -eu\ncase "${1-}" in\n'
+        "    configure) ;;\n"
+        "    abort-upgrade|abort-remove|abort-deconfigure) exit 0 ;;\n"
+        "    *) exit 1 ;;\n"
+        "esac\n" + initialize_consumers_script()
+    )
+
+
+def rpm_scripts() -> str:
+    # --scripts exposes both the interpreter and every executable scriptlet.
+    # Admit precisely this block; additional hooks/interpreters remain rejected.
+    return "postinstall scriptlet (using /bin/sh):\n" + initialize_consumers_script()
+
+
 def coordinates(app: Path) -> dict:
     """Project the already selected v2 Linux requirements without widening them."""
 
@@ -93,6 +121,7 @@ BuildArch: {arch}
 AutoReqProv: no
 Requires: glibc >= {facts["glibc_minimum"]}, systemd >= {facts["systemd_minimum"]}
 Requires: libgcc, libstdc++, zlib, libX11, libXft, fontconfig, freetype, libXrender, xdg-utils, dbus-daemon
+Requires: /bin/sh
 
 %description
 Private initial-install R&D only; not qualified or eligible for distribution.
@@ -105,6 +134,8 @@ cp -a --no-preserve=ownership "$RPM_SOURCE_DIR/payload" "%{{buildroot}}{TARGET}"
 ln -s "{TARGET}/bin/branespace" "%{{buildroot}}{COMMAND}"
 install -m 644 "$RPM_SOURCE_DIR/branespace-rd.desktop" "%{{buildroot}}{MENU}"
 
+%post -p /bin/sh
+{initialize_consumers_script()}
 %files
 %defattr(-,root,root,-)
 {TARGET}
@@ -193,12 +224,17 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         raise ReleaseValidationError("RPM build did not produce exactly one package")
     package = packages[0]
     for query in ("scripts", "triggers"):
-        if run_step(
-            ["/usr/bin/rpm", "-qp", "--" + query, str(package)],
-            workspace=workspace,
-            label="rpm-" + query,
-        ).strip():
-            raise ReleaseValidationError("RPM contains runtime scripts or triggers")
+        observed = (
+            run_step(
+                ["/usr/bin/rpm", "-qp", "--" + query, str(package)],
+                workspace=workspace,
+                label="rpm-" + query,
+            )
+            .decode()
+            .strip()
+        )
+        if observed != (rpm_scripts().strip() if query == "scripts" else ""):
+            raise ReleaseValidationError("RPM contains unadmitted runtime scripts or triggers")
     provides = (
         run_step(
             ["/usr/bin/rpm", "-qp", "--provides", str(package)],
@@ -270,6 +306,8 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     _write(control / "control", deb_control(facts), public=True)
     checksums = _debian_checksums(payload)
     _write(control / "md5sums", checksums, public=True)
+    _write(control / "postinst", deb_postinst(), public=True)
+    (control / "postinst").chmod(0o755)
     # Ancestor directories belong to the OS; no private-mode /opt or /usr in the archive.
     for name in (".", "opt", "usr", "usr/bin", "usr/share", "usr/share/applications"):
         (payload / name).chmod(0o755)
@@ -294,12 +332,14 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         workspace=workspace,
         label="deb-extract",
     )
-    if set(p.name for p in (extracted / "DEBIAN").iterdir()) != {"control", "md5sums"}:
+    if set(p.name for p in (extracted / "DEBIAN").iterdir()) != {"control", "md5sums", "postinst"}:
         raise ReleaseValidationError("Debian archive contains unexpected maintainer files")
     if (extracted / "DEBIAN/control").read_text() != deb_control(facts):
         raise ReleaseValidationError("Debian archive metadata changed")
     if (extracted / "DEBIAN/md5sums").read_text() != checksums:
         raise ReleaseValidationError("Debian archive checksums changed")
+    if (extracted / "DEBIAN/postinst").read_text() != deb_postinst():
+        raise ReleaseValidationError("Debian archive initialization changed")
     expected = {str(TARGET.relative_to("/") / name) for name in selected} | {
         "opt",
         "usr",
@@ -309,6 +349,7 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         "DEBIAN",
         "DEBIAN/control",
         "DEBIAN/md5sums",
+        "DEBIAN/postinst",
         str(COMMAND.relative_to("/")),
         str(MENU.relative_to("/")),
     }
@@ -369,7 +410,7 @@ def prepare(*, app: Path, workspace: Path, expected_sha256: str, package_format:
             "application_sha256": expected_sha256,
             "application_entries": len(selected),
             "archive_payload_verified": True,
-            "runtime_scripts_absent": True,
+            "package_consumer_initialization_only": True,
             "release_admission_executed": False,
             **facts,
         }
