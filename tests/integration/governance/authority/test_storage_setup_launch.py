@@ -304,7 +304,12 @@ class StorageSetupRoutingTests(unittest.TestCase):
             persist_installed_runtime_metadata(
                 home, InstalledRuntimeMetadata.create(shell_port=5173)
             )
-            for name in ("installed-runtime.lock", "core-runtime.lock", "core-storage.lock"):
+            for name in (
+                "installed-runtime.lock",
+                "core-runtime.lock",
+                "core-runtime-admission.lock",
+                "core-storage.lock",
+            ):
                 path = home / "config" / name
                 path.touch(mode=0o600)
             self.assertTrue(is_storage_setup_launch(home))

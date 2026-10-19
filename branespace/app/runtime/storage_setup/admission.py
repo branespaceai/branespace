@@ -15,7 +15,12 @@ from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 # before a provider is selected. They are bookkeeping, not storage evidence.
 _LAUNCHER_LOCKS = frozenset(
     Path("config") / name
-    for name in ("installed-runtime.lock", "core-runtime.lock", "core-storage.lock")
+    for name in (
+        "installed-runtime.lock",
+        "core-runtime.lock",
+        "core-runtime-admission.lock",
+        "core-storage.lock",
+    )
 )
 _LAUNCHER_METADATA = Path("config") / INSTALLED_RUNTIME_FILENAME
 

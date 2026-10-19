@@ -1710,3 +1710,50 @@ closed presentation, non-replay and unchanged provider boundaries. Scoped Ruff,
 formatting, whitespace and unchanged structural checks pass for all four affected
 code parents. No performance, native Windows, exhaustive or qualification gate was
 run for this correction.
+
+### Exclusive storage custody through native update handoff — 2026-10-19
+
+The settled macOS supervisor now transfers exclusive selected-storage custody
+to its native update holder. Ordinary runtime and maintenance admission stay
+blocked through helper exec and installer loss. This replaces the earlier R&D
+holder's shared storage gate; it does not grant the holder SQL, DDL, candidate
+execution or a Python maintenance token. Core/Shell children must settle through
+the existing exact update protocol before this transition is attempted.
+
+The transition uses a content-free `core-runtime-admission.lock` alongside the
+existing runtime lock. Ordinary POSIX admissions share that interlock only while
+obtaining their runtime/maintenance lock. The stopped updater holds it exclusively
+while converting the existing storage lock. Existing readers postpone conversion;
+failed conversion restores the original shared lock before reopening admission.
+If even that restoration fails, admission remains closed and further export is
+refused. Failed descriptor export retains exclusive custody. The native C holder
+requires an already-exclusive inherited lock and refuses shared handles without
+converting them. The previous unused shared-export API is removed.
+
+This is needed because [Apple's documented `flock` conversion semantics](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/flock.2.html)
+permit releasing the old lock before acquiring the new one. The separate admission
+interlock excludes cooperating entrants across that gap without serializing
+ordinary runtime readers throughout their lifetime. Blank-home recognition admits
+the new empty launcher bookkeeping; unknown/nonempty state remains explicit recovery.
+
+Python 3.14 `-B -m unittest -v` ran
+`tests.unit.app.development.test_storage_runtime_admission`,
+`tests.integration.governance.authority.test_storage_setup_launch`, and
+`tests.unit.release.web_shell_delivery.test_native_application_guard`:
+**54 passed in 30.518 seconds**, recorded in
+`/private/tmp/brane-native-exclusive-handoff.log`. Coverage includes a controlled
+lock-conversion gap challenged by a separate Python process, live competing
+readers, changed lock identity, exhausted descriptor export, ordinary setup and
+the compiled C/Swift two-Core handoff. After installer loss, both real native
+holders exclude new runtime and maintenance admission. No production home or
+database was changed.
+
+The challenge pass additionally injected failure of both conversion and shared
+lock recovery, then proved admission remained closed. That test plus
+`tests.architecture.application.test_desktop_service_boundary` passed **11 tests
+in 0.018 seconds**, recorded in `/private/tmp/brane-exclusive-handoff-challenge.log`.
+Ruff, formatting, whitespace and unchanged structure checks pass for all seven
+affected code parents. Native Windows and Linux execution of this transition,
+new-owner handle adoption, storage admission through that owner, automatic restart
+and the combined update workflow remain outstanding. No benchmark, release pin,
+signed artifact or qualification gate was produced.

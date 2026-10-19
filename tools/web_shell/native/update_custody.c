@@ -1,4 +1,5 @@
 #include "update_custody.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <libproc.h>
@@ -47,6 +48,18 @@ static int named_gate(int directory, int descriptor, const char *name) {
         S_ISREG(opened.st_mode) && opened.st_uid == getuid() &&
         (opened.st_mode & 07777) == 0600 && opened.st_nlink == 1 &&
         opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+}
+
+static int exclusive_gate(int directory, int descriptor, const char *name) {
+    if (!named_gate(directory, descriptor, name)) return 0;
+    int probe = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (probe < 0) return 0;
+    int held = named_gate(directory, probe, name) &&
+        flock(probe, LOCK_SH | LOCK_NB) == -1 && errno == EWOULDBLOCK;
+    close(probe);
+    /* Require pre-existing exclusive custody, then prove it belongs to this
+     * inherited open-file description. Never upgrade a shared lock here. */
+    return held && !flock(descriptor, LOCK_EX | LOCK_NB);
 }
 
 static int listener(int descriptor, int family) {
@@ -104,8 +117,8 @@ int branespace_validate_update_custody(int directory, int runtime, int storage,
         !S_ISSOCK(socket.st_mode) || socket.st_uid != getuid() || (socket.st_mode & 07777) != 0600)
         return -8;
     /* Same inherited open-file descriptions: no unlock/reopen window. */
-    if (flock(runtime, LOCK_EX | LOCK_NB)) return -9;
-    return flock(storage, LOCK_SH | LOCK_NB) ? -10 : 1;
+    if (!exclusive_gate(directory, runtime, "installed-runtime.lock")) return -9;
+    return exclusive_gate(directory, storage, "core-runtime.lock") ? 1 : -10;
 }
 
 int branespace_update_control_client(int client) {

@@ -277,23 +277,6 @@ assert not any(name.split('.')[0] in blocked for name in sys.modules)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
-    def test_shared_native_export_survives_context_exit_without_granting_maintenance(self):
-        from branespace.bootstrap.storage.runtime import require_storage_maintenance
-
-        with personal_storage_runtime(self.home) as custody:
-            with self.assertRaises(CoreStorageUnavailable):
-                require_storage_maintenance(custody, self.home)
-            directory, descriptor = custody.duplicate_native_handles()
-        try:
-            self.assert_runtime_held()
-            with self.assertRaises(CoreStorageUnavailable):
-                custody.duplicate_native_handles()
-        finally:
-            os.close(descriptor)
-            os.close(directory)
-        self.assert_runtime_released()
-
-    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
     def test_installed_gate_export_survives_context_exit_and_closed_owner_cannot_reexport(self):
         from branespace.app.runtime.web_shell.installed_endpoints import (
             _acquire_installed_runtime_lock,
@@ -314,3 +297,141 @@ assert not any(name.split('.')[0] in blocked for name in sys.modules)
             os.close(descriptor)
         with _acquire_installed_runtime_lock(self.home):
             pass
+
+    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
+    def test_native_update_export_retains_exclusive_storage_after_runtime_context_exit(self):
+        from branespace.bootstrap.storage.runtime import require_storage_maintenance
+
+        with personal_storage_runtime(self.home) as custody:
+            directory, descriptor = custody.duplicate_native_update_handles()
+            with self.assertRaises(CoreStorageUnavailable):
+                require_storage_maintenance(custody, self.home)
+            with self.assertRaises(CoreStorageUnavailable):
+                custody.duplicate_native_update_handles()
+        try:
+            for enter in (personal_storage_runtime, personal_storage_maintenance):
+                with (
+                    self.subTest(enter=enter.__name__),
+                    self.assertRaises(CoreStorageUnavailable),
+                    enter(self.home),
+                ):
+                    self.fail("ordinary admission overlapped native update custody")
+            with self.assertRaises(CoreStorageUnavailable):
+                custody.duplicate_native_update_handles()
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+        self.assert_runtime_released()
+
+    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
+    def test_update_cannot_upgrade_while_an_existing_reader_is_live(self):
+        with personal_storage_runtime(self.home) as custody:
+            with personal_storage_runtime(self.home), self.assertRaises(CoreStorageUnavailable):
+                custody.duplicate_native_update_handles()
+            # Failed conversion must restore shared custody before admitting
+            # any new process, including when the OS released the old lock.
+            self.assert_runtime_held()
+        self.assert_runtime_released()
+
+    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
+    def test_new_processes_cannot_enter_the_native_conversion_gap(self):
+        import fcntl
+
+        original = fcntl.flock
+        observed = []
+        probe = """
+from pathlib import Path
+import sys
+from branespace.bootstrap.storage.runtime import personal_storage_runtime, personal_storage_maintenance
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+for enter in (personal_storage_runtime, personal_storage_maintenance):
+    try:
+        with enter(Path(sys.argv[1]), require_existing=True):
+            raise AssertionError('process entered conversion gap')
+    except CoreStorageUnavailable:
+        pass
+print('BLOCKED')
+"""
+        with personal_storage_runtime(self.home) as custody:
+
+            def conversion(descriptor, mode):
+                if descriptor == custody._descriptor and mode == fcntl.LOCK_EX | fcntl.LOCK_NB:
+                    original(descriptor, fcntl.LOCK_UN)
+                    result = subprocess.run(
+                        [sys.executable, "-B", "-c", probe, str(self.home)],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    observed.append(result.stdout.strip())
+                return original(descriptor, mode)
+
+            with patch.object(fcntl, "flock", side_effect=conversion):
+                directory, descriptor = custody.duplicate_native_update_handles()
+            os.close(descriptor)
+            os.close(directory)
+            self.assertEqual(observed, ["BLOCKED"])
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_runtime(self.home):
+                self.fail("update lost exclusive custody after conversion")
+        self.assert_runtime_released()
+
+    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
+    def test_changed_admission_inode_refuses_conversion_and_preserves_runtime_lock(self):
+        from branespace.bootstrap.storage.runtime import RUNTIME_ADMISSION_FILENAME
+
+        with personal_storage_runtime(self.home) as custody:
+            admission = self.home / "config" / RUNTIME_ADMISSION_FILENAME
+            admission.rename(admission.with_suffix(".retained"))
+            admission.touch(mode=0o600)
+            with self.assertRaises(CoreStorageUnavailable):
+                custody.duplicate_native_update_handles()
+            self.assert_runtime_held()
+
+    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
+    def test_failed_native_export_after_upgrade_keeps_exclusion(self):
+        with personal_storage_runtime(self.home) as custody:
+            with (
+                patch("os.dup", side_effect=OSError("synthetic descriptor exhaustion")),
+                self.assertRaises(CoreStorageUnavailable),
+            ):
+                custody.duplicate_native_update_handles()
+            for enter in (personal_storage_runtime, personal_storage_maintenance):
+                with (
+                    self.subTest(enter=enter.__name__),
+                    self.assertRaises(CoreStorageUnavailable),
+                    enter(self.home),
+                ):
+                    self.fail("export failure released storage exclusion")
+            with self.assertRaises(CoreStorageUnavailable):
+                custody.duplicate_native_update_handles()
+        self.assert_runtime_released()
+
+    @unittest.skipUnless(os.name == "posix", "Native POSIX descriptor custody")
+    def test_failed_conversion_and_lock_recovery_keep_admission_closed(self):
+        import fcntl
+
+        original = fcntl.flock
+        with personal_storage_runtime(self.home) as custody:
+
+            def fail_conversion(descriptor, mode):
+                if descriptor == custody._descriptor:
+                    original(descriptor, fcntl.LOCK_UN)
+                    raise OSError("synthetic lock failure")
+                return original(descriptor, mode)
+
+            with (
+                patch.object(fcntl, "flock", side_effect=fail_conversion),
+                self.assertRaises(CoreStorageUnavailable),
+            ):
+                custody.duplicate_native_update_handles()
+            for enter in (personal_storage_runtime, personal_storage_maintenance):
+                with (
+                    self.subTest(enter=enter.__name__),
+                    self.assertRaises(CoreStorageUnavailable),
+                    enter(self.home),
+                ):
+                    self.fail("uncertain conversion released the admission interlock")
+            with self.assertRaises(CoreStorageUnavailable):
+                custody.duplicate_native_update_handles()
+        self.assert_runtime_released()

@@ -637,7 +637,10 @@ class NativeApplicationGuardTests(unittest.TestCase):
         import time
 
         from branespace.app.runtime.custody.updates import InstanceUpdateGroup
-        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.bootstrap.storage.runtime import (
+            personal_storage_maintenance,
+            personal_storage_runtime,
+        )
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         homes = Path(
@@ -720,8 +723,13 @@ class NativeApplicationGuardTests(unittest.TestCase):
         self.assertEqual(group.inspect(), "stopped")
         for home, owner in zip(running, owners, strict=True):
             self.assertIsNone(owner.poll())
-            with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
-                self.fail("installer loss released the instance's private storage custody")
+            for enter in (personal_storage_runtime, personal_storage_maintenance):
+                with (
+                    self.subTest(enter=enter.__name__),
+                    self.assertRaises(CoreStorageUnavailable),
+                    enter(home),
+                ):
+                    self.fail("installer loss released the instance's exclusive storage custody")
         resumed = self.start_guard(mode="resume")
         self.close_guard(resumed)
         self.assert_entry_held()
@@ -770,6 +778,43 @@ class NativeApplicationGuardTests(unittest.TestCase):
             self.assertFalse(self.marker.exists())
         finally:
             self.root.chmod(0o700)
+
+    def test_native_holder_requires_preexisting_exclusive_storage_without_upgrading(self):
+        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+        harness = self.root / "exclusive-custody.c"
+        harness.write_text(
+            '#include "update_custody.c"\n'
+            "int main(int argc,char **argv) { if(argc!=2) return 2; "
+            "int directory=open(argv[1],O_RDONLY|O_DIRECTORY|O_NOFOLLOW); "
+            "if(directory<0) return 3; "
+            'int fd=openat(directory,"core-runtime.lock",O_RDWR|O_CREAT|O_EXCL,0600); '
+            "if(fd<0 || flock(fd,LOCK_SH|LOCK_NB)) return 4; "
+            'if(exclusive_gate(directory,fd,"core-runtime.lock")) return 5; '
+            'int probe=openat(directory,"core-runtime.lock",O_RDONLY|O_NOFOLLOW); '
+            "if(probe<0 || flock(probe,LOCK_SH|LOCK_NB)) return 6; close(probe); "
+            "if(flock(fd,LOCK_EX|LOCK_NB)) return 7; "
+            'return exclusive_gate(directory,fd,"core-runtime.lock") ? 0 : 8; }\n'
+        )
+        executable = self.root / "exclusive-custody"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-I",
+                str(native),
+                str(harness),
+                "-o",
+                str(executable),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        result = subprocess.run([str(executable), str(self.root)], capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_failed_durable_flush_leaves_an_attention_hold(self):
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"

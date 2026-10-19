@@ -76,7 +76,7 @@ class NativeUpdateHandoff:
             # This validates the existing image lease and marks it close-on-exec;
             # it stays held until exec succeeds. No early unlock or path reopen.
             application_child({})
-            directory, storage = self._storage_gate.duplicate_native_handles()
+            directory, storage = self._storage_gate.duplicate_native_update_handles()
             descriptors.extend((directory, storage))
             runtime = self._runtime_gate.duplicate_native_handle()
             descriptors.append(runtime)
