@@ -51,6 +51,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+    ModelEmbeddingVectorSpace,
 )
 from branespace.kernel.ports.memory.corpus import (
     MemoryCorpusGeneration,
@@ -453,10 +454,12 @@ def register(context):
 """
 
 
-def _insert_active_generation(fixture: _Fixture) -> None:
+def _insert_active_generation(
+    fixture: _Fixture, *, vector_space: ModelEmbeddingVectorSpace | None = None
+) -> None:
     owner = MemoryCorpusOwner(MEMORY_PLUGIN_ID, ACTIVE_SCOPE_ID)
     observation = MemoryObservationIdentity(str(uuid4()), "sha256:" + "a" * 64, str(uuid4()))
-    vector_space = fixture.embedding_binding.vector_space
+    vector_space = vector_space or fixture.embedding_binding.vector_space
     generation = MemoryCorpusGeneration(GENERATION_PIN, vector_space, fixture.settings_revision)
     dimensions = vector_space.payload["dimensions"]
     item = MemoryRetainedItem(

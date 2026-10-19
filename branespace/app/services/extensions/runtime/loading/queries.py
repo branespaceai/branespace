@@ -496,7 +496,7 @@ def _revalidate_exact_provider_runtime_route(
             or seal._registry_providers_by_capability.get(seal._identity[2])
             is not seal._registry_providers
             or len(seal._registry_providers) != seal._registry_provider_count
-            or seal._provider not in seal._registry_providers
+            or sum(candidate is seal._provider for candidate in seal._registry_providers) != 1
             or object.__getattribute__(runtime_snapshot, "activated_manifest_digests")
             is not seal._activations
             or seal._activations[seal._activation_index] is not seal._activation

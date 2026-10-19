@@ -10,9 +10,9 @@ from .profile_scoped_plan_admission_support import (
     Any,
     Callable,
     MemoryActiveGenerationPinResolverReference,
+    MemoryCorpusUnavailable,
     MemoryLimitsProfile,
     MemoryPolicyProfile,
-    MemoryProviderDatabaseUnavailable,
     Path,
     _admit_memory_observe_profile_participant,
     _admit_memory_observe_profile_plan,
@@ -354,11 +354,8 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
             self.assertIsNotNone(retained_database)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 _ = retained_context.provider_database
-            with self.assertRaises(MemoryProviderDatabaseUnavailable):
-                retained_database.fetch_one(
-                    "SELECT generation_pin FROM active_generations WHERE memory_scope_id = ?",
-                    (pin_fixtures.EMPTY_SCOPE_ID,),
-                )
+            with self.assertRaises(MemoryCorpusUnavailable):
+                retained_database.snapshot()
             self.assertFalse(fixture.pin.memory_handler_log.exists())
             self.assertFalse(fixture.pin.model_handler_log.exists())
 
@@ -446,8 +443,8 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
             self.assertFalse(model_call_log.exists())
             admitted._revoke()
 
-    def test_lane_one_provider_source_or_handler_drift_revokes_both_lanes(self) -> None:
-        for drift_kind in ("provider", "source", "handler"):
+    def test_lane_one_provider_lifecycle_or_handler_drift_revokes_both_lanes(self) -> None:
+        for drift_kind in ("provider", "lifecycle", "handler"):
             with self.subTest(drift_kind=drift_kind), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = profile_fixtures._build_fixture(Path(tmpdir))
                 selections = _profile_recall_selections(fixture)
@@ -604,7 +601,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
                 self.assertFalse(fixture.pin.model_handler_log.exists())
 
     def test_later_lane_options_callback_cannot_drift_an_earlier_lane(self) -> None:
-        for drift_kind in ("source", "provider"):
+        for drift_kind in ("lifecycle", "provider"):
             with self.subTest(drift_kind=drift_kind), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = _build_profile_pin_fixture(
                     Path(tmpdir),

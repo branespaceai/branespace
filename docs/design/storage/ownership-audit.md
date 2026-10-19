@@ -1478,3 +1478,33 @@ Four direct importers of the obsolete private migration module remain: its own
 test and three helpers belonging to rejected ADR-120's test-only proof. A separate
 active-generation fixture still had indirect private-helper references; its
 selected-interface conversion is in progress. These are focused R&D results.
+
+### Selected Memory plan admission — 2026-10-19
+
+Active-generation compatibility and inert-admission cases now seed and inspect
+real selected-corpus generations through typed storage interfaces. A retained
+facet is checked through `snapshot()` after expiry, without private SQL. The old
+byte-for-byte source hash test was retired: it pinned the pre-conversion
+implementation rather than a contract. Behavior checks still cover exact routes,
+vector-space drift, inert admission, disclosure custody and lifecycle changes.
+Two multi-lane cases now commit an actual plugin disable; an unloaded source edit
+does not replace the admitted runtime release under ADR-016/118/159.
+
+These checks also reproduced a real exact-route regression. Set membership used
+value equality and therefore accepted an identity-distinct provider descriptor.
+Revalidation now requires the captured descriptor itself, consistently with the
+other captured route references. The Memory and retention-model replacement
+cases fail before any semantic callback or external effect.
+
+Python 3.14 `-B -m unittest -v` ran:
+
+- `tests.integration.memory.profile_routing.plan_admission.test_memory_profile_scoped_plan_admission`
+- `tests.integration.models.embedding.test_model_embedding_cross_seal_identity`
+- `tests.integration.models.embedding.test_model_embedding_profile_scoped_route_currentness`
+
+**43 passed in 75.149 seconds**. Evidence is
+`/private/tmp/brane-profile-pin-selected-final.log`; the preceding failures are
+in `/private/tmp/brane-profile-pin-selected-regression.log`. Scoped Ruff, format,
+whitespace and the unchanged structure checker passed for the runtime loading,
+plan-admission and Memory-provider support directories. This is focused R&D;
+no release or compatibility evidence was regenerated.

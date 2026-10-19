@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import inspect
 import json
 import tempfile
 from collections.abc import Callable
@@ -16,6 +14,7 @@ from uuid import UUID, uuid4
 from branespace.app.services.agents.runs.memory_aware.bindings import (
     _prepare_agent_run_memory_aware_outer_prebinding,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.extensions.runtime import (
     MemoryActiveGenerationPinResolverReference,
@@ -128,52 +127,6 @@ from tests.support.memory.providers import plugin as pin_fixtures
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import sqlite_storage_provider
 
-_GENERIC_SOURCE_HASHES = {
-    "_admit_memory_recall_plan": (
-        "38b5e13e36b9af551b01810f94cdc12c78ece7aec7b83357dc7c83645adfacf9"
-    ),
-    "_admit_memory_observe_plan": (
-        "48d71028004181169fb9a0c31aaaf517758a62851c2df8bcfa22a6129fb48cff"
-    ),
-    "_admit_memory_recall_participant": (
-        "65be7e8e4979ea5a175efce4c60d81d64b1f38a3baeb2199dc074da4ecf422e9"
-    ),
-    "_admit_memory_observe_participant": (
-        "86491863c5ff6048b58f24329adabd0fcdb22daf003b7398604acdad2b2f8f0e"
-    ),
-    "_resolve_prebinding_runtime_evidence": (
-        "4d9f7cf57382525cd3cb05527f9738b22948764d9d77022a412baf3c3c5d2c6d"
-    ),
-    "_materialize_memory_recall_participant": (
-        "4bc1c23c8e79c883e73387e12da2adcf3d10d3f10e7eac71fb132ea098be4a52"
-    ),
-    "_materialize_memory_observe_participant": (
-        "32d7e568022cba9e3c751cbfcc49d26fa15bd2c9f47352d81f053e1defb41d43"
-    ),
-    "_certify_unpinned_memory_recall_participant": (
-        "d9e7321e34b97e2fb22c475163b0787c7146b5267cc480d73a86ffb3cf47f439"
-    ),
-    "_certify_unpinned_memory_observe_participant": (
-        "5460a23f78b2aa89fe2ad2a8b8e028cd6de58b62506677205a5a77dc68826d7e"
-    ),
-    "_resolve_active_generation_pin": (
-        "2a487e7b7cd558096447d4fc9a89bfd2e6a7131009e2148875b4eb0496235270"
-    ),
-}
-
-_GENERIC_FUNCTION_OWNERS = {
-    "_admit_memory_recall_plan": active_generation_plan_admission,
-    "_admit_memory_observe_plan": active_generation_plan_admission,
-    "_admit_memory_recall_participant": active_generation_plan_admission,
-    "_admit_memory_observe_participant": active_generation_plan_admission,
-    "_resolve_prebinding_runtime_evidence": active_generation_binding_resolution,
-    "_materialize_memory_recall_participant": (active_generation_participant_materialization),
-    "_materialize_memory_observe_participant": (active_generation_participant_materialization),
-    "_certify_unpinned_memory_recall_participant": (active_generation_participant_materialization),
-    "_certify_unpinned_memory_observe_participant": (active_generation_participant_materialization),
-    "_resolve_active_generation_pin": active_generation_binding_resolution,
-}
-
 
 class _FatalProbe(BaseException):
     pass
@@ -273,8 +226,6 @@ __all__ = (
     "_CertifiedUnpinnedMemoryObserveParticipant",
     "_DriftControl",
     "_FatalProbe",
-    "_GENERIC_FUNCTION_OWNERS",
-    "_GENERIC_SOURCE_HASHES",
     "_HostileResolverNoise",
     "_LoggedResolverNoise",
     "_LoggedRuntimeGetattributeNoise",
@@ -320,8 +271,6 @@ __all__ = (
     "active_generation_plan_admission",
     "active_generation_profile_participant_admission",
     "asyncio",
-    "hashlib",
-    "inspect",
     "install_enable_activate_plugin",
     "load_plugin_runtime_providers",
     "MemoryOperationPlanError",
@@ -468,21 +417,15 @@ def _lane_zero_drift(
             ),
             restore=lambda: object.__setattr__(handler, "handler", original),
         )
-    if drift_kind == "source":
-        manifest_path = fixture.memory.source_root / "memory_plan_provider_1" / "plugin.json"
-        original = manifest_path.read_text(encoding="utf-8")
-
-        def mutate_source() -> None:
-            manifest = json.loads(original)
-            manifest["version"] = "9.9.9"
-            manifest_path.write_text(
-                json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
-
+    if drift_kind == "lifecycle":
         return _DriftControl(
-            mutate=mutate_source,
-            restore=lambda: manifest_path.write_text(original, encoding="utf-8"),
+            mutate=lambda: disable_plugin(
+                home=fixture.memory.app_home,
+                plugin_source_roots=(fixture.memory.source_root,),
+                plugin_id=plan_fixtures.PROVIDER_ONE_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            ),
+            restore=lambda: None,
         )
     raise AssertionError(f"unsupported drift kind: {drift_kind}")
 
@@ -562,21 +505,15 @@ def _second_provider_callback_drift(
             mutate=lambda: object.__setattr__(provider, "risk_class", RiskClass.LOW),
             restore=lambda: object.__setattr__(provider, "risk_class", original),
         )
-    if drift_kind == "source":
-        manifest_path = fixture.pin.source_root / "memory_plan_provider_2" / "plugin.json"
-        original = manifest_path.read_text(encoding="utf-8")
-
-        def mutate_source() -> None:
-            manifest = json.loads(original)
-            manifest["version"] = "9.9.9"
-            manifest_path.write_text(
-                json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
-
+    if drift_kind == "lifecycle":
         return _DriftControl(
-            mutate=mutate_source,
-            restore=lambda: manifest_path.write_text(original, encoding="utf-8"),
+            mutate=lambda: disable_plugin(
+                home=fixture.pin.app_home,
+                plugin_source_roots=(fixture.pin.source_root,),
+                plugin_id=plan_fixtures.PROVIDER_TWO_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            ),
+            restore=lambda: None,
         )
     raise AssertionError(f"unsupported later-lane drift kind: {drift_kind}")
 

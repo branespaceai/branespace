@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import closing
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
     _MemoryActiveGenerationVectorSpaceMismatch,
@@ -13,11 +14,11 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 
 from .profile_scoped_plan_admission_support import (
     _BOUNDED_LIMITS_ID,
-    _GENERIC_FUNCTION_OWNERS,
-    _GENERIC_SOURCE_HASHES,
     _PERSISTENCE_ADMITTED_POLICY_ID,
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
@@ -54,8 +55,6 @@ from .profile_scoped_plan_admission_support import (
     active_generation_binding_resolution,
     active_generation_participant_materialization,
     asyncio,
-    hashlib,
-    inspect,
     load_plugin_runtime_providers,
     memory_plan_currentness,
     mount_plugin_runtime,
@@ -73,30 +72,19 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
             root = Path(tmpdir)
             fixture = _build_profile_pin_fixture(root)
             self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
-            pin_fixtures._insert_active_generation(fixture.pin)
-            drifted_digest = "sha256:" + ("f" * 64)
+            drifted_space = ModelEmbeddingVectorSpace.from_payload(
+                {
+                    **fixture.pin.embedding_binding.vector_space.payload,
+                    "revision_id": "changed-mathematical-revision",
+                }
+            )
+            pin_fixtures._insert_active_generation(fixture.pin, vector_space=drifted_space)
+            drifted_digest = drifted_space.digest
             self.assertNotEqual(
                 drifted_digest,
                 fixture.pin.embedding_binding.vector_space_digest,
             )
-            provider_database = pin_fixtures.connect_plugin_database(
-                pin_fixtures.plugin_database_path(
-                    fixture.pin.app_home,
-                    plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,
-                )
-            )
-            try:
-                provider_database.execute(
-                    """
-                    UPDATE active_generations
-                    SET vector_space_digest = ?
-                    WHERE memory_scope_id = ?
-                    """,
-                    (drifted_digest, pin_fixtures.ACTIVE_SCOPE_ID),
-                )
-            finally:
-                provider_database.close()
-            provider_state_before = _provider_database_dump(fixture.pin.app_home)
+            provider_state_before = _provider_corpus_state(fixture.pin.app_home)
             durable_before = _durable_effect_counts(fixture.pin.app_home)
             call_paths = (
                 fixture.pin.memory_handler_log,
@@ -137,7 +125,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 durable_before,
             )
             self.assertEqual(
-                _provider_database_dump(fixture.pin.app_home),
+                _provider_corpus_state(fixture.pin.app_home),
                 provider_state_before,
             )
 
@@ -151,7 +139,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
             try:
                 pin_fixtures._insert_active_generation(fixture.pin)
                 legacy_binding = fixture.pin.embedding_binding
-                provider_state_before = _provider_database_dump(fixture.pin.app_home)
+                provider_state_before = _provider_corpus_state(fixture.pin.app_home)
                 pin_fixtures._replace_embedding_provider_release(
                     fixture.pin,
                     change_included_artifact=False,
@@ -243,7 +231,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                     )
 
                 self.assertEqual(
-                    _provider_database_dump(fixture.pin.app_home),
+                    _provider_corpus_state(fixture.pin.app_home),
                     provider_state_before,
                 )
                 self.assertFalse(fixture.pin.memory_handler_log.exists())
@@ -839,15 +827,6 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
             self.assertFalse(fixture.pin.memory_handler_log.exists())
             self.assertFalse(fixture.pin.model_handler_log.exists())
 
-    def test_generic_active_pin_functions_remain_byte_exact(self) -> None:
-        actual = {
-            name: hashlib.sha256(
-                inspect.getsource(getattr(_GENERIC_FUNCTION_OWNERS[name], name)).encode()
-            ).hexdigest()
-            for name in _GENERIC_SOURCE_HASHES
-        }
-        self.assertEqual(actual, _GENERIC_SOURCE_HASHES)
-
 
 def _durable_effect_counts(app_home: Path) -> tuple[int, ...]:
     with closing(connect_existing_database(database_path(app_home))) as connection:
@@ -865,14 +844,17 @@ def _durable_effect_counts(app_home: Path) -> tuple[int, ...]:
         )
 
 
-def _provider_database_dump(app_home: Path) -> str:
-    connection = pin_fixtures.connect_plugin_database(
-        pin_fixtures.plugin_database_path(
-            app_home,
-            plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,
+def _provider_corpus_state(app_home: Path):
+    if (app_home / "data" / "plugins").exists():
+        raise AssertionError("Generation fixture created a private database")
+    owner = MemoryCorpusOwner(pin_fixtures.MEMORY_PLUGIN_ID, pin_fixtures.ACTIVE_SCOPE_ID)
+    provider = select_core_storage(app_home).conversation_storage()
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        snapshot = session.memory_corpus.snapshot(owner=owner)
+        rows = session.memory_corpus.read_page(
+            owner=owner,
+            generation_pin=snapshot.generation.generation_pin,
+            high_water_sequence=snapshot.high_water_sequence,
+            exclude_causal_id="fixture-inspection",
         )
-    )
-    try:
-        return "\n".join(connection.iterdump())
-    finally:
-        connection.close()
+        return snapshot, rows
