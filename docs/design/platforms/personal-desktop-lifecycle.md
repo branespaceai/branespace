@@ -11592,3 +11592,50 @@ release qualification. The hook is not shipped/enabled in a package yet. Its
 native coordinator must still bind candidate verification, per-user preparation,
 the application hold and exact completion. DNF's corresponding interface and
 the complete update/uninstall workflow remain to be exercised.
+
+## R&D checkpoint: DNF5 candidate and removal hook (2026-10-19)
+
+Actual DNF5/libdnf5 5.4.6 on the disposable Fedora 44 arm64 fixture now passes the
+corresponding native-manager experiment. A small test-only C++ plugin uses
+libdnf5's `pre_transaction` callback and the package's `get_package_path()` API.
+The callback obtains the actual local archive path, including the downloaded
+cache path for a repository package; it does not reconstruct a path from repository
+metadata. The documented [DNF5 workflow](https://dnf5.readthedocs.io/en/latest/dnf5_workflow.html)
+places this callback after download/signature checking and the RPM transaction
+test, before the RPM transaction. The native
+[plugin interface](https://dnf5.readthedocs.io/en/latest/tutorial/plugins/libdnf5-plugins.html)
+provides the integration point without loading application Python as root.
+
+Both local-file and loopback-repository cases build tiny inert RPMs, install
+version 1 and read the exact version-2 archive while version 1 remains installed.
+The bytes captured inside the callback match the candidate hash. A native stop
+request prevents the upgrade before its scriptlet or payload change; a separate
+allowed invocation reaches version 2 and reports completion afterward. Rejected
+removal preserves both files and the RPM database entry, before its removal
+scriptlet. A separate allowed removal retires the inert package and reaches the
+completion callback. APT's focused scenario now also explicitly checks its
+database entry after rejected removal.
+
+```text
+/usr/local/bin/docker exec -e BRANESPACE_DISPOSABLE_PACKAGE_TEST=1 \
+  branespace-rpm-fedora-rd-20261016 /usr/bin/python3 -I -B -c \
+  'import sys,unittest;sys.path.insert(0,"/var/tmp/branespace-dnf-hook-20261019");unittest.main(module=None,argv=["unittest","-v","test_dnf_candidate"])'
+```
+
+The **2** native DNF scenarios passed in 2.7 seconds, and the final APT scenario
+passed in 0.7 seconds. The native fixture compiles with `-Wall -Wextra -Werror`;
+Ruff, formatting, diff and affected directory structure checks passed. Native logs
+are retained in `/private/tmp/branespace-linux-consumers-20261019/`. Standard
+Fedora build tools were installed only in this disposable container. It had no
+network connection or host mounts during the scenarios; its inert package was
+removed and the container stopped afterward. The hook is loaded only by the
+explicit test command's temporary configuration, never globally.
+
+These are deliberately unsigned, synthetic manager-interface tests. Signature
+checks are disabled only for these test packages; they do not change the admitted
+signed-feed bootstrap or establish authentication evidence. No Branespace runtime,
+user database, qualified artifact, compatibility pin or public feed was changed.
+DNF4 and complete Branespace update/uninstall coordination remain unverified. The
+next implementation can use these demonstrated native hooks to stage the exact
+candidate, prepare same-user consumers, retain the application hold and finish
+registration/restart; a hook's return code alone does not prove that workflow.

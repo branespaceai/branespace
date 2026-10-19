@@ -147,6 +147,9 @@ class AptCandidateTests(unittest.TestCase):
         self.assertTrue((self.workspace / "removal-observed").exists())
         self.assertFalse((self.workspace / "prerm-ran").exists())
         self.assertEqual(installed.read_text(), "2")
+        self.assertEqual(
+            self.run_command("dpkg-query", "-W", "-f=${Version}", "branespace-hook-test"), "2"
+        )
         self.workspace.joinpath("reject").unlink()
         self.run_command(*apt, "-c", str(config), "purge", "branespace-hook-test")
         self.assertTrue((self.workspace / "prerm-ran").exists())
