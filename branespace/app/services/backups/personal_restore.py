@@ -30,6 +30,7 @@ from branespace.bootstrap.storage.restore import (
     settle_restore_record,
 )
 from branespace.bootstrap.storage.runtime import (
+    StorageMaintenanceCustody,
     personal_storage_maintenance,
     require_storage_maintenance,
 )
@@ -39,20 +40,29 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 @contextmanager
 def _owner(home, vault):
     home = resolve_home(home)
+    with (
+        personal_storage_maintenance(home) as custody,
+        _owner_under_maintenance(home, custody, vault) as owner,
+    ):
+        yield owner
+
+
+@contextmanager
+def _owner_under_maintenance(home, custody, vault):
+    require_storage_maintenance(custody, home)
     if os.name not in {"posix", "nt"}:
         raise CoreStorageUnavailable("Personal archive recovery is unsupported on this host.")
-    with personal_storage_maintenance(home) as custody:
-        selected = capture_settled_binding(home)
-        provider = _selected_provider(selected, home, fresh=True)
-        services = provider.compose(home, selected, vault)
-        if services.backup is None or services.restoration is None:
-            raise CoreStorageUnavailable("Selected storage has no personal recovery route yet.")
-        binding = read_history_binding(home, selected.identity)
-        if binding is None:
-            raise CoreStorageUnavailable("Restore requires previously enrolled backup custody.")
-        with exclusive_history(home, custody=custody, binding=binding) as anchor:
-            yield home, selected, services, custody, anchor
-            require_storage_maintenance(custody, home)
+    selected = capture_settled_binding(home)
+    provider = _selected_provider(selected, home, fresh=True)
+    services = provider.compose(home, selected, vault)
+    if services.backup is None or services.restoration is None:
+        raise CoreStorageUnavailable("Selected storage has no personal recovery route yet.")
+    binding = read_history_binding(home, selected.identity)
+    if binding is None:
+        raise CoreStorageUnavailable("Restore requires previously enrolled backup custody.")
+    with exclusive_history(home, custody=custody, binding=binding) as anchor:
+        yield home, selected, services, custody, anchor
+        require_storage_maintenance(custody, home)
 
 
 def _verify(home, selected, restoration, directory, manifest, native_tool_directory):
@@ -79,7 +89,31 @@ def _verify(home, selected, restoration, directory, manifest, native_tool_direct
 
 def verify_personal_backup(*, home, backup_directory, native_tool_directory=None, vault=None):
     """Verify a retained recovery point against this instance without replacing data."""
-    with _owner(home, vault) as (home, selected, services, _, anchor):
+    home = resolve_home(home)
+    with personal_storage_maintenance(home) as custody:
+        return verify_personal_backup_under_maintenance(
+            home=home,
+            custody=custody,
+            backup_directory=backup_directory,
+            native_tool_directory=native_tool_directory,
+            vault=vault,
+        )
+
+
+def verify_personal_backup_under_maintenance(
+    *,
+    home: Path,
+    custody: StorageMaintenanceCustody,
+    backup_directory: Path,
+    native_tool_directory: Path | None = None,
+    vault=None,
+):
+    """Verify without releasing the native owner's existing maintenance exclusion.
+
+    This grants no restoration or schema update. The owner still requires an
+    independently demonstrated recovery route for its exact update candidate.
+    """
+    with _owner_under_maintenance(home, custody, vault) as (home, selected, services, _, anchor):
         manifest = read_retained_manifest(backup_directory, anchor)
         _verify(
             home, selected, services.restoration, backup_directory, manifest, native_tool_directory

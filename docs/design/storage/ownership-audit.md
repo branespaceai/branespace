@@ -1791,3 +1791,39 @@ formatting, whitespace and structure checks pass for the three code parents.
 The native holder's replacement-worker transport and automatic restart are not
 yet connected. Jump Desktop still returns `cgWindowNotFound`; no new Windows
 result, performance measurement or release qualification is claimed.
+
+### Backup verification under retained native custody — 2026-10-19
+
+Personal backup verification now accepts an already-held maintenance scope,
+matching capture's existing native-owner entrypoint. The ordinary CLI delegates
+to the same verification after obtaining its usual stopped-instance custody.
+Neither route releases and reacquires the runtime lock between database/file
+capture and verification. Selected-adapter validation, independent backup
+provenance, exact configuration, retained review and physical-file digests remain
+required. This adds no restoration grant and does not waive schema-changing
+updates' separate demonstrated-recovery prerequisite.
+
+A disposable child process inherited the native owner's exclusive handles,
+captured a real SQLite database and a 4,194,560-byte physical artifact, then
+verified the complete backup. Its exit left both runtime and independent
+maintenance admission blocked by the original holder. After that custody ended,
+a later explicit prepare/review/apply recovery restored the original message and
+file, removed a newer message from the active history and preserved the instance
+identity. Corrupted archives fail verification without releasing the inherited
+gate; an expired token is rejected before storage selection.
+
+The new scenario initially failed because the inherited-verification entrypoint
+was absent (`/private/tmp/brane-inherited-backup-before.log`); its first two focused
+checks passed in 3.720 seconds. Python 3.14 `-B -m unittest -v` subsequently ran
+`tests.integration.substrate.restore.sqlite.test_inherited_backup.InheritedPersonalBackupTests`,
+`tests.integration.substrate.restore.sqlite.test_personal_restore.SQLitePersonalRestoreTests`,
+`tests.integration.substrate.restore.sqlite.test_personal_cli.PersonalBackupCLITests`, and
+`tests.architecture.application.test_desktop_service_boundary`:
+**30 passed in 54.744 seconds**, recorded in
+`/private/tmp/brane-inherited-backup-regression.log`. The tightened expired-token
+challenge passed separately in `/private/tmp/brane-inherited-backup-challenge.log`.
+Scoped Ruff, formatting, whitespace and structure checks pass for both code
+parents. Review covered exclusion lifetime, verification-before-return, retained
+provenance, separate restore authority and the unchanged adapter interface. The
+complete installer handoff/restart and native Windows rehearsal remain unverified;
+these are focused R&D results, not release qualification or performance evidence.
