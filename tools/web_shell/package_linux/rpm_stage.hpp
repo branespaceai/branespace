@@ -26,6 +26,9 @@ struct RpmStageResult {
 // RPM's existing native library verifies header/payload integrity; this function
 // does not supply channel/key trust, freshness or application release admission.
 RpmStageResult stage_rpm(const RpmStageRequest &request);
+// A retry may restore only the original captured whole RPM, freshly selected
+// through the manager's repository trust. No old journal confers feed trust.
+void verify_retained_rpm(const RpmStageRequest &, const std::filesystem::path &workspace);
 // Check native RPM database identity and the fixed installed DNF integration
 // before publishing application completion. No code is loaded by this check.
 void verify_rpm_installation(const RpmStageRequest &, const RpmStageResult &);

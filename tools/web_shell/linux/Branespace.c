@@ -30,7 +30,8 @@ int main(int argc, char **argv) {
     if (getuid() != geteuid() || getgid() != getegid())
         fail("Branespace cannot start through a privileged launcher.");
     if (argc > 1 && (!strcmp(argv[1], "--branespace-package-transaction") ||
-            !strcmp(argv[1], "--branespace-package-repair")))
+            !strcmp(argv[1], "--branespace-package-repair") ||
+            !strcmp(argv[1], "--branespace-package-restore")))
         branespace_package_transaction_command(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "--branespace-application-guard"))
         branespace_linux_application_guard(argc, argv);

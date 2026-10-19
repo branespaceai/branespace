@@ -1,6 +1,7 @@
 """Resume native installation custody with fresh, ordinary-account participants."""
 
 import os
+import shutil
 import subprocess
 from contextlib import closing, contextmanager
 from unittest.mock import patch
@@ -71,11 +72,11 @@ def storage_fault(home, operation, mode):
 
 
 class HeldPackageRepairTests(transaction.PackageTransactionFixture):
-    def resume(self):
+    def resume(self, *, action="--branespace-package-repair"):
         process = subprocess.Popen(
             [
                 str(self.driver),
-                "--branespace-package-repair",
+                action,
                 str(self.application),
                 str(self.candidate),
                 self.intent.owner,
@@ -171,6 +172,30 @@ class HeldPackageRepairTests(transaction.PackageTransactionFixture):
         orphan.write_bytes(b"partial prior state publication")
         self.complete()
         self.assertEqual(orphan.read_bytes(), b"partial prior state publication")
+
+    def test_manager_restores_files_under_hold_before_any_private_owner_joins(self):
+        process = self.ready()
+        self.assertEqual(self.phase(process, "stop"), "1 3")
+        self.end(process, successful=False)
+        self.application.rename(self.root / "previous")
+        before = self.observed()
+        process = self.resume(action="--branespace-package-restore")
+        self.assertEqual(self.line(process), "1 7")
+        self.assertEqual(self.observed(), before)
+        self.assertEqual(self.phase(process, "publish"), "0 -1")
+        self.end(process, successful=False)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(self.observed(), before)
+        process = self.resume(action="--branespace-package-restore")
+        self.assertEqual(self.line(process), "1 7")
+        shutil.copytree(self.candidate, self.application)
+        self.assertEqual(self.phase(process, "publish"), "1 4")
+        self.assertEqual(self.phase(process, "finish"), "1 5")
+        self.end(process)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.journal / "state").read_text(), "completed\n")
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":completed", uid=uid)
 
 
 class HeldPackageStorageRepairTests(transaction.PackageTransactionFixture):

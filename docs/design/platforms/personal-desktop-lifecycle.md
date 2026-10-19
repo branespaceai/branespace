@@ -12628,3 +12628,93 @@ changed. Ruff lint and format checks passed on the four changed Python sources;
 the native guard/journal locks, peer boundary, private receipt reconstruction and
 uncertain database outcomes; the remaining workflow gaps above are explicit.
 This is R&D conformance evidence; qualification has not begun.
+
+### R&D checkpoint — DNF5 retry and interrupted package restoration (2026-10-20)
+
+An explicit retry through the installed DNF5 hook can now finish an interrupted
+update while its pending package hold remains. If the target version is already
+installed, an explicit `dnf reinstall` of that version can restore missing files
+and continue the same update. The native manager first verifies the signed
+repository selection, stages the selected RPM, and compares its whole-package
+digest with the original retained RPM. Its closed, bounded pending-record reader
+identifies the original candidate and update; the native coordinator independently
+verifies the exact retained request, public inventory and pending guard.
+
+A new restoration phase holds that existing native custody throughout RPM file
+replacement without contacting private instance owners. After RPM identity and
+the fixed installed DNF integration verify, the coordinator verifies the installed
+application bytes and reconnects ordinary-account participants. It then uses the
+previous checkpoint's private reconciliation and completion paths. It does not
+repeat prepare/stop, issue a new update identity, or infer private/database success
+from package installation. Changed original RPM bytes or malformed pending facts
+are refused. Fresh staging attempts remain separate from the original journal.
+
+The failure message distinguishes two outcomes. A remaining native pending hold
+directs the user to retry the same version, using reinstall if already installed.
+If native file completion already occurred, the message directs affected accounts
+to the existing desktop **Repair interrupted update** action. Review caught and
+corrected an initial message that incorrectly suggested reinstall in both cases;
+the final real DNF test also completes the affected account's ordinary repair.
+The historical root coordinator journal remains inspectable after that private
+tail, as in the prior checkpoint.
+
+The disposable Fedora container used installed `libdnf5` and `dnf5`
+`5.4.6.0-1.fc44.aarch64`. Its external networks were disconnected; only the
+fixture's loopback signed repository was used. The first invocation found an
+older `/core` snapshot and could not discover the new test. Current tracked
+source was copied into the container, preserving its previous source directory;
+no implementation change was made to hide that setup failure.
+
+These six methods passed, selected in bounded groups with the command prefix:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py
+
+tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_explicit_retry_restores_failed_rpm_and_completes_original_update
+tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_reinstall_restores_missing_files_and_recovers_private_publication
+tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_changed_retained_rpm_is_refused_before_replacement
+tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_completed_file_receipt_directs_unfinished_account_to_private_repair
+tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_dnf_postpones_busy_owner_then_completes_both_accounts
+tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_signature_bypass_and_unsafe_transaction_are_rejected_before_staging
+```
+
+The refusal test also checks empty, foreign-owner and noncanonical pending records
+before staging. Reinstall's successful log was inspected for scriptlet failures,
+and the test now asserts their absence. DNF, RPM, signatures, the installed hook,
+UID separation, native holds, SQLite stores and private journals are real. Release
+admission and loaded systemd readback remain fixture substitutions; these scenarios
+use previously stopped instances and disposable locally signed packages.
+
+Two standalone native scenarios also passed under ASan/UBSan with
+`/private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py` and the
+same Python interpreter: `HeldPackageRepairTests.test_manager_restores_files_under_hold_before_any_private_owner_joins`
+and `HeldPackageStorageRepairTests.test_committed_admission_survives_lost_publication_and_unavailable_readback`,
+both in `tests.system.package_lifecycle.test_transaction_repair`. The first removes
+the installed application tree, proves private owners are not contacted before
+restoration, refuses early publication, then finishes after exact restoration.
+The second preserves the existing committed-admission/unknown-readback proof.
+
+The two `DesktopServiceBoundaryTests` named
+`test_normal_updates_retain_work_storage_and_package_ownership` and
+`test_linux_repository_trust_keeps_native_and_instance_authorities_separate`
+passed with `python -B -m unittest -v`. Ruff lint/format and `git diff --check`
+passed. Structure checks passed for both native source directories and both
+package-lifecycle/package-manager test directories. Native sources compiled with
+the existing `-Wall -Wextra -Werror` profiles; no dependency was added.
+
+Outputs are retained in `/private/tmp/branespace-linux-consumers-20261019`:
+`package-restore-native.log`, `dnf-repair-stale-fixture.log`,
+`dnf-repair-first.log`, `dnf-repair-reinstall-and-refusal.log`,
+`dnf-repair-normal-and-trust-regressions.log`, `dnf-repair-storage-regression.log`,
+`dnf-repair-final-hold-cases.log` and `dnf-repair-private-completion.log`.
+The final malformed-record/reinstall group passed in 38.802 seconds; the private
+completion case passed in 23.147 seconds. This remains focused R&D evidence.
+The disposable DNF container was stopped after these checks.
+
+APT integration, healthy reinstall, downgrade, uninstall retirement, dormant and
+running-service workflows, reboot-lost holders, and backup-required updates remain
+open. This does not qualify another DNF version or CPU architecture, or recover a
+damaged/missing DNF integration library. No live instance, production deployment,
+release artifact, compatibility lock or public release changed. Qualification
+has not begun; the five-part goal remains active.

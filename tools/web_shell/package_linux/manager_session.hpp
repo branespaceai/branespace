@@ -2,10 +2,16 @@
 #define BRANESPACE_PACKAGE_MANAGER_SESSION_HPP
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <sys/types.h>
 
 namespace branespace::package_linux {
+
+struct PendingPackageUpdate {
+    std::filesystem::path candidate;
+    std::string update_id, previous_sha256, candidate_sha256;
+};
 
 // Retained native-manager connection, never a private instance-data reader.
 // Caller authenticates/stages exact package bytes before preparing an update.
@@ -19,6 +25,14 @@ public:
         const std::string &owner,
         const std::string &update_id,
         const std::string &candidate_sha256);
+    // Observation only; the coordinator independently validates the original
+    // journal, current public inventory and pending guard before restoration.
+    static std::optional<PendingPackageUpdate> pending(
+        const std::filesystem::path &application,
+        const std::filesystem::path &candidates, const std::string &owner);
+    static std::unique_ptr<ManagerSession> restore(
+        const std::filesystem::path &application,
+        const PendingPackageUpdate &, const std::string &owner);
     ~ManagerSession();
     ManagerSession(const ManagerSession &) = delete;
     ManagerSession &operator=(const ManagerSession &) = delete;
@@ -29,7 +43,8 @@ private:
     int channel{-1};
     bool held{false};
     void begin(const std::filesystem::path &, const std::filesystem::path &,
-        const std::string &, const std::string &, const std::string &);
+        const std::string &, const std::string &, const std::string &,
+        const PendingPackageUpdate * = nullptr);
     void bytes(char *, std::size_t, bool, long long);
     void reply(const char *);
     void step(const char *, const char *);

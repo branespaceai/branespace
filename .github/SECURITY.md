@@ -337,14 +337,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Explicit native coordinator repair can rejoin that original request while its
   pending file hold remains. It locks the retained root journal and exact original
   public inventory, verifies both the staged and installed candidate bytes, and
-  reacquires the exact pending guard before contacting any account. Partial file
-  replacement must first be restored by the installation owner; this entry does
-  not replace files. Each root-peer-verified ordinary-account participant validates
+  reacquires the exact pending guard before contacting any account. A restoration
+  phase retains that custody while the installation owner restores partial files;
+  private owners join only after the exact installed candidate verifies. The
+  coordinator does not itself replace files. Each root-peer-verified
+  ordinary-account participant validates
   its retained private plan and acquires actual runtime/storage custody. Existing
   canonical database receipts distinguish known uncommitted code-only admission
   from committed admission needing publication; unavailable proof retains the
   hold without replay. File completion still follows all private publications.
-  This bounded internal entry is not yet wired to package-manager recovery.
   The native RPM staging adapter copies the manager-selected package into a new
   protected workspace, checks its complete digest and exact package identity,
   and uses RPM's native reader to verify and extract the application without
@@ -358,14 +359,21 @@ Branespace is currently a local-first, same-user, trusted-host system:
   staging; ordinary-user release admission remains with the native coordinator.
   It retains that coordinator through RPM replacement and verifies the installed
   RPM identity, application and both fixed integration files before completion.
-  Failed or uncertain work preserves the holds. Reinstall, downgrade and removal
-  remain refused pending their explicit recovery/retirement implementation.
+  Failed or uncertain work preserves the holds. An explicit DNF retry or reinstall
+  can recover the original unfinished update: its closed pending record identifies
+  the retained candidate, and its captured whole RPM must match the package now
+  authenticated by the signed repository. Restoration keeps the original journal,
+  inventory and native hold through RPM replacement, without repeating private
+  prepare/stop. Changed or unavailable evidence refuses replacement. If native
+  file completion already occurred, DNF directs unfinished owners to the existing
+  private desktop repair instead of suggesting an inapplicable reinstall. Healthy
+  reinstall, downgrade and removal remain refused pending their separate paths.
   The R&D RPM builder includes the hook and native loader dependencies derived
   from its exact ELF bytes. Independent package inspection pins the hook digest
   and verifies those dependencies without loading the library. Its postinstall
   script initializes the consumer registry only on first install; the update
   coordinator owns existing registrations. Disposable installed-hook tests do not
-  qualify releases, other DNF versions, running services or interruption recovery.
+  qualify releases, other DNF versions or running services.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact

@@ -96,7 +96,7 @@ static int repair_phase(int journal) {
     if (size <= 0 || size != value.st_size) return 0;
     state[size] = '\0';
     return !strcmp(state, "stopping\n") || !strcmp(state, "held\n") || !strcmp(state, "admitting\n") ||
-        !strcmp(state, "selected\n") || !strcmp(state, "completing\n");
+        !strcmp(state, "selected\n") || !strcmp(state, "completing\n") || !strcmp(state, "restoring\n");
 }
 
 static int journal(struct brane_package_transaction *transaction, int resume) {
@@ -165,8 +165,27 @@ void branespace_package_transaction_close(struct brane_package_transaction *tran
     transaction->process = -1;
 }
 
+static int join_owners(struct brane_package_transaction *transaction, int resume, long long deadline) {
+    if (transaction->participants || transaction->participants_count) return 0;
+    transaction->participants = calloc(transaction->inventory.count + 1, sizeof(*transaction->participants));
+    if (!transaction->participants) return 0;
+    for (size_t i = 0; i < transaction->inventory.count; i++) {
+        uid_t uid = transaction->inventory.records[i].uid;
+        if (i && uid == transaction->inventory.records[i - 1].uid) continue;
+        struct brane_owner_update *participant = &transaction->participants[transaction->participants_count++];
+        int joined = resume ? branespace_owner_update_resume(&transaction->update,
+            &transaction->inventory, uid, transaction->guard, participant, remaining(deadline)) :
+            branespace_owner_update_start(&transaction->update, &transaction->inventory, uid, participant, remaining(deadline));
+        if (!joined) return 0;
+    }
+    return branespace_consumer_registry_current(&transaction->inventory);
+}
+
+enum start_mode { FRESH, REJOIN, RESTORE_FILES };
+
 static int transaction_start(const struct brane_package_update *update,
-    struct brane_package_transaction *transaction, int timeout_ms, int resume) {
+    struct brane_package_transaction *transaction, int timeout_ms, enum start_mode mode) {
+    int resume = mode != FRESH, restore = mode == RESTORE_FILES;
     if (!transaction) return 0;
     *transaction = (struct brane_package_transaction){.process = getpid(), .phase = BRANE_PACKAGE_UNKNOWN,
         .journal = -1, .installed_lease = -1, .candidate_lease = -1, .guard = {-1, -1, -1, -1},
@@ -194,27 +213,18 @@ static int transaction_start(const struct brane_package_update *update,
     if (!resume) transaction->installed_lease = branespace_candidate_application_lease(installed, transaction->application);
     transaction->candidate_lease = branespace_candidate_application_lease(candidate, transaction->candidate);
     if ((!resume && transaction->installed_lease < 0) || transaction->candidate_lease < 0 ||
-        !same_bytes(transaction->application, resume ? transaction->candidate_sha256 : transaction->previous_sha256) ||
+        (!restore && !same_bytes(transaction->application,
+            resume ? transaction->candidate_sha256 : transaction->previous_sha256)) ||
         !same_bytes(transaction->candidate, transaction->candidate_sha256) || !journal(transaction, resume)) goto done;
     if (resume) {
         if (branespace_application_update_guard(transaction->application, transaction->intent,
                 transaction->intent_size, 1, transaction->guard) != 1 ||
-            !same_bytes(transaction->application, transaction->candidate_sha256)) goto done;
+            (!restore && !same_bytes(transaction->application, transaction->candidate_sha256))) goto done;
     } else if (!phase(transaction, "inspecting")) goto done;
-    transaction->participants = calloc(transaction->inventory.count + 1, sizeof(*transaction->participants));
-    if (!transaction->participants) goto done;
-    for (size_t i = 0; i < transaction->inventory.count; i++) {
-        uid_t uid = transaction->inventory.records[i].uid;
-        if (i && uid == transaction->inventory.records[i - 1].uid) continue;
-        struct brane_owner_update *participant = &transaction->participants[transaction->participants_count++];
-        int joined = resume ? branespace_owner_update_resume(&transaction->update,
-            &transaction->inventory, uid, transaction->guard, participant, remaining(deadline)) :
-            branespace_owner_update_start(&transaction->update, &transaction->inventory, uid, participant, remaining(deadline));
-        if (!joined) goto done;
-    }
+    if (!restore && !join_owners(transaction, resume, deadline)) goto done;
     if (!branespace_consumer_registry_current(&transaction->inventory) ||
-        !phase(transaction, resume ? "held" : "inspected")) goto done;
-    transaction->phase = resume ? BRANE_PACKAGE_HELD : BRANE_PACKAGE_INSPECTED;
+        !phase(transaction, restore ? "restoring" : resume ? "held" : "inspected")) goto done;
+    transaction->phase = restore ? BRANE_PACKAGE_RESTORING : resume ? BRANE_PACKAGE_HELD : BRANE_PACKAGE_INSPECTED;
     success = 1;
 done:
     if (!success) branespace_package_transaction_close(transaction);
@@ -223,12 +233,17 @@ done:
 
 int branespace_package_transaction_start(const struct brane_package_update *update,
     struct brane_package_transaction *transaction, int timeout_ms) {
-    return transaction_start(update, transaction, timeout_ms, 0);
+    return transaction_start(update, transaction, timeout_ms, FRESH);
 }
 
 int branespace_package_transaction_resume(const struct brane_package_update *update,
     struct brane_package_transaction *transaction, int timeout_ms) {
-    return transaction_start(update, transaction, timeout_ms, 1);
+    return transaction_start(update, transaction, timeout_ms, REJOIN);
+}
+
+int branespace_package_transaction_restore(const struct brane_package_update *update,
+    struct brane_package_transaction *transaction, int timeout_ms) {
+    return transaction_start(update, transaction, timeout_ms, RESTORE_FILES);
 }
 
 static int guarded(struct brane_package_transaction *transaction, const char *expected) {
@@ -243,12 +258,13 @@ int branespace_package_transaction_step(struct brane_package_transaction *transa
     if (!transaction || transaction->process != getpid() || getuid() != 0 || geteuid() != 0 ||
         getgid() != getegid() || !operation || timeout_ms <= 0 || timeout_ms > 120000) return 0;
     const char *state = NULL, *completed = NULL;
+    int restore = transaction->phase == BRANE_PACKAGE_RESTORING;
     int next = BRANE_PACKAGE_UNKNOWN;
     if (!strcmp(operation, "prepare") && transaction->phase == BRANE_PACKAGE_INSPECTED)
         state = "preparing", completed = "prepared", next = BRANE_PACKAGE_PREPARED;
     else if (!strcmp(operation, "stop") && transaction->phase == BRANE_PACKAGE_PREPARED)
         state = "stopping", completed = "held", next = BRANE_PACKAGE_HELD;
-    else if (!strcmp(operation, "publish") && transaction->phase == BRANE_PACKAGE_HELD)
+    else if (!strcmp(operation, "publish") && (transaction->phase == BRANE_PACKAGE_HELD || restore))
         state = "admitting", completed = "selected", next = BRANE_PACKAGE_SELECTED;
     else if (!strcmp(operation, "finish") && transaction->phase == BRANE_PACKAGE_SELECTED)
         state = "completing", completed = "completed", next = BRANE_PACKAGE_COMPLETED;
@@ -264,6 +280,7 @@ int branespace_package_transaction_step(struct brane_package_transaction *transa
     long long deadline = now + timeout_ms;
     if ((next == BRANE_PACKAGE_SELECTED || next == BRANE_PACKAGE_COMPLETED) &&
         !guarded(transaction, transaction->candidate_sha256)) return 0;
+    if (restore && !join_owners(transaction, 1, deadline)) return 0;
     if (next == BRANE_PACKAGE_COMPLETED) {
         if (!branespace_application_update_complete(transaction->application, transaction->update_id,
             transaction->intent, transaction->intent_size, transaction->guard)) return 0;
@@ -312,7 +329,8 @@ static int response(int result, int phase) {
 _Noreturn void branespace_package_transaction_command(int argc, char **argv) {
     int status = 75;
     if (argc != 8 || (strcmp(argv[1], "--branespace-package-transaction") &&
-            strcmp(argv[1], "--branespace-package-repair")) ||
+            strcmp(argv[1], "--branespace-package-repair") &&
+            strcmp(argv[1], "--branespace-package-restore")) ||
         getuid() != 0 || geteuid() != 0 || getgid() != getegid() ||
         branespace_validate_package_guard_image() != 1 ||
         branespace_close_other_descriptors(NULL, 0) != 1) exit(status);
@@ -335,8 +353,9 @@ _Noreturn void branespace_package_transaction_command(int argc, char **argv) {
     }
     struct brane_package_update update = {argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]};
     struct brane_package_transaction transaction;
-    int repair = !strcmp(argv[1], "--branespace-package-repair");
-    int started = transaction_start(&update, &transaction, 120000, repair);
+    enum start_mode mode = !strcmp(argv[1], "--branespace-package-restore") ? RESTORE_FILES :
+        !strcmp(argv[1], "--branespace-package-repair") ? REJOIN : FRESH;
+    int started = transaction_start(&update, &transaction, 120000, mode);
     if (!response(started, transaction.phase) || !started) goto done;
     while (1) {
         char command[16];

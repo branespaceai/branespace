@@ -91,6 +91,96 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
         for uid in (10001, 65534):
             self.probe("verify:" + update_id + ":stopped", uid=uid)
 
+    def test_explicit_retry_restores_failed_rpm_and_completes_original_update(self):
+        hooked, after = self.prepare_transaction()
+        rejected = self.workspace / "reject-rpm"
+        rejected.touch()
+        self.request()
+        self.run_command(*hooked, "install", str(after), success=False)
+        update_id, journal = self.new_attempt()
+        original = (journal / "request").read_bytes()
+        self.assertTrue(self.pending.exists())
+        rejected.unlink()
+        self.run_command(*hooked, "install", str(after))
+        self.assertEqual((journal / "request").read_bytes(), original)
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "2")
+        self.assertEqual(
+            self.run_command("rpm", "-q", "--qf", "%{VERSION}", self.package_name), "2"
+        )
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_reinstall_restores_missing_files_and_recovers_private_publication(self):
+        (self.candidate / "fixture-mode").write_text("second-publish-error")
+        hooked, after = self.prepare_transaction()
+        self.request()
+        self.run_command(*hooked, "install", str(after), success=False)
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "admitting\n")
+        self.assertTrue(self.pending.exists())
+        self.assertIn("use dnf reinstall for that version", self.log.read_text())
+        self.assertEqual((self.application / "version").read_text(), "2")
+        original = (journal / "request").read_bytes()
+        (self.application / "version").unlink()
+        log_offset = self.log.stat().st_size
+        self.run_command(*hooked, "reinstall", str(after))
+        self.assertNotIn("scriptlet failed", self.log.read_bytes()[log_offset:].decode().lower())
+        self.assertEqual((journal / "request").read_bytes(), original)
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "2")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_changed_retained_rpm_is_refused_before_replacement(self):
+        hooked, after = self.prepare_transaction()
+        rejected = self.workspace / "reject-rpm"
+        rejected.touch()
+        self.request()
+        self.run_command(*hooked, "install", str(after), success=False)
+        update_id, journal = self.new_attempt()
+        original = (journal / "request").read_bytes()
+        rejected.unlink()
+        marker = self.pending.read_bytes()
+        for changed in (b"", marker.replace(b'"owner":"dnf"', b'"owner":"apt"'), marker + b" "):
+            with self.subTest(pending=changed[:30]):
+                self.pending.write_bytes(changed)
+                self.request()
+                self.run_command(*hooked, "install", str(after), success=False)
+                self.assertEqual(set(self.candidates.iterdir()), self.before_candidates)
+                self.assertEqual((journal / "request").read_bytes(), original)
+                self.assertEqual((self.application / "version").read_text(), "1")
+                self.pending.write_bytes(marker)
+        captured = self.candidates / update_id / "package.rpm"
+        with captured.open("ab") as stream:
+            stream.write(b"changed retained package")
+        self.run_command(*hooked, "install", str(after), success=False)
+        self.assertIn(
+            "Package differs from the manager's authenticated bytes", self.log.read_text()
+        )
+        self.assertEqual((journal / "request").read_bytes(), original)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "1")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":stopped", uid=uid)
+
+    def test_completed_file_receipt_directs_unfinished_account_to_private_repair(self):
+        (self.candidate / "fixture-mode").write_text("second-finish-error")
+        hooked, after = self.prepare_transaction()
+        self.request()
+        self.run_command(*hooked, "install", str(after), success=False)
+        update_id, journal = self.new_attempt()
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((journal / "state").read_text(), "completing\n")
+        self.assertIn("Use Repair interrupted update", self.log.read_text())
+        self.assertNotIn("use dnf reinstall for that version", self.log.read_text())
+        self.probe("verify:" + update_id + ":completed", uid=10001)
+        self.probe("verify:" + update_id + ":selected", uid=65534)
+        self.probe("repair:apply", uid=65534)
+        self.probe("verify:" + update_id + ":completed", uid=65534)
+
     def assert_rejected_before_contact(self, hooked, after, reason):
         self.request()
         self.run_command(*hooked, "install", str(after), success=False)

@@ -86,12 +86,14 @@ bool unchanged(const struct stat &before, const struct stat &after) {
         before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
 }
 
-void copy_package(const RpmStageRequest &request, int destination) {
+void capture_package(const RpmStageRequest &request, int destination) {
     Descriptor source(open(request.package.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
     struct stat before{}, after{};
     require(source.value >= 0 && !fstat(source.value, &before) && S_ISREG(before.st_mode) &&
         before.st_nlink == 1 && before.st_size > 0 && static_cast<std::uint64_t>(before.st_size) <= maximum_bytes,
         "Package input is not one bounded regular file");
+    require(destination >= 0 || (before.st_uid == 0 && (before.st_mode & 07777) == 0400),
+        "Retained package is not protected by the installation owner");
     brane_sha256 hash;
     brane_sha256_init(&hash);
     unsigned char buffer[65536];
@@ -103,7 +105,7 @@ void copy_package(const RpmStageRequest &request, int destination) {
         require(count > 0, "Package input was truncated");
         brane_sha256_update(&hash, buffer, count);
         std::size_t used = 0;
-        while (used < static_cast<std::size_t>(count)) {
+        while (destination >= 0 && used < static_cast<std::size_t>(count)) {
             ssize_t written = write(destination, buffer + used, count - used);
             if (written < 0 && errno == EINTR) continue;
             require(written > 0, "Package copy failed");
@@ -116,6 +118,7 @@ void copy_package(const RpmStageRequest &request, int destination) {
     char digest[65];
     brane_sha256_hex(&hash, digest);
     require(request.sha256 == digest, "Package differs from the manager's authenticated bytes");
+    if (destination < 0) return;
     require(!fsync(destination) && !fchmod(destination, 0400) && lseek(destination, 0, SEEK_SET) == 0,
         "Package copy could not be retained");
 }
@@ -274,7 +277,7 @@ RpmStageResult stage_rpm(const RpmStageRequest &request) {
     require(workspace.value >= 0 && !fchmod(workspace.value, 0700), "Package staging workspace is unavailable");
     Descriptor package(openat(workspace.value, "package.rpm", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
     require(package.value >= 0, "Package copy could not be created");
-    copy_package(request, package.value);
+    capture_package(request, package.value);
     Rpm rpm;
     rpm.transaction = rpmtsCreate(); rpm.input = fdDup(package.value);
     require(rpm.transaction && rpm.input &&
@@ -301,6 +304,15 @@ RpmStageResult stage_rpm(const RpmStageRequest &request) {
     Descriptor parent(open(request.workspace.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     require(parent.value >= 0 && !fsync(parent.value), "Staged package namespace could not be retained");
     return {application, digest, integration};
+}
+
+void verify_retained_rpm(const RpmStageRequest &request, const fs::path &workspace) {
+    require(getuid() == 0 && geteuid() == 0 && getgid() == getegid(),
+        "Retained RPM verification requires its native installation owner");
+    ancestry(workspace);
+    auto original = request;
+    original.package = workspace / "package.rpm";
+    capture_package(original, -1);
 }
 
 void verify_rpm_installation(const RpmStageRequest &request, const RpmStageResult &staged) {

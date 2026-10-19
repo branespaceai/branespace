@@ -9,7 +9,8 @@ enum brane_package_phase {
     BRANE_PACKAGE_HELD,
     BRANE_PACKAGE_SELECTED,
     BRANE_PACKAGE_COMPLETED,
-    BRANE_PACKAGE_CANCELLED
+    BRANE_PACKAGE_CANCELLED,
+    BRANE_PACKAGE_RESTORING
 };
 
 /* One single-threaded native process; do not copy or transfer this object.
@@ -33,6 +34,10 @@ int branespace_package_transaction_start(const struct brane_package_update *upda
  * verifies replacement. Rejoins only the exact retained journal, original
  * public inventory and candidate bytes under the existing pending hold. */
 int branespace_package_transaction_resume(const struct brane_package_update *update,
+    struct brane_package_transaction *transaction, int timeout_ms);
+/* Retain the exact existing hold while the manager restores interrupted files.
+ * Private owners join only on publish, after the installed candidate verifies. */
+int branespace_package_transaction_restore(const struct brane_package_update *update,
     struct brane_package_transaction *transaction, int timeout_ms);
 /* prepare all accounts before stop; publish only under a verified replacement
  * hold; finish publishes native completion, releases the public inventory, then

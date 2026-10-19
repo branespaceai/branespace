@@ -78,7 +78,7 @@ class Branespace final : public libdnf5::plugin::IPlugin {
 
     void prepare(const libdnf5::base::Transaction &transaction) {
         std::optional<libdnf5::rpm::Package> incoming;
-        bool outgoing = false;
+        bool outgoing = false, reinstall = false;
         using Action = libdnf5::transaction::TransactionItemAction;
         for (const auto &item : transaction.get_transaction_packages()) {
             const auto package = item.get_package();
@@ -86,9 +86,10 @@ class Branespace final : public libdnf5::plugin::IPlugin {
             const auto action = item.get_action();
             if (action == Action::REASON_CHANGE) continue;
             if (libdnf5::transaction::transaction_item_action_is_inbound(action)) {
-                require(!incoming && (action == Action::INSTALL || action == Action::UPGRADE),
-                    "Branespace package reinstall or downgrade requires explicit recovery");
+                require(!incoming && (action == Action::INSTALL || action == Action::UPGRADE || action == Action::REINSTALL),
+                    "Branespace package downgrade requires explicit recovery");
                 incoming = package;
+                reinstall = action == Action::REINSTALL;
             } else {
                 require(libdnf5::transaction::transaction_item_action_is_outbound(action),
                     "Unsupported Branespace package operation");
@@ -120,7 +121,8 @@ class Branespace final : public libdnf5::plugin::IPlugin {
         require(!uname(&host) && incoming->get_arch() == host.machine,
             "Branespace package architecture does not match this host");
         const fs::path application = fs::path("/opt") / package_name;
-        if (!fs::exists(fs::symlink_status(application))) {
+        const auto marker = application.parent_path() / ("." + package_name + ".branespace-update-pending");
+        if (!fs::exists(fs::symlink_status(application)) && !fs::exists(fs::symlink_status(marker))) {
             for (const char *suffix : {".branespace-consumers", ".branespace-update-pending",
                     ".branespace-package-updates"})
                 require(!fs::exists(fs::symlink_status(application.parent_path() / ("." + package_name + suffix))),
@@ -132,6 +134,9 @@ class Branespace final : public libdnf5::plugin::IPlugin {
         owned_directory(root, true);
         const auto candidates = root / "package-candidates";
         owned_directory(candidates, true);
+        const auto pending = ManagerSession::pending(application, candidates, "dnf");
+        require(!reinstall || pending.has_value(),
+            "Branespace package reinstall requires an unfinished update to recover");
         const auto id = identifier();
         const auto epoch = incoming->get_epoch();
         std::size_t parsed = 0;
@@ -143,7 +148,14 @@ class Branespace final : public libdnf5::plugin::IPlugin {
             static_cast<std::uint32_t>(value)};
         staged = branespace::package_linux::stage_rpm(*selected);
         require(staged->dnf_integration, "Branespace update package is missing its DNF integration");
-        update = ManagerSession::prepare(application, staged->application, "dnf", id, staged->application_sha256);
+        if (pending) {
+            branespace::package_linux::verify_retained_rpm(*selected, pending->candidate.parent_path());
+            require(staged->application_sha256 == pending->candidate_sha256,
+                "Branespace retry differs from the interrupted candidate");
+            update = ManagerSession::restore(application, *pending, "dnf");
+        } else {
+            update = ManagerSession::prepare(application, staged->application, "dnf", id, staged->application_sha256);
+        }
     }
 
 public:
@@ -164,7 +176,14 @@ public:
             branespace::package_linux::verify_rpm_installation(*selected, *staged);
             update->complete();
         }
-        catch (const std::exception &error) { throw Rejected(error.what()); }
+        catch (const std::exception &error) {
+            const auto marker = fs::path("/opt") / ("." + package_name + ".branespace-update-pending");
+            const char *next = fs::exists(fs::symlink_status(marker)) ?
+                ". Retry installation of the same package version. If DNF says it is already installed, "
+                "use dnf reinstall for that version to finish the interrupted update." :
+                ". Use Repair interrupted update in Branespace's desktop controls for each affected account.";
+            throw Rejected(std::string(error.what()) + next);
+        }
     }
     void finish() noexcept override { update.reset(); }
 };
