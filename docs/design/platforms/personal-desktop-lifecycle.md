@@ -10275,3 +10275,84 @@ remain untested on that host. Native/UI controls, browser-coordinated schema
 preparation, update integration and the complete installed workflow remain.
 No performance benchmark, release qualification, repin or public deployment ran;
 the owner's development home and Windows IIS/MSSQL application were untouched.
+
+## Restore a pre-update backup into the selected version — proposed 2026-10-19
+
+**Status: proposed; not implementation authority.** This bounded amendment would
+extend ADR-175's personal recovery/admission contract. ADR-162's installation
+owner and ADR-175's separate explicit restoration authority remain unchanged.
+
+### Observed problem and intended experience
+
+The current recovery implementation requires the backup's entire storage
+revision to equal the selected revision. A disposable SQLite reproduction created
+a revision-1 backup, performed a code-only update with **zero schema migrations**,
+and then failed verification at revision 2 with `Restore requires the exact
+selected provider and schema.` The backup was unchanged and its selected database
+identity remained the same. Evidence:
+`/private/tmp/brane-backup-after-update-before.log`.
+
+A user must be able to explicitly restore a supported pre-update backup without
+downgrading the installed application or database schema. Normal updates may
+capture that recovery point automatically; they still cannot restore it. This is
+future application-update recovery, not an importer for the discarded development
+environment or a promise to support every historical version indefinitely.
+
+### Recommended bounded behavior
+
+1. Keep the currently selected provider, destination, namespace, immutable store
+   identity and admitted application/storage revision. The restore source may
+   have an earlier revision only when the trusted selected adapter declares and
+   validates an exact forward recovery route from its artifact/schema to the
+   current artifact/schema. Code-only changes need this same provenance check.
+   Unknown, incompatible or destructive transformations remain unsupported.
+2. Keep the original backup immutable. Bind its independently retained manifest,
+   original schema/catalog, artifact, history, event boundary and all archive
+   digests. Validate that source using trusted adapter-owned historical catalog
+   declarations; archive contents cannot supply executable migration code.
+3. Prepare the candidate through the adapter's native recovery machinery under
+   the existing explicit owner's maintenance authority. Apply only the route's
+   exact forward schema transformations. Any scratch files or disposable database
+   namespace are recovery workspace, never a second instance database or an
+   ordinary feature-plugin datastore. The adapter reports source and prepared
+   fingerprints and transformation identity through typed infrastructure ports;
+   no database handle, SQL, credentials or native utility command escapes it.
+4. Before touching the selected target, preserve the complete current tail and
+   permanent-deletion exclusions as today. Retain current provider-admission
+   provenance explicitly. Preparing an archive must not fabricate events as if
+   they had occurred in the live instance. The restoration's canonical receipt
+   must bind the original backup, forward transformations, prepared state and
+   retained current admission; it must not silently replay an old admission or
+   renumber historical events to make the receipt chain appear current.
+5. Keep runtime closed throughout replacement. Verify the restored database at
+   the already selected current schema, its canonical admission/history receipt,
+   files, configuration and deletion exclusions before reopening. Publish a new
+   history through the existing independent anchor. Restored work remains
+   historical, uncertain effects are not replayed, and browser access still needs
+   the ordinary fresh native pairing. There is no schema/application downgrade.
+6. Preserve the exact interrupted intent and uncertain outcome. Readback may
+   reconcile a proven completion; it never retries an unknown replacement or
+   invents a new history. A partial forward transformation remains in explicit
+   recovery. A normal update can count its backup as a prerequisite only after
+   this exact adapter/schema/artifact route has passed a disposable rehearsal.
+
+### Alternatives and tradeoff
+
+Keeping same-revision-only restoration would leave even a code-only update
+unable to use its previous recovery point. Reinstalling the old app and restoring
+the old schema would introduce the excluded downgrade/rollback behavior. Forward
+recovery preserves the selected version but requires explicit adapter support and
+tests for each supported transition. An unavailable route postpones that update
+before file replacement; it does not silently choose another provider.
+
+### Implementation and evidence after approval
+
+Record the bounded ADR-175 amendment and coordinated register/security/invariant
+updates first. Start with an actual code-only SQLite update, then one exact
+compatible additive schema change, using the same typed contracts later exercised
+by PostgreSQL, Oracle, MySQL and SQL Server adapters. Prove unchanged source
+archives, selected destination and current revision; correct new history and
+admission provenance; preserved physical files; deletion and pending-work behavior;
+and interruption/readback without replacement replay. An adapter remains
+ineligible for an update transition until its native rehearsal passes. Broader
+release qualification and public distribution remain separate owner decisions.
