@@ -60,6 +60,14 @@ int main(int argc, char **argv) {
         if (desktop) fail("Service resume requires the native command launcher.");
         branespace_linux_service_resume(argc, argv, application, python, lease);
     }
+    if (argc > 1 && !strcmp(argv[1], "--branespace-package-owner-inspect")) {
+        if (desktop || argc != 2 || getuid() == 0)
+            fail("Package owner inspection requires an ordinary account.");
+        char *const inspection[] = {python, "-I", "-B", "-m",
+            "branespace.app.runtime.custody.registrations", "--package-owner-inspect", application, NULL};
+        execv(python, inspection);
+        fail("Branespace could not inspect its package owner.");
+    }
     if (desktop) {
         struct stat value;
         length = snprintf(script, sizeof(script), "%s/desktop/desktop_ui.py", application);

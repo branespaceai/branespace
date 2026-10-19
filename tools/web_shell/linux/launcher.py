@@ -37,6 +37,7 @@ def install_launcher(payload: Path, *, workspace: Path) -> dict:
             str(Path(__file__).parents[1] / "native/update_holder.c"),
             str(Path(__file__).parents[1] / "package_linux/consumer_registry.c"),
             str(Path(__file__).parents[1] / "package_linux/consumer_command.c"),
+            str(Path(__file__).parents[1] / "package_linux/owner_inspection.c"),
             "-o",
             str(path),
         ],

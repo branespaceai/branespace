@@ -11502,3 +11502,60 @@ affected structure checks passed without adding exclusions.
 The same-user package coordinator and complete APT/DNF update/uninstall hook wiring
 remain the next implementation work, followed by disposable integrated rehearsal.
 No qualified artifacts, compatibility pins, live homes or public deployments changed.
+
+## R&D checkpoint: Linux package owner inspection (2026-10-19)
+
+The native package command can now match one registered UID's public coordinates
+against its actual private startup inventory. Root retains the application and
+shared-inventory leases, drops a bounded child to the account's native UID and
+groups, clears capabilities, and starts the fixed installed inspection entrypoint
+with a clean environment. Only that ordinary-user process opens private selections
+and takes their existing registration/operator locks. No private home, credentials,
+service command or diagnostic crosses back to the package owner: its response
+contains only the digest of the already-public input records. The account home
+comes from native account data, never installer input.
+
+Inspection rejects changed or omitted private consumers, unknown owners, unsafe
+native custody, unexpected output and an unavailable interpreter. It neither stops
+an instance nor proves update readiness. Existing content-free private custody
+lockfiles may be created; no domain or lifecycle state is changed. The native
+parent owns and bounds this inspection child only, not a live Core. It checks the
+signal capability before spawning, handles inherited ignored SIGCHLD, preserves
+the child application lease and bounds cleanup if the child does not settle.
+
+The timeout experiment initially exposed an unbounded cleanup wait when the
+restricted container lacked permission to signal its dropped-UID child. That
+failure is preserved in
+`/private/tmp/branespace-linux-consumers-20261019/owner-timeout-failure.log`.
+The corrected fixture proves both denial before spawning without that capability
+and timeout cleanup with it. Root's ability to signal a helper is not a claim
+that a conversation or external effect has settled.
+
+Focused verification:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_owner_inspection
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_launcher
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_application tests.unit.app.desktop.test_management \
+  tests.architecture.application.test_desktop_service_boundary
+```
+
+All **8** owner ASan/UBSan checks, **12** launcher checks and **38** focused local
+checks passed. The preceding combined native command/owner run also passed **17**
+ASan/UBSan checks. Actual Linux UIDs, pipes, native leases and private service files
+are exercised; release/home admission is an explicit inert fixture, with no live
+Core, database or systemd service manager. Final review covered privilege dropping,
+closed output, process ownership, bounds, private inventory matching and custody.
+Scoped Ruff, formatting, diff and affected structure checks passed.
+
+Candidate preflight, held same-user preparation and settlement, dormant-consumer
+reconciliation, complete APT/DNF hooks and a disposable integrated package update
+remain unfinished. This inspection is a prerequisite, not a successful update or
+release qualification. No live instance, release pin or public deployment changed.

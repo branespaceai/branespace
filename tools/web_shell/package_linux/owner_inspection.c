@@ -1,0 +1,176 @@
+/* Read-only package-to-user handoff. The native parent sees public registration
+ * coordinates only; the private inventory is opened after dropping to its UID. */
+#define _GNU_SOURCE
+#include "consumer_registry.h"
+#include "../linux/sha256.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <limits.h>
+#include <linux/capability.h>
+#include <poll.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static long long milliseconds(void) {
+    struct timespec value;
+    if (clock_gettime(CLOCK_MONOTONIC, &value)) return -1;
+    return (long long)value.tv_sec * 1000 + value.tv_nsec / 1000000;
+}
+
+static int uid_number(const char *text, uid_t *uid) {
+    if (!text || *text < '1' || *text > '9') return 0;
+    uint64_t value = 0;
+    for (; *text; text++) {
+        if (*text < '0' || *text > '9' || value > (UINT32_MAX - (unsigned)(*text - '0')) / 10) return 0;
+        value = value * 10 + (unsigned)(*text - '0');
+    }
+    *uid = (uid_t)value;
+    return value == (uint64_t)*uid && *uid != (uid_t)-1;
+}
+
+static _Noreturn void child(const char *executable, uid_t uid, int input, int output, pid_t parent) {
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(126);
+    struct passwd *account = getpwuid(uid);
+    if (!account || account->pw_uid != uid || !account->pw_name || !*account->pw_name ||
+        account->pw_gid == (gid_t)-1 || setpgid(0, 0)) _exit(126);
+    gid_t gid = account->pw_gid;
+    if (initgroups(account->pw_name, gid) || setresgid(gid, gid, gid) || setresuid(uid, uid, uid) ||
+        getuid() != uid || geteuid() != uid || getgid() != gid || getegid() != gid ||
+        prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
+        getppid() != parent) _exit(126);
+    struct __user_cap_header_struct header = {.version = _LINUX_CAPABILITY_VERSION_3, .pid = 0};
+    struct __user_cap_data_struct empty[2] = {{0}};
+    if (syscall(SYS_capset, &header, empty) ||
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0)) _exit(126);
+    int errors = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (errors < 0 || dup2(input, STDIN_FILENO) < 0 || dup2(output, STDOUT_FILENO) < 0 ||
+        dup2(errors, STDERR_FILENO) < 0 || chdir("/")) _exit(126);
+    char *const arguments[] = {(char *)executable, "--branespace-package-owner-inspect", NULL};
+    char *const environment[] = {"PATH=/usr/bin:/bin", "LC_ALL=C", NULL};
+    execve(executable, arguments, environment);
+    _exit(126);
+}
+
+static int inspect(const char *executable, uid_t uid, const char *request, size_t size, const char *digest) {
+    int input[2] = {-1, -1}, output[2] = {-1, -1}, result = 0, finished = 0, status = 0;
+    int disposition_changed = 0;
+    struct sigaction previous, disposition = {.sa_handler = SIG_DFL};
+    struct __user_cap_header_struct capabilities = {.version = _LINUX_CAPABILITY_VERSION_3, .pid = 0};
+    struct __user_cap_data_struct capability_data[2] = {{0}};
+    if (syscall(SYS_capget, &capabilities, capability_data) ||
+        !(capability_data[0].effective & (1U << CAP_KILL))) return 0;
+    pid_t process = -1;
+    long long start = milliseconds();
+    /* An inherited ignored SIGCHLD must not auto-reap this child and make its
+     * PID available for reuse before bounded cleanup establishes ownership. */
+    sigemptyset(&disposition.sa_mask);
+    if (start < 0 || sigaction(SIGCHLD, &disposition, &previous)) goto done;
+    disposition_changed = 1;
+    if (pipe2(input, O_CLOEXEC) || pipe2(output, O_CLOEXEC)) goto done;
+    pid_t parent = getpid();
+    process = fork();
+    if (process == 0) child(executable, uid, input[0], output[1], parent);
+    if (process < 0) goto done;
+    close(input[0]); input[0] = -1;
+    close(output[1]); output[1] = -1;
+    if (fcntl(input[1], F_SETFL, O_NONBLOCK) || fcntl(output[0], F_SETFL, O_NONBLOCK)) goto done;
+    size_t sent = 0, received = 0;
+    char response[72], expected[72];
+    int expected_size = snprintf(expected, sizeof(expected), "1\n%s\n", digest);
+    while (input[1] >= 0 || output[0] >= 0 || !finished) {
+        long long now = milliseconds(), remaining = start + 10000 - now;
+        if (now < 0 || remaining <= 0) goto done;
+        struct pollfd streams[2] = {{.fd=input[1], .events=POLLOUT}, {.fd=output[0], .events=POLLIN}};
+        int available = poll(streams, 2, remaining < 100 ? (int)remaining : 100);
+        if (available < 0 && errno != EINTR) goto done;
+        if (available > 0 && input[1] >= 0 && streams[0].revents) {
+            ssize_t count = write(input[1], request + sent, size - sent);
+            if (count > 0) sent += (size_t)count;
+            else if (count == 0 || (errno != EINTR && errno != EAGAIN)) goto done;
+            if (sent == size) { close(input[1]); input[1] = -1; }
+        }
+        if (available > 0 && output[0] >= 0 && streams[1].revents) {
+            if (received == sizeof(response)) goto done;
+            ssize_t count = read(output[0], response + received, sizeof(response) - received);
+            if (count > 0) received += (size_t)count;
+            else if (!count) { close(output[0]); output[0] = -1; }
+            else if (errno != EINTR && errno != EAGAIN) goto done;
+        }
+        if (!finished) {
+            pid_t reaped = waitpid(process, &status, WNOHANG);
+            if (reaped == process) finished = 1;
+            else if (reaped < 0 && errno != EINTR) {
+                finished = 1; /* Unknown ownership never authorizes a kill. */
+                goto done;
+            }
+        }
+    }
+    result = WIFEXITED(status) && WEXITSTATUS(status) == 0 && received == (size_t)expected_size &&
+        !memcmp(response, expected, received);
+done:
+    if (process > 0 && !finished) {
+        /* Only this read-only inspection child is owned here. This is never
+         * update settlement and must not be reused to terminate a live Core. */
+        kill(-process, SIGKILL);
+        kill(process, SIGKILL);
+        /* Capability presence cannot override a later MAC denial or an
+         * uninterruptible task. Never turn uncertain cleanup into an unbounded
+         * wait. This native command exits next; the child also retains its
+         * parent-death signal and any application lease until actual exit. */
+        const struct timespec pause = {.tv_nsec = 5000000};
+        for (int i = 0; i < 200; i++) {
+            pid_t reaped = waitpid(process, &status, WNOHANG);
+            if (reaped == process || (reaped < 0 && errno != EINTR)) break;
+            nanosleep(&pause, NULL);
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        if (input[i] >= 0) close(input[i]);
+        if (output[i] >= 0) close(output[i]);
+    }
+    if (disposition_changed) sigaction(SIGCHLD, &previous, NULL);
+    return result;
+}
+
+int branespace_consumer_owner_inspect(const char *application, const char *executable, const char *uid_text) {
+    uid_t uid;
+    if (getuid() != 0 || geteuid() != 0 || !uid_number(uid_text, &uid)) return BRANE_CONSUMERS_UNAVAILABLE;
+    struct brane_consumer_snapshot snapshot;
+    int result = branespace_consumer_registry_freeze(application, &snapshot);
+    if (result != BRANE_CONSUMERS_OK) return result;
+    const char header[] = "branespace.package_owner_inspect.v1\n";
+    size_t count = 0, size = sizeof(header) - 1;
+    char *request = calloc(1024 * BRANE_CONSUMER_RECORD_LIMIT + sizeof(header), 1);
+    result = BRANE_CONSUMERS_UNAVAILABLE;
+    if (!request) goto done;
+    memcpy(request, header, size);
+    for (size_t i = 0; i < snapshot.count; i++) {
+        if (snapshot.records[i].uid != uid) continue;
+        if (++count > 1024) goto done;
+        int length = branespace_consumer_record_encode(&snapshot.records[i], request + size);
+        if (!length) goto done;
+        size += (size_t)length;
+    }
+    if (!count) goto done;
+    brane_sha256 hash;
+    char digest[65];
+    brane_sha256_init(&hash);
+    brane_sha256_update(&hash, request + sizeof(header) - 1, size - sizeof(header) + 1);
+    brane_sha256_hex(&hash, digest);
+    if (inspect(executable, uid, request, size, digest))
+        result = branespace_consumer_registry_current(&snapshot) ? BRANE_CONSUMERS_OK : BRANE_CONSUMERS_CHANGED;
+done:
+    free(request);
+    branespace_consumer_registry_release(&snapshot);
+    return result;
+}

@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 import threading
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -401,3 +402,93 @@ def registered_consumers(anchor: ServicePaths, application: Path):
             yield snapshot
         finally:
             snapshot._active = False
+
+
+@contextmanager
+def registered_package_consumers(
+    anchor: ServicePaths, application: Path, records: tuple[bytes, ...]
+):
+    """Match a native package snapshot to this OS user's private registrations.
+
+    The native installation owner retains the shared inventory lease. This
+    same-user side never opens that inventory, so it cannot deadlock on its
+    parent's lease. It returns private objects only to its own coordinator;
+    matching records alone proves neither idle work nor replacement readiness.
+    """
+    if (
+        anchor.platform != "linux"
+        or sys.platform != "linux"
+        or type(records) is not tuple
+        or not 1 <= len(records) <= 1024
+        or any(type(raw) is not bytes or not 0 < len(raw) < 512 for raw in records)
+        or application.lstat().st_uid != 0
+    ):
+        raise DesktopServiceError("registration_inventory_unavailable")
+    with registered_consumers(anchor, application) as snapshot:
+        observed = []
+        for consumer in snapshot.consumers:
+            shared = SharedPackageRegistration.for_selection(consumer.paths, consumer.selection)
+            if shared is None or shared._command != application / "bin/branespace":
+                raise DesktopServiceError("registration_changed")
+            observed.append(shared._record("active"))
+        if sorted(observed) != sorted(records):
+            raise DesktopServiceError("registration_changed")
+        snapshot.require_current()
+        yield snapshot
+
+
+def inspect_package_owner(application: Path, raw: bytes) -> bytes:
+    """Closed, read-only same-user endpoint for native package inspection.
+
+    No home or command arrives from the installer. Derive the account home from
+    native account data and validate the exact private inventory there. Output
+    contains only a digest of the already-public native request records.
+    """
+    if sys.platform != "linux" or os.getuid() == 0 or len(raw) > 512 * 1024 + 64:
+        raise DesktopServiceError("registration_inventory_unavailable")
+    import pwd
+
+    header, separator, body = raw.partition(b"\n")
+    if not separator or header != b"branespace.package_owner_inspect.v1":
+        raise DesktopServiceError("registration_inventory_unavailable")
+    lines = body.split(b"\n")
+    if lines[-1] or (len(lines) - 1) % 7 or not 1 <= (len(lines) - 1) // 7 <= 1024:
+        raise DesktopServiceError("registration_inventory_unavailable")
+    records = tuple(
+        b"\n".join(lines[index : index + 7]) + b"\n" for index in range(0, len(lines) - 1, 7)
+    )
+    for record in records:
+        fields = record.splitlines()
+        if (
+            len(fields) != 7
+            or fields[0] != b"branespace.package_consumer.v1"
+            or fields[1] != str(os.getuid()).encode("ascii")
+            or fields[-1] != b"active"
+            or _LABEL.fullmatch(fields[2].decode("ascii")) is None
+        ):
+            raise DesktopServiceError("registration_changed")
+    user = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    directory(user)
+    label = records[0].splitlines()[2].decode("ascii")
+    selected = parse(read_json(user / ".local/state/branespace/desktop" / label / "selection.json"))
+    anchor = ServicePaths(selected.spec.app_home, user, "linux")
+    with registered_package_consumers(anchor, application, records) as snapshot:
+        snapshot.require_current()
+    return b"1\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
+
+
+def _inspection_main() -> int:
+    try:
+        if len(sys.argv) != 3 or sys.argv[1] != "--package-owner-inspect":
+            raise DesktopServiceError("registration_inventory_unavailable")
+        raw = sys.stdin.buffer.read(512 * 1024 + 65)
+        response = inspect_package_owner(Path(sys.argv[2]), raw)
+    except Exception:
+        response = b"-1\n"
+    sys.stdout.buffer.write(response)
+    sys.stdout.buffer.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_inspection_main())

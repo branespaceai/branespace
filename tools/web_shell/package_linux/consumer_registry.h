@@ -65,6 +65,10 @@ int branespace_consumer_registry_freeze(const char *application,
     struct brane_consumer_snapshot *snapshot);
 int branespace_consumer_registry_current(const struct brane_consumer_snapshot *snapshot);
 void branespace_consumer_registry_release(struct brane_consumer_snapshot *snapshot);
+/* Root observes whether one registered UID matches its exact private inventory.
+ * The bounded child runs under that account; success does not mean update-ready. */
+int branespace_consumer_owner_inspect(const char *application, const char *executable,
+    const char *uid_text);
 _Noreturn void branespace_linux_consumer_command(int argc, char **argv,
     const char *application, const char *executable);
 #endif

@@ -1,5 +1,5 @@
-/* Closed native consumer operations. No Python, home paths or environment-based
- * application selection; the launcher supplies its verified mapped image path. */
+/* Closed native consumer operations. Root never loads Python or private homes;
+ * inspection first drops to the owner. The launcher supplies its mapped path. */
 #define _GNU_SOURCE
 #include "consumer_registry.h"
 #include "../native/application_lease.h"
@@ -73,14 +73,17 @@ _Noreturn void branespace_linux_consumer_command(int argc, char **argv,
     const char *operation = argv[2];
     int initialize = !strcmp(operation, "initialize"), observe = !strcmp(operation, "observe");
     int discard = !strcmp(operation, "discard-pending");
+    int owner = !strcmp(operation, "inspect-owner");
     if ((initialize && (argc != 3 || getuid() != 0)) || (observe && (argc != 4 || getuid() == 0)) ||
         (discard && (argc != 4 || getuid() == 0)) ||
-        (!initialize && !observe && !discard && (strcmp(operation, "change") || argc != 5 || getuid() == 0)))
+        (owner && (argc != 4 || getuid() != 0)) ||
+        (!initialize && !observe && !discard && !owner && (strcmp(operation, "change") || argc != 5 || getuid() == 0)))
         reply(BRANE_CONSUMERS_UNAVAILABLE, NULL);
     int lease = branespace_application_lease(executable, application, 0);
     if (lease < 0) reply(lease == -2 ? BRANE_CONSUMERS_UPDATE_PENDING :
         lease == -3 ? BRANE_CONSUMERS_BUSY : BRANE_CONSUMERS_UNAVAILABLE, NULL);
     if (initialize) reply(branespace_consumer_registry_initialize(application), NULL);
+    if (owner) reply(branespace_consumer_owner_inspect(application, executable, argv[3]), NULL);
     struct brane_package_consumer before = {0}, after = {0};
     if (observe) {
         int result = branespace_consumer_registry_observe(application, argv[3], &before);

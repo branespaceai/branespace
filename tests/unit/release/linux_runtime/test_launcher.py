@@ -285,6 +285,7 @@ class LinuxLauncherTests(unittest.TestCase):
                 str(source.parents[1] / "native/update_holder.c"),
                 str(source.parents[1] / "package_linux/consumer_registry.c"),
                 str(source.parents[1] / "package_linux/consumer_command.c"),
+                str(source.parents[1] / "package_linux/owner_inspection.c"),
                 "-o",
                 str(self.launcher),
             ],
