@@ -383,9 +383,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   hold observations keep the existing owner sessions alive during replacement;
   failed observations invalidate the live transaction without replay. Manager
   exit or a missing hook closes temporary participants while preserving pending
-  recovery state. This bridge does not authenticate or stage DEBs, inspect dpkg
-  configuration, or constitute an installed APT hook: those caller obligations
+  recovery state. This bridge does not itself authenticate or stage DEBs, inspect
+  dpkg configuration, or constitute an installed APT hook: those caller obligations
   remain separate. Its current disposable tests use explicit candidate inputs.
+  The separate native DEB stager now captures exact package bytes and coordinates
+  in a protected workspace without executing maintainer scripts. It uses
+  libarchive's streaming AR/tar readers, including full ustar paths, and APT's
+  control-record reader. It rejects unsupported formats, unrelated paths,
+  duplicate entries, hard links, escaping links and privileged modes. The optional
+  native hook and its fixed APT configuration must appear together. Archive
+  staging is inert and grants no trust by itself: authenticating the digest from
+  the configured signed repository, exact dpkg completion readback, installed-hook
+  integration and native loader dependencies remain caller/builder work.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact

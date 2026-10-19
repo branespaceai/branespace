@@ -1,5 +1,6 @@
 // Inert RPM staging for the native installation owner. No package scripts run.
 #include "rpm_stage.hpp"
+#include "stage_io.hpp"
 #include "../linux/sha256.h"
 #include "../linux/fingerprint.h"
 #include <rpm/header.h>
@@ -22,21 +23,7 @@
 
 namespace branespace::package_linux {
 namespace {
-namespace fs = std::filesystem;
-constexpr std::uint64_t maximum_bytes = UINT64_C(8) * 1024 * 1024 * 1024;
-constexpr std::size_t maximum_entries = 100000;
-
-void require(bool condition, const char *message) {
-    if (!condition) throw std::runtime_error(message);
-}
-
-struct Descriptor {
-    int value;
-    explicit Descriptor(int descriptor) : value(descriptor) {}
-    ~Descriptor() { if (value >= 0) close(value); }
-    Descriptor(const Descriptor &) = delete;
-    Descriptor &operator=(const Descriptor &) = delete;
-};
+using namespace stage_io;
 
 struct Rpm {
     rpmts transaction{};
@@ -55,73 +42,6 @@ struct Rpm {
         if (transaction) rpmtsFree(transaction);
     }
 };
-
-bool text(const std::string &value, std::size_t limit = PATH_MAX - 1) {
-    return !value.empty() && value.size() <= limit &&
-        std::all_of(value.begin(), value.end(), [](unsigned char c) { return c >= 32 && c != 127; });
-}
-
-bool below(const fs::path &path, const fs::path &parent) {
-    auto relative = path.lexically_relative(parent);
-    return !relative.empty() && *relative.begin() != "..";
-}
-
-void ancestry(const fs::path &path) {
-    require(path.is_absolute() && path.lexically_normal() == path && text(path.string()) &&
-        fs::canonical(path) == path, "Staging requires canonical protected ancestry");
-    for (fs::path current = path;; current = current.parent_path()) {
-        struct stat value{};
-        require(!lstat(current.c_str(), &value) && S_ISDIR(value.st_mode) && value.st_uid == 0 &&
-            (value.st_mode & 0001) && (!(value.st_mode & 0022) || (value.st_mode & S_ISVTX)),
-            "Staging ancestry is not protected by the installation owner");
-        if (current == current.root_path()) break;
-    }
-}
-
-bool unchanged(const struct stat &before, const struct stat &after) {
-    return before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
-        before.st_mode == after.st_mode && before.st_uid == after.st_uid &&
-        before.st_nlink == after.st_nlink && before.st_size == after.st_size &&
-        before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
-        before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
-}
-
-void capture_package(const RpmStageRequest &request, int destination) {
-    Descriptor source(open(request.package.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
-    struct stat before{}, after{};
-    require(source.value >= 0 && !fstat(source.value, &before) && S_ISREG(before.st_mode) &&
-        before.st_nlink == 1 && before.st_size > 0 && static_cast<std::uint64_t>(before.st_size) <= maximum_bytes,
-        "Package input is not one bounded regular file");
-    require(destination >= 0 || (before.st_uid == 0 && (before.st_mode & 07777) == 0400),
-        "Retained package is not protected by the installation owner");
-    brane_sha256 hash;
-    brane_sha256_init(&hash);
-    unsigned char buffer[65536];
-    auto remaining = before.st_size;
-    while (remaining > 0) {
-        auto take = std::min<std::uint64_t>(remaining, sizeof(buffer));
-        ssize_t count = read(source.value, buffer, take);
-        if (count < 0 && errno == EINTR) continue;
-        require(count > 0, "Package input was truncated");
-        brane_sha256_update(&hash, buffer, count);
-        std::size_t used = 0;
-        while (destination >= 0 && used < static_cast<std::size_t>(count)) {
-            ssize_t written = write(destination, buffer + used, count - used);
-            if (written < 0 && errno == EINTR) continue;
-            require(written > 0, "Package copy failed");
-            used += written;
-        }
-        remaining -= count;
-    }
-    require(read(source.value, buffer, 1) == 0 && !fstat(source.value, &after) && unchanged(before, after),
-        "Package input changed during capture");
-    char digest[65];
-    brane_sha256_hex(&hash, digest);
-    require(request.sha256 == digest, "Package differs from the manager's authenticated bytes");
-    if (destination < 0) return;
-    require(!fsync(destination) && !fchmod(destination, 0400) && lseek(destination, 0, SEEK_SET) == 0,
-        "Package copy could not be retained");
-}
 
 std::string field(Header header, rpmTagVal tag) {
     const char *value = headerGetString(header, tag);
@@ -277,7 +197,7 @@ RpmStageResult stage_rpm(const RpmStageRequest &request) {
     require(workspace.value >= 0 && !fchmod(workspace.value, 0700), "Package staging workspace is unavailable");
     Descriptor package(openat(workspace.value, "package.rpm", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
     require(package.value >= 0, "Package copy could not be created");
-    capture_package(request, package.value);
+    capture_package(request.package, request.sha256, package.value);
     Rpm rpm;
     rpm.transaction = rpmtsCreate(); rpm.input = fdDup(package.value);
     require(rpm.transaction && rpm.input &&
@@ -312,7 +232,7 @@ void verify_retained_rpm(const RpmStageRequest &request, const fs::path &workspa
     ancestry(workspace);
     auto original = request;
     original.package = workspace / "package.rpm";
-    capture_package(original, -1);
+    capture_package(original.package, original.sha256, -1);
 }
 
 void verify_rpm_installation(const RpmStageRequest &request, const RpmStageResult &staged) {

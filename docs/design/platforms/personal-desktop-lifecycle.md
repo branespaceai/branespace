@@ -12809,3 +12809,77 @@ Running/dormant-service workflows, reboot-lost holders, backup-required updates,
 healthy reinstall, downgrade and consumer-retiring uninstall remain open. No live
 instance, production deployment, compatibility lock or release qualification
 changed. The overall five-part goal remains active.
+
+## R&D checkpoint: inert native DEB staging (2026-10-20)
+
+The separate native DEB stager now captures the selected package under protected
+installation-owner ancestry, verifies its complete SHA-256 and exact
+name/version/architecture, and streams the application into a new private
+workspace. It validates the existing native application fingerprint before
+exposing the staged tree. Neither package scripts nor candidate code execute.
+Control scripts remain inert private files. Only the application, fixed command
+link, desktop entry and optional paired APT hook/configuration paths are admitted.
+This is preparation for the installed APT integration, not an authenticated
+package-selection path on its own.
+
+The native RPM and DEB consumers share only their existing bounded byte-capture
+and protected-ancestry helper. Repository authentication and each package format's
+identity/integrity rules remain separate. The package limits concern application
+distribution bytes, not instance uploads, artifacts or backup file sizes.
+
+The real-interface experiment exposed a reason not to use APT's tar reader for
+this inspection: it ignores PAX metadata and omits ustar prefixes. A crafted
+ustar path was visible to actual `dpkg-deb --contents` but absent from APT's
+decoded pathname. The replacement uses libarchive's native streaming AR/tar
+readers, retains full ustar paths and rejects formats outside dpkg's supported
+profile. APT's native control-record parser still validates package coordinates.
+This is a concrete need for the native libarchive dependency; no archive parser,
+cryptography, Python dependency or Core abstraction was introduced. The eventual
+DEB hook builder must declare its exact native loader dependencies before shipping
+it. See [APT's reader](https://github.com/Debian/apt/blob/3.0.3/apt-pkg/contrib/extracttar.cc)
+and [libarchive's streaming reader](https://github.com/libarchive/libarchive/blob/master/libarchive/archive_read_open.3).
+
+Fifteen distinct DEB checks passed: gzip/xz/zstd decoding, chunked file writes,
+valid long GNU names and ustar prefixes, wrong digest/coordinates, duplicate
+control fields, extra/duplicate/reordered AR members, truncation, hard/escaping
+links, privileged modes, unsafe input/ancestry, incomplete or changed hook
+configuration, unsupported control files, duplicate/unrelated paths, PAX path
+redirection, ustar prefix redirection and ordinary-account refusal. The positive
+cases compare the staged application fingerprint with the original source tree;
+scripts and launchers leave no execution marker. Two existing RPM regressions
+passed after extraction of the shared capture helper.
+
+Focused commands:
+
+```text
+python3 /private/tmp/branespace-apt-staging-20261020/run.py \
+  tests.system.package_managers.test_deb_stage
+
+python3 /private/tmp/branespace-apt-staging-20261020/run.py \
+  tests.system.package_managers.test_deb_stage.DebStageTests.test_long_gnu_names_and_supported_ustar_prefixes_preserve_paths \
+  tests.system.package_managers.test_deb_stage.DebStageTests.test_extra_and_duplicate_ar_members_are_refused
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_candidate.RpmStageTests.test_verified_payload_is_streamed_without_installation_or_scripts \
+  tests.system.package_managers.test_dnf_candidate.RpmStageTests.test_wrong_bytes_and_identity_are_rejected_before_extraction
+```
+
+The complete DEB module then contained 14 checks and passed in 1.546 seconds;
+the later long-name case plus expanded AR-order regression passed in 1.044
+seconds. The two RPM checks passed in 0.734 seconds. Native DEB test builds use
+`-Wall -Wextra -Werror`, ASan and UBSan. The isolated Debian image adds
+`libapt-pkg-dev` and `libarchive-dev`; runs have no network and mount source
+read-only. Logs and the earlier reader failures remain under
+`/private/tmp/branespace-apt-staging-20261020`. The separate RPM fixture was stopped
+after testing. Both existing architecture checks for normal-update ownership and
+Linux repository/instance authority separation also passed (the exact commands
+are listed in the preceding checkpoint). Scoped lint, formatting, structure and
+diff checks passed.
+
+The caller still must obtain the expected digest through APT's configured signed
+metadata and expiry checks. No adjacent checksum or arbitrary local DEB becomes
+authenticated through staging. Fixed package-owned hook installation, exact dpkg
+and integration-file inspection, APT retry recovery and the remaining lifecycle
+rehearsals are still open. This change does not repin dependent repositories, rebuild an
+application/release artifact, deploy production, alter a live home or enter release
+qualification. The overall goal remains active.
