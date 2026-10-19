@@ -69,6 +69,11 @@ void branespace_consumer_registry_release(struct brane_consumer_snapshot *snapsh
  * The bounded child runs under that account; success does not mean update-ready. */
 int branespace_consumer_owner_inspect(const char *application, const char *executable,
     const char *uid_text);
+/* Inspect the candidate's release and selected-storage compatibility after
+ * dropping to the registered UID. Both application leases remain held. This
+ * observation never prepares, stops, replaces, or authorizes an update. */
+int branespace_consumer_owner_preflight(const char *application, const char *executable,
+    const char *uid_text, const char *candidate);
 _Noreturn void branespace_linux_consumer_command(int argc, char **argv,
     const char *application, const char *executable);
 #endif

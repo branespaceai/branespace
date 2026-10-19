@@ -16,7 +16,7 @@ import re
 import shutil
 import sys
 import time
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
@@ -57,7 +57,7 @@ from .registration_update import (
     publish_registration_update,
     require_no_registration_update,
 )
-from .registrations import registered_consumers
+from .registrations import registered_consumers, registered_package_consumers
 from .storage import (
     SelectedStorageUpdateScope,
     admit_selected_core_update,
@@ -156,7 +156,10 @@ def _replacement(selected, spec, target):
 
 
 def _candidate(anchor, spec):
-    target = _target(anchor)
+    return _candidate_for_target(anchor, spec, _target(anchor))
+
+
+def _candidate_for_target(anchor, spec, target):
     if type(spec) is not WebShellLaunchSpec:
         raise DesktopServiceError("invalid_app_bundle")
     resources = spec.compatibility_record_path.parent.parent
@@ -178,9 +181,12 @@ def _candidate(anchor, spec):
     return worker
 
 
-def _inspect(anchor, spec, snapshot):
-    target = _target(anchor)
-    worker = _candidate(anchor, spec)
+def _inspect_consumer_plans(spec, snapshot, *, target, update_id):
+    """Same-user preflight shared by direct and native package update owners.
+
+    The caller has already admitted the candidate's exact release/runtime. These
+    private plans grant no file replacement, storage admission or stop authority.
+    """
     if not 1 <= len(snapshot.consumers) <= 64:
         raise DesktopServiceError("service_registration_required")
     for consumer in snapshot.consumers:
@@ -189,11 +195,9 @@ def _inspect(anchor, spec, snapshot):
         _replacement(consumer.selection, spec, target) == consumer.selection
         for consumer in snapshot.consumers
     ):
-        if bundles.fingerprint(target) != bundles.fingerprint(worker):
-            raise DesktopServiceError("replacement_changed")
         snapshot.require_current()
         return None
-    update_id, plans, scopes = str(uuid4()), [], []
+    plans, scopes = [], []
     for consumer in snapshot.consumers:
         paths, selected = consumer.paths, consumer.selection
         require_no_registration_update(paths)
@@ -229,6 +233,19 @@ def _inspect(anchor, spec, snapshot):
         )
         scopes.append(scope)
     snapshot.require_current()
+    return tuple(plans), tuple(scopes)
+
+
+def _inspect(anchor, spec, snapshot):
+    target, worker = _target(anchor), _candidate(anchor, spec)
+    update_id = str(uuid4())
+    inspected = _inspect_consumer_plans(spec, snapshot, target=target, update_id=update_id)
+    if inspected is None:
+        if bundles.fingerprint(target) != bundles.fingerprint(worker):
+            raise DesktopServiceError("replacement_changed")
+        snapshot.require_current()
+        return None
+    plans, scopes = inspected
     return _Inspection(
         ApplicationUpdateIntent(
             target,
@@ -238,10 +255,40 @@ def _inspect(anchor, spec, snapshot):
             bundles.fingerprint(worker),
             snapshot.sha256,
         ),
-        tuple(plans),
-        tuple(scopes),
+        plans,
+        scopes,
         worker,
     )
+
+
+@contextmanager
+def inspect_package_update(
+    anchor: ServicePaths,
+    installed: Path,
+    candidate_spec: WebShellLaunchSpec,
+    records: tuple[bytes, ...],
+    *,
+    update_id: str,
+):
+    """Inspect a native owner's candidate under its registered ordinary account.
+
+    The native owner authenticates/stages the candidate, holds both application
+    leases and the shared inventory, then starts this candidate outside replaced
+    files after dropping to the exact UID. Private observations stay in this
+    context; leaving it is not a transferable preparation or readiness receipt.
+    This function never calls the direct updater's staging/replacement workflow.
+    """
+    if sys.platform != "linux" or anchor.platform != "linux" or os.getuid() == 0:
+        raise DesktopServiceError("desktop_user_required")
+    with registered_package_consumers(anchor, installed, records) as snapshot:
+        worker = _candidate_for_target(anchor, candidate_spec, installed)
+        if worker.lstat().st_uid != 0:
+            raise DesktopServiceError("invalid_app_bundle")
+        inspected = _inspect_consumer_plans(
+            candidate_spec, snapshot, target=installed, update_id=update_id
+        )
+        snapshot.require_current()
+        yield snapshot, inspected
 
 
 def inspect_update(anchor: ServicePaths, candidate_spec: WebShellLaunchSpec) -> dict:

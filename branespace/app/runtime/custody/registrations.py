@@ -437,20 +437,9 @@ def registered_package_consumers(
         yield snapshot
 
 
-def inspect_package_owner(application: Path, raw: bytes) -> bytes:
-    """Closed, read-only same-user endpoint for native package inspection.
-
-    No home or command arrives from the installer. Derive the account home from
-    native account data and validate the exact private inventory there. Output
-    contains only a digest of the already-public native request records.
-    """
-    if sys.platform != "linux" or os.getuid() == 0 or len(raw) > 512 * 1024 + 64:
-        raise DesktopServiceError("registration_inventory_unavailable")
+def _package_owner_records(body: bytes):
     import pwd
 
-    header, separator, body = raw.partition(b"\n")
-    if not separator or header != b"branespace.package_owner_inspect.v1":
-        raise DesktopServiceError("registration_inventory_unavailable")
     lines = body.split(b"\n")
     if lines[-1] or (len(lines) - 1) % 7 or not 1 <= (len(lines) - 1) // 7 <= 1024:
         raise DesktopServiceError("registration_inventory_unavailable")
@@ -472,17 +461,65 @@ def inspect_package_owner(application: Path, raw: bytes) -> bytes:
     label = records[0].splitlines()[2].decode("ascii")
     selected = parse(read_json(user / ".local/state/branespace/desktop" / label / "selection.json"))
     anchor = ServicePaths(selected.spec.app_home, user, "linux")
-    with registered_package_consumers(anchor, application, records) as snapshot:
-        snapshot.require_current()
+    return anchor, records
+
+
+def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = False) -> bytes:
+    """Closed, read-only same-user endpoint for native package inspection.
+
+    No home or command arrives from the installer. Derive the account home from
+    native account data and validate the exact private inventory there. Candidate
+    preflight additionally carries the installed application's public path; its
+    runtime/release and selected storage are checked under this ordinary UID.
+    Output contains only a digest of the already-public native request body.
+    """
+    if sys.platform != "linux" or os.getuid() == 0 or len(raw) > 512 * 1024 + 8192:
+        raise DesktopServiceError("registration_inventory_unavailable")
+    header, separator, body = raw.partition(b"\n")
+    expected = (
+        b"branespace.package_owner_preflight.v1"
+        if preflight
+        else b"branespace.package_owner_inspect.v1"
+    )
+    if not separator or header != expected:
+        raise DesktopServiceError("registration_inventory_unavailable")
+    if preflight:
+        from uuid import uuid4
+
+        from branespace.app.runtime.desktop.application import app_spec
+
+        from .direct_update import inspect_package_update
+
+        location, separator, records_body = body.partition(b"\n")
+        if not separator or not location or any(byte < 32 or byte == 127 for byte in location):
+            raise DesktopServiceError("invalid_app_bundle")
+        anchor, records = _package_owner_records(records_body)
+        with inspect_package_update(
+            anchor,
+            Path(location.decode("utf-8")),
+            app_spec(application, anchor.home),
+            records,
+            update_id=str(uuid4()),
+        ) as (snapshot, _plans):
+            snapshot.require_current()
+    else:
+        anchor, records = _package_owner_records(body)
+        with registered_package_consumers(anchor, application, records) as snapshot:
+            snapshot.require_current()
     return b"1\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
 
 
 def _inspection_main() -> int:
     try:
-        if len(sys.argv) != 3 or sys.argv[1] != "--package-owner-inspect":
+        if len(sys.argv) != 3 or sys.argv[1] not in {
+            "--package-owner-inspect",
+            "--package-owner-preflight",
+        }:
             raise DesktopServiceError("registration_inventory_unavailable")
-        raw = sys.stdin.buffer.read(512 * 1024 + 65)
-        response = inspect_package_owner(Path(sys.argv[2]), raw)
+        raw = sys.stdin.buffer.read(512 * 1024 + 8193)
+        response = inspect_package_owner(
+            Path(sys.argv[2]), raw, preflight=sys.argv[1] == "--package-owner-preflight"
+        )
     except Exception:
         response = b"-1\n"
     sys.stdout.buffer.write(response)

@@ -11639,3 +11639,76 @@ DNF4 and complete Branespace update/uninstall coordination remain unverified. Th
 next implementation can use these demonstrated native hooks to stage the exact
 candidate, prepare same-user consumers, retain the application hold and finish
 registration/restart; a hook's return code alone does not prove that workflow.
+
+## R&D checkpoint: same-user package candidate preflight (2026-10-19)
+
+The native package inspection command can now run a staged candidate's fixed
+preflight entrypoint under a registered ordinary account. Root holds the installed
+application lease, candidate lease and shared registration inventory. Before
+execution it validates the candidate's complete inert tree as root-owned and
+not writable by ordinary users; after inspection it requires the same tree
+fingerprint and public inventory. Candidate and installed paths must be distinct,
+canonical and non-overlapping. Archive authentication remains the owning
+installer's prerequisite, not a consequence of root ownership or this command.
+
+After the native UID/group/capability drop, the candidate derives private homes
+from the account's existing selections. Its release/runtime admission, exact
+service definitions, running-state observation and selected-storage compatibility
+use the same preflight implementation as direct updates. SQL and provider-specific
+behavior remain behind the selected storage composition. Root receives only an
+integer result bound internally to the already-public request digest. No private
+home, storage coordinate, credential, diagnostic or service command is returned.
+
+The new disposable test uses an actual initialized SQLite database, paired
+installation metadata, private selections and native public registrations. It
+checks successful read-only inspection, rejected release verification, unavailable
+storage without fallback initialization, uncertain service state, unsafe candidate
+ownership/modes, aliases/overlap, ordinary-user invocation, both application leases
+and a candidate modified during inspection. Portable runtime/release verification
+and loaded systemd readback are explicit fixture substitutions. No Branespace
+service or package transaction runs in that fixture. Existing empty custody
+lockfiles may be created; database and registration bytes remain unchanged.
+
+Focused commands:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_candidate_preflight \
+  tests.system.package_lifecycle.test_owner_inspection
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_stopped_update_replaces_and_registers_without_start_or_pairing \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_exact_installed_candidate_is_a_noop_without_database_access \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_required_schema_recovery_blocks_before_staging_or_stop \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_two_consumers_include_code_only_database_admission_and_stopped_state \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_and_stopped_consumers_complete_in_one_operation \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_loaded_dropin_refuses_before_preparation_or_replacement
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_and_stopped_consumers_complete_in_one_operation
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_exact_installed_candidate_is_a_noop_without_database_access
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.application.test_desktop_service_boundary
+```
+
+All **15** native account/candidate checks passed with ASan/UBSan in 45 seconds;
+the preceding unsanitized candidate run passed **7** checks. Five selected Linux
+direct-update checks passed. The sixth could not construct its synthetic release
+because that minimal image lacks `/usr/bin/git`; the same running/stopped scenario
+passed locally on macOS with a disposable home in 20 seconds. The no-op check was
+rerun after final review preserved its last registration revalidation. All **11**
+architecture checks, scoped Ruff/formatting, diff and affected directory structure
+checks passed. Native results are retained in
+`/private/tmp/branespace-linux-consumers-20261019/candidate-owner-sanitized.log`.
+
+This is a read-only observation, not a transferable readiness receipt. It does
+not settle work, stop instances, replace files, admit storage or restart services.
+Held same-user coordination, dormant-consumer reconciliation, complete APT/DNF
+update/uninstall hooks and integrated rehearsal remain unfinished. No qualified
+artifact, compatibility pin, live instance, public deployment or release claim
+changed.
