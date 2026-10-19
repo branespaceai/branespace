@@ -280,6 +280,7 @@ class LinuxLauncherTests(unittest.TestCase):
                 str(source.with_name("application_guard.c")),
                 str(source.with_name("fingerprint.c")),
                 str(source.parents[1] / "native/application_guard.c"),
+                str(source.parents[1] / "native/update_custody.c"),
                 "-o",
                 str(self.launcher),
             ],

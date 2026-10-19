@@ -5,7 +5,7 @@
 #define _GNU_SOURCE
 #include "fingerprint.h"
 #include "../native/application_guard.h"
-#include <dirent.h>
+#include "../native/update_custody.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -15,7 +15,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -101,42 +100,12 @@ static int uuid(const char *text) {
 }
 
 static void private_image(const char *application) {
-    char path[PATH_MAX], canonical[PATH_MAX];
-    struct stat image, mapped, parent;
+    char path[PATH_MAX];
+    if (branespace_validate_package_guard_image() != 1) fail();
     ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
     if (length <= 0 || length >= (ssize_t)sizeof(path) - 1) fail();
     path[length] = '\0';
-    if (!realpath(path, canonical) || strcmp(path, canonical) ||
-        (!strncmp(path, application, strlen(application)) && path[strlen(application)] == '/')) fail();
-    char *name = strrchr(path, '/');
-    if (!name || strcmp(name + 1, "BranespacePackageGuard") ||
-        lstat(path, &image) || stat("/proc/self/exe", &mapped) ||
-        !S_ISREG(image.st_mode) || image.st_uid != getuid() || image.st_nlink != 1 ||
-        (image.st_mode & 07777) != 0500 || image.st_dev != mapped.st_dev || image.st_ino != mapped.st_ino) fail();
-    *name = '\0';
-    if (lstat(path, &parent) || !S_ISDIR(parent.st_mode) ||
-        parent.st_uid != getuid() || (parent.st_mode & 07777) != 0700) fail();
-    while ((name = strrchr(path, '/')) && name != path) {
-        *name = '\0';
-        if (lstat(path, &parent) || !S_ISDIR(parent.st_mode) ||
-            ((parent.st_mode & 0022) && !(parent.st_mode & S_ISVTX))) fail();
-    }
-}
-
-static void close_inherited(void) {
-    DIR *directory = opendir("/proc/self/fd");
-    if (!directory) fail();
-    int own = dirfd(directory);
-    while (1) {
-        errno = 0;
-        struct dirent *entry = readdir(directory);
-        if (!entry) { if (errno) fail(); break; }
-        char *end;
-        long descriptor = strtol(entry->d_name, &end, 10);
-        if (*entry->d_name && !*end && descriptor > 2 && descriptor <= INT_MAX && descriptor != own)
-            close((int)descriptor);
-    }
-    closedir(directory);
+    if (!strncmp(path, application, strlen(application)) && path[strlen(application)] == '/') fail();
 }
 
 static void respond(const char *update, const char *state, int resume) {
@@ -156,7 +125,7 @@ static int fingerprint_matches(const char *application, const char *expected) {
 _Noreturn void branespace_linux_application_guard(int argc, char **argv) {
     if (argc != 3 || getuid() == 0 || getuid() != geteuid() || getgid() != getegid()) fail();
     signal(SIGPIPE, SIG_IGN);
-    close_inherited();
+    if (branespace_close_other_descriptors(NULL, 0) != 1) fail();
     for (int i = 0; i <= 1; i++) {
         int flags = fcntl(i, F_GETFL);
         if (flags < 0 || fcntl(i, F_SETFL, flags | O_NONBLOCK)) fail();

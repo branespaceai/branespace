@@ -10630,3 +10630,72 @@ This is native helper/client evidence, not a complete Linux updater. No APT/DNF
 hooks, shared consumer registry, service-manager update/reboot rehearsal, signed
 release build, compatibility repin or qualification ran. Those remain required
 before claiming ordinary package-manager updates work.
+
+### Linux retained update resources R&D (2026-10-19)
+
+The existing native `update_custody` implementation now has Linux branches for
+retained directory identity, listening sockets, connected peer identity,
+process birth/departure, descriptor transfer and descriptor cleanup. The Linux
+application guard uses its private-image and cleanup routines, removing the
+duplicated implementation. macOS retains its existing native APIs.
+
+Linux checks `SO_PEERCRED` on the connected Unix socket and records the kernel's
+process start ticks. A lost connection, closed completion reader or live peer
+alone does not authorize recovery. The exact peer must have departed and every
+completion reader must be gone; unknown process observations keep the hold.
+The underlying Linux mechanisms are described in
+[Unix sockets](https://man7.org/linux/man-pages/man7/unix.7.html) and
+[process birth records](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html).
+The identity remains transient and local to the native holder, not a durable
+instance identity or new authority source.
+
+The native checks preserve existing open-file descriptions across `SCM_RIGHTS`:
+runtime/storage locks are never reopened or upgraded to obtain custody. The
+directory and named locks must still match; the private control socket and two
+distinct listening loopback ports must be valid. Core/Shell aliases of the same
+listener are now rejected. Descriptor cleanup inspects the actual table even
+when the process's descriptor limit has been reduced below an existing handle.
+
+Focused Linux command in the same disposable offline compiler environment:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_update_custody \
+  tests.unit.release.linux_runtime.test_native_guard_client \
+  tests.unit.release.linux_runtime.test_launcher
+# 31 passed, 1.108 seconds
+```
+
+The new eight cases use actual Linux locks, listening sockets, descriptor
+transfer and separate receiver processes. They verify live-peer refusal,
+departed-peer refusal while another reader survives, no lock-upgrade side
+effect, replaced lock names, listener aliases, private images and descriptor
+cleanup beyond the lowered limit. The Linux PID-namespace fixture also exposed
+an unnecessary PID > 1 restriction on ordinary peer-credential validation; it
+now accepts a valid positive peer PID, while the separate receiver-departure
+identity retains its existing PID > 1 boundary.
+
+The local command `python -B -m unittest -v` selecting
+`tests.unit.release.web_shell_delivery.test_native_custody_receiver`,
+`tests.unit.release.web_shell_delivery.test_native_custody_restart.NativeServiceResumeTests`
+and
+`tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests`
+passed eleven cases; sixteen initially could not create their disposable Unix
+sockets under the tool sandbox. Re-running only
+`test_native_custody_receiver.NativeCustodyReceiverTests` and
+`test_native_custody_restart.NativeServiceResumeTests` with local socket access
+passed all **16 in 34.575 seconds**, including real Core/Shell same-PID resume
+on macOS. Combined, **58 distinct cases passed**. Scoped Ruff/format, diff and
+affected-directory structure checks passed.
+
+This completes the Linux native resource-validation/transfer dependency. The
+Linux holder request loop, same-PID service continuation and systemd integration
+still need implementation and their own rehearsal, followed by shared package
+coordination. This is not evidence of a working complete Linux update, an
+APT/DNF hook, a release build or qualification.
+
+The final Linux image-path clarification keeps macOS's `Contents/MacOS`
+exclusion platform-specific. Its focused
+`test_update_custody.LinuxUpdateCustodyTests.test_native_image_requires_private_exact_copy_and_descriptor_cleanup_uses_real_table`
+case passed again in **0.171 seconds**, including that literal Linux path.
