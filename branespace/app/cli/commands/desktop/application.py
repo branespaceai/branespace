@@ -36,6 +36,7 @@ _REASONS = frozenset(
         "invalid_update_registration",
         "update_postponed",
         "update_storage_recovery_required",
+        "update_running_repair_required",
         "invalid_application_update",
         "application_guard_unconfirmed",
         "application_guard_unavailable",

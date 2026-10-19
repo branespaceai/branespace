@@ -2290,3 +2290,46 @@ The entry requires an already authenticated explicit local candidate;
 it does not discover or download a trusted update. Shared/package-manager and
 cross-user coordination remain separate unfinished work. Windows reconnection
 remains pending. The owner's dev home and release artifacts remain untouched.
+
+### Interrupted direct-update continuation — 2026-10-19
+
+The same candidate installer's normal Update flow now recognizes an unfinished
+direct update and offers **Finish update** for previously stopped consumers.
+Private operational evidence retains the prior release and storage artifact
+coordinates needed to reconstruct the exact reviewed plan; no configuration,
+credentials or application data is duplicated. The reconstruction must match
+the native application intent, original consumer inventory, private registration
+journals, selected database bindings and both sides of the retained atomic
+exchange. New or changed consumers, a changed candidate/helper/retained bundle,
+or missing or different publication evidence cannot complete the update.
+
+A proven old-installed/new-staged pair permits its pending exchange; a proven
+new-installed/old-retained pair skips it. Already admitted database revisions
+are selected and read back without re-entering maintenance. Partial publication
+continues only the exact private journals, and completed native/private receipts
+are read without repeating completion. The installer retains exclusive runtime
+and storage custody while finishing and leaves these instances stopped. It
+neither restores data nor converts an originally running consumer into a stopped
+completion. Running-holder reconnection and an unsettled storage-maintenance
+publication remain unfinished repair phases; their existing holds stay closed.
+
+Focused verification with the existing Python 3.14 environment (`-B -m unittest -v`):
+
+- Five real native/SQLite fault scenarios passed in
+  `/private/tmp/brane-direct-repair-first.log`: interruption before/after exchange,
+  registration failure, partial publication after real code-only database
+  admission, and lost native/private completion acknowledgements.
+- `tests.unit.app.desktop.test_replacement`,
+  `tests.unit.app.desktop.test_selection.NormalUpdateRegistrationTests`,
+  `tests.unit.app.desktop.test_cli` and
+  `tests.architecture.application.test_desktop_service_boundary` ran **70 checks**:
+  **69 passed, one opt-in launchd case skipped**, in 66.525 seconds.
+  Log: `/private/tmp/brane-direct-repair-regression.log`. This includes a real
+  interrupted running holder that stays retained, plus original-inventory
+  reconstruction and rejection of missing, changed or foreign private journals.
+- The retained-bundle rejection and the two final inventory-reconciliation cases
+  passed in `/private/tmp/brane-direct-repair-final.log` (**3 checks**).
+- Scoped Ruff, formatting, whitespace, affected directory structure checks and
+  Swift GUI typechecking passed. Release authentication remains a fixture seam;
+  the signed GUI is not qualified by these checks. No exhaustive suite, benchmark,
+  release build, compatibility repin or owner dev-home change was made.

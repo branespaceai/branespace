@@ -156,6 +156,17 @@ class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
         self.assertEqual(bundles.fingerprint(self.app), bundles.fingerprint(self.candidate))
         self.assertEqual(load(self.paths), self.selected)
         self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        retained = next(self.app.parent.glob(".branespace-app-updates/normal-*/Retained.app"))
+        changed = retained / "Contents/Resources/changed-fixture.txt"
+        changed.write_text("changed")
+        with self.assertRaisesRegex(DesktopServiceError, "replacement_changed"):
+            self.inspect()
+        changed.unlink()
+        repair = self.inspect()
+        self.assertEqual(repair["state"], "update_repair_ready")
+        with patch.object(bundles, "swap", side_effect=AssertionError("exchange replay")):
+            self.assertEqual(self.apply(repair["expected_update"])["state"], "updated")
+        self.assertFalse((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
 
     def test_registration_failure_preserves_application_hold(self):
         from branespace.app.runtime.custody import direct_update
@@ -170,6 +181,96 @@ class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
         self.assertEqual(failure.exception.phase, "registering")
         self.assertEqual(load(self.paths), self.selected)
         self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        before = self.inspect()["expected_update"]
+        original = (self.candidate / "Contents/Resources/candidate-version.txt").read_bytes()
+        (self.candidate / "Contents/Resources/candidate-version.txt").write_bytes(b"changed")
+        with self.assertRaisesRegex(DesktopServiceError, "replacement_changed"):
+            self.apply(before)
+        (self.candidate / "Contents/Resources/candidate-version.txt").write_bytes(original)
+        with patch.object(bundles, "swap", side_effect=AssertionError("exchange replay")):
+            self.assertEqual(self.apply(before)["state"], "updated")
+
+    def test_unexchanged_interruption_finishes_only_the_exact_pending_candidate(self):
+        from branespace.app.runtime.custody.direct_update import DirectUpdateIncomplete
+
+        original = bundles.fingerprint(self.app)
+        with (
+            patch.object(bundles, "swap", side_effect=OSError("interrupted before exchange")),
+            self.assertRaises(DirectUpdateIncomplete),
+        ):
+            self.apply()
+        self.assertEqual(bundles.fingerprint(self.app), original)
+        with patch.object(bundles, "swap", wraps=bundles.swap) as exchange:
+            self.assertEqual(self.apply()["state"], "updated")
+            exchange.assert_called_once()
+
+    def test_partial_publication_repair_does_not_repeat_database_admission(self):
+        from branespace.app.runtime.custody import direct_repair, direct_update
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+
+        other = self.add_consumer(previous_core=True)
+        publish = direct_update.publish_registration_update
+
+        def interrupted(*args, **kwargs):
+            publish(*args, **kwargs)
+            raise OSError("publication acknowledgement lost")
+
+        with (
+            patch.object(direct_update, "publish_registration_update", side_effect=interrupted),
+            self.assertRaises(direct_update.DirectUpdateIncomplete),
+        ):
+            self.apply()
+        admitted = capture_settled_binding(other.home)
+        self.assertEqual(admitted.selection_revision, 2)
+        with patch.object(
+            direct_repair,
+            "admit_selected_core_update",
+            side_effect=AssertionError("admission replay"),
+        ):
+            self.assertEqual(self.apply()["instances"], 2)
+        self.assertEqual(capture_settled_binding(other.home), admitted)
+
+    def test_completed_native_and_private_receipts_are_read_without_repeating_completion(self):
+        from branespace.app.runtime.custody import direct_repair, direct_update
+
+        self.add_consumer()
+        complete = direct_update.complete_stopped_registration_update
+
+        def interrupted(*args, **kwargs):
+            complete(*args, **kwargs)
+            raise OSError("stopped completion acknowledgement lost")
+
+        with (
+            patch.object(
+                direct_update, "complete_stopped_registration_update", side_effect=interrupted
+            ),
+            self.assertRaises(direct_update.DirectUpdateIncomplete),
+        ):
+            self.apply()
+        self.assertFalse((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        with patch.object(
+            direct_repair.NativeApplicationGuard,
+            "complete",
+            side_effect=AssertionError("native completion replay"),
+        ):
+            result = self.apply()
+        self.assertEqual((result["instances"], result["restarted_instances"]), (2, 0))
+
+    def test_interrupted_running_consumer_cannot_be_completed_as_previously_stopped(self):
+        from branespace.app.runtime.custody import direct_update
+
+        self.start_real_service()
+        with (
+            patch.object(
+                direct_update, "publish_registration_update", side_effect=OSError("fixture")
+            ),
+            self.assertRaises(direct_update.DirectUpdateIncomplete),
+        ):
+            self.apply()
+        with self.assertRaisesRegex(DesktopServiceError, "update_running_repair_required"):
+            self.inspect()
+        self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        self.assertIsNone(self.service.poll())
 
     def prepare_real_service(self, *, capture_logs=False):
         import base64

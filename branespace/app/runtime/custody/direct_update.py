@@ -135,11 +135,8 @@ def _replacement(selected, spec, target):
     )
 
 
-def _inspect(anchor, spec, snapshot):
+def _candidate(anchor, spec):
     target = _target(anchor)
-    marker = target.parent / f".{target.name}.branespace-update-pending"
-    if marker.exists() or marker.is_symlink():
-        raise DesktopServiceError("update_incomplete")
     if type(spec) is not WebShellLaunchSpec:
         raise DesktopServiceError("invalid_app_bundle")
     resources = spec.compatibility_record_path.parent.parent
@@ -158,6 +155,12 @@ def _inspect(anchor, spec, snapshot):
         **{key: getattr(spec, key) for key in application.RELEASE_FILES},
         expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
     )
+    return worker
+
+
+def _inspect(anchor, spec, snapshot):
+    target = _target(anchor)
+    worker = _candidate(anchor, spec)
     if not 1 <= len(snapshot.consumers) <= 64:
         raise DesktopServiceError("service_registration_required")
     for consumer in snapshot.consumers:
@@ -221,7 +224,12 @@ def _inspect(anchor, spec, snapshot):
 
 def inspect_update(anchor: ServicePaths, candidate_spec: WebShellLaunchSpec) -> dict:
     """Inspect the already authenticated, explicit local candidate without stopping."""
+    from .direct_repair import inspect_pending
+
     with registered_consumers(anchor, _target(anchor)) as snapshot:
+        pending = inspect_pending(anchor, candidate_spec, snapshot)
+        if pending is not None:
+            return pending.observation()
         inspected = _inspect(anchor, candidate_spec, snapshot)
         if inspected is None:
             return {"state": "already_installed"}
@@ -253,10 +261,22 @@ def _stage(anchor, inspected):
         attempt / "intent.json",
         json_bytes(
             {
-                "schema": "branespace.direct_application_update.v1",
+                "schema": "branespace.direct_application_update.v2",
                 "application": inspected.intent.payload(),
                 "expected_update": inspected.digest,
-                "registrations": [plan.evidence() for plan in inspected.plans],
+                "registrations": [
+                    {
+                        "evidence": plan.evidence(),
+                        "before_release": plan.before.spec.expected_compatibility_record_sha256,
+                        "before_artifact": plan.storage_before.artifact_digest,
+                        "after_artifact": plan.storage_after.artifact_digest,
+                        "before_revision": plan.storage_before.selection_revision,
+                        "migration_digest": None
+                        if scope is None
+                        else scope.intent.migration_digest,
+                    }
+                    for plan, scope in zip(inspected.plans, inspected.scopes, strict=True)
+                ],
             }
         ),
     )
@@ -309,9 +329,16 @@ def apply_update(
     anchor: ServicePaths, candidate_spec: WebShellLaunchSpec, *, expected_update: str
 ) -> dict:
     """One exact direct update; exceptions after settlement retain inspectable holds."""
+    from .direct_repair import finish_pending, inspect_pending
+
     if type(expected_update) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_update):
         raise DesktopServiceError("update_selection_changed")
     with registered_consumers(anchor, _target(anchor)) as snapshot:
+        pending = inspect_pending(anchor, candidate_spec, snapshot)
+        if pending is not None:
+            if pending.digest != expected_update:
+                raise DesktopServiceError("update_selection_changed")
+            return finish_pending(snapshot, pending)
         inspected = _inspect(anchor, candidate_spec, snapshot)
         if inspected is None or inspected.digest != expected_update:
             raise DesktopServiceError("update_selection_changed")

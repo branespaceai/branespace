@@ -206,6 +206,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "An instance is still working or is not ready to update. Let its work finish, then try Update again. The installed app has not been replaced."
         case "update_storage_recovery_required":
             return "This update needs a database backup and recovery path that is not ready yet. The installed app and your selected database have been retained."
+        case "update_running_repair_required":
+            return "This interrupted update needs instance recovery that is not available yet. Your workspace and update state have been retained."
         case "update_review_required":
             return "Finish the storage review, then explicitly resume background startup. Your workspace has been retained."
         case "update_incomplete", "invalid_update_registration", "application_guard_unconfirmed", "application_guard_unavailable", "application_candidate_unverified":
@@ -483,14 +485,17 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.render()
             let state = reply["state"] as? String
             if state == "already_installed" { self.openInstalled(); return }
-            guard state == "update_ready",
+            guard ["update_ready", "update_repair_ready"].contains(state ?? ""),
                   let inspected = reply["expected_update"] as? String else {
                 self.showError("App update needs attention", self.message(reply["reason"] as? String ?? ""))
                 return
             }
-            guard self.confirm("Update installed Branespace?",
-                "Branespace will update this app and its registered instances, then restart the instances that are running now. Active work postpones the update. Your selected databases, workspaces and browser pairing stay in place. Stopped instances will stay stopped.",
-                "Update") else { return }
+            let repair = state == "update_repair_ready"
+            guard self.confirm(repair ? "Finish interrupted update?" : "Update installed Branespace?",
+                repair
+                    ? "Branespace will check this exact update and finish its remaining steps. A completed file replacement or database admission will not be repeated. Your workspaces and browser pairing stay in place, and stopped instances stay stopped."
+                    : "Branespace will update this app and its registered instances, then restart the instances that are running now. Active work postpones the update. Your selected databases, workspaces and browser pairing stay in place. Stopped instances will stay stopped.",
+                repair ? "Finish update" : "Update") else { return }
             self.busy = true
             self.render()
             self.request("normal-update", expectedUpdate: inspected) { result in

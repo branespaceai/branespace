@@ -144,6 +144,51 @@ def require_no_registration_update(paths: ServicePaths) -> None:
         raise DesktopServiceError("update_incomplete")
 
 
+def reconcile_registration_origin(snapshot, plans, *, expected_sha256):
+    """Reconstruct an exact interrupted inventory while retaining its live locks.
+
+    Each changed selection must have this update's matching private journal.
+    Reconstructed prior coordinates must reproduce the original native intent's
+    inventory digest. This establishes no application, database or restart
+    authority; those checks remain with the owning repair operation.
+    """
+    if type(snapshot) is not RegistrationSnapshot or type(plans) is not tuple:
+        raise DesktopServiceError("invalid_update_registration")
+    snapshot.require_current()
+    current = snapshot._current_consumers
+    if not 1 <= len(current) == len(plans) <= 64:
+        raise DesktopServiceError("registration_changed")
+    prior = []
+    for consumer, plan in zip(current, plans, strict=True):
+        if (
+            type(plan) is not RegistrationUpdatePlan
+            or consumer.paths.home != plan.before.spec.app_home
+            or consumer.selection not in (plan.before, plan.after)
+        ):
+            raise DesktopServiceError("registration_changed")
+        journal = _read(consumer.paths)
+        if journal is not None and journal["update_id"] == plan.update_id:
+            if {key: journal[key] for key in plan.evidence()} != plan.evidence() or (
+                journal["phase"] in ("selected", "completed") and consumer.selection != plan.after
+            ):
+                raise DesktopServiceError("update_registration_changed")
+        elif consumer.selection != plan.before or (
+            journal is not None
+            and (
+                journal["phase"] != "completed"
+                or journal["after_sha256"] != _sha256(json_bytes(plan.before.payload()))
+                or journal["installation_id"] != plan.before.installation_id
+            )
+        ):
+            raise DesktopServiceError("update_registration_changed")
+        prior.append(replace(consumer, selection=plan.before))
+    prior = tuple(prior)
+    if snapshot._fingerprint(prior) != expected_sha256:
+        raise DesktopServiceError("registration_changed")
+    snapshot._consumers, snapshot._digest = prior, expected_sha256
+    snapshot.require_current()
+
+
 def publish_registration_update(
     snapshot: RegistrationSnapshot,
     plan: RegistrationUpdatePlan,

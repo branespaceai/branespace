@@ -569,6 +569,59 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
     def journal(self):
         return read_json(self.paths.directory / "registration-update.json")
 
+    def test_repair_reconstructs_original_inventory_without_writing_selection(self):
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            original = snapshot.sha256
+            self.publish(snapshot, custody)
+        with (
+            self.snapshot() as snapshot,
+            patch.object(registration_update, "write_bytes") as journal_write,
+            patch.object(registrations, "write_bytes") as selection_write,
+        ):
+            self.assertNotEqual(snapshot.sha256, original)
+            registration_update.reconcile_registration_origin(
+                snapshot, (self.plan,), expected_sha256=original
+            )
+            self.assertEqual(snapshot.sha256, original)
+            self.assertEqual(snapshot.consumers[0].selection, self.plan.before)
+            snapshot.require_current()
+            journal_write.assert_not_called()
+            selection_write.assert_not_called()
+
+    def test_repair_cannot_invent_a_missing_or_different_private_journal(self):
+        from branespace.app.runtime.desktop.files import json_bytes
+
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            original = snapshot.sha256
+            self.publish(snapshot, custody)
+        path, journal = self.paths.directory / "registration-update.json", self.journal()
+        for changed in (
+            None,
+            {**journal, "update_id": str(uuid4())},
+            {**journal, "was_running": True},
+            {**journal, "storage_before_sha256": "f" * 64},
+        ):
+            with self.subTest(changed=changed):
+                if changed is None:
+                    path.unlink()
+                else:
+                    write_bytes(path, json_bytes(changed), replace=True)
+                with (
+                    self.snapshot() as snapshot,
+                    self.assertRaisesRegex(DesktopServiceError, "update_registration_changed"),
+                ):
+                    registration_update.reconcile_registration_origin(
+                        snapshot, (self.plan,), expected_sha256=original
+                    )
+        write_bytes(path, json_bytes(journal), replace=True)
+        with (
+            self.snapshot() as snapshot,
+            self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+        ):
+            registration_update.reconcile_registration_origin(
+                snapshot, (self.plan,), expected_sha256="f" * 64
+            )
+
     def test_completed_update_is_not_replayed_and_next_exact_update_gets_a_new_hold(self):
         from branespace.app.runtime.desktop.files import json_bytes
 
