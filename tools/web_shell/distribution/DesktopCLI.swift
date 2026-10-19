@@ -12,8 +12,9 @@ func fail(_ message: String) -> Never {
 }
 
 // The update holder is a private copy of this native image, outside the app.
-// It retains only already-owned gates/listeners and answers bounded inspection;
-// it cannot install files, admit storage, start Python or clear an update hold.
+// It retains already-owned gates/listeners and may pass duplicates once to the
+// exact same-user updater. It cannot install files, admit storage, start Python
+// or clear an update hold. A dispatched transfer is never repeated.
 func nativeUUID(_ value: Any?) -> String? {
     guard let text = value as? String, let parsed = UUID(uuidString: text),
           parsed.uuidString.lowercased() == text else { return nil }
@@ -111,6 +112,26 @@ func nativeUpdateResponse(_ payload: [String: Any], _ held: [String: Any]) -> [S
     ]
 }
 
+func nativeCustodyRequest(_ payload: [String: Any], _ held: [String: Any]) -> String? {
+    guard Set(payload.keys) == Set(["schema", "version", "request_id", "operation",
+                                    "generation_id", "update_id", "selection_digest"]),
+          payload["schema"] as? String == "branespace.native_custody_request.v1",
+          nativeInteger(payload["version"]) == 1, nativeUUID(payload["request_id"]) != nil,
+          let operation = payload["operation"] as? String,
+          ["receive_custody", "inspect_custody"].contains(operation),
+          ["generation_id", "update_id", "selection_digest"].allSatisfy({
+              payload[$0] as? String == held[$0] as? String
+          }) else { return nil }
+    return operation
+}
+
+func nativeFrame(_ value: [String: Any]) -> Data? {
+    guard let body = nativeJSON(value), body.count <= 4092 else { return nil }
+    let size = UInt32(body.count)
+    return Data([UInt8((size >> 24) & 255), UInt8((size >> 16) & 255),
+                 UInt8((size >> 8) & 255), UInt8(size & 255)]) + body
+}
+
 func nativeUpdateHold() -> Never {
     guard CommandLine.arguments.count == 4,
           let bootstrap = Int32(CommandLine.arguments[2]), bootstrap >= 3,
@@ -141,6 +162,7 @@ func nativeUpdateHold() -> Never {
     }) == 1 else { fail("Native update descriptor custody is unavailable.") }
     guard chdir("/") == 0 else { fail("Native update workspace is unavailable.") }
     let control = descriptors[3]
+    var transferState = "retained"
     while true {
         var observation = pollfd(fd: control, events: Int16(POLLIN), revents: 0)
         if poll(&observation, 1, 1000) < 0 {
@@ -154,11 +176,31 @@ func nativeUpdateHold() -> Never {
         guard branespace_update_control_client(client) == 1,
               let header = nativeRead(client, 4) else { continue }
         let count = header.reduce(0) { ($0 << 8) | Int($1) }
-        guard let bytes = nativeRead(client, count), let payload = nativeObject(bytes),
-              let response = nativeUpdateResponse(payload, held), let body = nativeJSON(response) else { continue }
-        let size = UInt32(body.count)
-        let frame = Data([UInt8((size >> 24) & 255), UInt8((size >> 16) & 255),
-                          UInt8((size >> 8) & 255), UInt8(size & 255)]) + body
+        guard let bytes = nativeRead(client, count), let payload = nativeObject(bytes) else { continue }
+        if let operation = nativeCustodyRequest(payload, held) {
+            let dispatch = operation == "receive_custody" && transferState == "retained"
+            if dispatch {
+                transferState = branespace_validate_update_custody(descriptors[0], descriptors[1],
+                    descriptors[2], descriptors[3], descriptors[4], descriptors[5]) == 1 ? "dispatched" : "unavailable"
+            }
+            let sendRights = dispatch && transferState == "dispatched"
+            let response: [String: Any] = [
+                "schema": "branespace.native_custody_result.v1", "version": 1,
+                "request_id": payload["request_id"]!, "operation": operation,
+                "generation_id": held["generation_id"]!, "update_id": held["update_id"]!,
+                "selection_digest": held["selection_digest"]!, "state": transferState,
+                "descriptor_count": sendRights ? descriptors.count : 0,
+            ]
+            guard let frame = nativeFrame(response) else { continue }
+            if sendRights {
+                _ = frame.withUnsafeBytes { bytes in descriptors.withUnsafeBufferPointer {
+                    branespace_send_update_custody(client, bytes.baseAddress, bytes.count,
+                                                   $0.baseAddress, Int32($0.count))
+                }}
+            } else { nativeWrite(client, frame) }
+            continue
+        }
+        guard let response = nativeUpdateResponse(payload, held), let frame = nativeFrame(response) else { continue }
         nativeWrite(client, frame)
     }
 }

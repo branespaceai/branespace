@@ -1,9 +1,12 @@
 #ifndef BRANESPACE_UPDATE_CUSTODY_H
 #define BRANESPACE_UPDATE_CUSTODY_H
+#include <stddef.h>
 int branespace_validate_update_image(void);
 int branespace_validate_package_guard_image(void);
 int branespace_validate_update_custody(int directory, int runtime, int storage,
                                      int control, int core, int shell);
 int branespace_update_control_client(int client);
 int branespace_close_other_descriptors(const int *retained, int count);
+int branespace_send_update_custody(int client, const void *payload, size_t length,
+                                 const int *descriptors, int count);
 #endif

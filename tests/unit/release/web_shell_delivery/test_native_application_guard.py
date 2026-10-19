@@ -636,8 +636,13 @@ class NativeApplicationGuardTests(unittest.TestCase):
         import fcntl
         import time
 
+        from branespace.app.runtime.custody.receiver import receive_native_update_custody
         from branespace.app.runtime.custody.updates import InstanceUpdateGroup
+        from branespace.app.services.backups.personal import (
+            create_personal_backup_under_maintenance,
+        )
         from branespace.bootstrap.storage.runtime import (
+            borrow_native_storage_maintenance,
             personal_storage_maintenance,
             personal_storage_runtime,
         )
@@ -733,6 +738,25 @@ class NativeApplicationGuardTests(unittest.TestCase):
         resumed = self.start_guard(mode="resume")
         self.close_guard(resumed)
         self.assert_entry_held()
+        # The actual old Core -> native holder path now supplies the receiving
+        # updater's maintenance handles while retaining the original exclusion.
+        for observation in group.observations:
+            home = observation.home
+            with receive_native_update_custody(observation) as received:
+                directory, _, storage, _, _, _ = received.descriptors
+                with borrow_native_storage_maintenance(
+                    home, directory=directory, descriptor=storage
+                ) as custody:
+                    manifest = create_personal_backup_under_maintenance(
+                        home=home,
+                        custody=custody,
+                        directory=home.parent / "backup",
+                        admission_directory=home.parent / "recovery",
+                    )
+                    self.assertTrue(manifest.backup_id)
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
+                self.fail("receiver completion released the native holder")
+        self.assertEqual(group.inspect(), "stopped")
 
     def test_native_parent_policy_reads_standard_applications_without_mutating_it(self):
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"

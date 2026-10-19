@@ -1827,3 +1827,55 @@ parents. Review covered exclusion lifetime, verification-before-return, retained
 provenance, separate restore authority and the unchanged adapter interface. The
 complete installer handoff/restart and native Windows rehearsal remain unverified;
 these are focused R&D results, not release qualification or performance evidence.
+
+### Native holder-to-updater handle transfer — 2026-10-19
+
+The macOS native holder now offers a private, same-user, exact-update transfer
+over its existing Unix control socket. It revalidates the six retained roles
+(configuration directory, installed-runtime gate, storage gate, control listener,
+Core listener and Shell listener), then sends duplicates once using `SCM_RIGHTS`.
+The native holder keeps its originals and records `dispatched` before the send.
+A lost response, disconnected controller or partial send cannot repeat that
+transfer. Read-only inspection distinguishes retained/dispatched/unavailable;
+`dispatched` does not claim receipt or completed installation. The native helper
+still executes no Python, DDL, file replacement or automatic restart.
+
+The application-side receiver checks the exact generation/update/selection,
+closed canonical frame and descriptor count, makes received handles non-inheritable,
+and closes every received descriptor on invalid/partial responses or connection
+cleanup failure. A finite response deadline bounds fragmented reads. Its owned
+duplicates can feed the existing selected-storage maintenance/backup interfaces;
+the owning updater must authenticate the candidate and authorize its exact plan
+before dispatch. Transfer grants no release trust, storage-selection change,
+permission, pairing or effect replay. The original control listener remains with
+the holder until a future explicit takeover; a receiver must not start a competing
+accept loop on its duplicate.
+
+This follows [Apple's `sendmsg` semantics](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/sendmsg.2.html):
+send acceptance is not receiver-completion proof. No automatic retry is used.
+The receive path explicitly accounts for ancillary truncation and closes the
+returned handles before rejecting the frame.
+
+The first native transfer/backup checks passed **4 tests in 4.878 seconds** in
+`/private/tmp/brane-native-custody-receiver.log`. Python 3.14 `-B -m unittest -v
+tests.unit.release.web_shell_delivery.test_native_custody_receiver
+tests.unit.release.web_shell_delivery.test_native_application_guard
+tests.architecture.application.test_desktop_service_boundary` then passed
+**40 tests in 18.139 seconds**, recorded in
+`/private/tmp/brane-native-transfer-regression.log`. The C helper compiles with
+`-Wall -Wextra -Werror`; Swift is compiled and executed from disposable outputs.
+
+The combined two-live-Core scenario was extended through native transfer and real
+selected-SQLite backup. That exact scenario plus the receiver module subsequently
+passed **6 tests in 13.901 seconds** in
+`/private/tmp/brane-native-transfer-integrated.log`. Wrong generations/selections
+cannot consume the transfer; lost acknowledgement cannot dispatch it again;
+receiver closure leaves both gates and loopback ports held. The frame challenge
+covers extra/wrong/truncated handles, early EOF, changed identity, invalid typed
+fields and failed connection cleanup. Its **2 tests** pass separately in
+`/private/tmp/brane-native-transfer-challenge.log`; the expected native ancillary
+truncation warning is asserted as fixture evidence. Ruff, formatting, whitespace
+and structure checks pass for all four affected code parents. No live home,
+release pin, signed artifact, performance or qualification gate was changed.
+Candidate-worker execution, final listener takeover, automatic restart and the
+full package-manager workflow remain outstanding.

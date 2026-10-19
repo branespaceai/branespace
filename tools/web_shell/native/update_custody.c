@@ -133,6 +133,26 @@ int branespace_update_control_client(int client) {
         !setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 }
 
+int branespace_send_update_custody(int client, const void *payload, size_t length,
+                                 const int *descriptors, int count) {
+    if (!payload || !length || length > 4096 || !descriptors || count != 6) return 0;
+    union { struct cmsghdr alignment; unsigned char bytes[CMSG_SPACE(6 * sizeof(int))]; } control = {0};
+    struct iovec vector = {.iov_base = (void *)payload, .iov_len = length};
+    struct msghdr message = {0};
+    message.msg_iov = &vector;
+    message.msg_iovlen = 1;
+    message.msg_control = control.bytes;
+    message.msg_controllen = sizeof(control.bytes);
+    struct cmsghdr *header = CMSG_FIRSTHDR(&message);
+    header->cmsg_level = SOL_SOCKET;
+    header->cmsg_type = SCM_RIGHTS;
+    header->cmsg_len = CMSG_LEN(6 * sizeof(int));
+    memcpy(CMSG_DATA(header), descriptors, 6 * sizeof(int));
+    /* One attempt only. Even a partial write may already have transferred rights.
+     * The holder retains its originals; no acknowledgement authorizes a retry. */
+    return sendmsg(client, &message, 0) == (ssize_t)length;
+}
+
 int branespace_close_other_descriptors(const int *retained, int count) {
     /* Existing descriptors may exceed a subsequently lowered RLIMIT_NOFILE.
      * Enumerate the actual process table rather than guessing from that limit. */
