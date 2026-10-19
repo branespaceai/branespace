@@ -1,0 +1,534 @@
+"""Inspect selected native package bytes without extracting or executing payloads.
+
+This closes archive-to-application identity for the Linux repository publisher.
+It does not sign, publish, qualify a release, or replace installed-release admission.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+import tarfile
+from pathlib import Path, PurePosixPath
+from typing import BinaryIO
+
+from branespace.app.runtime.desktop.files import directory
+from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.delivery import linux_package as package
+from tools.web_shell.delivery.linux_package_payload import MAX_BYTES, inventory, inventory_digest
+from tools.web_shell.native.commands import run_step
+
+
+def _reject(message: str) -> None:
+    raise ReleaseValidationError(message)
+
+
+def _read(stream: BinaryIO, size: int) -> bytes:
+    value = stream.read(size)
+    if len(value) != size:
+        _reject("Native package payload is truncated")
+    return value
+
+
+def _name(value: str) -> str:
+    value = value.removeprefix("./").removesuffix("/")
+    if (
+        not value
+        or PurePosixPath(value).is_absolute()
+        or PurePosixPath(value).as_posix() != value
+        or ".." in PurePosixPath(value).parts
+        or any(ord(c) < 32 or ord(c) == 127 for c in value)
+        or len(value.encode("utf-8")) > 4096
+    ):
+        _reject("Native package contains an unsafe path")
+    return value
+
+
+def _tail(stream: BinaryIO) -> None:
+    # Native tar/cpio block padding is permitted, not a second archive.
+    value = stream.read(10241)
+    if len(value) > 10240 or any(value):
+        _reject("Native package contains trailing archive data")
+
+
+def _entry(
+    stream: BinaryIO,
+    *,
+    name: str,
+    kind: str,
+    mode: int,
+    uid: int,
+    gid: int,
+    size: int,
+    expected: dict,
+    seen: set[str],
+    link: str | None = None,
+) -> str | None:
+    name = _name(name)
+    if name in seen or name not in expected:
+        _reject("Native package contains repeated or unexpected paths")
+    seen.add(name)
+    wanted = expected[name]
+    if uid != 0 or gid != 0:
+        _reject("Native package contains non-root file ownership")
+    if "directory" in wanted:
+        if kind != "directory" or mode != wanted["mode"] or size:
+            _reject("Native package directory metadata differs")
+        return None
+    if "link" in wanted:
+        if kind != "link" or mode != 0o777:
+            _reject("Native package link metadata differs")
+        if link is None:
+            if size != len(wanted["link"].encode()):
+                _reject("Native package link size differs")
+            link = _read(stream, size).decode("utf-8")
+        elif size:
+            _reject("Tar link unexpectedly contains payload bytes")
+        if link != wanted["link"]:
+            _reject("Native package link target differs")
+        return None
+    if kind != "file" or mode != wanted["mode"] or size != wanted["size"]:
+        _reject("Native package file metadata differs")
+    sha256 = hashlib.sha256()
+    md5 = hashlib.md5(usedforsecurity=False)  # Debian installed-file convention only.
+    remaining = size
+    while remaining:
+        data = _read(stream, min(remaining, 1024 * 1024))
+        sha256.update(data)
+        md5.update(data)
+        remaining -= len(data)
+    if sha256.hexdigest() != wanted["sha256"]:
+        _reject("Native package file bytes differ")
+    return md5.hexdigest()
+
+
+def inspect_tar(stream: BinaryIO, expected: dict) -> dict[str, str]:
+    """Read bounded GNU/USTAR records; never let a tar library extract paths."""
+    seen: set[str] = set()
+    checksums = {}
+    long_name = long_link = None
+    while True:
+        header = _read(stream, 512)
+        if not any(header):
+            if any(_read(stream, 512)) or long_name is not None or long_link is not None:
+                _reject("Tar end marker is inconsistent")
+            _tail(stream)
+            break
+        try:
+            member = tarfile.TarInfo.frombuf(header, "utf-8", "strict")
+        except (tarfile.TarError, ValueError, UnicodeError) as error:
+            raise ReleaseValidationError("Invalid native tar header") from error
+        if member.size < 0:
+            _reject("Native tar contains a negative size")
+        if member.type in (tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK):
+            if not 1 < member.size <= 4097:
+                _reject("Native tar extended path exceeds its bound")
+            raw = _read(stream, member.size)
+            if not raw.endswith(b"\0") or b"\0" in raw[:-1]:
+                _reject("Native tar extended path is malformed")
+            value = raw[:-1].decode("utf-8")
+            if member.type == tarfile.GNUTYPE_LONGNAME and long_name is None:
+                long_name = value
+            elif member.type == tarfile.GNUTYPE_LONGLINK and long_link is None:
+                long_link = value
+            else:
+                _reject("Repeated native tar extended path")
+        else:
+            kinds = {
+                tarfile.REGTYPE: "file",
+                tarfile.AREGTYPE: "file",
+                tarfile.DIRTYPE: "directory",
+                tarfile.SYMTYPE: "link",
+            }
+            if (
+                member.type not in kinds
+                or member.uname not in ("", "root")
+                or member.gname not in ("", "root")
+                or long_link is not None
+                and member.type != tarfile.SYMTYPE
+            ):
+                _reject("Native tar contains unsupported file semantics")
+            name = long_name if long_name is not None else member.name
+            digest = _entry(
+                stream,
+                name=name,
+                kind=kinds[member.type],
+                mode=member.mode,
+                uid=member.uid,
+                gid=member.gid,
+                size=member.size,
+                expected=expected,
+                seen=seen,
+                link=(long_link if long_link is not None else member.linkname)
+                if member.type == tarfile.SYMTYPE
+                else None,
+            )
+            if digest is not None:
+                checksums[_name(name)] = digest
+            long_name = long_link = None
+        if any(_read(stream, -member.size % 512)):
+            _reject("Native tar contains nonzero padding")
+    if seen != expected.keys():
+        _reject("Native tar is missing selected application paths")
+    return checksums
+
+
+def inspect_cpio(stream: BinaryIO, expected: dict) -> None:
+    """Read the RPM newc profile, rejecting links/special files outside the selection."""
+    seen: set[str] = set()
+    while True:
+        header = _read(stream, 110)
+        if header[:6] != b"070701" or not re.fullmatch(rb"[0-9a-fA-F]{104}", header[6:]):
+            _reject("Unsupported or malformed native cpio header")
+        fields = [int(header[i : i + 8], 16) for i in range(6, 110, 8)]
+        _, mode, uid, gid, links, _, size, _, _, rmajor, rminor, namesize, checksum = fields
+        if not 2 <= namesize <= 4097 or rmajor or rminor or checksum:
+            _reject("Native cpio metadata is outside the regular-file profile")
+        raw = _read(stream, namesize)
+        if not raw.endswith(b"\0") or b"\0" in raw[:-1]:
+            _reject("Native cpio path is malformed")
+        name = raw[:-1].decode("utf-8")
+        if any(_read(stream, -(110 + namesize) % 4)):
+            _reject("Native cpio contains nonzero path padding")
+        if name == "TRAILER!!!":
+            if size:
+                _reject("Native cpio trailer contains payload")
+            _tail(stream)
+            break
+        kind = {stat.S_IFREG: "file", stat.S_IFDIR: "directory", stat.S_IFLNK: "link"}.get(
+            stat.S_IFMT(mode)
+        )
+        if kind is None or kind != "directory" and links != 1:
+            _reject("Native cpio contains a special or hard-linked file")
+        _entry(
+            stream,
+            name=name,
+            kind=kind,
+            mode=stat.S_IMODE(mode),
+            uid=uid,
+            gid=gid,
+            size=size,
+            expected=expected,
+            seen=seen,
+        )
+        if any(_read(stream, -size % 4)):
+            _reject("Native cpio contains nonzero payload padding")
+    if seen != expected.keys():
+        _reject("Native cpio is missing selected application paths")
+
+
+def _bytes_record(contents: bytes, mode: int = 0o644) -> dict:
+    return {"sha256": hashlib.sha256(contents).hexdigest(), "size": len(contents), "mode": mode}
+
+
+def payload_selection(selected: dict, *, debian: bool) -> dict:
+    result = {
+        (package.TARGET.relative_to("/") / name).as_posix(): record
+        for name, record in selected.items()
+    }
+    result[str(package.COMMAND.relative_to("/"))] = {"link": str(package.TARGET / "bin/branespace")}
+    result[str(package.MENU.relative_to("/"))] = _bytes_record(
+        package.entry_contents(package.TARGET).encode()
+    )
+    if debian:
+        result.update(
+            {
+                name: {"directory": True, "mode": 0o755}
+                for name in (".", "opt", "usr", "usr/bin", "usr/share", "usr/share/applications")
+            }
+        )
+    return result
+
+
+def _capture(source: Path, target: Path, expected_sha256: str) -> None:
+    if source.resolve(strict=True) != source:
+        _reject("Native package input must be canonical")
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as incoming:
+        before = os.fstat(incoming.fileno())
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or before.st_uid not in (0, os.getuid())
+            or before.st_mode & 0o7022
+            or not 0 < before.st_size <= MAX_BYTES
+        ):
+            _reject("Native package input is not a bounded owned regular file")
+        sha256 = hashlib.sha256()
+        remaining = before.st_size
+        with target.open("xb") as outgoing:
+            while remaining:
+                chunk = _read(incoming, min(remaining, 1024 * 1024))
+                sha256.update(chunk)
+                outgoing.write(chunk)
+                remaining -= len(chunk)
+        after = os.fstat(incoming.fileno())
+        if (
+            incoming.read(1)
+            or sha256.hexdigest() != expected_sha256
+            or any(
+                getattr(before, field) != getattr(other, field)
+                for other in (after, source.lstat())
+                for field in (
+                    "st_dev",
+                    "st_ino",
+                    "st_mode",
+                    "st_nlink",
+                    "st_size",
+                    "st_mtime_ns",
+                    "st_ctime_ns",
+                )
+            )
+        ):
+            _reject("Native package differs from its selected bytes")
+    target.chmod(0o600)
+
+
+def _spool(command: list[str], workspace: Path, label: str, maximum: int) -> Path:
+    output = workspace / (label + ".payload")
+    # Native decoding writes a bounded private file. Existing process custody
+    # handles the deadline, descendants and bounded stderr; no payload enters RAM.
+    run_step(
+        [
+            "/usr/bin/prlimit",
+            f"--fsize={maximum}",
+            "--",
+            "/bin/sh",
+            "-c",
+            'target=$1; shift; set -C; exec "$@" > "$target"',
+            "package-inspection",
+            str(output),
+            *command,
+        ],
+        workspace=workspace,
+        label=label,
+        timeout=180,
+    )
+    return output
+
+
+def _payload(command: list[str], workspace: Path, label: str, expected: dict) -> Path:
+    maximum = sum(row.get("size", 4096) for row in expected.values()) + len(expected) * 8192 + 10240
+    return _spool(command, workspace, label, maximum)
+
+
+def _rpm_files(stream: BinaryIO, expected: dict) -> None:
+    seen = set()
+    while row := stream.readline(8449):
+        if len(row) > 8448 or not row.endswith(b"\n"):
+            _reject("Native RPM file metadata exceeds its row bound")
+        fields = row[:-1].decode("utf-8").split("\t")
+        if len(fields) != 7:
+            _reject("Native RPM file metadata is malformed")
+        path, mode, user, group, link, flags, caps = fields
+        name = path.removeprefix("/")
+        if (
+            not path.startswith("/")
+            or name not in expected
+            or name in seen
+            or (user, group, flags) != ("root", "root", "0")
+            or caps not in ("", "(none)")
+            or re.fullmatch(r"[0-7]+", mode) is None
+        ):
+            _reject("Native RPM file authority differs")
+        seen.add(name)
+        item = expected[name]
+        kind = (
+            stat.S_IFDIR
+            if "directory" in item
+            else stat.S_IFLNK
+            if "link" in item
+            else stat.S_IFREG
+        )
+        if int(mode, 8) != kind | item.get("mode", 0o777) or link != item.get("link", ""):
+            _reject("Native RPM file metadata differs")
+    if seen != expected.keys():
+        _reject("Native RPM header omits selected paths")
+
+
+def _rpm_header(artifact: Path, workspace: Path, facts: dict, expected: dict) -> None:
+    def query(option: str, label: str) -> str:
+        return (
+            run_step(
+                ["/usr/bin/rpm", "-qp", option, str(artifact)], workspace=workspace, label=label
+            )
+            .decode()
+            .strip()
+        )
+
+    arch = {"arm64": "aarch64", "x86_64": "x86_64"}[facts["architecture"]]
+    identity = run_step(
+        [
+            "/usr/bin/rpm",
+            "-qp",
+            "--qf",
+            "%{NAME}\n%{EPOCHNUM}\n%{VERSION}\n%{RELEASE}\n%{ARCH}",
+            str(artifact),
+        ],
+        workspace=workspace,
+        label="rpm-identity",
+    ).decode()
+    if identity != f"branespace-rd\n0\n0.0.0\n0.rd1\n{arch}":
+        _reject("Native RPM package coordinates differ")
+    for field in (
+        "scripts",
+        "triggers",
+        "filetriggers",
+        "conflicts",
+        "obsoletes",
+        "recommends",
+        "suggests",
+        "supplements",
+        "enhances",
+    ):
+        if query("--" + field, "rpm-" + field):
+            _reject("Native RPM contains unadmitted installation behavior")
+    if run_step(
+        ["/usr/bin/rpm", "-qp", "--qf", "[%{PREFIXES}]", str(artifact)],
+        workspace=workspace,
+        label="rpm-prefixes",
+    ):
+        _reject("Native RPM installation paths are relocatable")
+    isa = {"aarch64": "aarch-64", "x86_64": "x86-64"}[arch]
+    if set(query("--provides", "rpm-provides").splitlines()) != {
+        "branespace-rd = 0.0.0-0.rd1",
+        f"branespace-rd({isa}) = 0.0.0-0.rd1",
+    }:
+        _reject("Native RPM exports unadmitted package identities")
+    rows = _spool(
+        [
+            "/usr/bin/rpm",
+            "-qp",
+            "--qf",
+            "[%{FILENAMES}\t%{FILEMODES:octal}\t%{FILEUSERNAME}\t%{FILEGROUPNAME}\t%{FILELINKTOS}\t%{FILEFLAGS}\t%{FILECAPS}\n]",
+            str(artifact),
+        ],
+        workspace,
+        "rpm-file-metadata",
+        len(expected) * 8448,
+    )
+    with rows.open("rb") as stream:
+        _rpm_files(stream, expected)
+    wanted = {
+        entry
+        for line in package.rpm_spec(facts).splitlines()
+        if line.startswith("Requires: ")
+        for entry in line.removeprefix("Requires: ").split(", ")
+    }
+    required = set(query("--requires", "rpm-requires").splitlines())
+    if {row for row in required if not row.startswith("rpmlib(")} != wanted:
+        _reject("Native RPM dependencies differ")
+
+
+def _debian_checksums(checksums: dict[str, str]) -> bytes:
+    # Match the package builder's path-component ordering, not string ordering
+    # (for example, a/b precedes a.py with pathlib).
+    return "".join(
+        f"{checksums[name]}  {name}\n" for name in sorted(checksums, key=PurePosixPath)
+    ).encode()
+
+
+def inspect_package(
+    *,
+    app: Path,
+    artifact: Path,
+    workspace: Path,
+    package_format: str,
+    expected_application_sha256: str,
+    expected_package_sha256: str,
+) -> dict:
+    if sys.platform != "linux" or os.getuid() == 0:
+        _reject("Inspect native packages as an unprivileged Linux user")
+    if package_format not in ("deb", "rpm") or any(
+        not re.fullmatch(r"[0-9a-f]{64}", value)
+        for value in (expected_application_sha256, expected_package_sha256)
+    ):
+        _reject("Select the package format and exact application/package digests")
+    if (
+        not workspace.is_absolute()
+        or workspace.exists()
+        or workspace.is_symlink()
+        or workspace.parent.resolve() != workspace.parent
+        or workspace.is_relative_to(app)
+    ):
+        _reject("Choose a new canonical inspection workspace outside the application")
+    directory(workspace.parent)
+    selected = inventory(app)
+    if inventory_digest(selected) != expected_application_sha256:
+        _reject("Application differs from the selected inventory")
+    facts = package.coordinates(app)
+    workspace.mkdir(mode=0o700)
+    captured = workspace / ("application." + package_format)
+    try:
+        _capture(artifact, captured, expected_package_sha256)
+        expected = payload_selection(selected, debian=package_format == "deb")
+        if package_format == "deb":
+            data = _payload(
+                ["/usr/bin/dpkg-deb", "--fsys-tarfile", str(captured)],
+                workspace,
+                "deb-data",
+                expected,
+            )
+            with data.open("rb") as stream:
+                checksums = inspect_tar(stream, expected)
+            metadata = {
+                ".": {"directory": True, "mode": 0o755},
+                "control": _bytes_record(package.deb_control(facts).encode()),
+                "md5sums": _bytes_record(_debian_checksums(checksums)),
+            }
+            control = _payload(
+                ["/usr/bin/dpkg-deb", "--ctrl-tarfile", str(captured)],
+                workspace,
+                "deb-control",
+                metadata,
+            )
+            with control.open("rb") as stream:
+                inspect_tar(stream, metadata)
+        else:
+            _rpm_header(captured, workspace, facts, expected)
+            data = _payload(["/usr/bin/rpm2cpio", str(captured)], workspace, "rpm-data", expected)
+            with data.open("rb") as stream:
+                inspect_cpio(stream, expected)
+        if inventory(app) != selected:
+            _reject("Selected application changed during package inspection")
+        result = {
+            "package_format": package_format,
+            "package_sha256": expected_package_sha256,
+            "application_sha256": expected_application_sha256,
+            "archive_payload_verified": True,
+            "release_admission_executed": False,
+            "publication_eligible": False,
+            **facts,
+        }
+        (workspace / "inspection.json").write_text(json.dumps(result, indent=2) + "\n")
+        return result
+    except BaseException as error:
+        (workspace / "failure.json").write_text(
+            json.dumps(
+                {
+                    "error_type": type(error).__name__,
+                    "detail": str(error) if isinstance(error, ReleaseValidationError) else None,
+                }
+            )
+            + "\n"
+        )
+        raise
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("app", "artifact", "workspace"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--package-format", choices=("deb", "rpm"), required=True)
+    parser.add_argument("--expected-application-sha256", required=True)
+    parser.add_argument("--expected-package-sha256", required=True)
+    print(json.dumps(inspect_package(**vars(parser.parse_args())), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

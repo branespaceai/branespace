@@ -11022,3 +11022,100 @@ under `/private/tmp/branespace-linux-bootstrap-20261019`, including `apt-attempt
 no production keys, Cloudflare publication, release artifacts or qualification were
 created. Native behavior follows [APT's scoped signature chain](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
 and [DNF5's repository-scoped install with ordinary dependency resolution](https://dnf5.readthedocs.io/en/latest/commands/install.8.html).
+
+## Linux package inspection and local repository signing — 2026-10-19 R&D
+
+The approved Linux acquisition policy now has a local repository preparation
+command, `tools.web_shell.delivery.linux_repository`. This remains an explicit
+`branespace-rd` staging rehearsal: it cannot prepare production coordinates,
+upload files, provision a real channel key or declare release qualification.
+It reuses existing application and native package bytes; no application rebuild,
+compatibility-lock generation or dependent-repository repin occurred.
+
+Before any signing command, `linux_package_inspection` captures the exact selected
+package and compares its native archive with the selected application's complete
+inventory. TAR and newc CPIO records are read without extraction or execution,
+with bounded chunk reads and native decompression into a size-limited private
+file. Paths, file bytes, types, owners, modes, symlinks and entry completeness must
+match. Traversal, hard links, special files, elevated modes, extra/missing entries,
+unbounded extended metadata and trailing archives are refused. SHA-256 binds
+application/package contents; MD5 is used only for Debian's installed-file list.
+
+DEB control files must match the initial-install fixture exactly. RPM headers must
+match coordinates, dependency declarations, file authority and permitted package
+identities, without maintainer scripts, triggers, file capabilities, relocation,
+replacement declarations or extra weak dependencies. These are checks for the
+current script-free initial-install package, not a decision to exclude the approved
+future coordinated-update hooks. Archive inspection by itself records that release
+admission has not run and publication is ineligible.
+
+The repository command then invokes the explicitly selected trusted application's
+existing `shell desktop verify` command, unprivileged, with an unused instance path.
+It requires the exact verified result, no instance creation, and unchanged input
+inventory. It never executes an application extracted from the package. This is
+trusted local build input, not a sandbox against malicious same-user application
+code. Failed archive or release admission stops before key export or signing.
+
+Only then does it use an existing private signing home and the selected full public
+fingerprint. The command creates no keys and exports only the selected public key.
+APT output has signed expiry, SHA-256 package coordinates, compressed/uncompressed
+indexes and `by-hash` aliases. RPM output is signed, checked against an isolated
+key database, inspected again after signing, and indexed with digest-named metadata.
+DNF's catalog receives its separate detached signature. Both catalog signatures
+are verified against an isolated keyring. An unsigned RPM's successful digest-only
+check is explicitly insufficient.
+
+`repository.json` records exact public object hashes/sizes and an upload order that
+puts immutable packages/indexes before aliases and catalogs. This is a local plan,
+not proof of an upload or atomic publication. Cloudflare/R2 immutable-object checks,
+Site routing/catalog publication, real channel-key provisioning, non-R&D package
+coordinates and qualification remain unfinished. Native package updates and the
+other lifecycle work listed above remain part of the active goal.
+
+### Focused and native checks
+
+```sh
+python -B -m unittest \
+  tests.unit.release.web_shell_delivery.test_linux_package \
+  tests.architecture.application.test_desktop_service_boundary
+ruff check --no-cache tools/web_shell/delivery/linux_package_inspection.py \
+  tools/web_shell/delivery/linux_repository.py \
+  tests/unit/release/web_shell_delivery/test_linux_package.py
+```
+
+The focused command ran 47 checks: 46 passed on macOS, with the native Linux set-ID
+case skipped. The package/repository module's 36 tests also passed on Linux,
+including that case. Coverage includes archive tampering and allocation bounds,
+native checksum ordering, large streamed RPM metadata, signing-gate ordering,
+key identity/custody, expiry, signature-versus-digest evidence, no-instance release
+verification, and catalog publication order. Ruff, formatting, affected-directory
+structure checks and diff checks passed. No exhaustive product suite ran.
+
+The original full arm64 application (13,830 inventory entries) and approximately
+256 MB DEB/257 MB RPM passed the actual native archive checks. Full application
+release verification returned `verified` without creating a home. Repository
+preparation then completed for both formats using a new one-day disposable key
+inside the offline Debian 13 test container. The signed RPM passed the same complete
+payload comparison again. APT 3.0.3 consumed the generated signed catalog, downloaded
+the exact DEB and rejected a modified index with `Hash Sum mismatch`. Fedora 44's
+DNF5 5.4.6 consumed the generated catalog, downloaded the exact signed RPM, verified
+its signature, and rejected a modified catalog with `Bad PGP signature`. These
+consumer checks used local file transport and isolated native state; the preceding
+bootstrap rehearsal separately covered HTTPS and initial installation. This slice
+did not install Branespace, create an instance or register startup.
+
+The native loop corrected Debian path-component checksum ordering and streamed RPM
+metadata beyond the command logger's 1 MiB output limit. RPM imports require the
+armored public export, while `gpgv` uses the binary keyring; both formats are now
+supplied explicitly. Failed attempts were retained. Container-copy ownership and
+hard-link restrictions also caused harness failures before corrected consumer runs;
+those failures are not counted as verification passes.
+
+Reports, public outputs, harnesses and source digests are retained under
+`/private/tmp/branespace-package-inspection-20261019`. Native CLI inputs and outcomes
+are recorded alongside `debian-reports.tar`, `rpm-inspection-reports.tar` and the
+DNF consumer logs. Only public/test records were exported. Disposable signing keys
+were removed, the temporary Fedora consumer was removed, and the two reused fixture
+containers were returned to their stopped state. The live development home and
+database services were untouched. No production key, public endpoint, Cloudflare
+upload or canonical release evidence was created.

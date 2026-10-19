@@ -1,17 +1,24 @@
+import gzip
 import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.web_shell.runtime_support import FEATURES
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
+from tools.web_shell.delivery import linux_package_inspection as inspection
+from tools.web_shell.delivery import linux_repository as repository
 from tools.web_shell.delivery.linux_installer import render_installer
+from tools.web_shell.delivery.linux_package_inspection import inspect_cpio, inspect_tar
 from tools.web_shell.delivery.linux_package_payload import copy_payload, inventory, inventory_digest
 
 
@@ -101,6 +108,376 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
             for value in ("", "latest", "0.1;touch /tmp/unwanted", "0.1\n", "--nogpgcheck"):
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                     self.render(**{field: value})
+
+
+class LinuxArchiveInspectionTests(unittest.TestCase):
+    def setUp(self):
+        self.data = b"print('selected application')\n"
+        self.expected = {
+            ".": {"directory": True, "mode": 0o755},
+            "bin": {"directory": True, "mode": 0o755},
+            "bin/app": {
+                "size": len(self.data),
+                "sha256": hashlib.sha256(self.data).hexdigest(),
+                "mode": 0o755,
+            },
+            "entry": {"link": "bin/app"},
+        }
+
+    def tar(self, *, alter=None, duplicate=False, omit=None, trailing=b""):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w", format=tarfile.GNU_FORMAT) as archive:
+            for name, record in self.expected.items():
+                if name == omit:
+                    continue
+                member = tarfile.TarInfo(name)
+                member.uid = member.gid = 0
+                member.uname = member.gname = "root"
+                member.mode = record.get("mode", 0o777)
+                contents = self.data if "size" in record else b""
+                member.size = len(contents)
+                if "directory" in record:
+                    member.type = tarfile.DIRTYPE
+                elif "link" in record:
+                    member.type = tarfile.SYMTYPE
+                    member.linkname = record["link"]
+                if alter and name == "bin/app":
+                    alter(member)
+                archive.addfile(member, io.BytesIO(contents))
+                if duplicate and name == "bin/app":
+                    archive.addfile(member, io.BytesIO(contents))
+        return io.BytesIO(stream.getvalue() + trailing)
+
+    def cpio(self, *, alter=None, omit=None, duplicate=False, trailing=b""):
+        result = bytearray()
+        entries = [*self.expected, "TRAILER!!!"]
+        if duplicate:
+            entries.insert(-1, "bin/app")
+        for index, name in enumerate(entries):
+            if name == omit:
+                continue
+            record = self.expected.get(name, {})
+            contents = self.data if "size" in record else record.get("link", "").encode()
+            mode = 0o040755 if "directory" in record else 0o120777 if "link" in record else 0o100755
+            encoded = name.encode() + b"\0"
+            fields = [index, mode, 0, 0, 1, 0, len(contents), 0, 0, 0, 0, len(encoded), 0]
+            if alter and name == "bin/app":
+                alter(fields)
+            result.extend(b"070701" + b"".join(f"{field:08x}".encode() for field in fields))
+            result.extend(encoded)
+            result.extend(b"\0" * (-len(result) % 4))
+            result.extend(contents)
+            result.extend(b"\0" * (-len(result) % 4))
+        return io.BytesIO(bytes(result) + trailing)
+
+    def test_exact_native_payload_profiles_preserve_every_byte_mode_and_link(self):
+        checksums = inspect_tar(self.tar(), self.expected)
+        self.assertEqual(
+            checksums, {"bin/app": hashlib.md5(self.data, usedforsecurity=False).hexdigest()}
+        )
+        inspect_cpio(self.cpio(), self.expected)
+
+    def test_duplicate_missing_extra_and_changed_payloads_are_refused(self):
+        for build, inspect in ((self.tar, inspect_tar), (self.cpio, inspect_cpio)):
+            for parameters in (
+                {"duplicate": True},
+                {"omit": "bin/app"},
+                {"trailing": b"another archive"},
+            ):
+                with (
+                    self.subTest(format=build.__name__, parameters=parameters),
+                    self.assertRaises(ReleaseValidationError),
+                ):
+                    inspect(build(**parameters), self.expected)
+            stream = build()
+            self.data = self.data.replace(b"selected", b"tampered")
+            with self.subTest(format=build.__name__), self.assertRaises(ReleaseValidationError):
+                inspect(build(), self.expected)
+            self.data = b"print('selected application')\n"
+            reduced = dict(self.expected)
+            del reduced["entry"]
+            with self.assertRaises(ReleaseValidationError):
+                inspect(stream, reduced)
+
+    def test_tar_rejects_traversal_privilege_links_devices_and_foreign_owners(self):
+        for field, value in (
+            ("name", "../outside"),
+            ("name", "/outside"),
+            ("mode", 0o4755),
+            ("uid", 1000),
+            ("uname", "another-user"),
+            ("type", tarfile.LNKTYPE),
+            ("type", tarfile.CHRTYPE),
+            ("type", tarfile.GNUTYPE_SPARSE),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaises(ReleaseValidationError):
+                inspect_tar(
+                    self.tar(alter=lambda item, f=field, v=value: setattr(item, f, v)),
+                    self.expected,
+                )
+
+    def test_cpio_rejects_set_id_hard_links_devices_and_foreign_owners(self):
+        for index, value in ((1, 0o104755), (1, 0o020600), (2, 1000), (3, 1000), (4, 2), (9, 1)):
+            with self.subTest(index=index, value=value), self.assertRaises(ReleaseValidationError):
+                inspect_cpio(
+                    self.cpio(alter=lambda fields, i=index, v=value: fields.__setitem__(i, v)),
+                    self.expected,
+                )
+
+    def test_variable_metadata_sizes_are_checked_before_reading_payload(self):
+        header = tarfile.TarInfo("pax")
+        header.type = tarfile.XHDTYPE
+        header.size = 2**31
+        with self.assertRaisesRegex(ReleaseValidationError, "unsupported file semantics"):
+            inspect_tar(io.BytesIO(header.tobuf()), self.expected)
+        header.type = tarfile.GNUTYPE_LONGNAME
+        with self.assertRaisesRegex(ReleaseValidationError, "extended path exceeds"):
+            inspect_tar(io.BytesIO(header.tobuf()), self.expected)
+        with self.assertRaisesRegex(ReleaseValidationError, "metadata differs"):
+            inspect_cpio(
+                self.cpio(alter=lambda fields: fields.__setitem__(6, 2**31)), self.expected
+            )
+
+    def test_large_files_are_streamed_and_long_gnu_names_are_supported(self):
+        self.data = b"a" * (3 * 1024 * 1024 + 1)
+        name = "bin/" + "a" * 150
+        self.expected = {
+            name: {
+                "size": len(self.data),
+                "sha256": hashlib.sha256(self.data).hexdigest(),
+                "mode": 0o755,
+            }
+        }
+
+        class BoundedReads(io.BytesIO):
+            def read(inner, size=-1):
+                if not 0 <= size <= 1024 * 1024:
+                    raise AssertionError("Unbounded package payload read")
+                return super().read(size)
+
+        inspect_tar(BoundedReads(self.tar().getvalue()), self.expected)
+        inspect_cpio(BoundedReads(self.cpio().getvalue()), self.expected)
+
+    def test_truncation_bad_headers_and_partial_extended_names_are_refused(self):
+        for stream, inspect in ((self.tar(), inspect_tar), (self.cpio(), inspect_cpio)):
+            value = stream.getvalue()
+            for truncated in (value[:10], value[:300]):
+                with (
+                    self.subTest(inspect=inspect.__name__),
+                    self.assertRaises(ReleaseValidationError),
+                ):
+                    inspect(io.BytesIO(truncated), self.expected)
+
+    def test_debian_checksums_keep_native_path_component_order(self):
+        with tempfile.TemporaryDirectory() as root:
+            payload = Path(root)
+            (payload / "a").mkdir()
+            (payload / "a/b").write_bytes(b"nested")
+            (payload / "a.py").write_bytes(b"sibling")
+            checksums = {
+                "a.py": hashlib.md5(b"sibling", usedforsecurity=False).hexdigest(),
+                "a/b": hashlib.md5(b"nested", usedforsecurity=False).hexdigest(),
+            }
+            self.assertEqual(
+                inspection._debian_checksums(checksums),
+                package._debian_checksums(payload).encode(),
+            )
+            self.assertTrue(
+                inspection._debian_checksums(checksums).splitlines()[0].endswith(b"a/b")
+            )
+
+    def test_rpm_large_file_manifest_streams_rows_and_accepts_native_absent_capabilities(self):
+        expected = {f"app/{index:05d}/" + "a" * 200: {"mode": 0o644} for index in range(8000)}
+        data = "".join(f"/{name}\t100644\troot\troot\t\t0\t(none)\n" for name in expected).encode()
+        self.assertGreater(len(data), 1024 * 1024)
+
+        class BoundedRows(io.BytesIO):
+            def readline(inner, size=-1):
+                if not 0 <= size <= 8449:
+                    raise AssertionError("Unbounded metadata read")
+                return super().readline(size)
+
+        inspection._rpm_files(BoundedRows(data), expected)
+
+    def test_rpm_rejects_header_privilege_ghost_files_relocation_and_duplicates(self):
+        expected = {"app/bin": {"mode": 0o755}}
+        original = ["/app/bin", "100755", "root", "root", "", "0", "(none)"]
+        valid = "\t".join(original).encode() + b"\n"
+        inspection._rpm_files(io.BytesIO(valid), expected)
+        for index, value in (
+            (0, "app/bin"),
+            (0, "/elsewhere/bin"),
+            (1, "104755"),
+            (2, "nobody"),
+            (3, "nobody"),
+            (4, "/outside"),
+            (5, "64"),
+            (6, "cap_net_admin=ep"),
+        ):
+            fields = original.copy()
+            fields[index] = value
+            with self.subTest(index=index), self.assertRaises(ReleaseValidationError):
+                inspection._rpm_files(io.BytesIO("\t".join(fields).encode() + b"\n"), expected)
+        for data in (valid * 2, b"", valid[:-1], b"a" * 8449, b"invalid\n"):
+            with self.assertRaises(ReleaseValidationError):
+                inspection._rpm_files(io.BytesIO(data), expected)
+
+
+class LinuxRepositoryPreparationTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="brane-feed-"))
+        ).resolve()
+        self.root.chmod(0o700)
+        self.app = self.root / "app"
+        self.app.mkdir(mode=0o700)
+        self.key = self.root / "key"
+        self.key.mkdir(mode=0o700)
+        self.workspace = self.root / "repository"
+        self.facts = {"architecture": "arm64", "glibc_minimum": "2.41", "systemd_minimum": 257}
+
+    def prepare(self, **overrides):
+        arguments = {
+            "app": self.app,
+            "artifact": self.root / "input.deb",
+            "workspace": self.workspace,
+            "package_format": "deb",
+            "expected_application_sha256": "a" * 64,
+            "expected_package_sha256": "b" * 64,
+            "signing_home": self.key,
+            "fingerprint": "A" * 40,
+            "valid_until": int((datetime.now(UTC) + timedelta(hours=1)).timestamp()),
+            **overrides,
+        }
+        with patch.object(repository.sys, "platform", "linux"):
+            return repository.prepare_repository(**arguments)
+
+    def test_failed_package_or_release_admission_never_reaches_the_signing_key(self):
+        for failure in ("package", "release"):
+            self.workspace = self.root / failure
+            with (
+                patch.object(repository, "inspect_package", return_value=self.facts) as archive,
+                patch.object(repository, "_verify_release") as release,
+                patch.object(repository, "run_step") as native,
+            ):
+                (archive if failure == "package" else release).side_effect = ReleaseValidationError(
+                    "fixture rejection"
+                )
+                with self.assertRaises(ReleaseValidationError):
+                    self.prepare()
+                native.assert_not_called()
+                if failure == "package":
+                    release.assert_not_called()
+                self.assertTrue((self.workspace / "failure.json").exists())
+                self.assertFalse((self.workspace / "public").exists())
+
+    def test_release_verification_requires_exact_result_and_no_instance_creation(self):
+        digest = inventory_digest(inventory(self.app))
+        for answer, creates_home in (
+            (b'{"state":"failed"}', False),
+            (b'{"state":"verified","extra":true}', False),
+            (b'{"state":"verified"}', True),
+        ):
+
+            def native(command, *, response=answer, create=creates_home, **_):
+                if create:
+                    Path(command[-1]).mkdir(mode=0o700)
+                return response
+
+            with (
+                patch.object(repository, "run_step", side_effect=native),
+                self.assertRaises(ReleaseValidationError),
+            ):
+                repository._verify_release(self.app, self.root, digest)
+
+    def test_custody_expiry_and_native_macro_inputs_fail_before_commands(self):
+        for overrides in (
+            {"valid_until": 1},
+            {"fingerprint": "A" * 16},
+            {"fingerprint": "A" * 40 + "\n"},
+            {"workspace": self.key / "output"},
+            {"signing_home": self.app},
+            {"workspace": self.root / "native%macro"},
+        ):
+            with (
+                patch.object(repository, "inspect_package") as inspect,
+                self.assertRaises(ReleaseValidationError),
+            ):
+                self.prepare(**overrides)
+            inspect.assert_not_called()
+        self.key.chmod(0o755)
+        with (
+            patch.object(repository, "inspect_package") as inspect,
+            self.assertRaises(ReleaseValidationError),
+        ):
+            self.prepare()
+        inspect.assert_not_called()
+
+    def test_one_pinned_public_identity_allows_subkeys_but_not_another_root(self):
+        listing = f"pub:::::::::\nfpr:::::::::{'A' * 40}:\nsub:::::::::\nfpr:::::::::{'B' * 40}:\n".encode()
+        repository._key_identity(listing, "A" * 40)
+        for contents in (
+            b"",
+            listing.replace(b"A", b"C"),
+            listing + listing,
+            b"sub:\nfpr:::::::::" + b"A" * 40,
+        ):
+            with self.assertRaises(ReleaseValidationError):
+                repository._key_identity(contents, "A" * 40)
+
+    def test_rpm_verification_uses_armored_key_and_rejects_unsigned_success(self):
+        key = self.root / "public.asc"
+        key.write_bytes(b"binary key fixture")
+        with patch.object(repository, "run_step") as run, self.assertRaises(ReleaseValidationError):
+            repository._verify_rpm(self.root / "package.rpm", key, self.root)
+        run.assert_not_called()
+        key.write_bytes(b"-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture\n")
+        with (
+            patch.object(
+                repository, "run_step", side_effect=[b"", b"", b"package.rpm: digests OK\n"]
+            ) as run,
+            self.assertRaisesRegex(ReleaseValidationError, "did not confirm a signature"),
+        ):
+            repository._verify_rpm(self.root / "package.rpm", key, self.root)
+        self.assertEqual(run.call_args_list[1].args[0][-2:], ["--import", str(key)])
+
+    def test_apt_catalog_binds_package_bytes_expiry_and_content_addressed_indexes(self):
+        root = self.root / "public/staging/apt/arm64"
+        root.mkdir(parents=True)
+        package_bytes = b"selected native package"
+        artifact = self.root / "input.deb"
+        artifact.write_bytes(package_bytes)
+        issued = datetime(2026, 10, 19, tzinfo=UTC)
+        release = repository._apt_catalog(
+            root, artifact, self.facts, issued, issued + timedelta(hours=2)
+        )
+        self.assertIn("Valid-Until: Mon, 19 Oct 2026 02:00:00 GMT", release.read_text())
+        self.assertIn("Acquire-By-Hash: yes", release.read_text())
+        digest = hashlib.sha256(package_bytes).hexdigest()
+        self.assertEqual((root / f"pool/{digest}.deb").read_bytes(), package_bytes)
+        index = release.parent / "main/binary-arm64/Packages"
+        self.assertIn(f"Filename: pool/{digest}.deb\n", index.read_text())
+        compressed = index.with_name("Packages.gz")
+        self.assertEqual(gzip.decompress(compressed.read_bytes()), index.read_bytes())
+        for path in (index, compressed):
+            sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(
+                (path.parent / "by-hash/SHA256" / sha256).read_bytes(), path.read_bytes()
+            )
+            self.assertIn(f" {sha256} {path.stat().st_size} ", release.read_text())
+        public = self.root / "public"
+        plan = repository._publication_plan(public)
+        ranks = {"immutable": 0, "index-alias": 1, "catalog": 2}
+        self.assertEqual(
+            [ranks[row["role"]] for row in plan], sorted(ranks[row["role"]] for row in plan)
+        )
+        for row in plan:
+            self.assertEqual(
+                hashlib.sha256((public / row["path"]).read_bytes()).hexdigest(), row["sha256"]
+            )
+        (public / "indirect").symlink_to(artifact)
+        with self.assertRaises(ReleaseValidationError):
+            repository._publication_plan(public)
 
 
 class LinuxPackagePreparationTests(unittest.TestCase):
