@@ -29,6 +29,7 @@ from branespace.bootstrap.storage.runtime import (
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
+from .registration_update import require_no_registration_update
 from .updates import InstanceUpdateGroup
 
 
@@ -60,6 +61,7 @@ def create_backup(
     }
     try:
         paths = paths_for(home)
+        require_no_registration_update(paths)
         selection = load(paths)
     except FileNotFoundError:
         selection = None
@@ -72,6 +74,7 @@ def create_backup(
     if selection is None:
         return PersonalBackupOutcome(personal.create_personal_backup(**arguments), "unregistered")
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
+        require_no_registration_update(paths)
         if load(paths) != selection:
             raise DesktopServiceError("registration_changed")
         if read_state(paths)["reason"] == UPDATE_REVIEW_PENDING:

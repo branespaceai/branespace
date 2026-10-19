@@ -37,6 +37,7 @@ from branespace.kernel.services.extensions.plugins.activation import (
     ACTIVATION_RECORD_SCHEMA_REQUIRED,
 )
 
+from .registration_update import require_no_registration_update
 from .updates import InstanceUpdateGroup
 
 
@@ -45,6 +46,16 @@ def complete_record_activation(*, home, plugin_source_roots, result, actor_id=No
     if result.failure_code != ACTIVATION_RECORD_SCHEMA_REQUIRED or result.activated:
         raise RecordSchemaUnavailable("Record preparation requires an exact activation attempt.")
     roots = tuple(Path(root).resolve(strict=True) for root in plugin_source_roots)
+    try:
+        paths = paths_for(home)
+        require_no_registration_update(paths)
+        selection = load(paths)
+    except FileNotFoundError:
+        selection = None
+    except DesktopServiceError as error:
+        if str(error) != "desktop_user_required":
+            raise RecordSchemaUnavailable("Installed service preparation is unavailable.") from None
+        selection = None
     with personal_storage_runtime(home, require_existing=True):
         selected = select_core_storage(home)
         binding = selected.binding
@@ -57,15 +68,6 @@ def complete_record_activation(*, home, plugin_source_roots, result, actor_id=No
             request.runtime_artifact_revision,
         ) != (result.version, result.manifest_digest, result.runtime_artifact_revision):
             raise RecordSchemaUnavailable("The plugin changed after the activation attempt.")
-    try:
-        paths = paths_for(home)
-        selection = load(paths)
-    except FileNotFoundError:
-        selection = None
-    except DesktopServiceError as error:
-        if str(error) != "desktop_user_required":
-            raise RecordSchemaUnavailable("Installed service preparation is unavailable.") from None
-        selection = None
     if selection is None:
         with personal_storage_maintenance(home, require_existing=True) as custody:
             return _complete(home, roots, request, binding, custody, actor_id)
@@ -75,6 +77,7 @@ def complete_record_activation(*, home, plugin_source_roots, result, actor_id=No
 def _complete_registered(home, roots, request, binding, actor_id, paths, selection):
     try:
         with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
+            require_no_registration_update(paths)
             if load(paths) != selection:
                 raise DesktopServiceError("registration_changed")
             if read_state(paths)["reason"] == UPDATE_REVIEW_PENDING:

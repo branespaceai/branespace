@@ -16,6 +16,196 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopAppUpdateTests(unittest.TestCase):
+    def normal_hold(self, paths, selected):
+        from uuid import uuid4
+
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+        write_bytes(
+            paths.directory / "registration-update.json",
+            json_bytes(
+                {
+                    "schema": "branespace.desktop_registration_update.v1",
+                    "update_id": str(uuid4()),
+                    "installation_id": selected.installation_id,
+                    "before_sha256": "a" * 64,
+                    "after_sha256": "b" * 64,
+                    "storage_before_sha256": "c" * 64,
+                    "storage_after_sha256": "d" * 64,
+                    "was_running": True,
+                    "phase": "pending",
+                }
+            ),
+        )
+        runner.record(paths, "needs_attention", attempts=[1, 2], reason="backup_failed")
+
+    def test_standalone_reregistration_cannot_replace_a_pending_normal_update(self):
+        paths, old, spec, expected = self.candidate()
+        self.normal_hold(paths, old)
+        original = (paths.selection.read_bytes(), paths.state.read_bytes())
+        with (
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(management, "_stop") as stop,
+            patch.object(application, "stop_foreground") as foreground,
+            self.assertRaisesRegex(DesktopServiceError, "update_incomplete"),
+        ):
+            application.app_update_review_spec(paths, spec, expected_update=expected)
+        stop.assert_not_called()
+        foreground.assert_not_called()
+        self.assertEqual((paths.selection.read_bytes(), paths.state.read_bytes()), original)
+
+    def test_resume_does_not_stop_foreground_or_reset_state_during_normal_update(self):
+        paths, old, _, _ = self.candidate()
+        self.normal_hold(paths, old)
+        state = paths.state.read_bytes()
+        with (
+            patch.object(application, "select"),
+            patch.object(application, "select_core_storage") as storage,
+            patch.object(application, "stop_foreground") as foreground,
+            self.assertRaisesRegex(DesktopServiceError, "update_incomplete"),
+        ):
+            application.resume_background(paths, old.spec)
+        foreground.assert_not_called()
+        storage.assert_not_called()
+        self.assertEqual(paths.state.read_bytes(), state)
+
+    def test_ordinary_native_actions_cannot_supersede_pending_update_custody(self):
+        from branespace.app.runtime.desktop import replacement
+
+        paths, old, spec, expected = self.candidate()
+        self.normal_hold(paths, old)
+        original = tuple(path.read_bytes() for path in (paths.selection, paths.state, paths.plist))
+        actions = (
+            lambda: application.disable_background(paths, old.spec),
+            lambda: application.storage_review_spec(paths, old.spec),
+            lambda: application.enable_background(paths, old.spec),
+            lambda: application.open_running(paths, old.spec, open_url=Mock()),
+            lambda: management.remove(paths),
+            lambda: management._remove_registration(paths),
+            lambda: management.install(paths, old.spec),
+            lambda: replacement.inspect(paths, spec),
+            lambda: replacement.apply(paths, spec, expected_update=expected),
+        )
+        with (
+            patch.object(management, "select", return_value=old),
+            patch.object(management, "save") as save,
+            patch.object(management, "manager") as manager,
+            patch.object(management, "_stop") as stop,
+            patch.object(application, "stop_foreground") as foreground,
+        ):
+            for index, action in enumerate(actions):
+                with (
+                    self.subTest(action=index),
+                    self.assertRaisesRegex(DesktopServiceError, "update_incomplete"),
+                ):
+                    action()
+        for effect in (save, manager, stop, foreground):
+            effect.assert_not_called()
+        self.assertEqual(
+            tuple(path.read_bytes() for path in (paths.selection, paths.state, paths.plist)),
+            original,
+        )
+
+    def test_pending_update_status_does_not_offer_standalone_reregistration(self):
+        paths, old, spec, _ = self.candidate()
+        self.normal_hold(paths, old)
+        with (
+            patch.object(
+                management,
+                "status",
+                return_value={
+                    "state": "needs_attention",
+                    "reason": "update_incomplete",
+                    "start_at_login": True,
+                },
+            ),
+            patch.object(application, "_update_selection") as update,
+            patch.object(application, "select_core_storage") as storage,
+        ):
+            result = application.observation(paths, spec)
+        self.assertEqual(
+            result,
+            {
+                "state": "needs_attention",
+                "reason": "update_incomplete",
+                "start_at_login": True,
+                "background_registered": True,
+            },
+        )
+        update.assert_not_called()
+        storage.assert_not_called()
+
+    def test_backup_and_plugin_schema_preparation_preserve_pending_update_and_state(self):
+        from branespace.app.runtime.custody import personal_backup, record_activation
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+        paths, old, _, _ = self.candidate()
+        self.normal_hold(paths, old)
+        state = paths.state.read_bytes()
+        with (
+            patch.object(personal_backup, "paths_for", return_value=paths),
+            patch.object(personal_backup, "select_core_storage") as storage,
+            patch.object(
+                personal_backup.personal, "create_personal_backup_under_maintenance"
+            ) as capture,
+            self.assertRaisesRegex(DesktopServiceError, "update_incomplete"),
+        ):
+            personal_backup.create_backup(home=paths.home, directory=paths.home.parent / "backup")
+        storage.assert_not_called()
+        capture.assert_not_called()
+        with (
+            patch.object(record_activation, "select_core_storage") as storage,
+            patch.object(record_activation, "_complete") as prepare,
+            self.assertRaises(RecordSchemaUnavailable),
+        ):
+            record_activation._complete_registered(
+                paths.home, (), object(), object(), None, paths, old
+            )
+        storage.assert_not_called()
+        prepare.assert_not_called()
+        self.assertEqual(paths.state.read_bytes(), state)
+
+    def test_malformed_update_record_cannot_offer_storage_setup(self):
+        paths, old, _, _ = self.candidate()
+        write_bytes(paths.directory / "registration-update.json", b'{"phase":"done"}')
+        with (
+            patch.object(management, "stop") as stop,
+            patch.object(application, "stop_foreground") as foreground,
+            self.assertRaisesRegex(DesktopServiceError, "invalid_update_registration"),
+        ):
+            application.storage_review_spec(paths, old.spec)
+        stop.assert_not_called()
+        foreground.assert_not_called()
+
+    def test_missing_registration_cannot_bypass_hold_through_unregistered_maintenance(self):
+        from branespace.app.runtime.custody import personal_backup, record_activation
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+        paths, old, _, _ = self.candidate()
+        self.normal_hold(paths, old)
+        paths.selection.unlink()
+        with (
+            patch.object(personal_backup, "paths_for", return_value=paths),
+            patch.object(personal_backup.personal, "create_personal_backup") as capture,
+            self.assertRaisesRegex(DesktopServiceError, "update_incomplete"),
+        ):
+            personal_backup.create_backup(home=paths.home, directory=paths.home.parent / "backup")
+        capture.assert_not_called()
+        result = Mock(
+            failure_code=record_activation.ACTIVATION_RECORD_SCHEMA_REQUIRED, activated=False
+        )
+        with (
+            patch.object(record_activation, "paths_for", return_value=paths),
+            patch.object(record_activation, "select_core_storage") as storage,
+            patch.object(record_activation, "_complete") as prepare,
+            self.assertRaises(RecordSchemaUnavailable),
+        ):
+            record_activation.complete_record_activation(
+                home=paths.home, plugin_source_roots=(), result=result
+            )
+        storage.assert_not_called()
+        prepare.assert_not_called()
+
     def test_linux_update_checks_loaded_unit_and_retains_review_hold(self):
         paths, old = prepared(self, platform="linux")
         unit = definition(paths, old)

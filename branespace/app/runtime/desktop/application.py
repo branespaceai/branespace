@@ -9,6 +9,10 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from branespace.app.runtime.custody.registration_update import (
+    registration_update_pending,
+    require_no_registration_update,
+)
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
@@ -83,6 +87,12 @@ def require_same_selection(paths: ServicePaths, spec: WebShellLaunchSpec) -> boo
 
 def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     """Status never initializes storage or opens the selected database."""
+    if registration_update_pending(paths):
+        result = management.status(paths)
+        return {
+            **{key: result[key] for key in ("state", "reason", "start_at_login")},
+            "background_registered": True,
+        }
     try:
         registered = require_same_selection(paths, spec)
     except DesktopServiceError as error:
@@ -143,6 +153,7 @@ def running_origin(paths: ServicePaths) -> str | None:
 def open_running(
     paths: ServicePaths, spec: WebShellLaunchSpec, *, open_url: Callable[[str], None]
 ) -> bool:
+    require_no_registration_update(paths)
     registered = require_same_selection(paths, spec)
     origin = running_origin(paths)
     if origin is not None and registered:
@@ -162,6 +173,7 @@ def storage_review_spec(paths: ServicePaths, spec: WebShellLaunchSpec) -> WebShe
     migrates storage nor replaces a registration; its browser operation owns the
     exact database decision and exclusive maintenance custody.
     """
+    require_no_registration_update(paths)
     if spec.app_home != paths.home or spec.storage_setup or spec.rebind_origin:
         raise DesktopServiceError("installation_changed")
     registered = require_same_selection(paths, spec)
@@ -180,6 +192,7 @@ def disable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> None:
     if not require_same_selection(paths, spec):
         return
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
+        require_no_registration_update(paths)
         if not require_same_selection(paths, spec):
             return
         management._stop(paths)
@@ -192,6 +205,7 @@ def resume_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
     if not require_same_selection(paths, spec):
         raise DesktopServiceError("service_registration_required")
     with locked(paths.directory / "operator.lock"):
+        require_no_registration_update(paths)
         if not require_same_selection(paths, spec):
             raise DesktopServiceError("service_registration_required")
         select(spec)  # Exact installed release/home, before stopping the foreground.
@@ -235,6 +249,7 @@ def app_update_review_spec(
     if type(expected_update) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_update):
         raise DesktopServiceError("update_selection_changed")
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
+        require_no_registration_update(paths)
         old, replacement = _update_selection(paths, spec)
         if _update_digest(old, replacement) != expected_update:
             raise DesktopServiceError("update_selection_changed")
@@ -259,6 +274,7 @@ def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
     An issued URL is insufficient: require a committed active browser binding
     before invalidating the initial launch's ephemeral pairing authority.
     """
+    require_no_registration_update(paths)
     if require_same_selection(paths, spec):
         return management.start(paths)
     selected = select(spec)  # Exact release and prepared identity before any stop.

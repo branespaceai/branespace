@@ -7,6 +7,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from branespace.app.runtime.custody.registration_update import require_no_registration_update
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
@@ -131,6 +132,7 @@ def _positions(paths: ServicePaths, pending: dict[str, object]) -> str:
 
 def inspect(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     """Read-only confirmation binds the local candidate, installed files and home."""
+    require_no_registration_update(paths)
     source = _resources(spec).parent.parent
     target = destination(paths)
     if source == target or source.is_relative_to(target) or target.is_relative_to(source):
@@ -174,6 +176,7 @@ def inspect(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
 def apply(
     paths: ServicePaths, spec: WebShellLaunchSpec, *, expected_update: str | None
 ) -> dict[str, object]:
+    require_no_registration_update(paths)
     if type(expected_update) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_update):
         raise DesktopServiceError("replacement_changed")
     root = workspace(paths)

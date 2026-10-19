@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import time
 
-from branespace.app.runtime.custody.registration_update import registration_update_pending
+from branespace.app.runtime.custody.registration_update import (
+    registration_update_pending,
+    require_no_registration_update,
+)
 from branespace.app.runtime.web_shell.control import (
     WebShellControlRequest,
     WebShellControlUnavailableError,
@@ -48,6 +51,7 @@ def install(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
         raise DesktopServiceError("installation_changed")
     paths.prepare()
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
+        require_no_registration_update(paths)
         if _origin(paths) and not _runner_active(paths):
             raise DesktopServiceError("foreground_runtime_active")
         save(paths, selection)
@@ -64,8 +68,7 @@ def start(paths: ServicePaths) -> dict[str, object]:
 def _start(
     paths: ServicePaths, agent: LaunchAgent | SystemdUserService | WindowsUserTask
 ) -> dict[str, object]:
-    if registration_update_pending(paths):
-        raise DesktopServiceError("update_incomplete")
+    require_no_registration_update(paths)
     selection = load(paths)
     selection.verify_release()
     agent.require_definition(selection)
@@ -143,12 +146,14 @@ def _stop(paths: ServicePaths) -> None:
 
 def remove(paths: ServicePaths) -> None:
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
+        require_no_registration_update(paths)
         _stop(paths)
         _remove_registration(paths)
 
 
 def _remove_registration(paths: ServicePaths) -> None:
     # Caller holds registration and operator custody and has confirmed shutdown.
+    require_no_registration_update(paths)
     manager(paths).remove()
     # Keep the lock directory so a concurrent native caller cannot create a
     # different lock inode. No Core home, installed artifact or binding is removed.

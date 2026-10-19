@@ -2041,3 +2041,53 @@ hold until the owning updater can prove complete package completion and managed
 restart or explicit repair. That final coordinator, schema-changing update
 backup prerequisites and native Windows checks remain outstanding. The dev home
 and main checkout were not changed.
+
+### Interrupted-update interference and recovery prerequisite — 2026-10-19
+
+An actual disposable SQLite backup at revision 1 became unverifiable after a
+code-only `storage-maintain` admitted revision 2 with zero forward migrations.
+`verify_personal_backup` rejected the earlier exact revision; no archive bytes
+or selected database identity changed. The reproduction is retained at
+`/private/tmp/brane-backup-after-update-before.log`. The bounded forward-recovery
+proposal in `../platforms/personal-desktop-lifecycle.md` (section “Restore a
+pre-update backup into the selected version”) remains **Proposed** pending owner
+approval. No cross-revision restore or schema-update backup gate was relaxed.
+
+Independently, two focused reproductions showed that standalone re-registration
+could overwrite an unfinished normal update's selection/state, and ordinary
+Resume could stop its foreground before Start eventually rejected the pending
+update. The original failures are in
+`/private/tmp/brane-update-interference-before.log`.
+The existing exact private update record now excludes ordinary desktop
+re-registration, storage review, startup registration/removal, standalone app
+replacement, backup and registered plugin schema preparation before their
+effects. Read-only app status projects the incomplete update instead of offering
+the separate standalone review. A missing selection file cannot turn a held
+update into an unregistered backup/schema-preparation fallback. Stop remains
+available; none of these paths clears the owning update's record or repairs it
+implicitly. The update coordinator's eventual completion/repair still owns that
+transition.
+
+Using the checkout's Python 3.14 environment with `-B -m unittest -v`, the affected
+modules `test_app_update`, `test_application`, `test_management`,
+`test_storage_review`, `test_replacement` and `test_selection` under
+`tests.unit.app.desktop`, plus
+`tests.architecture.application.test_desktop_service_boundary`, passed **123
+checks in 1.061 seconds** (`/private/tmp/brane-update-interference-regression.log`).
+After the missing-selection challenge, the final `test_app_update` run passed
+**20 checks in 0.150 seconds**
+(`/private/tmp/brane-update-interference-challenge.log`).
+
+Three disposable integrated scenarios passed in **5.985 seconds**:
+`tests.integration.substrate.restore.sqlite.test_personal_cli.InstalledBackupCLITests.test_idle_service_backup_restarts_and_retains_database_and_files`,
+`tests.integration.onboarding.test_server_update_preparation.InstalledRecordPreparationTests.test_cli_prepares_idle_service_then_restarts_with_current_activation`, and
+`tests.integration.onboarding.test_server_update_preparation.InstalledRecordPreparationTests.test_stopped_instance_needs_no_desktop_registration`.
+They confirm normal native-service backup and plugin preparation still settle,
+perform selected-database work and restart, while an unregistered stopped
+instance remains supported. Log:
+`/private/tmp/brane-update-interference-integrated-final.log`.
+Scoped Ruff/format, whitespace and three-parent structure checks pass. Jump
+Desktop was checked again and returned `cgWindowNotFound`; no Windows execution
+is claimed. No dev home, package artifact, compatibility pin, release gate or
+performance benchmark changed. The full normal-update coordinator and package
+integration remain unfinished.

@@ -135,6 +135,12 @@ def registration_update_pending(paths: ServicePaths) -> bool:
     return _read(paths) is not None
 
 
+def require_no_registration_update(paths: ServicePaths) -> None:
+    """Ordinary desktop operations cannot supersede an unfinished owning update."""
+    if registration_update_pending(paths):
+        raise DesktopServiceError("update_incomplete")
+
+
 def publish_registration_update(
     snapshot: RegistrationSnapshot,
     plan: RegistrationUpdatePlan,
