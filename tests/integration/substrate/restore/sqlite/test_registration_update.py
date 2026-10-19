@@ -8,6 +8,127 @@ from branespace.bootstrap.storage.files import read_bindings
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from tests.integration.substrate.runtime import test_core_storage_maintenance as maintenance
 
+PUBLICATION_PRELUDE = """
+import sys
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+from branespace.app.runtime.custody import storage
+from branespace.app.runtime.storage.selection import _binding_descriptor
+from branespace.bootstrap.storage.files import read_bindings
+from branespace.bootstrap.storage.maintenance import read_maintenance, stage_maintenance
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+home = Path(sys.argv[1]).resolve()
+before = read_bindings(home)[1]
+after = replace(before, artifact_digest=_binding_descriptor(before, home).artifact_digest,
+                selection_revision=before.selection_revision + 1)
+scope = storage.inspect_selected_core_update(home, before=before, after=after)
+def admit_without_publishing(custody):
+    with patch('branespace.app.runtime.storage.maintenance.publish_maintained_binding',
+               side_effect=OSError('disposable publication interruption')):
+        try:
+            storage.admit_selected_core_update(home, custody=custody, expected=scope)
+        except OSError:
+            pass
+        else:
+            raise AssertionError('Unpublished admission reported success')
+    assert read_bindings(home)[1] == before and read_maintenance(home) == scope.intent
+"""
+
+
+class SelectedDatabasePublicationRepairTests(unittest.TestCase):
+    setUp = maintenance.CoreStorageMaintenanceTests.setUp
+    cli = maintenance.CoreStorageMaintenanceTests.cli
+    python = maintenance.CoreStorageMaintenanceTests.python
+    upgrade = maintenance.CoreStorageMaintenanceTests.upgrade
+
+    def test_exact_canonical_admission_finishes_without_database_maintenance(self):
+        self.upgrade(migration=False)
+        self.python(
+            PUBLICATION_PRELUDE
+            + """
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    admit_without_publishing(custody)
+    with patch.object(storage, 'maintain_selected_core_under_maintenance',
+                      side_effect=AssertionError('maintenance replay')):
+        result = storage.finish_selected_core_update_publication(
+            home, custody=custody, expected=scope.intent)
+        assert result.applied_count == 0
+assert read_bindings(home)[1] == after
+"""
+        )
+        self.cli("init")
+        self.assertEqual(read_bindings(self.home)[1].identity, self.before.identity)
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT count(*) FROM events WHERE event_type='kernel.storage.provider_admitted.v1'"
+                ).fetchone()[0],
+                1,
+            )
+
+    def test_uncommitted_intent_and_released_custody_cannot_publish(self):
+        self.upgrade(migration=False)
+        self.python(
+            PUBLICATION_PRELUDE
+            + """
+with patch.object(storage, 'publish_maintained_binding') as publish:
+    with personal_storage_maintenance(home, require_existing=True) as custody:
+        stage_maintenance(home, scope.intent)
+        try:
+            storage.finish_selected_core_update_publication(
+                home, custody=custody, expected=scope.intent)
+        except CoreStorageUnavailable:
+            pass
+        else:
+            raise AssertionError('Uncommitted database admission published')
+    with patch.object(storage, '_selected_provider') as provider:
+        try:
+            storage.finish_selected_core_update_publication(
+                home, custody=custody, expected=scope.intent)
+        except CoreStorageUnavailable:
+            pass
+        else:
+            raise AssertionError('Released custody published admission')
+        provider.assert_not_called()
+    publish.assert_not_called()
+assert read_bindings(home)[1] == before
+"""
+        )
+
+    def test_changed_intent_or_candidate_cannot_publish_an_admitted_revision(self):
+        self.upgrade(migration=False)
+        self.python(
+            PUBLICATION_PRELUDE
+            + """
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    admit_without_publishing(custody)
+    changed = replace(scope.intent, migration_digest='a' * 64)
+    with patch.object(storage, 'publish_maintained_binding') as publish:
+        with patch.object(storage, '_selected_provider') as provider:
+            try:
+                storage.finish_selected_core_update_publication(
+                    home, custody=custody, expected=changed)
+            except CoreStorageUnavailable:
+                pass
+            else:
+                raise AssertionError('Different pending intent published')
+            provider.assert_not_called()
+        path = Path('branespace/__init__.py')
+        path.write_text(path.read_text() + '\\n# Changed after canonical admission.\\n')
+        try:
+            storage.finish_selected_core_update_publication(
+                home, custody=custody, expected=scope.intent)
+        except CoreStorageUnavailable:
+            pass
+        else:
+            raise AssertionError('Changed candidate published admission')
+        publish.assert_not_called()
+assert read_bindings(home)[1] == before
+"""
+        )
+
 
 class SelectedDatabaseRegistrationUpdateTests(unittest.TestCase):
     setUp = maintenance.CoreStorageMaintenanceTests.setUp

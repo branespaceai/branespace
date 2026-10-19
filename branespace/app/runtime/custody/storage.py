@@ -17,7 +17,12 @@ from branespace.app.runtime.storage.selection import (
 )
 from branespace.bootstrap.storage.binding import CoreStorageBinding
 from branespace.bootstrap.storage.credential_resolver import BootCredentialResolver
-from branespace.bootstrap.storage.maintenance import CoreStorageMaintenance, capture_settled_binding
+from branespace.bootstrap.storage.maintenance import (
+    CoreStorageMaintenance,
+    capture_maintenance_state,
+    capture_settled_binding,
+    publish_maintained_binding,
+)
 from branespace.bootstrap.storage.runtime import (
     StorageMaintenanceCustody,
     personal_storage_runtime,
@@ -120,6 +125,45 @@ def admit_selected_core_update(
     ):
         raise CoreStorageUnavailable("Exact storage update admission was not confirmed.")
     return result
+
+
+def finish_selected_core_update_publication(
+    home: Path,
+    *,
+    custody: StorageMaintenanceCustody,
+    expected: CoreStorageMaintenance,
+    vault: BootCredentialResolver | None = None,
+) -> CoreStorageOperationResult:
+    """Publish an exact pending boot binding only after canonical admission proof.
+
+    This explicit repair does not enter provider maintenance, execute DDL, or
+    admit an uncommitted revision. Unknown or incomplete database work stays held.
+    """
+    if type(expected) is not CoreStorageMaintenance:
+        raise CoreStorageUnavailable("Storage publication requires its exact retained intent.")
+    _require_update_boundary(home, expected.before, expected.after)
+    require_storage_maintenance(custody, home)
+    if capture_maintenance_state(home) != (expected.before, expected):
+        raise CoreStorageUnavailable("Storage publication intent changed before repair.")
+    after = expected.after
+    descriptor = _binding_descriptor(after, home, fresh=True)
+    if descriptor.artifact_digest != after.artifact_digest:
+        raise CoreStorageUnavailable("Storage publication candidate changed.")
+    services = _selected_provider(after, home, fresh=True).compose(home, after, vault)
+    if services.migration_digest() != expected.migration_digest:
+        raise CoreStorageUnavailable("Storage publication migration resources changed.")
+    services.bootstrap.require_ready(after.identity)
+    services.require_revision()  # Canonical identity, history, schema and admission receipts.
+    require_storage_maintenance(custody, home)
+    if _binding_descriptor(after, home, fresh=True) != descriptor or capture_maintenance_state(
+        home
+    ) != (expected.before, expected):
+        raise CoreStorageUnavailable("Storage publication changed during receipt inspection.")
+    publish_maintained_binding(home, expected)
+    selected = select_core_storage(home, vault=vault)
+    if selected.binding != after:
+        raise CoreStorageUnavailable("Storage publication did not settle its exact revision.")
+    return CoreStorageOperationResult(selected.engine, selected._services.location, 0)
 
 
 def _require_update_boundary(home, before, after):

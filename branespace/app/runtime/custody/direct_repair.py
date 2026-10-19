@@ -29,7 +29,10 @@ from branespace.app.runtime.web_shell.control import (
     request_installed_runtime_control,
 )
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
-from branespace.bootstrap.storage.maintenance import capture_settled_binding
+from branespace.bootstrap.storage.maintenance import (
+    CoreStorageMaintenance,
+    capture_maintenance_state,
+)
 from branespace.bootstrap.storage.runtime import (
     borrow_native_storage_maintenance,
     personal_storage_maintenance,
@@ -39,7 +42,6 @@ from branespace.bootstrap.storage.runtime import (
 from . import direct_update as update
 from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard
 from .receiver import (
-    inspect_native_update_custody,
     receive_native_update_custody,
     recover_native_update_custody,
 )
@@ -52,6 +54,7 @@ from .registration_update import (
 )
 from .storage import (
     admit_selected_core_update,
+    finish_selected_core_update_publication,
     inspect_selected_core_update,
     inspect_selected_core_update_under_maintenance,
 )
@@ -68,6 +71,7 @@ class _Repair:
     native: tuple
     migrations: tuple
     guard_mode: str
+    publications: tuple
 
     def observation(self):
         return {
@@ -126,10 +130,17 @@ def _pending_intent(target, snapshot):
     return (next(iter(identifiers)), native) if identifiers else None
 
 
-def _plans(spec, snapshot, entries, intent, *, completed_application):
+def _storage_state(home):
+    binding, maintenance = capture_maintenance_state(home)
+    return binding, (
+        maintenance if maintenance is not None and maintenance.after != binding else None
+    )
+
+
+def _plans(spec, snapshot, entries, intent, *, completed_application, exchanged):
     if type(entries) is not list or not 1 <= len(entries) == len(snapshot.consumers) <= 64:
         raise DesktopServiceError("invalid_update_registration")
-    plans, scopes, current, bindings, observations = [], [], [], [], []
+    plans, scopes, current, bindings, observations, publications = [], [], [], [], [], []
     keys = {
         "evidence",
         "before_release",
@@ -160,7 +171,7 @@ def _plans(spec, snapshot, entries, intent, *, completed_application):
                 or native.selection_digest != intent.selection_digest
             ):
                 raise DesktopServiceError("update_running_repair_required")
-            native_state = inspect_native_update_custody(native)
+            native_state = update._observe_native_custody(native)
             if native_state not in ("retained", "recoverable"):
                 raise DesktopServiceError("update_running_repair_required")
         elif update._running(consumer.paths):
@@ -180,7 +191,7 @@ def _plans(spec, snapshot, entries, intent, *, completed_application):
             if native is not None
             else personal_storage_runtime(consumer.paths.home, require_existing=True)
         ):
-            binding = capture_settled_binding(consumer.paths.home)
+            binding, publication = _storage_state(consumer.paths.home)
             prior = replace(
                 binding,
                 artifact_digest=entry["before_artifact"],
@@ -197,6 +208,12 @@ def _plans(spec, snapshot, entries, intent, *, completed_application):
             )
             if plan.evidence() != evidence or binding not in (prior, admitted):
                 raise DesktopServiceError("update_registration_changed")
+            if publication is not None and (
+                not exchanged
+                or prior == admitted
+                or publication != CoreStorageMaintenance(prior, admitted, entry["migration_digest"])
+            ):
+                raise DesktopServiceError("storage_selection_changed")
             if (
                 journal is not None
                 and journal["update_id"] == intent.update_id
@@ -205,7 +222,7 @@ def _plans(spec, snapshot, entries, intent, *, completed_application):
             ):
                 raise DesktopServiceError("storage_selection_changed")
             scope = None
-            if native is not None:
+            if native is not None or publication is not None:
                 pass
             elif binding == admitted:
                 if select_core_storage(consumer.paths.home).binding != admitted:
@@ -223,6 +240,9 @@ def _plans(spec, snapshot, entries, intent, *, completed_application):
                 {
                     "selection": selected.payload(),
                     "storage": hashlib.sha256(binding.to_bytes()).hexdigest(),
+                    "publication": None
+                    if publication is None
+                    else hashlib.sha256(publication.to_bytes()).hexdigest(),
                     "journal": _read(consumer.paths),
                     "native": None
                     if native is None
@@ -233,9 +253,10 @@ def _plans(spec, snapshot, entries, intent, *, completed_application):
         scopes.append(scope)
         bindings.append(binding)
         observations.append(native)
+        publications.append(publication)
     plans = tuple(plans)
     reconcile_registration_origin(snapshot, plans, expected_sha256=intent.registrations_sha256)
-    return plans, tuple(scopes), current, tuple(bindings), tuple(observations)
+    return plans, tuple(scopes), current, tuple(bindings), tuple(observations), tuple(publications)
 
 
 def _exchange_state(intent, retained):
@@ -311,8 +332,13 @@ def inspect_pending(anchor, spec, snapshot):
             guard_mode = "begin"  # Holders stopped before the first app guard began.
         else:
             raise DesktopServiceError("application_guard_unconfirmed")
-    plans, scopes, current, bindings, observations = _plans(
-        spec, snapshot, value["registrations"], intent, completed_application=completed_application
+    plans, scopes, current, bindings, observations, publications = _plans(
+        spec,
+        snapshot,
+        value["registrations"],
+        intent,
+        completed_application=completed_application,
+        exchanged=exchanged,
     )
     inspected = update._Inspection(intent, plans, scopes, worker)
     # The original reviewed digest includes the original migration scopes even
@@ -349,6 +375,7 @@ def inspect_pending(anchor, spec, snapshot):
         observations,
         tuple(entry["migration_digest"] for entry in value["registrations"]),
         guard_mode,
+        publications,
     )
 
 
@@ -366,7 +393,7 @@ def finish_pending(snapshot, pending):
                     if native is None:  # Already completed: inspect, never restart again.
                         stack.enter_context(personal_storage_runtime(home, require_existing=True))
                         continue
-                    state = inspect_native_update_custody(native)
+                    state = update._observe_native_custody(native)
                     acquire = {
                         "retained": receive_native_update_custody,
                         "recoverable": recover_native_update_custody,
@@ -395,16 +422,16 @@ def finish_pending(snapshot, pending):
                 != pending.exchanged
             ):
                 raise DesktopServiceError("replacement_changed")
-            for index, (plan, expected) in enumerate(
-                zip(inspected.plans, pending.bindings, strict=True)
+            for index, (plan, expected, publication) in enumerate(
+                zip(inspected.plans, pending.bindings, pending.publications, strict=True)
             ):
-                if capture_settled_binding(plan.before.spec.app_home) != expected:
+                if _storage_state(plan.before.spec.app_home) != (expected, publication):
                     raise DesktopServiceError("storage_selection_changed")
                 home = plan.before.spec.app_home
                 if expected == plan.storage_after:
                     if select_core_storage(home).binding != expected:
                         raise DesktopServiceError("storage_selection_changed")
-                elif pending.native[index] is not None:
+                elif publication is None and pending.native[index] is not None:
                     scope = inspect_selected_core_update_under_maintenance(
                         home,
                         before=plan.storage_before,
@@ -433,8 +460,16 @@ def finish_pending(snapshot, pending):
                     guard.verify_candidate()
                 phase = "admitting_storage"
                 update._phase(pending.attempt, phase)
-                for plan, scope in zip(inspected.plans, scopes, strict=True):
-                    if scope is not None:
+                for plan, scope, publication in zip(
+                    inspected.plans, scopes, pending.publications, strict=True
+                ):
+                    if publication is not None:
+                        finish_selected_core_update_publication(
+                            plan.after.spec.app_home,
+                            custody=storage[plan.after.spec.app_home],
+                            expected=publication,
+                        )
+                    elif scope is not None:
                         admit_selected_core_update(
                             plan.after.spec.app_home,
                             custody=storage[plan.after.spec.app_home],

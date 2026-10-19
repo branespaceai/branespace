@@ -28,6 +28,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
 
         from branespace.app.runtime.custody import direct_update
         from branespace.app.runtime.custody.registration_update import registration_update_pending
+        from branespace.app.runtime.storage import maintenance
         from branespace.bootstrap.storage.maintenance import capture_settled_binding
 
         self.start_real_service()
@@ -53,6 +54,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
                     "after_exchange": (bundles, "swap"),
                     "before_restart": (direct_update, "_restart"),
                     "after_readiness": (direct_update, "_restart"),
+                    "after_database_commit": (maintenance, "publish_maintained_binding"),
                 }[stage]
                 with patch.object(owner, operation, side_effect=crash):
                     self.apply()
@@ -95,7 +97,23 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.repair_after_updater_exit("before_guard")
 
     def test_running_update_recovers_before_any_native_handles_were_dispatched(self):
-        self.repair_after_updater_exit("before_receive")
+        from branespace.app.runtime.custody import direct_update
+        from branespace.app.runtime.web_shell.control import WebShellControlError
+
+        inspect = direct_update.inspect_native_update_custody
+        observations = []
+
+        def not_yet_native(observation):
+            observations.append(observation)
+            if len(observations) == 1:
+                raise WebShellControlError("Native custody response ended early.")
+            return inspect(observation)
+
+        with patch.object(
+            direct_update, "inspect_native_update_custody", side_effect=not_yet_native
+        ):
+            self.repair_after_updater_exit("before_receive")
+        self.assertGreater(len(observations), 1)
 
     def test_running_update_recovers_after_controller_exits_after_exchange(self):
         self.repair_after_updater_exit("after_exchange")
@@ -105,6 +123,9 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
 
     def test_completed_running_update_is_observed_without_another_restart(self):
         self.repair_after_updater_exit("after_readiness")
+
+    def test_running_update_recovers_committed_but_unpublished_database_admission(self):
+        self.repair_after_updater_exit("after_database_commit")
 
     def test_stopped_update_replaces_and_registers_without_start_or_pairing(self):
         from branespace.app.runtime.custody.registration_update import registration_update_pending
@@ -237,6 +258,54 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         ):
             self.assertEqual(self.apply()["instances"], 2)
         self.assertEqual(capture_settled_binding(other.home), admitted)
+
+    def repair_database_publication(self, *, lose_reply=False):
+        from branespace.app.runtime.custody import direct_update, storage
+        from branespace.bootstrap.storage.files import read_bindings
+        from branespace.bootstrap.storage.maintenance import read_maintenance
+
+        other = self.add_consumer(previous_core=True)
+        before = read_bindings(other.home)[1]
+        with (
+            patch(
+                "branespace.app.runtime.storage.maintenance.publish_maintained_binding",
+                side_effect=OSError("interrupted before boot binding publication"),
+            ),
+            self.assertRaises(direct_update.DirectUpdateIncomplete) as failure,
+        ):
+            self.apply()
+        self.assertEqual(failure.exception.phase, "admitting_storage")
+        self.assertEqual(read_bindings(other.home)[1], before)
+        pending = read_maintenance(other.home)
+        self.assertEqual(pending.before, before)
+        with patch.object(
+            storage,
+            "maintain_selected_core_under_maintenance",
+            side_effect=AssertionError("database maintenance replay"),
+        ):
+            if lose_reply:
+                publish = storage.publish_maintained_binding
+
+                def lose_acknowledgement(*args, **kwargs):
+                    publish(*args, **kwargs)
+                    raise OSError("lost boot publication acknowledgement")
+
+                with (
+                    patch.object(
+                        storage, "publish_maintained_binding", side_effect=lose_acknowledgement
+                    ),
+                    self.assertRaises(direct_update.DirectUpdateIncomplete),
+                ):
+                    self.apply()
+                self.assertEqual(read_bindings(other.home)[1], pending.after)
+            self.assertEqual(self.apply()["state"], "updated")
+        self.assertEqual(read_bindings(other.home)[1], pending.after)
+
+    def test_repair_finishes_admitted_database_binding_without_maintenance_replay(self):
+        self.repair_database_publication()
+
+    def test_repair_observes_storage_publication_after_its_acknowledgement_is_lost(self):
+        self.repair_database_publication(lose_reply=True)
 
     def test_completed_native_and_private_receipts_are_read_without_repeating_completion(self):
         from branespace.app.runtime.custody import direct_repair, direct_update
@@ -524,6 +593,41 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             self.apply()
         self.assertEqual(bundles.fingerprint(self.app), before)
         self.assertFalse((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+
+
+class NativeCustodyObservationTests(unittest.TestCase):
+    def test_unavailable_native_holder_cannot_trigger_handle_transfer(self):
+        from branespace.app.runtime.custody import direct_update
+        from branespace.app.runtime.web_shell.control import WebShellControlError
+
+        with (
+            patch.object(
+                direct_update,
+                "inspect_native_update_custody",
+                side_effect=WebShellControlError("native handoff unavailable"),
+            ),
+            patch.object(direct_update.time, "monotonic", side_effect=[0, 31]),
+            patch.object(direct_update, "receive_native_update_custody") as receive,
+            self.assertRaisesRegex(DesktopServiceError, "update_incomplete"),
+        ):
+            direct_update._receive(object())
+        receive.assert_not_called()
+
+    def test_lost_transfer_reply_is_never_retried_by_observation_loop(self):
+        from branespace.app.runtime.custody import direct_update
+        from branespace.app.runtime.web_shell.control import WebShellControlError
+
+        with (
+            patch.object(direct_update, "inspect_native_update_custody", return_value="retained"),
+            patch.object(
+                direct_update,
+                "receive_native_update_custody",
+                side_effect=WebShellControlError("lost transfer acknowledgement"),
+            ) as receive,
+            self.assertRaises(WebShellControlError),
+        ):
+            direct_update._receive(object())
+        receive.assert_called_once()
 
 
 class AppReplacementTests(unittest.TestCase):

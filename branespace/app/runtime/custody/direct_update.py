@@ -291,19 +291,25 @@ def _phase(attempt, phase):
     )
 
 
-def _receive(observation):
+def _observe_native_custody(observation):
     # An ordinary stopped observation may precede the old Python -> native exec.
-    # Inspect until that exact holder is ready, then request descriptors once.
+    # Inspect until that exact holder responds. This never requests descriptors.
     deadline = time.monotonic() + 30
     while True:
         try:
-            if inspect_native_update_custody(observation) == "retained":
-                return receive_native_update_custody(observation)
+            return inspect_native_update_custody(observation)
         except WebShellControlError:
             pass
         if time.monotonic() >= deadline:
             raise DesktopServiceError("update_incomplete")
         time.sleep(0.05)
+
+
+def _receive(observation):
+    if _observe_native_custody(observation) != "retained":
+        raise DesktopServiceError("update_incomplete")
+    # Mutation is outside the read-only observation loop, including lost replies.
+    return receive_native_update_custody(observation)
 
 
 def _restart(received, observations, intent):

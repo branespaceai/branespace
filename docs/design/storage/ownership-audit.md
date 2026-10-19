@@ -2397,3 +2397,64 @@ updates requiring a backup still await the proposed forward-recovery boundary.
 Trusted update discovery, shared/package-manager coordination and the signed
 installer workflow remain unfinished. Windows reconnection remains pending;
 the separate Windows test edit is not part of this checkpoint.
+
+### Interrupted selected-database publication — 2026-10-19
+
+Explicit direct-update repair can now finish the boot publication after the
+selected database has durably admitted the exact new artifact. The closed boot
+binding and retained maintenance intent are captured under one file lock, then
+matched to the original reviewed update, migration catalog and already exchanged
+application. Under the retained exclusive storage gate, the selected adapter's
+existing ports verify database identity, current history, schema readiness and
+the canonical admitted revision. Only then is the exact boot binding published.
+No SQL or concrete-provider branch was added to the application/bootstrap code.
+
+This path never invokes provider maintenance or repeats database admission.
+An uncommitted revision, changed candidate or intent, released custody or
+unavailable receipt retains the hold. If boot publication succeeded but its
+acknowledgement was lost, a later repair observes the admitted binding and
+continues the existing registration/native completion path. This remains an
+implementation of ADR-162/175's approved exact repair boundary, not permission
+for schema restoration or uncertain maintenance replay.
+
+The affected regression run also exposed the brief interval between a normal
+"stopped" reply and the original process's native exec. Normal update and repair
+now share a bounded read-only custody observation loop. The descriptor request
+is outside that loop and remains single-use, including acknowledgement loss.
+Unavailable or different custody cannot authorize a transfer.
+
+Focused verification used the existing Python 3.14 environment with
+`-B -m unittest -v`:
+
+- The original real native/SQLite failure is preserved in
+  `/private/tmp/brane-update-binding-reproduction.log`: the database admission
+  committed, but pending boot publication prevented review of the exact repair.
+  The corrected scenario passed in `/private/tmp/brane-update-binding-first.log`.
+- `tests.integration.substrate.restore.sqlite.test_registration_update` and
+  `tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_update_recovers_committed_but_unpublished_database_admission`
+  passed **5 checks**, 40.298 seconds,
+  `/private/tmp/brane-update-binding-recovery.log`.
+- `tests.unit.app.desktop.test_replacement`,
+  `tests.integration.substrate.restore.sqlite.test_registration_update`,
+  `tests.integration.substrate.restore.custody.test_update_inspection.SQLiteUpdateInspectionTests`,
+  `tests.integration.substrate.runtime.test_core_storage_maintenance.CoreStorageMaintenanceTests`
+  and `tests.architecture.application.test_desktop_service_boundary` ran
+  **81 checks: 79 passed, one error, one opt-in launchd skip**, 401.179 seconds,
+  `/private/tmp/brane-update-binding-regression.log`. The error was the native
+  handoff observation interval described above; all storage scenarios passed.
+- After that correction, `NativeCustodyObservationTests` and the direct-update
+  tests for early custody dispatch, same-process update, interrupted database
+  publication and lost boot-publication acknowledgement passed **6 checks**,
+  52.161 seconds, `/private/tmp/brane-update-binding-final.log`. The early-query
+  failure is now injected deterministically before the real native response.
+  No complete matrix was rerun just to replace the retained failure log.
+- Scoped Ruff, formatting, whitespace and all four affected directory structure
+  checks passed. No exhaustive product suite, benchmark, release build, repin or
+  owner dev-home change was made.
+
+The actual database exercise here is SQLite. The repair uses the existing
+selected-provider contract, but no new live Oracle/PostgreSQL/MySQL/SQL Server
+publication rehearsal is claimed. Uncommitted or ambiguous database maintenance,
+missing holders after reboot, schema-changing update recovery and the other
+previously recorded distribution gaps remain unfinished. Windows reconnection
+and the two owner architecture responses remain pending.

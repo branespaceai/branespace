@@ -81,12 +81,25 @@ def require_settled_maintenance(home: Path, current: CoreStorageBinding) -> None
 
 def capture_settled_binding(home: Path) -> CoreStorageBinding:
     """Capture optional-reporting custody once; contention omits the reporter."""
+    current, intent = capture_maintenance_state(home)
+    if intent is not None and intent.after != current:
+        raise CoreStorageUnavailable("Optional reporting storage is not settled.")
+    return current
+
+
+def capture_maintenance_state(
+    home: Path,
+) -> tuple[CoreStorageBinding, CoreStorageMaintenance | None]:
+    """Read the closed boot binding and maintenance intent under one file lock.
+
+    An unfinished intent is evidence for explicit repair, never runtime admission.
+    """
     with _directory(home, wait=False) as directory:
         _, current = _read_bindings(directory)
         intent = _read_intent(directory)
-        if current is None or (intent is not None and intent.after != current):
+        if current is None:
             raise CoreStorageUnavailable("Optional reporting storage is not settled.")
-        return current
+        return current, intent
 
 
 def stage_maintenance(home: Path, intent: CoreStorageMaintenance) -> None:
