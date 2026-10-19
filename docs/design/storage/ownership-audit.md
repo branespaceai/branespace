@@ -1508,3 +1508,37 @@ in `/private/tmp/brane-profile-pin-selected-regression.log`. Scoped Ruff, format
 whitespace and the unchanged structure checker passed for the runtime loading,
 plan-admission and Memory-provider support directories. This is focused R&D;
 no release or compatibility evidence was regenerated.
+
+### Private migration backend and rejected prototype retired — 2026-10-19
+
+Removed the unreferenced `data_layer/sqlite/extensions/plugins/migrations.py`
+backend, its private-database tests, and ADR-120's isolated Gate-A prototype and
+fixtures. ADR-120 is Rejected and explicitly never acquired implementation
+authority; its historical decision remains unchanged. Current ADR-121 Memory
+behavior is exercised by the selected-corpus admission, transaction, Agent and
+runtime tests above. No compatibility bridge or second database is retained.
+Repository source/test/tool search now finds no import of the removed backend
+or reference to the retired Gate-A modules. Architecture guards that forbid the
+old migration entry points remain in place.
+
+The five retired test-module assignments were removed. A read-only inventory
+comparison found no stale assignments and no change to the 97 already unassigned
+modules; complete inventory/digest reconciliation remains unrun. The unchanged
+structure checker passes the affected adapter, lifecycle-test and system-Memory
+parents. The existing `tools/repository/test-tiers.toml` line-limit violation
+shrinks from 1,706 to 1,701 lines and remains a known repository issue.
+
+Python 3.14 `-B -m unittest -v` ran the loaded-source/publication scenario in
+`tests.integration.memory.provider_database.test_memory_source_discovery_reuse.MemorySourceDiscoveryReuseTests.test_source_edits_remain_inert_but_selected_publication_invalidates`,
+`tests.architecture.plugins.test_runtime_activation_boundaries`, and
+`tests.architecture.memory.test_memory_runtime_boundaries`: **25 passed, two
+failed in 11.122 seconds**. The relevant private-migration and Memory boundaries
+pass. The failures expose existing unlisted native backup/desktop subprocess
+owners and a worker diagnostic importing an application service; neither is
+caused by module retirement, and both are tracked for correction next.
+Evidence is `/private/tmp/brane-memory-retirement-boundaries.log`.
+
+Standalone integration receipt conversion still awaits its separate architecture
+approval. Browser-coordinated schema preparation and the full installed update/
+recovery workflow remain unfinished. Native Windows continuation remains blocked
+by locked Mac controls. These results are focused R&D, not release qualification.
