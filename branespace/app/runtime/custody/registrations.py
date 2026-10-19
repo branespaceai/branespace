@@ -1,4 +1,4 @@
-"""Private saved-registration inventory for a same-user macOS update.
+"""Private saved-registration inventory for a same-user macOS/Linux update.
 
 This is not the shared package inventory: it neither discovers other OS users
 nor proves foreground/runtime settlement. It supplies exact saved consumers to
@@ -15,6 +15,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.desktop import launchd, systemd
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     directory,
@@ -26,7 +27,6 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.inputs import directory as application_directory
-from branespace.app.runtime.desktop.launchd import definition
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, parse
 
 _LABEL = re.compile(r"ai\.branespace\.desktop\.[0-9a-f]{24}")
@@ -41,6 +41,14 @@ _RELEASE_PATHS = (
 
 def _digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
+
+
+def _startup_definition(paths: ServicePaths, selection: DesktopSelection):
+    if paths.platform == "linux":
+        return paths.unit, systemd.definition(paths, selection)
+    if paths.platform == "darwin":
+        return paths.plist, launchd.definition(paths, selection)
+    raise DesktopServiceError("registration_inventory_unavailable")
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,22 +115,27 @@ def _capture(anchor: ServicePaths, application: Path) -> tuple[RegisteredConsume
         if paths.home.is_relative_to(application):
             raise DesktopServiceError("registration_changed")
         selected.require_home()
+        startup_file, expected = _startup_definition(paths, selected)
         try:
-            raw = read_bytes(paths.plist)
+            raw = read_bytes(startup_file)
         except OSError as error:
             raise DesktopServiceError("registration_changed") from error
-        if raw != definition(paths, selected):
+        if raw != expected:
             raise DesktopServiceError("registration_changed")
         consumers.append(RegisteredConsumer(paths, selected, _digest(raw)))
     # Saved orphan startup entries cannot disappear from an update merely because
-    # their private selection was lost. This does not inspect launchd's live jobs.
-    launch_agents = anchor.user_home / "Library/LaunchAgents"
-    directory(launch_agents)
-    for name in _names(launch_agents):
+    # their private selection was lost. Live manager state remains a separate
+    # check by the installation owner before it prepares an update.
+    startup_root = (anchor.unit if anchor.platform == "linux" else anchor.plist).parent
+    suffix = ".service" if anchor.platform == "linux" else ".plist"
+    directory(startup_root)
+    for name in _names(startup_root):
         if (
             name.startswith("ai.branespace.desktop.")
-            and name.endswith(".plist")
-            and (_LABEL.fullmatch(name[:-6]) is None or name[:-6] not in known)
+            and name.endswith(suffix)
+            and (
+                _LABEL.fullmatch(name[: -len(suffix)]) is None or name[: -len(suffix)] not in known
+            )
         ):
             raise DesktopServiceError("registration_changed")
     return tuple(consumers)
@@ -173,7 +186,8 @@ class RegistrationSnapshot:
         """
         self.require_current()
         if consumer not in self._current_consumers or (
-            _digest(definition(consumer.paths, replacement)) != consumer.definition_sha256
+            _digest(_startup_definition(consumer.paths, replacement)[1])
+            != consumer.definition_sha256
         ):
             raise DesktopServiceError("registration_changed")
         expected = tuple(
@@ -203,10 +217,10 @@ def registered_consumers(anchor: ServicePaths, application: Path):
 
     Call require_current immediately before the owning operation uses the digest.
     No package mutation, startup, storage admission or complete inventory claim
-    follows from this snapshot alone. Windows/Linux native inventories are separate.
+    follows from this snapshot alone. Windows and shared-package inventories are separate.
     """
     if (
-        anchor.platform != "darwin"
+        anchor.platform not in {"darwin", "linux"}
         or os.name != "posix"
         or os.getuid() == 0
         or os.getuid() != os.geteuid()

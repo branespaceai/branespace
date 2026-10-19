@@ -10794,3 +10794,44 @@ checks and cleanup as passed; `attempt-3.log`, `manager.log`, both earlier failu
 records and the two runner sources are retained alongside it. Linux owner
 coordination, APT/DNF/shared-package hooks, real login/reboot and release
 qualification remain open.
+
+### Linux saved-registration updates R&D (2026-10-19)
+
+The private same-user inventory and exact registration publication now accept
+Linux systemd unit files alongside macOS LaunchAgent files. Stopped consumers are
+included; orphan or changed startup entries, retargeted homes and concurrent
+registration operations remain refused. Completed Linux updates can retire the
+registration hold for an originally stopped instance without starting it or
+clearing its prior attention state. This supplies existing ADR-162/175 semantics
+on Linux; it is not a shared package inventory or a privileged home inspector.
+
+The initial Linux inventory case reproduced `registration_inventory_unavailable`.
+After the change, focused Python 3.14 checks passed:
+
+- `python -B -m unittest -v` selecting `RegisteredConsumerInventoryTests`,
+  `NormalUpdateRegistrationTests`, `LinuxRegisteredConsumerInventoryTests` and
+  `LinuxNormalUpdateRegistrationTests` in `tests.unit.app.desktop.test_selection`:
+  **63 cases, 0.795 seconds** on macOS.
+- `/private/tmp/brane-linux-holder-builder-20261019/run_tests.py` selecting the two
+  Linux classes above and
+  `tests.unit.release.web_shell_delivery.test_native_custody_restart.NativeStoppedRegistrationTests`:
+  **42 cases, 7.911 seconds**, using the offline Linux image.
+- The same `NativeStoppedRegistrationTests` class through native macOS
+  `python -B -m unittest -v`: **10 cases, 12.693 seconds**.
+
+The real systemd scenario above then passed again with the actual private
+inventory and `publish_registration_update`, replacing its manually supplied
+completion record. The selected SQLite binding, instance, control socket and
+origin were preserved; native resume completed the exact published journal, and
+an ordinary subsequent systemd restart succeeded. Candidate release/source
+authentication remains explicitly synthetic. The service and new disposable
+container were removed. Results are in
+`/private/tmp/brane-linux-systemd-update-20261019/attempt-4-registration.json` and
+its log; focused test logs are `/private/tmp/brane-posix-registration-20261019.log`,
+`/private/tmp/brane-linux-registration-20261019.log` and
+`/private/tmp/brane-macos-stopped-registration-20261019.log`.
+
+The final diff, focused Ruff/format and all three affected-directory structure
+checks passed. Linux direct/package-owner orchestration, multi-user package
+accounting and APT/DNF hooks remain open; this does not qualify a normal update
+command or a release. No exhaustive suite, repin or release build was run.

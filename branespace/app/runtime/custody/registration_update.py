@@ -284,7 +284,7 @@ def complete_stopped_registration_update(
     custody exclude starts through this final journal transition. A completed
     journal is readback only; no storage admission or restart is repeated.
     """
-    from branespace.app.runtime.desktop.launchd import _native_launcher
+    from branespace.app.runtime.desktop import launchd, systemd
     from branespace.app.runtime.desktop.runner import read_state
     from branespace.app.runtime.web_shell.installed_endpoints import (
         InstalledRuntimeCustody,
@@ -301,8 +301,6 @@ def complete_stopped_registration_update(
         or type(application_guard) is not NativeApplicationGuard
         or application_guard.intent.update_id != plan.update_id
         or application_guard.intent.registrations_sha256 != snapshot.sha256
-        or _native_launcher(plan.after)
-        != application_guard.intent.application / "Contents/MacOS/BranespaceCLI"
     ):
         raise DesktopServiceError("invalid_update_registration")
     snapshot.require_current()
@@ -311,6 +309,10 @@ def complete_stopped_registration_update(
     if consumer is None or consumer.selection != plan.after:
         raise DesktopServiceError("registration_changed")
     paths, evidence = consumer.paths, plan.evidence()
+    platform = systemd if paths.platform == "linux" else launchd
+    relative = "bin/branespace" if paths.platform == "linux" else "Contents/MacOS/BranespaceCLI"
+    if platform._native_launcher(plan.after) != application_guard.intent.application / relative:
+        raise DesktopServiceError("invalid_update_registration")
     descriptor = runtime_custody.duplicate_native_handle()
     try:
         with (

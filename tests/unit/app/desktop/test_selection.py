@@ -232,18 +232,37 @@ class DesktopSelectionTests(unittest.TestCase):
         self.assertEqual(command[0], str(renamed / "Contents/MacOS/BranespaceCLI"))
 
 
+def _startup_file(paths):
+    return paths.unit if paths.platform == "linux" else paths.plist
+
+
+def _startup_definition(paths, selected):
+    from branespace.app.runtime.desktop import systemd
+
+    return (
+        systemd.definition(paths, selected)
+        if paths.platform == "linux"
+        else definition(paths, selected)
+    )
+
+
 @unittest.skipUnless(
     os.name == "posix" and os.getuid() != 0, "Personal native inventory requires an OS user"
 )
 class RegisteredConsumerInventoryTests(unittest.TestCase):
+    platform = "darwin"
+
     def setUp(self):
         from branespace.app.runtime.desktop import application
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
-        from branespace.app.runtime.desktop.launchd import definition
 
-        self.paths, old = prepared(self)
+        self.paths, old = prepared(self, platform=self.platform)
         self.application = self.paths.user_home / "Applications/Branespace.app"
-        resources = self.application / "Contents/Resources"
+        resources = (
+            self.application
+            if self.platform == "linux"
+            else self.application / "Contents/Resources"
+        )
         resources.mkdir(parents=True)
         self.selection = replace(
             old,
@@ -258,11 +277,10 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
             ),
         )
         write_bytes(self.paths.selection, json_bytes(self.selection.payload()), replace=True)
-        write_bytes(self.paths.plist, definition(self.paths, self.selection))
+        write_bytes(_startup_file(self.paths), _startup_definition(self.paths, self.selection))
 
     def add_consumer(self, name="other", *, different_app=False):
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
-        from branespace.app.runtime.desktop.launchd import definition
         from branespace.bootstrap.home.installed_runtime import (
             InstalledRuntimeMetadata,
             persist_installed_runtime_metadata,
@@ -297,7 +315,7 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
 
             selected = parse(value)
         write_bytes(paths.selection, json_bytes(selected.payload()))
-        write_bytes(paths.plist, definition(paths, selected))
+        write_bytes(_startup_file(paths), _startup_definition(paths, selected))
         return paths, selected
 
     def snapshot(self):
@@ -332,7 +350,7 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
         from branespace.app.runtime.desktop import application, management
         from branespace.app.runtime.desktop.files import read_bytes
 
-        before = (read_bytes(self.paths.selection), read_bytes(self.paths.plist))
+        before = (read_bytes(self.paths.selection), read_bytes(_startup_file(self.paths)))
         with (
             self.snapshot(),
             patch.object(management, "select", return_value=self.selection),
@@ -354,7 +372,9 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
                     call()
             start.assert_not_called()
             stop.assert_not_called()
-        self.assertEqual((read_bytes(self.paths.selection), read_bytes(self.paths.plist)), before)
+        self.assertEqual(
+            (read_bytes(self.paths.selection), read_bytes(_startup_file(self.paths))), before
+        )
 
     def test_out_of_band_selection_or_definition_drift_invalidates_snapshot(self):
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
@@ -370,7 +390,8 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
                 snapshot.require_current()
             write_bytes(self.paths.selection, json_bytes(self.selection.payload()), replace=True)
-            self.paths.plist.write_bytes(self.paths.plist.read_bytes() + b"changed")
+            path = _startup_file(self.paths)
+            path.write_bytes(path.read_bytes() + b"changed")
             with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
                 snapshot.require_current()
 
@@ -381,7 +402,7 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
             self.fail("orphan startup entry was ignored")
         self.paths.selection.write_bytes(contents)
         self.paths.selection.chmod(0o600)
-        self.paths.plist.unlink()
+        _startup_file(self.paths).unlink()
         with self.assertRaisesRegex(DesktopServiceError, "registration_changed"), self.snapshot():
             self.fail("missing startup entry was accepted")
 
@@ -432,7 +453,6 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
 
     def test_symlink_reference_cannot_hide_a_consumer(self):
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
-        from branespace.app.runtime.desktop.launchd import definition
         from branespace.app.runtime.desktop.selection import parse
 
         alias = self.application.with_name("Alias.app")
@@ -442,7 +462,9 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
         )
         selected = parse(json.loads(raw))
         write_bytes(self.paths.selection, raw, replace=True)
-        write_bytes(self.paths.plist, definition(self.paths, selected), replace=True)
+        write_bytes(
+            _startup_file(self.paths), _startup_definition(self.paths, selected), replace=True
+        )
         with self.snapshot() as snapshot:
             self.assertEqual(len(snapshot.consumers), 1)
             self.assertEqual(snapshot.consumers[0].selection, selected)
@@ -510,6 +532,7 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
 
 
 class NormalUpdateRegistrationTests(unittest.TestCase):
+    platform = "darwin"
     snapshot = RegisteredConsumerInventoryTests.snapshot
     add_consumer = RegisteredConsumerInventoryTests.add_consumer
 
@@ -656,7 +679,7 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
 
         runner.record(self.paths, "needs_attention", attempts=[1, 2], reason="backup_failed")
         original = (
-            self.paths.plist.read_bytes(),
+            _startup_file(self.paths).read_bytes(),
             self.paths.state.read_bytes(),
             load_installed_runtime_metadata(self.paths.home),
         )
@@ -677,7 +700,7 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
         self.assertEqual(
             original,
             (
-                self.paths.plist.read_bytes(),
+                _startup_file(self.paths).read_bytes(),
                 self.paths.state.read_bytes(),
                 load_installed_runtime_metadata(self.paths.home),
             ),
@@ -904,3 +927,17 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
         with self.assertRaisesRegex(DesktopServiceError, "invalid_update_registration"):
             management._start(self.paths, Mock())
         self.assertFalse(self.paths.state.exists())
+
+
+class LinuxRegisteredConsumerInventoryTests(RegisteredConsumerInventoryTests):
+    platform = "linux"
+
+    def test_orphan_unit_cannot_hide_without_a_selection(self):
+        orphan = self.paths.unit.with_name("ai.branespace.desktop." + "e" * 24 + ".service")
+        write_bytes(orphan, b"[Service]\nExecStart=/bin/false\n")
+        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"), self.snapshot():
+            self.fail("orphan Linux startup entry was ignored")
+
+
+class LinuxNormalUpdateRegistrationTests(NormalUpdateRegistrationTests):
+    platform = "linux"

@@ -51,10 +51,11 @@ from tests.unit.release.web_shell_delivery.test_native_custody_receiver import N
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
 
 
-@unittest.skipUnless(sys.platform == "darwin", "Native macOS registration completion")
+@unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native POSIX registration completion")
 class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.TestCase):
     def setUp(self):
-        from branespace.app.runtime.desktop import launchd
+        from branespace.app.runtime.desktop import launchd, systemd
+        from branespace.app.runtime.desktop.files import write_bytes
         from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
         from branespace.app.runtime.storage.selection import initialize_selected_core
         from branespace.bootstrap.storage.maintenance import capture_settled_binding
@@ -64,7 +65,7 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         initialize_selected_core(self.home)
         user = self.root / "user"
         user.mkdir(mode=0o700)
-        self.paths = ServicePaths(self.home, user)
+        self.paths = ServicePaths(self.home, user, sys.platform)
         self.paths.prepare()
         metadata = persist_installed_runtime_metadata(
             self.home,
@@ -73,7 +74,7 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         spec = replace(
             _spec(self.root),
             **{
-                field: self.app / "Contents/Resources/release" / field
+                field: self.resources / "release" / field
                 for field in (
                     "compatibility_record_path",
                     "compatibility_lock_path",
@@ -86,10 +87,13 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         selected = DesktopSelection(
             spec,
             metadata.installation_id,
-            self.app / "Contents/Resources/runtime/bin/python3.14",
+            self.resources / "runtime/bin/python3.14",
         )
         save(self.paths, selected)
-        launchd.LaunchAgent(self.paths).publish(selected)
+        if sys.platform == "linux":
+            write_bytes(self.paths.unit, systemd.definition(self.paths, selected))
+        else:
+            launchd.LaunchAgent(self.paths).publish(selected)
         binding = capture_settled_binding(self.home)
         self.plan = registration_update.RegistrationUpdatePlan(
             self.request["update_id"],
@@ -182,7 +186,7 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         from branespace.app.runtime.desktop.files import DesktopServiceError
 
         self.updating()
-        (self.app / "Contents/Resources/candidate-version.txt").write_text("changed")
+        (self.resources / "candidate-version.txt").write_text("changed")
         with self.assertRaises(DesktopServiceError):
             self.complete()
         self.assertTrue(registration_update.registration_update_pending(self.paths))

@@ -310,13 +310,19 @@ class NativeApplicationGuardFixture:
             self.enterContext(tempfile.TemporaryDirectory(prefix="brane-guard-"))
         ).resolve()
         self.app = self.root / "Branespace with spaces.app"
-        self.binaries = self.app / "Contents/MacOS"
+        self.binaries = self.app / ("bin" if sys.platform == "linux" else "Contents/MacOS")
         self.binaries.mkdir(parents=True)
-        for name in ("Branespace", "BranespaceCLI"):
+        names = (
+            ("branespace-desktop", "branespace")
+            if sys.platform == "linux"
+            else ("Branespace", "BranespaceCLI")
+        )
+        for name in names:
             target = self.binaries / name
             shutil.copyfile(self.binary, target)
             target.chmod(0o700)
-        runtime = self.app / "Contents/Resources/runtime/bin/python3.14"
+        self.resources = self.app if sys.platform == "linux" else self.app / "Contents/Resources"
+        runtime = self.resources / "runtime/bin/python3.14"
         runtime.parent.mkdir(parents=True)
         runtime.write_text('#!/bin/sh\nprintf "RUNTIME_READY\\n"\nexec /bin/cat\n')
         runtime.chmod(0o700)
@@ -326,7 +332,9 @@ class NativeApplicationGuardFixture:
         self.marker = self.root / f".{self.app.name}.branespace-update-pending"
         self.candidate = self.root / "Candidate.app"
         shutil.copytree(self.app, self.candidate)
-        (self.candidate / "Contents/Resources/candidate-version.txt").write_text("next-version")
+        (
+            self.candidate / self.resources.relative_to(self.app) / "candidate-version.txt"
+        ).write_text("next-version")
         self.request = {
             "schema": "branespace.application_guard_request.v1",
             "mode": "begin",
