@@ -1613,3 +1613,35 @@ parents. The challenge pass added pre-stop destination rejection and native-tool
 selection without broadening PATH. Actual OS-managed stop/restart and visual app
 interaction remain unverified for this slice; Mac controls currently report
 locked. No signed bundle, release pin or canonical qualification was rebuilt.
+
+### Code-only selected-storage update admission — 2026-10-19
+
+The native updater can now admit an exact inspected candidate under its already
+held exclusive storage custody when the migration catalog has no pending schema
+work. The candidate and current selection are revalidated at admission; the typed
+inspection binds the same store, destination, namespace, revision and migration
+digest. The existing adapter maintenance/publication implementation remains the
+only database writer. No engine SQL or driver access was added to the coordinator.
+
+A completed exact admission can be observed without invoking maintenance again.
+An unpublished intent remains recovery-required and is not replayed by this
+operation. Schema-changing candidates, including reviewed forward migrations,
+remain refused here until the update's demonstrated backup/recovery prerequisites
+are integrated. This implements one storage step, not a complete Update button or
+package-manager workflow; application verification, replacement custody,
+registration/restart and their combined rehearsal remain separate outstanding work.
+
+Python 3.14 `-B -m unittest -v
+tests.integration.substrate.restore.custody.test_update_inspection.SQLiteUpdateInspectionTests`
+ran **17 tests, all passed in 84.412 seconds**. Disposable old/new source copies
+and real SQLite admission verify successful code-only updates, exact completed
+readback, expired custody, candidate drift, required backup refusal and lost
+publication without replay. Explicit separate maintenance reconciles the saved
+interrupted intent. Evidence is `/private/tmp/brane-update-admission.log`.
+`tests.architecture.application.test_desktop_service_boundary` passed **10 tests
+in 0.021 seconds**, recorded in `/private/tmp/brane-update-admission-boundary.log`.
+Ruff, formatting, whitespace and unchanged structure checks pass for the two code
+parents. The challenge pass checked exact scope/intent consistency, private native
+ownership, canonical admission readback and refusal of unsettled work. Other
+native database engines and installed package replacement were not exercised by
+this slice. These are focused R&D results, with no release or performance gate.

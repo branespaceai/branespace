@@ -189,6 +189,117 @@ scope.require_compatible_forward()
         )
         self.assertEqual(self.state(), before)
 
+    def test_native_code_only_admission_preserves_store_and_reconciles_without_replay(self):
+        self.upgrade(migration=False)
+        self.python(
+            PRELUDE
+            + """
+from branespace.app.runtime.custody.storage import admit_selected_core_update
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from unittest.mock import patch
+expected = inspect_selected_core_update(home, before=before, after=after)
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    result = admit_selected_core_update(home, custody=custody, expected=expected)
+    assert result.applied_count == 0
+    assert select_core_storage(home).binding == after
+    with patch('branespace.app.runtime.custody.storage.maintain_selected_core_under_maintenance') as again:
+        observed = admit_selected_core_update(home, custody=custody, expected=expected)
+        assert observed == result
+        again.assert_not_called()
+assert read_bindings(home)[1] == after
+"""
+        )
+        self.assertEqual(read_bindings(self.home)[1].identity, self.before.identity)
+        self.assertEqual(read_bindings(self.home)[1].selection_revision, 2)
+        self.cli("init")
+
+    def test_schema_update_cannot_skip_its_backup_prerequisite(self):
+        self.upgrade()
+        self.approve_probe()
+        initial = self.state()
+        result = self.python(
+            PRELUDE
+            + """
+from branespace.app.runtime.custody.storage import admit_selected_core_update
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+expected = inspect_selected_core_update(home, before=before, after=after)
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    admit_selected_core_update(home, custody=custody, expected=expected)
+""",
+            expected=1,
+        )
+        self.assertIn("backup/recovery route", result.stderr)
+        self.assertEqual(self.state(), initial)
+        self.assertIsNone(read_maintenance(self.home))
+
+    def test_admission_revalidates_candidate_and_requires_live_exclusive_custody(self):
+        self.upgrade(migration=False)
+        initial = self.state()
+        self.python(
+            PRELUDE
+            + """
+from branespace.app.runtime.custody.storage import admit_selected_core_update
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from unittest.mock import patch
+expected = inspect_selected_core_update(home, before=before, after=after)
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    pass
+with patch('branespace.app.runtime.custody.storage._selected_provider') as provider:
+    try:
+        admit_selected_core_update(home, custody=custody, expected=expected)
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError('Expired maintenance custody admitted')
+    provider.assert_not_called()
+path = Path('branespace/__init__.py')
+path.write_text(path.read_text() + '\\n# Changed after inspection.\\n')
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    try:
+        admit_selected_core_update(home, custody=custody, expected=expected)
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError('Changed candidate admitted')
+"""
+        )
+        self.assertEqual(self.state(), initial)
+        self.assertIsNone(read_maintenance(self.home))
+
+    def test_unpublished_admission_requires_recovery_without_maintenance_replay(self):
+        self.upgrade(migration=False)
+        self.python(
+            PRELUDE
+            + """
+from branespace.app.runtime.custody.storage import admit_selected_core_update
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from unittest.mock import patch
+expected = inspect_selected_core_update(home, before=before, after=after)
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    with patch('branespace.app.runtime.storage.maintenance.publish_maintained_binding',
+               side_effect=OSError('lost acknowledgement')):
+        try:
+            admit_selected_core_update(home, custody=custody, expected=expected)
+        except OSError:
+            pass
+        else:
+            raise AssertionError('Unpublished admission reported success')
+    with patch('branespace.app.runtime.custody.storage.maintain_selected_core_under_maintenance') as replay:
+        try:
+            admit_selected_core_update(home, custody=custody, expected=expected)
+        except CoreStorageUnavailable:
+            pass
+        else:
+            raise AssertionError('Unsettled admission accepted')
+        replay.assert_not_called()
+assert read_bindings(home)[1] == before
+"""
+        )
+        self.assertIsNotNone(read_maintenance(self.home))
+        self.cli("storage-maintain")  # Separate explicit recovery settles the exact intent.
+        self.assertEqual(read_bindings(self.home)[1].selection_revision, 2)
+
     def test_candidate_cannot_retarget_or_substitute_a_reviewed_artifact(self):
         self.upgrade()
         self.python(
