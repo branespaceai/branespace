@@ -22,7 +22,7 @@ from tests.integration.substrate.restore.sqlite.test_personal_restore import (
 )
 
 
-@unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+@unittest.skipUnless(os.name in {"posix", "nt"}, "personal archive custody requires a native host")
 class PersonalBackupCLITests(unittest.TestCase):
     setUp = SQLitePersonalBackupTests.setUp
     artifact = SQLitePersonalBackupTests.artifact

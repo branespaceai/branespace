@@ -33,6 +33,12 @@ class NativeCoreArchive:
 
 @contextmanager
 def _archive(path, *, create):
+    if os.name == "nt":
+        from branespace.data_layer.native_files.windows import private_database_file
+
+        with private_database_file(path, create=create) as held:
+            yield held
+        return
     if os.name != "posix":
         raise CoreStorageUnavailable("Native SQLite archive custody is not qualified on this host.")
     if not isinstance(path, Path) or not path.is_absolute() or path.parent.resolve() != path.parent:

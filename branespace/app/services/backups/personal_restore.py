@@ -39,7 +39,7 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 @contextmanager
 def _owner(home, vault):
     home = resolve_home(home)
-    if os.name != "posix":
+    if os.name not in {"posix", "nt"}:
         raise CoreStorageUnavailable("Personal archive recovery is unsupported on this host.")
     with personal_storage_maintenance(home) as custody:
         selected = capture_settled_binding(home)

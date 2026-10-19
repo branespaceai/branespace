@@ -49,6 +49,12 @@ def _target(path):
     Core database creation permits owner-writable 0644 files under a 0700
     directory. Archive outputs have their separate, stricter 0600 file policy.
     """
+    if os.name == "nt":
+        from branespace.data_layer.native_files.windows import private_database_file
+
+        with private_database_file(path, writable=True) as held:
+            yield held
+        return
     directory = descriptor = None
     try:
         identity = file_identity(path)

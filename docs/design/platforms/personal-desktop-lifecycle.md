@@ -10145,3 +10145,72 @@ adapter's native database archive and replacement path has corresponding evidenc
 Native/UI controls, idle schema preparation, update integration and the complete
 installed rehearsal remain. No performance benchmark, qualification, release
 repin, public deployment or modification of the owner's development database ran.
+
+### R&D checkpoint: Windows SQLite personal backup and recovery (2026-10-19)
+
+The selected SQLite adapter now retains private native NTFS database-file handles
+for archive creation, reading and replacement. Creation applies the exact private
+DACL before SQLite opens the file; SQLite's token-default permissions were not
+sufficient. Existing files with other permissions are refused. Handle custody
+preserves parent/file identity, rejects reparse points, hard links and alternate
+streams, and prevents renaming while SQLite retains database write exclusion.
+These routines remain inside the data layer and do not import bootstrap or app.
+
+The public personal services now admit Windows; the actual selected adapter still
+decides whether its native archive implementation supports that host. This slice
+implements and exercises SQLite only. Server-database archive custody on Windows
+remains separate work, with no fallback to SQLite.
+
+Under the non-administrator CodexBuddy account on Windows Server 2025, Python 3.14
+ran these focused checks:
+
+```text
+python.exe -B -m unittest -v
+  tests.integration.substrate.restore.windows.test_database_files
+python.exe -B -m unittest -v
+  tests.integration.substrate.restore.sqlite.test_personal_cli.PersonalBackupCLITests.test_public_round_trip_preserves_files_and_identity_with_explicit_review
+```
+
+Results: **3 passed in 0.303 seconds** and **1 passed in 116.857 seconds**. The
+first checks real SQLite backup/replacement, cross-process writer exclusion,
+private exclusive creation, retained partial output, and unsuitable file refusal.
+The second runs the public commands in separate processes: capture, verify,
+prepare, inspect, explicit apply and reconciliation. It restores a physical file
+larger than 1 MiB and database history, preserves store identity, changes history
+identity, refuses the wrong review digest and prevents replacement replay.
+The retained logs are `attempt5.stderr` and `attempt6.stderr` under the test account's
+`branespace-rnd/recovery-native-20261019` directory. The full disposable source
+archive was verified before extraction with SHA-256
+`24b7896809af23c8c0a1c4d8bfe211b34813435018565c5cdc901d06c5d217d4`.
+
+The same `python.exe -B -m unittest -v` command then selected these five methods
+under `tests.integration.substrate.restore.sqlite.test_personal_cli.PersonalBackupCLITests`:
+
+- `test_active_instance_blocks_capture_before_publication`
+- `test_verification_rejects_damaged_archive_without_replacement`
+- `test_verification_refuses_another_instance_without_creating_recovery_custody`
+- `test_damaged_retained_review_blocks_verification_and_prepare`
+- `test_provider_errors_do_not_expose_private_details`
+
+Result: **5 passed in 108.181 seconds**, retained in `attempt7.stderr`. Together
+this slice has **9 distinct native Windows checks**; the prior 24 anchor/object
+checks are not counted again.
+
+Local commands used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B
+-m unittest -q` with these selections:
+
+- `tests.integration.substrate.restore.sqlite.test_archive`, `test_personal_backup`
+  and `test_personal_restore` under that same package: **35 passed in 37.823 seconds**.
+- `tests.architecture.application.test_backup_storage_boundary` and the six-case
+  `PersonalBackupCLITests` class above: **14 passed in 34.357 seconds**.
+- `tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`:
+  **1 passed in 0.872 seconds**.
+
+Scoped Ruff, formatting, structure and diff checks passed. Final review checked
+file/parent handle lifetime, SQLite lock compatibility, initialization permissions,
+descriptor inheritance, boundary imports and the limit of the Windows claim.
+
+This is focused R&D, not release qualification or a performance benchmark.
+Native/UI backup controls, automatic idle schema preparation, update integration
+and the complete installed workflow remain. The owner's development home and
+Windows IIS/MSSQL application were not changed.

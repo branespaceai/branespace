@@ -68,7 +68,7 @@ def create_personal_backup_under_maintenance(
     been exercised. Schema-changing updates must separately require that route.
     """
     require_storage_maintenance(custody, home)
-    if os.name != "posix":
+    if os.name not in {"posix", "nt"}:
         raise CoreStorageUnavailable("Personal backup archive custody is unsupported on this host.")
     selected = capture_settled_binding(home)
     provider = _selected_provider(selected, home, fresh=True)

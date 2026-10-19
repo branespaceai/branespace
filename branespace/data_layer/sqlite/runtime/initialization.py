@@ -1,8 +1,9 @@
 """SQLite bootstrap custody and canonical confirmation; never adopts foreign data."""
 
 import hashlib
+import os
 import stat
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import (
@@ -85,7 +86,7 @@ class SQLiteCoreStorageBootstrap:
 
     def initialize(self, identity: CoreStoreIdentity) -> int:
         self._require_file(allow_missing=True)
-        with closing(connect_database(self.path)) as connection:
+        with self._initialization_file(), closing(connect_database(self.path)) as connection:
             self._require_file()
             transactions = SQLiteUnitOfWork(connection)
             # Claim and emptiness check share database write exclusion. A retry
@@ -123,6 +124,15 @@ class SQLiteCoreStorageBootstrap:
                     )
                 self._require_canonical_identity(connection, identity)
         return applied
+
+    def _initialization_file(self):
+        if os.name == "nt":
+            from branespace.data_layer.native_files.windows import private_database_file
+
+            # SQLite's token-default DACL need not be the private Core profile.
+            # Create with explicit custody before SQLite first opens the file.
+            return private_database_file(self.path, create=not self.path.exists(), writable=True)
+        return nullcontext()
 
     def require_ready(self, identity: CoreStoreIdentity) -> None:
         self._require_file()
