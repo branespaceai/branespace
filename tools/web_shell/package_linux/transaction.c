@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/file.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -54,17 +56,50 @@ static int private_directory(int descriptor) {
 
 static int phase(struct brane_package_transaction *transaction, const char *state) {
     transaction->phase = BRANE_PACKAGE_UNKNOWN;
-    int descriptor = openat(transaction->journal, "state.next",
+    unsigned char nonce[16];
+    char name[48] = "state-";
+    if (getrandom(nonce, sizeof(nonce), 0) != (ssize_t)sizeof(nonce)) return 0;
+    for (size_t i = 0; i < sizeof(nonce); i++) snprintf(name + 6 + i * 2, 3, "%02x", nonce[i]);
+    int descriptor = openat(transaction->journal, name,
         O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (descriptor < 3) { if (descriptor >= 0) close(descriptor); return 0; }
     int result = write_all(descriptor, state, strlen(state)) && write_all(descriptor, "\n", 1) &&
-        !fsync(descriptor) && !renameat(transaction->journal, "state.next", transaction->journal, "state") &&
+        !fsync(descriptor) && !renameat(transaction->journal, name, transaction->journal, "state") &&
         !fsync(transaction->journal);
     close(descriptor);
     return result;
 }
 
-static int journal(struct brane_package_transaction *transaction) {
+static int request_bytes(int descriptor, const void *raw, size_t length, int resume) {
+    if (!resume) return write_all(descriptor, raw, length);
+    const unsigned char *expected = raw;
+    unsigned char buffer[256];
+    while (length) {
+        size_t size = length < sizeof(buffer) ? length : sizeof(buffer);
+        ssize_t count = read(descriptor, buffer, size);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0 || memcmp(buffer, expected, (size_t)count)) return 0;
+        expected += count; length -= (size_t)count;
+    }
+    return 1;
+}
+
+static int repair_phase(int journal) {
+    int descriptor = openat(journal, "state", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (descriptor < 3) { if (descriptor >= 0) close(descriptor); return 0; }
+    char state[32];
+    struct stat value;
+    int result = !fstat(descriptor, &value) && S_ISREG(value.st_mode) && value.st_uid == 0 &&
+        value.st_nlink == 1 && (value.st_mode & 07777) == 0600 && value.st_size > 0 && value.st_size < (off_t)sizeof(state);
+    ssize_t size = result ? read(descriptor, state, sizeof(state) - 1) : -1;
+    close(descriptor);
+    if (size <= 0 || size != value.st_size) return 0;
+    state[size] = '\0';
+    return !strcmp(state, "stopping\n") || !strcmp(state, "held\n") || !strcmp(state, "admitting\n") ||
+        !strcmp(state, "selected\n") || !strcmp(state, "completing\n");
+}
+
+static int journal(struct brane_package_transaction *transaction, int resume) {
     char parent[PATH_MAX], name[NAME_MAX + 1], quoted[PATH_MAX * 2 + 3];
     strcpy(parent, transaction->application);
     char *base = strrchr(parent, '/');
@@ -77,22 +112,27 @@ static int journal(struct brane_package_transaction *transaction) {
     int result = 0;
     struct stat value;
     if (directory < 3 || fstat(directory, &value) || value.st_uid != 0 || (value.st_mode & 0022)) goto done;
-    if (mkdirat(directory, name, 0700) && errno != EEXIST) goto done;
+    if (!resume && mkdirat(directory, name, 0700) && errno != EEXIST) goto done;
     workspace = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (!private_directory(workspace) || mkdirat(workspace, transaction->update_id, 0700)) goto done;
+    if (!private_directory(workspace) || (!resume && mkdirat(workspace, transaction->update_id, 0700))) goto done;
     transaction->journal = openat(workspace, transaction->update_id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (!private_directory(transaction->journal)) goto done;
+    if (!private_directory(transaction->journal) || flock(transaction->journal, LOCK_EX | LOCK_NB)) goto done;
     descriptor = openat(transaction->journal, "request",
-        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        (resume ? O_RDONLY : O_WRONLY | O_CREAT | O_EXCL) | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     static const char schema[] = "branespace.package_transaction.v1\n";
-    if (descriptor < 3 || !write_all(descriptor, schema, sizeof(schema) - 1) ||
-        !write_all(descriptor, quoted, strlen(quoted)) || !write_all(descriptor, "\n", 1) ||
-        !write_all(descriptor, transaction->intent, transaction->intent_size) || !write_all(descriptor, "\n", 1)) goto done;
+    if (descriptor < 3 || fstat(descriptor, &value) || !S_ISREG(value.st_mode) || value.st_uid != 0 ||
+        value.st_nlink != 1 || (value.st_mode & 07777) != 0600 ||
+        !request_bytes(descriptor, schema, sizeof(schema) - 1, resume) ||
+        !request_bytes(descriptor, quoted, strlen(quoted), resume) || !request_bytes(descriptor, "\n", 1, resume) ||
+        !request_bytes(descriptor, transaction->intent, transaction->intent_size, resume) ||
+        !request_bytes(descriptor, "\n", 1, resume)) goto done;
     for (size_t i = 0; i < transaction->inventory.count; i++) {
         char record[BRANE_CONSUMER_RECORD_LIMIT];
         int size = branespace_consumer_record_encode(&transaction->inventory.records[i], record);
-        if (!size || !write_all(descriptor, record, (size_t)size)) goto done;
+        if (!size || !request_bytes(descriptor, record, (size_t)size, resume)) goto done;
     }
+    char extra;
+    if (resume && (read(descriptor, &extra, 1) != 0 || !repair_phase(transaction->journal))) goto done;
     result = !fsync(descriptor) && !fsync(transaction->journal) && !fsync(workspace) && !fsync(directory);
 done:
     if (descriptor >= 0) close(descriptor);
@@ -125,8 +165,8 @@ void branespace_package_transaction_close(struct brane_package_transaction *tran
     transaction->process = -1;
 }
 
-int branespace_package_transaction_start(const struct brane_package_update *update,
-    struct brane_package_transaction *transaction, int timeout_ms) {
+static int transaction_start(const struct brane_package_update *update,
+    struct brane_package_transaction *transaction, int timeout_ms, int resume) {
     if (!transaction) return 0;
     *transaction = (struct brane_package_transaction){.process = getpid(), .phase = BRANE_PACKAGE_UNKNOWN,
         .journal = -1, .installed_lease = -1, .candidate_lease = -1, .guard = {-1, -1, -1, -1},
@@ -134,7 +174,8 @@ int branespace_package_transaction_start(const struct brane_package_update *upda
     long long start = milliseconds();
     if (start < 0 || timeout_ms <= 0 || timeout_ms > 120000 || getuid() != 0 || geteuid() != 0 ||
         getgid() != getegid() || !update || !update->application ||
-        branespace_consumer_registry_freeze(update->application, &transaction->inventory) != BRANE_CONSUMERS_OK) return 0;
+        (resume ? branespace_consumer_registry_resume : branespace_consumer_registry_freeze)
+            (update->application, &transaction->inventory) != BRANE_CONSUMERS_OK) return 0;
     long long deadline = start + timeout_ms;
     int success = 0, size = branespace_package_update_intent(update, &transaction->inventory, transaction->intent);
     if (!size || transaction->inventory.count > BRANE_CONSUMER_LIMIT) goto done;
@@ -150,26 +191,44 @@ int branespace_package_transaction_start(const struct brane_package_update *upda
     int a = snprintf(installed, sizeof(installed), "%s/bin/branespace", transaction->application);
     int b = snprintf(candidate, sizeof(candidate), "%s/bin/branespace", transaction->candidate);
     if (a <= 0 || (size_t)a >= sizeof(installed) || b <= 0 || (size_t)b >= sizeof(candidate)) goto done;
-    transaction->installed_lease = branespace_candidate_application_lease(installed, transaction->application);
+    if (!resume) transaction->installed_lease = branespace_candidate_application_lease(installed, transaction->application);
     transaction->candidate_lease = branespace_candidate_application_lease(candidate, transaction->candidate);
-    if (transaction->installed_lease < 0 || transaction->candidate_lease < 0 ||
-        !same_bytes(transaction->application, transaction->previous_sha256) ||
-        !same_bytes(transaction->candidate, transaction->candidate_sha256) || !journal(transaction) ||
-        !phase(transaction, "inspecting")) goto done;
+    if ((!resume && transaction->installed_lease < 0) || transaction->candidate_lease < 0 ||
+        !same_bytes(transaction->application, resume ? transaction->candidate_sha256 : transaction->previous_sha256) ||
+        !same_bytes(transaction->candidate, transaction->candidate_sha256) || !journal(transaction, resume)) goto done;
+    if (resume) {
+        if (branespace_application_update_guard(transaction->application, transaction->intent,
+                transaction->intent_size, 1, transaction->guard) != 1 ||
+            !same_bytes(transaction->application, transaction->candidate_sha256)) goto done;
+    } else if (!phase(transaction, "inspecting")) goto done;
     transaction->participants = calloc(transaction->inventory.count + 1, sizeof(*transaction->participants));
     if (!transaction->participants) goto done;
     for (size_t i = 0; i < transaction->inventory.count; i++) {
         uid_t uid = transaction->inventory.records[i].uid;
         if (i && uid == transaction->inventory.records[i - 1].uid) continue;
         struct brane_owner_update *participant = &transaction->participants[transaction->participants_count++];
-        if (!branespace_owner_update_start(&transaction->update, &transaction->inventory, uid, participant, remaining(deadline))) goto done;
+        int joined = resume ? branespace_owner_update_resume(&transaction->update,
+            &transaction->inventory, uid, transaction->guard, participant, remaining(deadline)) :
+            branespace_owner_update_start(&transaction->update, &transaction->inventory, uid, participant, remaining(deadline));
+        if (!joined) goto done;
     }
-    if (!branespace_consumer_registry_current(&transaction->inventory) || !phase(transaction, "inspected")) goto done;
-    transaction->phase = BRANE_PACKAGE_INSPECTED;
+    if (!branespace_consumer_registry_current(&transaction->inventory) ||
+        !phase(transaction, resume ? "held" : "inspected")) goto done;
+    transaction->phase = resume ? BRANE_PACKAGE_HELD : BRANE_PACKAGE_INSPECTED;
     success = 1;
 done:
     if (!success) branespace_package_transaction_close(transaction);
     return success;
+}
+
+int branespace_package_transaction_start(const struct brane_package_update *update,
+    struct brane_package_transaction *transaction, int timeout_ms) {
+    return transaction_start(update, transaction, timeout_ms, 0);
+}
+
+int branespace_package_transaction_resume(const struct brane_package_update *update,
+    struct brane_package_transaction *transaction, int timeout_ms) {
+    return transaction_start(update, transaction, timeout_ms, 1);
 }
 
 static int guarded(struct brane_package_transaction *transaction, const char *expected) {
@@ -252,7 +311,9 @@ static int response(int result, int phase) {
 
 _Noreturn void branespace_package_transaction_command(int argc, char **argv) {
     int status = 75;
-    if (argc != 8 || getuid() != 0 || geteuid() != 0 || getgid() != getegid() ||
+    if (argc != 8 || (strcmp(argv[1], "--branespace-package-transaction") &&
+            strcmp(argv[1], "--branespace-package-repair")) ||
+        getuid() != 0 || geteuid() != 0 || getgid() != getegid() ||
         branespace_validate_package_guard_image() != 1 ||
         branespace_close_other_descriptors(NULL, 0) != 1) exit(status);
     char executable[PATH_MAX], canonical[PATH_MAX];
@@ -274,7 +335,8 @@ _Noreturn void branespace_package_transaction_command(int argc, char **argv) {
     }
     struct brane_package_update update = {argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]};
     struct brane_package_transaction transaction;
-    int started = branespace_package_transaction_start(&update, &transaction, 120000);
+    int repair = !strcmp(argv[1], "--branespace-package-repair");
+    int started = transaction_start(&update, &transaction, 120000, repair);
     if (!response(started, transaction.phase) || !started) goto done;
     while (1) {
         char command[16];

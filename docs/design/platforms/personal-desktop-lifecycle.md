@@ -12532,3 +12532,99 @@ remains untouched by ordinary-account repair. APT hooks, dormant consumers,
 required-backup updates, removal and other manager/OS paths remain separate.
 This is focused R&D evidence, not release qualification; the five-part goal
 remains active.
+
+### R&D checkpoint — retained Linux package transaction recovery (2026-10-20)
+
+The native coordinator now has a bounded repair entry for an interrupted update
+whose root pending hold remains and whose installed files already equal the
+original candidate. It takes the existing public-inventory and journal locks,
+compares the complete retained request byte for byte, validates both candidate
+copies, and reacquires the exact pending guard before contacting private owners.
+The original request is never rewritten. Incomplete or changed application files
+remain blocked until the installation owner restores the exact candidate. This
+entry performs no file replacement and does not infer completion from a journal
+phase alone. Atomic phase writes use unique temporary names so an interrupted
+temporary write does not prevent later explicit repair.
+
+The native child channel has a distinct repair operation, with the same root-peer,
+privilege-drop, descriptor, framing and request-binding checks as initial updates.
+Each ordinary account reconstructs its original private subset and registration
+plan, validates its retained helper and candidate release, and acquires actual
+runtime/storage custody before replying. Already selected registrations are read
+back. Known uncommitted code-only database admission uses the existing controlled
+continuation; committed admission uses the canonical receipt to finish publication.
+An unavailable proof does not authorize another maintenance operation. Root
+releases the file hold only after every private publication succeeds; the existing
+private completion and previously-running-instance continuation follow afterward.
+
+Five focused recovery scenarios passed in the disposable Linux two-account
+fixture: partially completed private publication; active-coordinator exclusion
+and partial-file refusal; changed request/inventory/phase refusal; interruption
+after repaired selection with an orphaned temporary state write; and a committed
+SQLite admission whose boot publication was lost. In the last case, deliberately
+unavailable readback retained the hold; recovery later completed with exactly one
+canonical admission event and a trap against repeat maintenance. Native custody,
+account separation, database admission and journals are real. Candidate release
+admission, loaded systemd readback and the prior release's artifact identity are
+fixture substitutions. This is not a schema-migration or running-service test.
+
+The native command prefix was:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py
+```
+
+It ran these selected methods under AddressSanitizer/UndefinedBehaviorSanitizer
+in separate bounded groups:
+
+```text
+tests.system.package_lifecycle.test_transaction_repair.HeldPackageRepairTests.test_fresh_native_coordinator_reconciles_partial_private_publication
+tests.system.package_lifecycle.test_transaction_repair.HeldPackageRepairTests.test_repair_waits_for_original_coordinator_and_exact_completed_files
+tests.system.package_lifecycle.test_transaction_repair.HeldPackageRepairTests.test_changed_root_request_inventory_and_phase_are_not_new_authority
+tests.system.package_lifecycle.test_transaction_repair.HeldPackageRepairTests.test_repair_can_rejoin_again_after_private_selection_is_published
+tests.system.package_lifecycle.test_transaction_repair.HeldPackageStorageRepairTests.test_committed_admission_survives_lost_publication_and_unavailable_readback
+```
+
+Three native regressions also passed together in 42.453 seconds:
+
+```text
+tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_one_transaction_completes_two_ordinary_accounts
+tests.system.package_lifecycle.test_package_repair.CompletedPackageRepairTests.test_new_owner_process_completes_only_its_unfinished_private_tail
+tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_ordinary_peer_and_pipe_invocations_cannot_load_python
+```
+
+The peer test covers both initial update and repair. The initial database check
+incorrectly tried to use private boot-storage APIs from the fixture's root test
+process and was correctly rejected. Readback was moved into the ordinary-account
+fixture; product ownership checks were unchanged. Native logs are retained under
+`/private/tmp/branespace-linux-consumers-20261019` as
+`held-package-repair-first.log`, `held-package-repair-refusals.log`,
+`held-storage-repair-fixture-owner-rejection.log`, `held-package-storage-repair.log`
+and `held-package-regressions.log`. The final orphaned-write and SQLite receipt
+cases passed together in 56.052 seconds; their final output is retained in
+`held-package-repair-final.log` in the same directory.
+
+Four host checks passed in 19.113 seconds with this exact command:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_partial_publication_repair_does_not_repeat_database_admission \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_repair_finishes_admitted_database_binding_without_maintenance_replay \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_completed_native_and_private_receipts_are_read_without_repeating_completion \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+```
+
+The native recovery entry is internal; DNF/APT recovery integration remains to be
+implemented. It does not restore partially replaced files, recover reboot-lost
+running holders, reconcile a root journal after its pending hold has already
+completed, or handle required-backup/schema-changing admission. Those cases,
+dormant consumers, uninstall retirement and remaining manager/OS workflows stay
+open. No live home, database, release artifact, compatibility lock or deployment
+changed. Ruff lint and format checks passed on the four changed Python sources;
+`git diff --check` passed. The engineering structure checker passed for
+`branespace/app/runtime/custody`, `tools/web_shell/package_linux`,
+`tools/web_shell/linux` and `tests/system/package_lifecycle`. Final review covered
+the native guard/journal locks, peer boundary, private receipt reconstruction and
+uncertain database outcomes; the remaining workflow gaps above are explicit.
+This is R&D conformance evidence; qualification has not begun.

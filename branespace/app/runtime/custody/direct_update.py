@@ -319,6 +319,7 @@ class _PackageOwnerUpdate:
         self._active, self.state = True, "inspected"
         self._custody = ExitStack()
         self._storage, self._runtimes, self._received, self._runner_gates = {}, {}, {}, {}
+        self._observations = {}
         self._group = None
         workspace = anchor.directory.parent.parent / "package-updates"
         directory(workspace, private=True, create=True)
@@ -420,6 +421,7 @@ class _PackageOwnerUpdate:
                 raise DesktopServiceError("update_incomplete")
             for observation in self._group.observations:
                 home = observation.home
+                self._observations[home] = observation
                 custody = self._custody.enter_context(_receive(observation))
                 self._received[home] = custody
                 directory_fd, _, storage_fd, _, _, _ = custody.descriptors
@@ -481,13 +483,7 @@ class _PackageOwnerUpdate:
                         application_guard=guard,
                         package_records=self.records,
                     )
-            _restart(
-                self._received,
-                {}
-                if self._group is None
-                else {item.home: item for item in self._group.observations},
-                self.inspected.intent,
-            )
+            _restart(self._received, self._observations, self.inspected.intent)
             self.snapshot.require_current()
             self._phase("completed")
         return {
@@ -581,9 +577,12 @@ def _owner_reply(stream, state, digest):
     stream.sendall(len(value).to_bytes(4, "big") + value)
 
 
-def _owner_request(raw):
+def _owner_request(raw, *, repair=False):
     header, separator, body = raw.partition(b"\n")
-    if not separator or header != b"branespace.package_owner_update.v1":
+    expected = (
+        b"branespace.package_owner_repair.v1" if repair else b"branespace.package_owner_update.v1"
+    )
+    if not separator or header != expected:
         raise DesktopServiceError("invalid_application_update")
     encoded, separator, body = body.partition(b"\n")
     if not separator or len(encoded) > 4096:
@@ -607,16 +606,21 @@ def _owner_request(raw):
     return anchor, intent, records
 
 
-def _owner_update_session(stream, candidate):
+def _owner_update_session(stream, candidate, *, repair=False):
     """Only a verified root parent supplies public coordinates and closed phases."""
     raw = _owner_frame(stream, 4096 * 512 + 4096 + 128)
     digest = hashlib.sha256(raw).hexdigest().encode("ascii")
     try:
-        anchor, intent, records = _owner_request(raw)
-        with package_owner_update(
+        anchor, intent, records = _owner_request(raw, repair=repair)
+        factory = package_owner_update
+        if repair:
+            from .direct_repair import package_owner_repair
+
+            factory = package_owner_repair
+        with factory(
             anchor, application.app_spec(candidate, anchor.home), intent, records
         ) as participant:
-            _owner_reply(stream, "inspected", digest)
+            _owner_reply(stream, "stopped" if repair else "inspected", digest)
             while True:
                 command, separator, binding = _owner_frame(stream, 96).partition(b"\n")
                 if not separator or binding != digest + b"\n":
@@ -653,7 +657,7 @@ def _package_owner_update_main():
         if (
             sys.platform != "linux"
             or len(sys.argv) != 3
-            or sys.argv[1] != "--package-owner-update"
+            or sys.argv[1] not in {"--package-owner-update", "--package-owner-repair"}
             or os.getuid() == 0
             or os.getuid() != os.geteuid()
             or os.getgid() != os.getegid()
@@ -677,7 +681,9 @@ def _package_owner_update_main():
                 or pid != os.getppid()
             ):
                 return 1
-            return _owner_update_session(stream, Path(sys.argv[2]))
+            return _owner_update_session(
+                stream, Path(sys.argv[2]), repair=sys.argv[1] == "--package-owner-repair"
+            )
     except Exception:
         return 1
 

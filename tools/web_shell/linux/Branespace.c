@@ -29,7 +29,8 @@ int main(int argc, char **argv) {
     char python[PATH_MAX], script[PATH_MAX];
     if (getuid() != geteuid() || getgid() != getegid())
         fail("Branespace cannot start through a privileged launcher.");
-    if (argc > 1 && !strcmp(argv[1], "--branespace-package-transaction"))
+    if (argc > 1 && (!strcmp(argv[1], "--branespace-package-transaction") ||
+            !strcmp(argv[1], "--branespace-package-repair")))
         branespace_package_transaction_command(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "--branespace-application-guard"))
         branespace_linux_application_guard(argc, argv);
@@ -64,11 +65,13 @@ int main(int argc, char **argv) {
         if (desktop) fail("Service resume requires the native command launcher.");
         branespace_linux_service_resume(argc, argv, application, python, lease);
     }
-    if (argc > 1 && !strcmp(argv[1], "--branespace-package-owner-update")) {
+    int repair = argc > 1 && !strcmp(argv[1], "--branespace-package-owner-repair");
+    if (repair || (argc > 1 && !strcmp(argv[1], "--branespace-package-owner-update"))) {
         if (desktop || argc != 2 || getuid() == 0 || !branespace_owner_update_peer())
             fail("Package update requires its native installation owner.");
         char *const update[] = {python, "-I", "-B", "-m",
-            "branespace.app.runtime.custody.direct_update", "--package-owner-update", application, NULL};
+            "branespace.app.runtime.custody.direct_update",
+            repair ? "--package-owner-repair" : "--package-owner-update", application, NULL};
         execv(python, update);
         fail("Branespace could not coordinate its package owner.");
     }

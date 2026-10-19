@@ -5,6 +5,7 @@
 #include "../linux/fingerprint.h"
 #include "../linux/sha256.h"
 #include "../native/application_lease.h"
+#include "../native/application_guard.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
@@ -163,9 +164,9 @@ int branespace_package_update_intent(const struct brane_package_update *update,
     return length > 0 && length < 4096 ? length : 0;
 }
 
-int branespace_owner_update_start(const struct brane_package_update *update,
+static int owner_start(const struct brane_package_update *update,
     const struct brane_consumer_snapshot *inventory, uid_t uid,
-    struct brane_owner_update *session, int timeout_ms) {
+    struct brane_owner_update *session, int timeout_ms, const int guard[4]) {
     if (!session) return 0;
     *session = (struct brane_owner_update){.parent = getpid(), .process = -1, .socket = -1,
         .installed_lease = -1, .candidate_lease = -1, .phase = BRANE_OWNER_UNKNOWN};
@@ -183,16 +184,20 @@ int branespace_owner_update_start(const struct brane_package_update *update,
         (size_t)installed_length >= sizeof(installed)) return 0;
     /* The installer runs outside both trees; these are inert-byte leases, not
      * a claim that its own mapped executable is the installed application. */
-    session->installed_lease = branespace_candidate_application_lease(installed, update->application);
+    int repair = guard != NULL;
+    if (!repair) session->installed_lease = branespace_candidate_application_lease(installed, update->application);
     session->candidate_lease = branespace_candidate_application_lease(executable, update->candidate);
     int success = 0, pair[2] = {-1, -1};
     char *request = NULL;
-    if (session->installed_lease < 0 || session->candidate_lease < 0 ||
-        !branespace_linux_fingerprint(update->application, digest) || strcmp(digest, update->previous_sha256) ||
+    if ((!repair && session->installed_lease < 0) || session->candidate_lease < 0 ||
+        (repair && !branespace_application_update_guard_current(update->application, intent, strlen(intent), guard)) ||
+        !branespace_linux_fingerprint(update->application, digest) ||
+        strcmp(digest, repair ? update->candidate_sha256 : update->previous_sha256) ||
         !branespace_linux_fingerprint(update->candidate, digest) || strcmp(digest, update->candidate_sha256)) goto done;
     request = calloc(REQUEST_LIMIT, 1);
     if (!request) goto done;
-    size_t size = (size_t)snprintf(request, REQUEST_LIMIT, "branespace.package_owner_update.v1\n%s\n", intent);
+    size_t size = (size_t)snprintf(request, REQUEST_LIMIT, "%s\n%s\n",
+        repair ? "branespace.package_owner_repair.v1" : "branespace.package_owner_update.v1", intent);
     for (size_t i = 0; i < inventory->count; i++) {
         if (size + BRANE_CONSUMER_RECORD_LIMIT > REQUEST_LIMIT) goto done;
         length = branespace_consumer_record_encode(&inventory->records[i], request + size);
@@ -207,21 +212,37 @@ int branespace_owner_update_start(const struct brane_package_update *update,
     pid_t parent = getpid();
     session->process = fork();
     if (session->process == 0)
-        branespace_package_owner_exec(executable, "--branespace-package-owner-update", uid, pair[1], pair[1], parent);
+        branespace_package_owner_exec(executable,
+            repair ? "--branespace-package-owner-repair" : "--branespace-package-owner-update",
+            uid, pair[1], pair[1], parent);
     if (session->process < 0) goto done;
     close(pair[1]); pair[1] = -1;
     session->socket = pair[0]; pair[0] = -1;
     if (fcntl(session->socket, F_SETFL, O_NONBLOCK) ||
-        !exchange(session, request, size, "inspected", timeout_ms) ||
+        !exchange(session, request, size, repair ? "stopped" : "inspected", timeout_ms) ||
         !branespace_consumer_registry_current(inventory) ||
+        (repair && !branespace_application_update_guard_current(update->application, intent, strlen(intent), guard)) ||
         !branespace_linux_fingerprint(update->candidate, digest) || strcmp(digest, update->candidate_sha256)) goto done;
-    session->phase = BRANE_OWNER_INSPECTED;
+    session->phase = repair ? BRANE_OWNER_STOPPED : BRANE_OWNER_INSPECTED;
     success = 1;
 done:
     free(request);
     for (int i = 0; i < 2; i++) if (pair[i] >= 0) close(pair[i]);
     if (!success) branespace_owner_update_close(session);
     return success;
+}
+
+int branespace_owner_update_start(const struct brane_package_update *update,
+    const struct brane_consumer_snapshot *inventory, uid_t uid,
+    struct brane_owner_update *session, int timeout_ms) {
+    return owner_start(update, inventory, uid, session, timeout_ms, NULL);
+}
+
+int branespace_owner_update_resume(const struct brane_package_update *update,
+    const struct brane_consumer_snapshot *inventory, uid_t uid, const int guard[4],
+    struct brane_owner_update *session, int timeout_ms) {
+    if (!guard) return 0;
+    return owner_start(update, inventory, uid, session, timeout_ms, guard);
 }
 
 int branespace_owner_update_step(struct brane_owner_update *session, const char *operation, int timeout_ms) {

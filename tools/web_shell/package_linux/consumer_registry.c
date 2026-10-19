@@ -416,6 +416,17 @@ int branespace_consumer_registry_freeze(const char *application, struct brane_co
     return result;
 }
 
+int branespace_consumer_registry_resume(const char *application, struct brane_consumer_snapshot *snapshot) {
+    if (!snapshot) return BRANE_CONSUMERS_UNAVAILABLE;
+    *snapshot = (struct brane_consumer_snapshot){.parent = -1, .directory = -1};
+    if (getuid() != 0 || geteuid() != 0) return BRANE_CONSUMERS_UNAVAILABLE;
+    int result = lock_registry(application, snapshot);
+    if (result == BRANE_CONSUMERS_UPDATE_PENDING) result = scan(snapshot);
+    else if (result == BRANE_CONSUMERS_OK) result = BRANE_CONSUMERS_CHANGED;
+    if (result != BRANE_CONSUMERS_OK) branespace_consumer_registry_release(snapshot);
+    return result;
+}
+
 int branespace_consumer_registry_current(const struct brane_consumer_snapshot *snapshot) {
     if (getuid() != 0 || getuid() != geteuid() || !snapshot || snapshot->directory < 0 ||
         !snapshot->records || !directory_valid(snapshot->parent, snapshot->directory, snapshot->directory_name)) return 0;

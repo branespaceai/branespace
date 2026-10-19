@@ -63,6 +63,11 @@ int branespace_consumer_registry_discard_pending(const char *application,
  * postpone. The application guard separately excludes live entrypoints. */
 int branespace_consumer_registry_freeze(const char *application,
     struct brane_consumer_snapshot *snapshot);
+/* Root repair freezes the still-original inventory while a pending marker
+ * exists. The caller must then verify the retained request and acquire that
+ * exact native guard before contacting private participants. */
+int branespace_consumer_registry_resume(const char *application,
+    struct brane_consumer_snapshot *snapshot);
 int branespace_consumer_registry_current(const struct brane_consumer_snapshot *snapshot);
 void branespace_consumer_registry_release(struct brane_consumer_snapshot *snapshot);
 /* Root observes whether one registered UID matches its exact private inventory.

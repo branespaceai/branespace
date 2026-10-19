@@ -38,6 +38,9 @@ int branespace_package_update_intent(const struct brane_package_update *update,
 int branespace_owner_update_start(const struct brane_package_update *update,
     const struct brane_consumer_snapshot *inventory, uid_t uid,
     struct brane_owner_update *session, int timeout_ms);
+int branespace_owner_update_resume(const struct brane_package_update *update,
+    const struct brane_consumer_snapshot *inventory, uid_t uid, const int guard[4],
+    struct brane_owner_update *session, int timeout_ms);
 /* Closed operations: prepare, stop, publish, finish, cancel. An uncertain reply
  * invalidates the session. No operation retries a mutation. Stop releases this
  * participant's installed-image lease only after actual private settlement. */

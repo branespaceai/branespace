@@ -49,7 +49,15 @@ def candidate_fixture(resources, operation):
         )
 
     if operation == "prepare":
-        initialize_selected_core(home)
+        if (resources / "fixture-old-storage").exists():
+            # Only the previous release's identity is synthetic. Its database,
+            # admission receipts and subsequent code-only maintenance are real.
+            with patch(
+                "branespace.app.runtime.storage.selection._artifact_digest", return_value="0" * 64
+            ):
+                initialize_selected_core(home)
+        else:
+            initialize_selected_core(home)
         metadata = persist_installed_runtime_metadata(
             home,
             InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
@@ -71,6 +79,10 @@ def candidate_fixture(resources, operation):
     if operation in {"starting", "stopped"}:
         runner.record(ServicePaths(home, user, "linux"), operation, attempts=[])
         return 0
+    if operation.startswith("storage:"):
+        from .test_transaction_repair import storage_probe
+
+        return storage_probe(home, operation)
     if operation.startswith("verify:"):
         _, update_id, expected = operation.split(":")
         paths = ServicePaths(home, user, "linux")
@@ -99,7 +111,11 @@ def candidate_fixture(resources, operation):
         assert runner.read_state(paths)["state"] == "stopped"
         return 0
     repairing = operation.startswith("repair:")
-    assert repairing or operation in {"--package-owner-preflight", "--package-owner-update"}
+    assert repairing or operation in {
+        "--package-owner-preflight",
+        "--package-owner-update",
+        "--package-owner-repair",
+    }
     assert not any(key in os.environ for key in ("PYTHONPATH", "BRANE_PRIVATE_SENTINEL"))
     status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
     assert all(int(status[key], 16) == 0 for key in ("CapInh", "CapPrm", "CapEff", "CapAmb"))
@@ -150,7 +166,17 @@ def candidate_fixture(resources, operation):
             from .test_package_repair import repair_fixture
 
             return repair_fixture(resources, home, operation)
+        if operation == "--package-owner-repair":
+            from .test_transaction_repair import storage_fault
+
+            with storage_fault(home, operation, mode):
+                return direct_update._package_owner_update_main()
         if operation == "--package-owner-update":
+            if mode == "storage-publication-error":
+                from .test_transaction_repair import storage_fault
+
+                with storage_fault(home, operation, mode):
+                    return direct_update._package_owner_update_main()
             if (
                 mode in {"second-prepare-error", "second-publish-error", "second-finish-error"}
                 and os.getuid() == 65534
@@ -211,6 +237,8 @@ class PackageCandidateFixture(NativePackageFixture):
             wrapper.chmod(0o755)
             (resources / "fixture-mode").write_text("accept")
             (resources / "fixture-instance").write_text(self.root.name)
+            if getattr(self, "old_storage", False):
+                (resources / "fixture-old-storage").write_text("previous artifact identity")
         self.probe("prepare")
 
     def cleanup_instance(self, uid):
@@ -581,34 +609,36 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
         marker = self.home / "unexpected-python"
         wrapper = self.candidate / "runtime/bin/python3.14"
         wrapper.write_text(f"#!/bin/sh\nprintf 'called' > '{marker}'\n")
-        for uid in (0, 65534):
+        for action in ("--branespace-package-owner-update", "--branespace-package-owner-repair"):
+            for uid in (0, 65534):
+                result = subprocess.run(
+                    [str(self.candidate / "bin/branespace"), action],
+                    input=b"",
+                    capture_output=True,
+                    preexec_fn=self.as_user(uid),
+                    timeout=5,
+                )
+                self.assertNotEqual(result.returncode, 0)
+            # A Unix socket alone is insufficient; its creator is the same
+            # ordinary user, not the native installation owner.
             result = subprocess.run(
-                [str(self.candidate / "bin/branespace"), "--branespace-package-owner-update"],
-                input=b"",
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-c",
+                    "import socket,subprocess,sys;a,b=socket.socketpair();"
+                    "p=subprocess.run([sys.argv[1],sys.argv[2]],"
+                    "stdin=b,stdout=b,stderr=subprocess.PIPE,timeout=5);"
+                    "raise SystemExit(0 if p.returncode else 1)",
+                    str(self.candidate / "bin/branespace"),
+                    action,
+                ],
                 capture_output=True,
-                preexec_fn=self.as_user(uid),
-                timeout=5,
+                preexec_fn=self.as_user(65534),
+                timeout=10,
             )
-            self.assertNotEqual(result.returncode, 0)
-        # A Unix socket alone is insufficient; the creator is the same ordinary
-        # user, not the native installation owner.
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-B",
-                "-c",
-                "import socket,subprocess,sys;a,b=socket.socketpair();"
-                "p=subprocess.run([sys.argv[1],'--branespace-package-owner-update'],"
-                "stdin=b,stdout=b,stderr=subprocess.PIPE,timeout=5);"
-                "raise SystemExit(0 if p.returncode else 1)",
-                str(self.candidate / "bin/branespace"),
-            ],
-            capture_output=True,
-            preexec_fn=self.as_user(65534),
-            timeout=10,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertFalse(marker.exists())
 
     def test_changed_candidate_is_rejected_before_phase_dispatch(self):

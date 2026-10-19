@@ -331,9 +331,20 @@ Branespace is currently a local-first, same-user, trusted-host system:
   root-owned journal before coordination. It prepares every account before any
   stop, retains the file hold through private admission, then confirms private
   completion separately from the public file receipt. An uncertain phase
-  invalidates the live transaction and preserves its progress; retained records do
-  not imply implemented recovery or authorize an automatic retry. The coordinator itself
+  invalidates the live transaction and preserves its progress; retained records
+  never authorize an automatic retry. The coordinator itself
   is a private native helper outside the replaced application, never root Python.
+  Explicit native coordinator repair can rejoin that original request while its
+  pending file hold remains. It locks the retained root journal and exact original
+  public inventory, verifies both the staged and installed candidate bytes, and
+  reacquires the exact pending guard before contacting any account. Partial file
+  replacement must first be restored by the installation owner; this entry does
+  not replace files. Each root-peer-verified ordinary-account participant validates
+  its retained private plan and acquires actual runtime/storage custody. Existing
+  canonical database receipts distinguish known uncommitted code-only admission
+  from committed admission needing publication; unavailable proof retains the
+  hold without replay. File completion still follows all private publications.
+  This bounded internal entry is not yet wired to package-manager recovery.
   The native RPM staging adapter copies the manager-selected package into a new
   protected workspace, checks its complete digest and exact package identity,
   and uses RPM's native reader to verify and extract the application without
