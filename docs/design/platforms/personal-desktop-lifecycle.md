@@ -10499,10 +10499,32 @@ the disposable `recovery-native-20261019/source` fixture. Before correction,
 Semantic Space's storage-binding mismatch. After correction, `attempt23.stderr`
 records **three passing startup cases**, including a real `GetShortPathNameW`
 alias. Its fourth case exposed the update-inventory assumption, now corrected
-locally. The Mac locked before the next native check could start; the final
-update/control and duplicate-alias regression remain pending. This fixture is
-the earlier disposable source archive with verified selective patches, not a
+locally. After the Mac was unlocked, `attempt24b.stderr` records **14 passing
+native cases in 67.990 seconds**: the short-home startup/duplicate-alias case,
+`InstalledRecordPreparationTests` and `ServerUpdatePreparationTests` from
+`tests.integration.onboarding.test_server_update_preparation`. The run used
+`python -B -m unittest -v` with direct Python subprocess output capture. An
+earlier PowerShell stderr-redirection attempt produced no usable test report
+and is not counted as evidence.
+
+The native checks cover idle preparation, busy-work postponement, cancelled
+preparation, lost acknowledgements, exact native-control requests, stopped
+registrations, changed declarations and failed restart without replay. The OS
+service-manager start/stop calls remain explicit test seams; this is not a Task
+Scheduler, login/reboot or package replacement rehearsal. This fixture is the
+earlier disposable source archive with verified selective patches, not a
 qualification of the current complete checkout.
+
+The added native regression
+`tests.integration.substrate.restore.windows.test_update_inspection.WindowsUpdateInspectionTests.test_short_home_inspection_preserves_database_and_selection`
+also passed in **48.111 seconds** (`attempt25-after.stderr`). It first reproduced
+the canonical-path rejection against the older fixture (`attempt25-before.stderr`),
+then passed after the exact same Windows directory-validation correction was
+applied there. A fresh disposable CLI-initialized database and changed code-only
+candidate prove successful inspection through the real short name, unchanged
+database bytes/bindings and no maintenance intent. No update or restoration is
+performed. The fixture's storage module is an older inspection-only version;
+this does not qualify the newer update-admission/recovery methods on Windows.
 
 Focused local checks used Python 3.14 with `-B -m unittest -v`, disposable state,
 synthetic effects, and explicitly supplied local official plugin sources:
@@ -10533,3 +10555,10 @@ Across these overlapping selections, **99 distinct local cases passed** and the
 one native-Windows case skipped locally. Scoped Ruff/format checks, diff checks
 and all 25 affected-directory structure checks passed. No full qualification,
 release rebuild, repin, performance benchmark or user-development-home change ran.
+
+For the new native regression, the local command selecting its module plus
+`tests.integration.substrate.restore.custody.test_update_inspection.SQLiteUpdateInspectionTests.test_candidate_inspects_forward_scope_without_mutating_live_store`
+passed the existing inspection case and skipped the Windows case in **5.379
+seconds**. Scoped Ruff, formatting, affected-directory structure and diff checks
+passed. The new test and its exact native before/after outcome were reviewed;
+the remaining complete installed/package workflow is still unverified.
