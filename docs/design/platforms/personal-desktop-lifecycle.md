@@ -10430,3 +10430,40 @@ native installed systemd restart with these new entries, full backup/update
 integration, ABI/OS-range qualification and final distribution remain unfinished.
 No performance benchmark, release build/repin, qualification or public deployment
 ran. The owner's development home and Windows IIS/MSSQL application were untouched.
+
+## Linux application replacement guard — R&D 2026-10-19
+
+The existing native application guard now also handles Linux's paired command
+and desktop ELF entries. It acquires exclusive locks before publishing the
+protected pending record. A running entry postpones replacement; an interrupted
+guard leaves startup blocked even if package files are temporarily absent.
+Only the exact retained intent can resume, and completion publishes its matching
+receipt before removing the pending record. Changed records and unsafe paths
+fail closed. Linux uses file and parent-directory `fsync`; macOS retains its
+additional `F_FULLFSYNC` barrier. These follow the documented
+[Linux persistence primitives](https://man7.org/linux/man-pages/man2/fsync.2.html).
+
+This is the operational exclusion primitive required by accepted ADR-162, not a
+package-manager update implementation. The owning installer must still establish
+candidate authenticity, installation ownership and complete consumer inventory.
+No privileged helper, package hook, resident service or new authority was added.
+
+The disposable offline compiler image and restricted runner described above ran:
+
+```text
+python -B /private/tmp/brane-linux-entry-builder-20261019/run_tests.py
+  tests.unit.release.linux_runtime.test_application_guard
+```
+
+Result: **8 passed in 0.265 seconds**. Cases cover both active entry points,
+interruption and exact resumption, incomplete unpack, changed/partial records,
+unsafe program inputs, conflicting completion and injected persistence failures.
+The fixture uses the real native entries and guard with a disposable interpreter;
+it is not a complete Core or installed-service rehearsal. Log:
+`/private/tmp/brane-linux-guard-final.log`.
+
+The unchanged macOS guard suite also passed: **34 checks in 24.228 seconds** via
+`python -B -m unittest -v tests.unit.release.web_shell_delivery.test_native_application_guard`.
+Log: `/private/tmp/brane-guard-macos-regression.log`. These are focused conformance
+checks, not power-loss or release qualification. Shared package coordination,
+authenticated candidate acquisition and full update/recovery integration remain.
