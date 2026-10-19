@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.custody.registrations import SharedPackageRegistration
+from branespace.app.runtime.desktop import application as desktop
 from branespace.app.runtime.desktop import management, runner, systemd
 from branespace.app.runtime.desktop.files import DesktopServiceError, read_bytes
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, load, save
@@ -64,6 +65,8 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
                 [], 0, stdout="\n".join(f"{key}={value}" for key, value in values.items())
             )
         if operation == "is-enabled":
+            if not paths.unit.exists():
+                return subprocess.CompletedProcess([], 4, stdout="not-found\n")
             return subprocess.CompletedProcess(
                 [], 0 if enabled else 1, stdout="enabled\n" if enabled else "disabled\n"
             )
@@ -102,8 +105,11 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
 
     with (
         patch.object(management, "select", return_value=selected),
+        patch.object(desktop, "select", return_value=selected),
         patch.object(management, "_origin", return_value=None),
         patch.object(management, "_runner_active", return_value=False),
+        patch.object(desktop, "running_origin", return_value=None),
+        patch.object(desktop, "stop_foreground"),
         patch.object(DesktopSelection, "require_home"),
         patch.object(DesktopSelection, "require_runtime"),
         patch.object(DesktopSelection, "verify_release"),
@@ -140,6 +146,12 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
                 )
             assert shared._observe() == "preparing" and not starts and not enabled
             assert paths.selection.exists() and paths.unit.exists()
+            status = desktop.observation(paths, selected.spec)
+            assert status["state"] == "prepared" and status["background_registered"]
+            assert (
+                status["reason"] == "package_registration_incomplete"
+                and not status["start_at_login"]
+            )
             failure = None
         elif scenario == "unregistered_start":
             save(paths, selected)
@@ -148,7 +160,7 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
             write_bytes(paths.unit, systemd.definition(paths, selected))
             before = list(calls)
             expect_failure(lambda: management.start(paths), "package_registration_incomplete")
-            expect_failure(lambda: management.status(paths), "package_registration_incomplete")
+            assert management.status(paths)["state"] == "prepared"
             assert "start" not in calls[len(before) :]
             with patch.object(runner, "start_web_shell") as launch:
                 runner._run_owned(paths)
@@ -157,7 +169,10 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
             assert shared._observe() is None
             return {"state": "blocked", "starts": starts}
         with patch.object(management, "_start", side_effect=started):
-            management.install(paths, selected.spec)
+            if scenario == "enable_failure":
+                desktop.enable_background(paths, selected.spec)
+            else:
+                management.install(paths, selected.spec)
         assert shared._observe() == "active" and starts == 1
         status = management.status(paths)
         assert status["registered"] and status["start_at_login"] and status["state"] == "stopped"
@@ -175,13 +190,60 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
             failure = "disable" if scenario == "disable_failure" else "retirement"
             expect_failure(lambda: management.remove(paths), "service_operation_unverified")
             assert shared._observe() == "retiring" and paths.selection.exists()
+            status = desktop.observation(paths, selected.spec)
+            assert status["state"] == "needs_attention" and status["background_registered"]
+            assert (
+                status["reason"] == "package_registration_retiring" and not status["start_at_login"]
+            )
+            expect_failure(lambda: management.start(paths), "package_registration_retiring")
+            expect_failure(
+                lambda: desktop.enable_background(paths, selected.spec),
+                "package_registration_retiring",
+            )
             if failure == "retirement":
                 assert not paths.unit.exists() and not enabled
                 assert sentinel.read_bytes() == b"retained instance payload"
-                return {"state": "retiring", "starts": starts}
-            assert paths.unit.exists() and enabled
+            else:
+                assert paths.unit.exists() and enabled
             failure = None
-        management.remove(paths)
+        if scenario == "removal_ack_lost":
+            request = SharedPackageRegistration._request
+
+            def unacknowledged(client, *arguments, **options):
+                result = request(client, *arguments, **options)
+                if arguments[0] == "change" and arguments[-1] == "0":
+                    assert result == (1, b"")
+                    raise DesktopServiceError("service_operation_unverified")
+                return result
+
+            with patch.object(SharedPackageRegistration, "_request", unacknowledged):
+                expect_failure(lambda: management.remove(paths), "service_operation_unverified")
+            assert shared.phase() is None and paths.selection.exists() and not paths.unit.exists()
+            status = desktop.observation(paths, selected.spec)
+            assert status["reason"] == "package_registration_retiring"
+            expect_failure(
+                lambda: desktop.enable_background(paths, selected.spec),
+                "package_registration_retiring",
+            )
+        if scenario == "private_cleanup_failure":
+            remove_file = management.remove_file
+
+            def incomplete_cleanup(path):
+                if path == paths.state:
+                    raise DesktopServiceError("service_operation_unverified")
+                remove_file(path)
+
+            with patch.object(management, "remove_file", side_effect=incomplete_cleanup):
+                expect_failure(lambda: management.remove(paths), "service_operation_unverified")
+            assert (
+                shared.phase() is None and not paths.selection.exists() and not paths.unit.exists()
+            )
+            assert runner.read_state(paths)["reason"] == runner.REGISTRATION_RETIRING
+            assert starts == 1 and sentinel.read_bytes() == b"retained instance payload"
+            with patch.object(management, "_start", side_effect=started):
+                management.install(paths, selected.spec)
+            assert runner.read_state(paths)["reason"] == ""
+        desktop.disable_background(paths, selected.spec)
         assert (
             shared._observe() is None and not paths.selection.exists() and not paths.unit.exists()
         )

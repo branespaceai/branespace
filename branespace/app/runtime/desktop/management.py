@@ -18,7 +18,7 @@ from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
 from .files import DesktopServiceError, is_locked, locked, registration_locked, remove_file
 from .launchd import LaunchAgent
-from .runner import UPDATE_REVIEW_PENDING, read_state, record
+from .runner import REGISTRATION_RETIRING, UPDATE_REVIEW_PENDING, read_state, record
 from .selection import ServicePaths, load, save, select
 from .systemd import SystemdUserService
 from .windows import WindowsUserTask
@@ -53,11 +53,24 @@ def install(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     paths.prepare()
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
         require_no_registration_update(paths)
+        retired_selection = read_state(paths)["reason"] == REGISTRATION_RETIRING
+        if retired_selection:
+            try:
+                load(paths)
+            except FileNotFoundError:
+                pass
+            else:
+                raise DesktopServiceError("package_registration_retiring")
         if _origin(paths) and not _runner_active(paths):
             raise DesktopServiceError("foreground_runtime_active")
         shared = SharedPackageRegistration.for_selection(paths, selection)
         if shared is not None:
             shared.prepare()
+        if retired_selection:
+            # Selection removal commits retirement. A leftover status file is
+            # cleanup only; this new explicit install has acquired custody and
+            # prepared its exact shared record before clearing that stale latch.
+            record(paths, "stopped", attempts=[])
         save(paths, selection)
         agent = manager(paths)
         agent.publish(selection)
@@ -77,6 +90,8 @@ def _start(
     require_no_registration_update(paths)
     selection = load(paths)
     selection.verify_release()
+    if read_state(paths)["reason"] == REGISTRATION_RETIRING:
+        raise DesktopServiceError("package_registration_retiring")
     agent.require_definition(selection)
     shared = SharedPackageRegistration.for_selection(paths, selection)
     if shared is not None:
@@ -113,11 +128,22 @@ def _wait_ready(paths: ServicePaths, *, timeout: float = 65) -> str:
 def status(paths: ServicePaths) -> dict[str, object]:
     selection = load(paths)
     agent = manager(paths)
-    agent.require_definition(selection)
     selection.require_home()
     shared = SharedPackageRegistration.for_selection(paths, selection)
     if shared is not None:
-        shared.require_active()
+        phase = shared.phase()
+        retiring = phase == "retiring" or read_state(paths)["reason"] == REGISTRATION_RETIRING
+        if phase != "active" or retiring:
+            return {
+                "state": "needs_attention" if retiring else "prepared",
+                "registered": True,
+                "start_at_login": False,
+                "origin": None,
+                "reason": "package_registration_retiring"
+                if retiring
+                else "package_registration_incomplete",
+            }
+    agent.require_definition(selection)
     registered = agent.registered()
     active = _runner_active(paths)
     origin = _origin(paths) if active else None
@@ -147,8 +173,14 @@ def stop(paths: ServicePaths) -> None:
 def _stop(paths: ServicePaths) -> None:
     selection = load(paths)
     agent = manager(paths)
-    agent.require_definition(selection)
-    agent.stop()
+    try:
+        agent.require_definition(selection)
+    except FileNotFoundError:
+        if not isinstance(agent, SystemdUserService):
+            raise
+        agent.require_stopped_without_file()
+    else:
+        agent.stop()
     deadline = time.monotonic() + 240
     while _runner_active(paths):
         if time.monotonic() >= deadline:
@@ -169,6 +201,7 @@ def _remove_registration(paths: ServicePaths) -> None:
     shared = SharedPackageRegistration.for_selection(paths, load(paths))
     if shared is not None:
         shared.retire()
+        record(paths, "needs_attention", attempts=[], reason=REGISTRATION_RETIRING)
     manager(paths).remove()
     if shared is not None:
         shared.remove_retired()

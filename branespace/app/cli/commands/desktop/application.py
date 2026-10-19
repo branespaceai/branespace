@@ -30,6 +30,7 @@ _REASONS = frozenset(
         "service_operation_unverified",
         "package_registration_unavailable",
         "package_registration_incomplete",
+        "package_registration_retiring",
         "foreground_runtime_active",
         "service_registration_required",
         "update_selection_changed",

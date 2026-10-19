@@ -15,6 +15,7 @@ from .selection import ServicePaths, load
 START_LIMIT = 3
 START_WINDOW_SECONDS = 60
 UPDATE_REVIEW_PENDING = "update_review_pending"
+REGISTRATION_RETIRING = "registration_retiring"
 STATES = frozenset({"starting", "running", "stopped", "needs_attention"})
 REASONS = frozenset(
     {
@@ -27,6 +28,7 @@ REASONS = frozenset(
         "backup_failed",
         "backup_restart_required",
         UPDATE_REVIEW_PENDING,
+        REGISTRATION_RETIRING,
     }
 )
 

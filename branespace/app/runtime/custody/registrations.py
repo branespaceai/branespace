@@ -143,6 +143,10 @@ class SharedPackageRegistration:
                     return state
         raise DesktopServiceError("registration_changed")
 
+    def phase(self) -> str | None:
+        """Observe exact registration progress without changing its authority."""
+        return self._observe()
+
     def _change(self, before: str | None, after: str | None) -> None:
         old, new = self._record(before), self._record(after)
         if self._request("change", str(len(old)), str(len(new)), payload=old + new) != (1, b""):
@@ -165,11 +169,20 @@ class SharedPackageRegistration:
             raise DesktopServiceError("package_registration_incomplete")
 
     def require_active(self) -> None:
-        if self._observe() != "active":
+        phase = self._observe()
+        if phase == "retiring":
+            raise DesktopServiceError("package_registration_retiring")
+        if phase != "active":
             raise DesktopServiceError("package_registration_incomplete")
 
     def retire(self) -> None:
         current = self._observe()
+        if current is None:
+            # A previous removal may have committed before its acknowledgment
+            # was lost. Retain inventory custody while the explicit retry
+            # re-verifies retirement of the exact private OS definition.
+            self._change(None, "preparing")
+            current = "preparing"
         if current in {"preparing", "active"}:
             self._change(current, "retiring")
         elif current != "retiring":

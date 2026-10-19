@@ -7,12 +7,61 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.web_shell.native import desktop_ui as ui
 
 
 class DesktopProtocolTests(unittest.TestCase):
+    def recovery_window(self, phase):
+        window = ui.DesktopWindow.__new__(ui.DesktopWindow)
+        window.busy = window.closing = window.start_at_login = False
+        window.background_registered = True
+        window.foreground = window.expected_update = None
+        window.home = Path("/disposable-instance")
+        window.state = "prepared" if phase == "incomplete" else "needs_attention"
+        window.reason = "package_registration_" + phase
+        window.buttons = {
+            name: Mock()
+            for name in (
+                "open",
+                "enable",
+                "disable",
+                "pair",
+                "stop",
+                "choose",
+                "storage",
+                "update",
+                "refresh",
+            )
+        }
+        window.heading, window.detail, window.location = Mock(), Mock(), Mock()
+        window.perform, window.confirm = Mock(), Mock(return_value=True)
+        return window
+
+    def test_incomplete_registration_projects_the_normal_enable_action(self):
+        window = self.recovery_window("incomplete")
+        window.render()
+        window.buttons["enable"].state.assert_called_once_with(["!disabled"])
+        window.buttons["enable"].configure.assert_called_once_with(
+            text="Finish enabling background startup"
+        )
+        window.buttons["open"].state.assert_called_once_with(["disabled"])
+        window.enable()
+        window.perform.assert_called_once_with("enable")
+
+    def test_retiring_registration_projects_only_its_removal_action(self):
+        window = self.recovery_window("retiring")
+        window.render()
+        window.buttons["disable"].state.assert_called_once_with(["!disabled"])
+        window.buttons["disable"].configure.assert_called_once_with(
+            text="Finish disabling background startup…"
+        )
+        window.buttons["open"].state.assert_called_once_with(["disabled"])
+        window.buttons["enable"].state.assert_called_once_with(["disabled"])
+        window.disable()
+        window.perform.assert_called_once_with("disable")
+
     def test_only_closed_fields_cross_the_presentation_boundary(self):
         value = {
             "state": "app_update_required",

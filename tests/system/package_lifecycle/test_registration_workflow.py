@@ -47,11 +47,17 @@ class PackageRegistrationWorkflowTests(NativePackageFixture):
     def test_unconfirmed_disable_retains_registration_until_explicit_removal_finishes(self):
         self.assertEqual(self.probe("disable_failure"), {"state": "removed", "starts": 1})
 
-    def test_interrupted_retirement_remains_visible_and_preserves_private_selection(self):
-        self.assertEqual(self.probe("retirement_failure"), {"state": "retiring", "starts": 1})
-        records = list(self.registry.iterdir())
-        self.assertEqual(len(records), 1)
-        self.assertTrue(records[0].read_bytes().endswith(b"\nretiring\n"))
+    def test_interrupted_retirement_is_visible_and_normal_disable_finishes_it(self):
+        self.assertEqual(self.probe("retirement_failure"), {"state": "removed", "starts": 1})
+        self.assertEqual(list(self.registry.iterdir()), [])
+
+    def test_lost_removal_acknowledgment_retains_intent_and_normal_disable_finishes(self):
+        self.assertEqual(self.probe("removal_ack_lost"), {"state": "removed", "starts": 1})
+        self.assertEqual(list(self.registry.iterdir()), [])
+
+    def test_private_status_cleanup_failure_does_not_block_new_explicit_install(self):
+        self.assertEqual(self.probe("private_cleanup_failure"), {"state": "removed", "starts": 2})
+        self.assertEqual(list(self.registry.iterdir()), [])
 
     def test_start_and_login_cannot_launch_a_missing_shared_registration(self):
         self.assertEqual(self.probe("unregistered_start"), {"state": "blocked", "starts": 0})

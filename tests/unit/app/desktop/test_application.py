@@ -99,6 +99,28 @@ class DesktopApplicationTests(unittest.TestCase):
             stop.assert_not_called()
             install.assert_not_called()
 
+    def test_interrupted_preparation_verifies_then_settles_before_explicit_install(self):
+        paths, selected = prepared(self)
+        phases = []
+        shared = Mock()
+        shared.phase.return_value = "preparing"
+        with (
+            patch.object(
+                application.SharedPackageRegistration, "for_selection", return_value=shared
+            ),
+            patch.object(
+                DesktopSelection, "verify_release", side_effect=lambda: phases.append("verify")
+            ),
+            patch.object(
+                application, "stop_foreground", side_effect=lambda _: phases.append("settle")
+            ),
+            patch.object(
+                application.management, "install", side_effect=lambda p, s: phases.append((p, s))
+            ),
+        ):
+            application.enable_background(paths, selected.spec)
+        self.assertEqual(phases, ["verify", "settle", (paths, selected.spec)])
+
     def test_uncertain_stop_does_not_register_retry_or_restart(self):
         paths, selected = self.unregistered()
         with (

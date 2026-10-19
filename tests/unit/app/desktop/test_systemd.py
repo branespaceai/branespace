@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from branespace.app.runtime.desktop import management, runner, systemd
 from branespace.app.runtime.desktop.files import DesktopServiceError, write_bytes
@@ -31,6 +31,67 @@ def result(text="", code=0):
 
 
 class SystemdUserServiceTests(unittest.TestCase):
+    def test_absent_unit_retirement_retries_disable_and_requires_loaded_state_to_clear(self):
+        paths, _selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        removed = state(paths, LoadState="not-found", FragmentPath="")
+        with (
+            patch.object(agent, "_state", side_effect=[state(paths), removed, removed]),
+            patch.object(
+                agent,
+                "command",
+                side_effect=[
+                    result(),
+                    result("not-found\n", 4),
+                    result(),
+                    result("not-found\n", 4),
+                ],
+            ) as command,
+        ):
+            agent.remove()
+        self.assertEqual(
+            command.call_args_list,
+            [
+                call("disable", "--", agent.target),
+                call("is-enabled", "--", agent.target),
+                call("daemon-reload"),
+                call("is-enabled", "--", agent.target),
+            ],
+        )
+
+    def test_missing_unit_does_not_allow_cleanup_of_an_active_or_foreign_job(self):
+        paths, _selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        for facts in (
+            {"ActiveState": "active"},
+            {"MainPID": "123"},
+            {"ControlGroup": "/user.slice/remaining-descendant"},
+            {"FragmentPath": "/another/unit.service"},
+            {"DropInPaths": "/another/dropin.conf"},
+            {"LoadState": "error"},
+        ):
+            with (
+                self.subTest(facts=facts),
+                patch.object(agent, "_state", return_value=state(paths, **facts)),
+                patch.object(agent, "command") as command,
+                self.assertRaises(DesktopServiceError),
+            ):
+                agent.remove()
+            command.assert_not_called()
+        self.assertTrue(paths.selection.exists())
+
+    def test_unconfirmed_manager_retirement_does_not_report_success(self):
+        paths, _selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        with (
+            patch.object(agent, "_state", return_value=state(paths)),
+            patch.object(agent, "_checked"),
+            patch.object(agent, "_require_disabled"),
+            self.assertRaisesRegex(DesktopServiceError, "service_operation_unverified"),
+        ):
+            agent.remove()
+        self.assertTrue(paths.selection.exists())
+
     def packaged(self):
         paths, selected = prepared(self, platform="linux")
         application = paths.user_home / "Branespace application"
@@ -111,9 +172,17 @@ class SystemdUserServiceTests(unittest.TestCase):
             agent.start()
         command.assert_not_called()
         with (
-            patch.object(agent, "_state", return_value=state(paths)),
+            patch.object(
+                agent,
+                "_state",
+                side_effect=lambda: (
+                    state(paths)
+                    if paths.unit.exists()
+                    else state(paths, LoadState="not-found", FragmentPath="")
+                ),
+            ),
             patch.object(agent, "_checked"),
-            patch.object(agent, "enabled", return_value=False),
+            patch.object(agent, "_require_disabled"),
         ):
             agent.require_definition(selected)
             agent.remove()

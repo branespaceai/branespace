@@ -62,6 +62,10 @@ _MESSAGES = {
         "Background startup registration is unfinished. Complete its installation or removal "
         "before updating the application. Instance data has been retained."
     ),
+    "package_registration_retiring": (
+        "Background startup removal was interrupted. Repeat service removal to finish. "
+        "Instance data has been retained."
+    ),
 }
 
 

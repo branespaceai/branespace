@@ -13,6 +13,7 @@ from branespace.app.runtime.custody.registration_update import (
     registration_update_pending,
     require_no_registration_update,
 )
+from branespace.app.runtime.custody.registrations import SharedPackageRegistration
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
@@ -108,7 +109,11 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
         }
     if registered:
         result = management.status(paths)
-        if result["state"] not in {"running", "starting"} and running_origin(paths):
+        if (
+            result["state"] not in {"running", "starting"}
+            and result["reason"] != "package_registration_retiring"
+            and running_origin(paths)
+        ):
             # Explicit storage review may have continued into a foreground Core
             # while the registered login job is stopped. Opening must attach to
             # it; only the operator's Resume action hands it back to the login service.
@@ -276,6 +281,13 @@ def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
     """
     require_no_registration_update(paths)
     if require_same_selection(paths, spec):
+        if runner.read_state(paths)["reason"] == runner.REGISTRATION_RETIRING:
+            raise DesktopServiceError("package_registration_retiring")
+        shared = SharedPackageRegistration.for_selection(paths, load(paths))
+        if shared is not None and shared.phase() in {None, "preparing"}:
+            select(spec)
+            stop_foreground(paths)
+            return management.install(paths, spec)
         return management.start(paths)
     selected = select(spec)  # Exact release and prepared identity before any stop.
     metadata = load_installed_runtime_metadata(paths.home)

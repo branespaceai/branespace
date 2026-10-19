@@ -11375,3 +11375,68 @@ passed without adding exclusions. No live home/database, public endpoint,
 compatibility pin, qualified release artifact or production deployment changed.
 The same-user package coordinator, interrupted-operation reconciliation, complete
 APT/DNF update/uninstall integration and full integrated rehearsal remain open.
+
+## R&D checkpoint: ordinary controls finish Linux registration retries (2026-10-19)
+
+Interrupted setup and removal now project actionable native controls. An exact
+shared `preparing` registration offers **Finish enabling background startup**;
+the explicit action verifies the release and settles any foreground runtime
+before retrying publication. A `retiring` registration offers **Finish disabling
+background startup**, including when the previous attempt already deleted the
+systemd unit. Open, ordinary start and quiet login cannot revive that retirement.
+The CLI uses the same service owner and reports the corresponding closed reason.
+
+A native systemd 257.13 experiment in an offline, mount-free disposable container
+confirmed that `is-enabled` can return `not-found`/4 while a dangling startup link
+still exists. Repeating native `disable --no-reload` returned success and removed
+that link. Removal therefore repeats native disable, reloads the manager and
+requires an absent definition, no loaded fragment or drop-ins, no PID/cgroup and
+an inactive/failed unit before deleting the shared record. A missing file alone
+is insufficient. The query-only missing-file path rejects active and foreign jobs
+before any cleanup command. Systemd's [v257 property-query implementation](https://github.com/systemd/systemd/blob/v257/src/systemctl/systemctl-show.c#L2030-L2067)
+also confirms that `show` returns properties for an absent unit; its return-code
+semantics differ from `is-enabled`.
+
+A private removal latch survives loss of the shared-record deletion acknowledgment.
+An explicit retry temporarily restores its exact shared retirement record while
+re-verifying native removal. No private home or command enters the shared record.
+If private selection deletion has already committed but final status-file cleanup
+fails, a new explicit install may clear that stale status only after acquiring
+custody and preparing its exact shared registration. The review reproduced that
+case failing before the correction; its failure output is retained at
+`/private/tmp/branespace-linux-consumers-20261019/interrupted-private-cleanup-failure.log`.
+Instance files remain intact throughout these scenarios.
+
+Focused verification:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_management tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_systemd tests.unit.app.desktop.test_application \
+  tests.unit.release.linux_runtime.test_desktop_protocol \
+  tests.architecture.application.test_desktop_service_boundary
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_tests.py \
+  tests.system.package_lifecycle.test_registration_workflow
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_desktop_protocol \
+  tests.unit.app.desktop.test_systemd
+```
+
+These passed **80**, **10** and **31** checks respectively. The composed workflow
+uses the actual native inventory, distinct Linux UIDs and private service files;
+its systemd bus and release admission remain fixtures. Native UI action projection
+uses widget doubles, not a displayed Tk session. The native dangling-link
+experiment did not run a user service manager or start an application. Its dedicated
+account was removed and its container stopped afterward. Full installed-desktop
+and package-manager rehearsal is not established by these focused checks.
+
+Review covered lost acknowledgments, cleanup ordering, exact selections, removal
+intent and native state verification. Scoped Ruff, formatting, diff and affected
+structure checks passed without new exclusions. Partial native `.next` record repair,
+the same-user package coordinator and complete APT/DNF update/uninstall hook wiring
+remain open. No release artifact, compatibility pin, live instance, database,
+production deployment or public distribution changed. This remains R&D.

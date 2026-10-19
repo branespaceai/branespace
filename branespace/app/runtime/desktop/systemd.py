@@ -235,9 +235,56 @@ class SystemdUserService:
             time.sleep(0.1)
 
     def remove(self) -> None:
+        try:
+            read_bytes(self.paths.unit)
+        except FileNotFoundError:
+            present = False
+            self.require_stopped_without_file()
+        else:
+            present = True
+        # Native disable also removes dangling startup links when an earlier
+        # attempt deleted the unit but lost its daemon-reload acknowledgment.
         self._checked("disable", "--", self.target)
-        if self.enabled():
-            raise DesktopServiceError("registration_changed")
-        read_bytes(self.paths.unit)
-        self.paths.unit.unlink()
+        self._require_disabled()
+        if present:
+            self.paths.unit.unlink()
         self._checked("daemon-reload")
+        self.require_stopped_without_file()
+        state = self._state()
+        if (
+            state["LoadState"] != "not-found"
+            or state["FragmentPath"]
+            or state["NeedDaemonReload"] != "no"
+        ):
+            raise DesktopServiceError("service_operation_unverified")
+        self._require_disabled()
+
+    def _require_disabled(self) -> None:
+        result = self.command("is-enabled", "--", self.target)
+        if (result.returncode, result.stdout.strip()) not in {
+            (1, "disabled"),
+            (4, "not-found"),
+        }:
+            raise DesktopServiceError("registration_changed")
+
+    def require_stopped_without_file(self) -> None:
+        """No effect: allow a removal retry only after actual native settlement."""
+        try:
+            read_bytes(self.paths.unit)
+        except FileNotFoundError:
+            pass
+        else:
+            raise DesktopServiceError("registration_changed")
+        state = self._state()
+        if (
+            state["LoadState"] not in {"loaded", "not-found"}
+            or state["FragmentPath"] not in {"", str(self.paths.unit)}
+            or state["DropInPaths"]
+        ):
+            raise DesktopServiceError("registration_changed")
+        if (
+            state["ActiveState"] not in {"inactive", "failed"}
+            or state["MainPID"] != "0"
+            or state["ControlGroup"]
+        ):
+            raise DesktopServiceError("service_stop_unverified")

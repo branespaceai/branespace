@@ -88,8 +88,12 @@ MESSAGES = {
         "The package's startup registration store is unavailable. Repair the package installation."
     ),
     "package_registration_incomplete": (
-        "Background startup registration is unfinished. Complete its installation or removal "
-        "before updating the application. Your instance data has been retained."
+        "Background startup setup was interrupted. Choose Finish enabling background startup "
+        "to continue. Your instance data has been retained."
+    ),
+    "package_registration_retiring": (
+        "Background startup removal was interrupted. Choose Finish disabling background startup "
+        "to complete it. Your instance data has been retained."
     ),
     "operation_unverified": (
         "The operation could not be confirmed. It has not been repeated. Refresh the "
@@ -469,7 +473,9 @@ class DesktopWindow:
         ready = self.state in {"foreground", "prepared"}
         allowed = {
             "open": not initializing
-            and self.state not in {"app_update_required", "update_review_required"},
+            and self.state not in {"app_update_required", "update_review_required"}
+            and self.reason
+            not in {"package_registration_incomplete", "package_registration_retiring"},
             "enable": ready,
             "disable": self.background_registered
             and not initializing
@@ -488,7 +494,16 @@ class DesktopWindow:
             text="Set up Branespace" if self.state == "setup_required" else "Open Branespace"
         )
         self.buttons["enable"].configure(
-            text="Resume background startup" if self.start_at_login else "Enable background startup"
+            text="Finish enabling background startup"
+            if self.reason == "package_registration_incomplete"
+            else "Resume background startup"
+            if self.start_at_login
+            else "Enable background startup"
+        )
+        self.buttons["disable"].configure(
+            text="Finish disabling background startup…"
+            if self.reason == "package_registration_retiring"
+            else "Disable background startup…"
         )
         for key, visible in (
             ("enable", ready),
@@ -564,6 +579,8 @@ class DesktopWindow:
                 "Please wait. Complete database setup in your browser if it opens.",
             ),
         }.get(self.state, ("Branespace needs attention", MESSAGES.get(self.reason, GENERIC_ERROR)))
+        if self.reason == "package_registration_incomplete":
+            heading, detail = "Finish enabling background startup", MESSAGES[self.reason]
         if pending:
             heading, detail = (
                 "Getting Branespace ready",
