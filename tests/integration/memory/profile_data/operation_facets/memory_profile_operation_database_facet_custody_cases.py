@@ -49,8 +49,10 @@ from .memory_profile_operation_database_facet_support import (
     _assert_profile_facet_unavailable,
     _claim_observe_lane,
     _claim_recall_lane,
-    _read_memory_item_keys,
+    _corpus_binding,
+    _read_memory_items,
     _release_and_stop,
+    _retain_memory_item,
     _set_exact_authority,
 )
 
@@ -108,7 +110,9 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                         lane_custody=custody,
                         admitted_lane=lane,
                     )
-                    operation = _open_memory_profile_operation_database_facet(prepared)
+                    operation = _open_memory_profile_operation_database_facet(
+                        prepared, corpus_binding=_corpus_binding(prepared)
+                    )
                     self.assertIs(type(prepared), _PreparedMemoryProfileOperationDatabaseFacet)
                     self.assertIs(
                         type(operation),
@@ -122,13 +126,10 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                         retained_context = operation.provider_context
                         _assert_not_copyable_or_pickleable(self, retained_context)
                         self.assertFalse(hasattr(retained_context, "_task_7_context"))
-                        self.assertEqual(
+                        self.assertIsNone(
                             retained_context.with_transaction(
-                                lambda database: database.fetch_all(
-                                    "SELECT item_key FROM memory_items ORDER BY item_key"
-                                )
+                                lambda database: database.snapshot().generation
                             ),
-                            (),
                         )
 
                 self.assertIsNotNone(operation.snapshot)
@@ -172,7 +173,9 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 drift_injected = False
                 original_transaction = (
                     database_commands.MemoryProviderDatabaseContext.with_transaction
@@ -195,10 +198,7 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                 ):
                     self.assertEqual(
                         operation.provider_context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                ("post-task-7-drift",),
-                            )
+                            lambda database: _retain_memory_item(database, "post-task-7-drift")
                         ),
                         1,
                     )
@@ -217,7 +217,7 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                     MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
                 )
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     ("post-task-7-drift",),
                 )
             finally:
@@ -247,14 +247,13 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 operation.__enter__()
                 self.assertEqual(
                     operation.provider_context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO memory_items(item_key) VALUES (?)",
-                            ("snapshot-wins-revoke-race",),
-                        )
+                        lambda database: _retain_memory_item(database, "snapshot-wins-revoke-race")
                     ),
                     1,
                 )
@@ -312,7 +311,7 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                         MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
                     )
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     ("snapshot-wins-revoke-race",),
                 )
             finally:
@@ -339,15 +338,14 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 operation.__enter__()
                 retained_context = operation.provider_context
                 self.assertEqual(
                     retained_context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO memory_items(item_key) VALUES (?)",
-                            ("revoke-before-facet-close",),
-                        )
+                        lambda database: _retain_memory_item(database, "revoke-before-facet-close")
                     ),
                     1,
                 )
@@ -361,7 +359,7 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                 self.assertIs(operation.freeze_and_revoke(), retained_snapshot)
                 _assert_known_committed_write_snapshot(self, returned_snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     ("revoke-before-facet-close",),
                 )
                 _assert_profile_facet_unavailable(
@@ -395,14 +393,13 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 operation.__enter__()
                 self.assertEqual(
                     operation.provider_context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO memory_items(item_key) VALUES (?)",
-                            ("concurrent-outer-close",),
-                        )
+                        lambda database: _retain_memory_item(database, "concurrent-outer-close")
                     ),
                     1,
                 )
@@ -469,7 +466,7 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                 self.assertNotIn(lane.participant.selection.provider_id, repr(first_snapshot))
                 self.assertNotIn(str(joined.fixture.memory.app_home), repr(first_snapshot))
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     ("concurrent-outer-close",),
                 )
             finally:
@@ -506,14 +503,15 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 operation.__enter__()
                 retained_context = operation.provider_context
                 self.assertEqual(
                     retained_context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO memory_items(item_key) VALUES (?)",
-                            ("recover-concurrent-close-snapshot",),
+                        lambda database: _retain_memory_item(
+                            database, "recover-concurrent-close-snapshot"
                         )
                     ),
                     1,
@@ -594,7 +592,7 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                     lambda: retained_context.with_transaction(lambda _database: None),
                 )
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     ("recover-concurrent-close-snapshot",),
                 )
             finally:
@@ -628,7 +626,9 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
 
                 def run_provider_transaction() -> None:
                     try:
@@ -642,10 +642,7 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                             if not release_callback.wait(timeout=10):
                                 raise AssertionError("in-flight provider callback was not released")
                             try:
-                                database.execute(
-                                    "INSERT INTO memory_items(item_key) VALUES (?)",
-                                    ("revoked-in-flight-write",),
-                                )
+                                _retain_memory_item(database, "revoked-in-flight-write")
                             except BaseException as error:
                                 shared["callback_error"] = error
                                 raise
@@ -718,7 +715,7 @@ class _MemoryProfileOperationDatabaseFacetCustodyCases:
                 self.assertNotIn(lane.participant.selection.provider_id, repr(snapshot))
                 self.assertNotIn(str(joined.fixture.memory.app_home), repr(snapshot))
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     (),
                 )
 

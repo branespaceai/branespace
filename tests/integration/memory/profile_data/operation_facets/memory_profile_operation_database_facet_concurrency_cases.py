@@ -38,9 +38,11 @@ from .memory_profile_operation_database_facet_support import (
     _assert_known_committed_write_snapshot,
     _assert_profile_facet_unavailable,
     _claim_observe_lane,
+    _corpus_binding,
     _profile_provider_database_custody,
-    _read_memory_item_keys,
+    _read_memory_items,
     _release_and_stop,
+    _retain_memory_item,
     _set_exact_authority,
 )
 
@@ -107,7 +109,9 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     lane_custody=custodies[0],
                     admitted_lane=lanes[0],
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
 
                 capsule_type = (
                     active_generation_custody._VolatileMemoryProfilePlanCoordinationCapsule
@@ -313,20 +317,19 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     lane_custody=custodies[1],
                     admitted_lane=lanes[1],
                 )
-                sibling_operation = _open_memory_profile_operation_database_facet(sibling_prepared)
+                sibling_operation = _open_memory_profile_operation_database_facet(
+                    sibling_prepared, corpus_binding=_corpus_binding(sibling_prepared)
+                )
                 with sibling_operation:
                     self.assertEqual(
                         sibling_operation.provider_context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                (sibling_marker,),
-                            )
+                            lambda database: _retain_memory_item(database, sibling_marker)
                         ),
                         1,
                     )
                 _assert_known_committed_write_snapshot(self, sibling_operation.snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[1].participant.provider.provider_plugin_id,
                     ),
@@ -382,7 +385,9 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 custody_type = type(custody)
                 activation_method_name = (
                     "_activate_profile_provider_database_"
@@ -392,8 +397,8 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                 original_open = profile_database_admission._open_memory_profile_provider_database
                 original_context_init = _MemoryProfileOperationDatabaseContext.__init__
 
-                def capture_task_7_operation(prepared_database: Any) -> Any:
-                    task_7_operation = original_open(prepared_database)
+                def capture_task_7_operation(prepared_database: Any, **kwargs: Any) -> Any:
+                    task_7_operation = original_open(prepared_database, **kwargs)
                     shared["task_7_operation"] = task_7_operation
                     return task_7_operation
 
@@ -539,15 +544,16 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                winner = _open_memory_profile_operation_database_facet(prepared)
-                loser = _open_memory_profile_operation_database_facet(prepared)
+                winner = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
+                loser = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 winner.__enter__()
                 self.assertEqual(
                     winner.provider_context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO memory_items(item_key) VALUES (?)",
-                            ("terminal-claim-winner",),
-                        )
+                        lambda database: _retain_memory_item(database, "terminal-claim-winner")
                     ),
                     1,
                 )
@@ -563,7 +569,7 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                 winner_snapshot = winner.freeze_and_revoke()
                 _assert_known_committed_write_snapshot(self, winner_snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     ("terminal-claim-winner",),
                 )
             finally:
@@ -597,14 +603,15 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 operation.__enter__()
                 retained_context = operation.provider_context
                 self.assertEqual(
                     retained_context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO memory_items(item_key) VALUES (?)",
-                            ("facet-publishes-during-capsule-revoke",),
+                        lambda database: _retain_memory_item(
+                            database, "facet-publishes-during-capsule-revoke"
                         )
                     ),
                     1,
@@ -695,7 +702,7 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                 _assert_known_committed_write_snapshot(self, lower_snapshots[0])
                 _assert_known_committed_write_snapshot(self, returned_snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     ("facet-publishes-during-capsule-revoke",),
                 )
                 _assert_profile_facet_unavailable(

@@ -1,7 +1,8 @@
 """Selected-session custody for one host-admitted Memory operation.
 
 Composition supplies current authority/history checks, not a plugin callback.
-One worker-thread connection is reused; each callback has a short transaction.
+Each callback borrows and returns its selected session on the same worker thread.
+No native session is held between callbacks, when another thread may revoke custody.
 Revocation stops further use/result release but does not promise native driver
 interruption. No model calls or DDL belong in this controller.
 """
@@ -75,8 +76,6 @@ class _SelectedMemoryTransactionController:
         self._entered = True
         try:
             self._check_authority()
-            self._session_manager = self._provider.session(readonly=self._mode is Mode.READ)
-            self._session = self._session_manager.__enter__()
             self._active = True
             return self
         except Exception:
@@ -127,6 +126,8 @@ class _SelectedMemoryTransactionController:
         scope, entered, completed, view_active = None, False, False, False
         outcome = Outcome.OUTCOME_UNKNOWN
         try:
+            self._session_manager = self._provider.session(readonly=self._mode is Mode.READ)
+            self._session = self._session_manager.__enter__()
             transaction = (
                 self._session.transaction()
                 if self._mode is Mode.WRITE
@@ -185,9 +186,7 @@ class _SelectedMemoryTransactionController:
                     )
                 )
                 self._busy = False
-                closed = not self._active
-            if closed:
-                self._close_session()
+            self._close_session()
 
     def freeze_and_revoke(self):
         with self._lock:
@@ -215,6 +214,7 @@ class _SelectedMemoryTransactionController:
         if manager is not None:
             with suppress(Exception):
                 manager.__exit__(None, None, None)
+        self._session = None
 
     def __exit__(self, *_exc):
         self.freeze_and_revoke()

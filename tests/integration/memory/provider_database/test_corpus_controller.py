@@ -4,7 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from threading import Event
+from threading import Event, get_ident
 from types import SimpleNamespace
 
 from branespace.app.services.memory.provider_databases.corpus_controller import (
@@ -248,6 +248,49 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
             with self.assertRaises(MemoryCorpusUnavailable):
                 operation.provider_context.with_transaction(interrupted)
         self.assertTrue(operation.freeze_and_revoke().outcome_unknown)
+
+    def test_cross_thread_idle_revocation_leaves_no_native_session_open(self):
+        for make_callback in (False, True):
+            with self.subTest(make_callback=make_callback):
+                self._assert_idle_revocation_closes_session(make_callback)
+
+    def _assert_idle_revocation_closes_session(self, make_callback):
+        opened, closed, operations = [], [], []
+        ready, release = Event(), Event()
+
+        @contextmanager
+        def session(**kwargs):
+            with self.provider.session(**kwargs) as native:
+                opened.append(get_ident())
+                try:
+                    yield native
+                finally:
+                    closed.append(get_ident())
+
+        def worker():
+            operation = self.controller(self.facts(), provider=SimpleNamespace(session=session))
+            operation.__enter__()
+            try:
+                if make_callback:
+                    operation.provider_context.with_transaction(lambda view: view.snapshot())
+                operations.append(operation)
+                ready.set()
+                if not release.wait(5):
+                    raise AssertionError("Idle owner thread was not released")
+            finally:
+                operation.freeze_and_revoke()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            result = executor.submit(worker)
+            try:
+                self.assertTrue(ready.wait(3))
+                snapshot = operations[0].interrupt_and_revoke()
+                self.assertEqual(len(snapshot.sessions), int(make_callback))
+                self.assertFalse(snapshot.outcome_unknown)
+                self.assertEqual(closed, opened)
+            finally:
+                release.set()
+                result.result(timeout=3)
 
     def test_initial_and_between_callback_denials_are_sanitized_and_revoke(self):
         for deny_initially in (True, False):

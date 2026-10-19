@@ -36,9 +36,11 @@ from .memory_profile_operation_database_facet_support import (
     _assert_profile_facet_unavailable,
     _claim_observe_lane,
     _claim_recall_lane,
+    _corpus_binding,
     _FatalProbe,
-    _read_memory_item_keys,
+    _read_memory_items,
     _release_and_stop,
+    _retain_memory_item,
     _set_exact_authority,
 )
 
@@ -60,13 +62,12 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
 
                 def insert_then_fail(database: Any) -> None:
-                    database.execute(
-                        "INSERT INTO memory_items(item_key) VALUES (?)",
-                        ("rolled-back",),
-                    )
+                    _retain_memory_item(database, "rolled-back")
                     raise RuntimeError("provider callback failed")
 
                 with operation:
@@ -88,7 +89,7 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                     MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
                 )
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     (),
                 )
             finally:
@@ -110,14 +111,13 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 primary = _FatalProbe("provider control flow")
 
                 def insert_then_abort(database: Any) -> None:
-                    database.execute(
-                        "INSERT INTO memory_items(item_key) VALUES (?)",
-                        ("base-exception-rolled-back",),
-                    )
+                    _retain_memory_item(database, "base-exception-rolled-back")
                     raise primary
 
                 with operation, self.assertRaises(_FatalProbe) as raised:
@@ -133,7 +133,7 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                     MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
                 )
                 self.assertEqual(
-                    _read_memory_item_keys(joined, lane.participant.provider.provider_plugin_id),
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
                     (),
                 )
             finally:
@@ -155,16 +155,15 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 callback_called = False
                 with operation:
                     retained_context = operation.provider_context
                     self.assertEqual(
                         retained_context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                ("profile-observe",),
-                            )
+                            lambda database: _retain_memory_item(database, "profile-observe")
                         ),
                         1,
                     )
@@ -242,7 +241,9 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                     ) as open_database,
                     self.assertRaises(_MemoryProfileOperationDatabaseFacetUnavailable),
                 ):
-                    _open_memory_profile_operation_database_facet(forged).__enter__()
+                    _open_memory_profile_operation_database_facet(
+                        forged, corpus_binding=_corpus_binding(forged)
+                    ).__enter__()
                 open_database.assert_not_called()
             finally:
                 if owner is not None:
@@ -311,7 +312,9 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 primary = _FatalProbe("primary")
                 secondary = _FatalProbe("secondary cleanup")
                 with (

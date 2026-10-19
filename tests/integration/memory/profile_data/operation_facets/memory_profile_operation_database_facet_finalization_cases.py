@@ -24,9 +24,11 @@ from tests.support.memory.profiles.profile_coordination import (
 from .memory_profile_operation_database_facet_support import (
     _assert_known_committed_write_snapshot,
     _assert_profile_facet_unavailable,
+    _corpus_binding,
     _profile_provider_database_custody,
-    _read_memory_item_keys,
+    _read_memory_items,
     _release_and_stop,
+    _retain_memory_item,
     _set_exact_authority,
 )
 
@@ -79,15 +81,14 @@ class _MemoryProfileOperationDatabaseFacetFinalizationCases:
                     lane_custody=custodies[0],
                     admitted_lane=lanes[0],
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 operation.__enter__()
                 retained_context = operation.provider_context
                 self.assertEqual(
                     retained_context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO memory_items(item_key) VALUES (?)",
-                            (marker,),
-                        )
+                        lambda database: _retain_memory_item(database, marker)
                     ),
                     1,
                 )
@@ -118,7 +119,7 @@ class _MemoryProfileOperationDatabaseFacetFinalizationCases:
                     lambda: retained_context.with_transaction(lambda _database: None),
                 )
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[0].participant.provider.provider_plugin_id,
                     ),
@@ -131,20 +132,19 @@ class _MemoryProfileOperationDatabaseFacetFinalizationCases:
                     lane_custody=custodies[1],
                     admitted_lane=lanes[1],
                 )
-                sibling_operation = _open_memory_profile_operation_database_facet(sibling_prepared)
+                sibling_operation = _open_memory_profile_operation_database_facet(
+                    sibling_prepared, corpus_binding=_corpus_binding(sibling_prepared)
+                )
                 with sibling_operation:
                     self.assertEqual(
                         sibling_operation.provider_context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                (sibling_marker,),
-                            )
+                            lambda database: _retain_memory_item(database, sibling_marker)
                         ),
                         1,
                     )
                 _assert_known_committed_write_snapshot(self, sibling_operation.snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[1].participant.provider.provider_plugin_id,
                     ),
@@ -225,7 +225,9 @@ class _MemoryProfileOperationDatabaseFacetFinalizationCases:
                     lane_custody=custodies[0],
                     admitted_lane=lanes[0],
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 lane_custody_type = type(custodies[0])
                 cleanup_classifier_name = (
                     "_profile_provider_database_failure_is_release_owned_for_claimed_effect"
@@ -266,10 +268,7 @@ class _MemoryProfileOperationDatabaseFacetFinalizationCases:
                         shared["context"] = context
 
                         def insert_then_fail(database: Any) -> None:
-                            database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                (marker,),
-                            )
+                            _retain_memory_item(database, marker)
                             raise raw_failure
 
                         context.with_transaction(insert_then_fail)
@@ -327,7 +326,7 @@ class _MemoryProfileOperationDatabaseFacetFinalizationCases:
                 )
                 self.assertNotIn(str(raw_failure), str(shared["transaction_error"]))
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[0].participant.provider.provider_plugin_id,
                     ),
@@ -348,20 +347,19 @@ class _MemoryProfileOperationDatabaseFacetFinalizationCases:
                     lane_custody=custodies[1],
                     admitted_lane=lanes[1],
                 )
-                sibling_operation = _open_memory_profile_operation_database_facet(sibling_prepared)
+                sibling_operation = _open_memory_profile_operation_database_facet(
+                    sibling_prepared, corpus_binding=_corpus_binding(sibling_prepared)
+                )
                 with sibling_operation:
                     self.assertEqual(
                         sibling_operation.provider_context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                (sibling_marker,),
-                            )
+                            lambda database: _retain_memory_item(database, sibling_marker)
                         ),
                         1,
                     )
                 _assert_known_committed_write_snapshot(self, sibling_operation.snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[1].participant.provider.provider_plugin_id,
                     ),

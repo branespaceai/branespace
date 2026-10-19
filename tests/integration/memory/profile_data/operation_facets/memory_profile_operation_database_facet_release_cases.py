@@ -42,10 +42,12 @@ from .memory_profile_operation_database_facet_support import (
     _assert_known_committed_write_snapshot,
     _assert_profile_facet_unavailable,
     _claim_observe_lane,
+    _corpus_binding,
     _FatalProbe,
     _profile_provider_database_custody,
-    _read_memory_item_keys,
+    _read_memory_items,
     _release_and_stop,
+    _retain_memory_item,
     _set_exact_authority,
 )
 
@@ -111,7 +113,9 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                     lane_custody=custodies[0],
                     admitted_lane=lanes[0],
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
 
                 task_7_operation_type = (
                     provider_database_commands._MemoryProfileProviderDatabaseOperation
@@ -163,10 +167,7 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                             if not release_callback.wait(timeout=10):
                                 raise AssertionError("release-handshake callback was not released")
                             try:
-                                database.execute(
-                                    "INSERT INTO memory_items(item_key) VALUES (?)",
-                                    (marker,),
-                                )
+                                _retain_memory_item(database, marker)
                             except BaseException as error:
                                 shared["callback_error"] = error
                                 raise
@@ -281,7 +282,7 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                 )
                 self.assertNotIn(marker, repr(snapshot))
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[0].participant.provider.provider_plugin_id,
                     ),
@@ -301,20 +302,19 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                     lane_custody=custodies[1],
                     admitted_lane=lanes[1],
                 )
-                sibling_operation = _open_memory_profile_operation_database_facet(sibling_prepared)
+                sibling_operation = _open_memory_profile_operation_database_facet(
+                    sibling_prepared, corpus_binding=_corpus_binding(sibling_prepared)
+                )
                 with sibling_operation:
                     self.assertEqual(
                         sibling_operation.provider_context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                (sibling_marker,),
-                            )
+                            lambda database: _retain_memory_item(database, sibling_marker)
                         ),
                         1,
                     )
                 _assert_known_committed_write_snapshot(self, sibling_operation.snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[1].participant.provider.provider_plugin_id,
                     ),
@@ -372,7 +372,9 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 original_database_precheck = (
                     profile_database_admission._revalidate_prepared_memory_profile_provider_database
                 )
@@ -525,7 +527,9 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                     lane_custody=custodies[0],
                     admitted_lane=lanes[0],
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
 
                 original_database_precheck = (
                     profile_database_admission._revalidate_prepared_memory_profile_provider_database
@@ -664,20 +668,19 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                     lane_custody=custodies[1],
                     admitted_lane=lanes[1],
                 )
-                sibling_operation = _open_memory_profile_operation_database_facet(sibling_prepared)
+                sibling_operation = _open_memory_profile_operation_database_facet(
+                    sibling_prepared, corpus_binding=_corpus_binding(sibling_prepared)
+                )
                 with sibling_operation:
                     self.assertEqual(
                         sibling_operation.provider_context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                (sibling_marker,),
-                            )
+                            lambda database: _retain_memory_item(database, sibling_marker)
                         ),
                         1,
                     )
                 _assert_known_committed_write_snapshot(self, sibling_operation.snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[1].participant.provider.provider_plugin_id,
                     ),

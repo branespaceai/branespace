@@ -3,15 +3,21 @@ from __future__ import annotations
 import asyncio
 import copy
 import pickle
+import struct
 import tempfile
 import unittest
-from contextlib import closing, suppress
+from contextlib import suppress
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any
+from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.memory.operation_contracts import (
     active_generation_pin_values,
+)
+from branespace.app.services.memory.operation_contracts.observations import (
+    _seal_memory_observe_envelope,
 )
 from branespace.app.services.memory.operation_coordination.active_generation import (
     admission as active_generation_admission,
@@ -25,22 +31,17 @@ from branespace.app.services.memory.operation_databases.profile_database_facets 
     _open_memory_profile_operation_database_facet,
     _prepare_memory_observe_profile_database_facet,
 )
+from branespace.app.services.memory.provider_databases.corpus_binding import (
+    observe_corpus_binding,
+    recall_corpus_binding,
+)
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.ports.memory.corpus import MemoryCorpusGeneration, MemoryRetainedItem
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.profiles.profile_coordination import (
@@ -119,7 +120,9 @@ class _MemoryProfileOperationDatabaseFacetAssertions:
                     lane_custody=custodies[0],
                     admitted_lane=lanes[0],
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
 
                 def run_in_flight_transaction() -> None:
                     try:
@@ -132,10 +135,7 @@ class _MemoryProfileOperationDatabaseFacetAssertions:
                             if not release_callback.wait(timeout=10):
                                 raise AssertionError("in-flight Task-7 callback was not released")
                             try:
-                                database.execute(
-                                    "INSERT INTO memory_items(item_key) VALUES (?)",
-                                    (marker,),
-                                )
+                                _retain_memory_item(database, marker)
                             except BaseException as error:
                                 shared["callback_error"] = error
                                 raise
@@ -225,7 +225,7 @@ class _MemoryProfileOperationDatabaseFacetAssertions:
                     _MemoryProfileOperationDatabaseFacetUnavailable,
                 )
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[0].participant.provider.provider_plugin_id,
                     ),
@@ -247,20 +247,19 @@ class _MemoryProfileOperationDatabaseFacetAssertions:
                     lane_custody=custodies[1],
                     admitted_lane=lanes[1],
                 )
-                sibling_operation = _open_memory_profile_operation_database_facet(sibling_prepared)
+                sibling_operation = _open_memory_profile_operation_database_facet(
+                    sibling_prepared, corpus_binding=_corpus_binding(sibling_prepared)
+                )
                 with sibling_operation:
                     self.assertEqual(
                         sibling_operation.provider_context.with_transaction(
-                            lambda database: database.execute(
-                                "INSERT INTO memory_items(item_key) VALUES (?)",
-                                (sibling_marker,),
-                            )
+                            lambda database: _retain_memory_item(database, sibling_marker)
                         ),
                         1,
                     )
                 _assert_known_committed_write_snapshot(self, sibling_operation.snapshot)
                 self.assertEqual(
-                    _read_memory_item_keys(
+                    _read_memory_items(
                         joined,
                         lanes[1].participant.provider.provider_plugin_id,
                     ),
@@ -348,11 +347,12 @@ def _set_exact_authority(
 ) -> None:
     binding = participant.binding
     scope = participant.authority_scope
-    with closing(connect_database(database_path(joined.fixture.memory.app_home))) as connection:
+    provider = select_core_storage(joined.fixture.memory.app_home).conversation_storage()
+    with provider.session() as session:
         service = ScopedPermissionGrantService(
-            grants=SQLiteScopedPermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
+            grants=session.scoped_permissions,
+            events=session.events,
+            transactions=session,
         )
         arguments = {
             "caller_plugin_id": binding.caller_plugin_id,
@@ -388,21 +388,57 @@ def _release_and_stop(
     asyncio.run(joined.fixture.mounted_runtime.stop())
 
 
-def _read_memory_item_keys(
+def _read_memory_items(
     joined: _JoinFixture,
     provider_plugin_id: str,
 ) -> tuple[str, ...]:
-    path = plugin_database_path(
-        joined.fixture.memory.app_home,
-        plugin_id=provider_plugin_id,
-    )
-    with closing(connect_readonly_database(path)) as connection:
+    home = joined.fixture.memory.app_home
+    if (home / "data" / "plugins").exists():
+        raise AssertionError("Profile facet created a private database")
+    provider = select_core_storage(home).conversation_storage()
+    with provider.session(readonly=True) as session, session.read_snapshot():
         return tuple(
-            str(row[0])
-            for row in connection.execute(
-                "SELECT item_key FROM memory_items ORDER BY item_key"
-            ).fetchall()
+            sorted(
+                item.proposition
+                for item in session.memory_corpus.query_items(plugin_id=provider_plugin_id)
+            )
         )
+
+
+def _corpus_binding(prepared):
+    participant = prepared._participant
+    snapshot = prepared._prepared_owner._participant_snapshot(participant)
+    metadata = participant if snapshot is None else snapshot._materialize()
+    if metadata.provider.capability_name == "memory.recall":
+        return recall_corpus_binding(metadata, str(uuid4()), None)
+    envelope = _seal_memory_observe_envelope(
+        text_inputs=("Synthetic transaction probe",), causal_exclusion_id=str(uuid4())
+    )
+    return observe_corpus_binding(metadata, envelope, None)
+
+
+def _retain_memory_item(database, text):
+    """Exercise one real atomic corpus write, including its vector and receipt."""
+    space = ModelEmbeddingVectorSpace.from_parts(
+        provider_id="test.embedding",
+        provider_plugin_id="test.model",
+        provider_artifact_digest="sha256:" + "a" * 64,
+        model_id="synthetic-only",
+        revision_kind="immutable",
+        revision_id="1",
+        dimensions=3,
+        query_preprocessing_id="q1",
+        document_preprocessing_id="d1",
+        normalization="unit_l2",
+    )
+    database.reserve()
+    receipt = database.retain(
+        generation=MemoryCorpusGeneration("fixture.transaction.v1", space, "settings-1"),
+        items=(MemoryRetainedItem(str(uuid4()), 1, text, struct.pack("<fff", 1, 0, 0)),),
+    )
+    if receipt.disposition != "retained":
+        raise AssertionError("Synthetic corpus write did not retain its item")
+    return len(receipt.items)
 
 
 def _profile_provider_database_custody(owner: Any, *, ordinal: int) -> Any:

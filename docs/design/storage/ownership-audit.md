@@ -1448,3 +1448,33 @@ runtime consumers remain zero. Their conversion/retirement, Windows native
 continuation and the installed lifecycle rehearsal remain open. The Mac was
 locked at the latest native-control check. No release qualification, live dev-home
 reset, performance benchmark or public deployment was performed.
+
+### Selected Memory transaction lifetime — 2026-10-19
+
+The 24 profile-facet custody, rollback, interruption, release and sibling-isolation
+cases now use typed selected-corpus transactions and retained items instead of
+private SQL. Their grant setup also uses the selected session interfaces.
+The first run passed assertions but exposed idle native sessions left open when
+another thread revoked an operation before its next callback. A focused real
+SQLite regression reproduced both the before-first-callback and between-callback
+cases. Each callback now borrows and returns its session on the same thread;
+operation high-water, generation, authority and outcome custody remain intact.
+No connection is closed from a foreign thread and no uncertain effect is retried.
+
+Python 3.14 `-B -W always::ResourceWarning -m unittest -v` ran
+`tests.integration.memory.profile_data.operation_facets.test_memory_profile_operation_database_facets`,
+`tests.integration.memory.provider_database.test_selected_profile`,
+`tests.integration.memory.provider_database.test_corpus_controller`, and
+`tests.integration.memory.provider_database.test_selected_runtime`:
+**49 passed in 181.040 seconds, zero resource warnings or ignored exceptions**.
+Evidence is `/private/tmp/brane-profile-facets-lifetime-final.log`; preceding
+failures remain in `/private/tmp/brane-profile-facets-*.log` and
+`/private/tmp/brane-memory-idle-session-before.log`. Ruff, whitespace, and unchanged
+structure checks for the three affected parents pass. The challenge pass retained
+commit/rollback uncertainty, current grant checks, callback/thread isolation,
+bounded high-water reads, and rejection of substituted coordinates.
+
+Four direct importers of the obsolete private migration module remain: its own
+test and three helpers belonging to rejected ADR-120's test-only proof. A separate
+active-generation fixture still had indirect private-helper references; its
+selected-interface conversion is in progress. These are focused R&D results.
