@@ -11159,3 +11159,38 @@ No exhaustive suite, dependency repin, application rebuild or release qualificat
 ran. Full-size upload transport, reusable publication tooling, real channel-key
 custody, native coordinated updates and the remaining five-part lifecycle work
 remain open. The active goal is not complete.
+
+### Full-size staging transport R&D (2026-10-19)
+
+The previous small R2 probes did not establish a usable full-size upload path.
+Wrangler's direct binding proxy rejected a stream without known length. An
+explicit-length bridge passed a 1 MiB remote roundtrip, but both RPC and loopback
+variants failed on generated 300 MiB uploads after about 50 MiB was supplied.
+This establishes a development-proxy problem, not an R2 storage-size limit. The
+four remote experiment keys were subsequently reconciled and confirmed absent.
+No application bytes or new download mappings were exposed.
+
+Companion web commit `5e88642` adds an operator-only direct S3 transport, using the
+official AWS SDK pinned as a development dependency. It streams one selected
+regular file, verifies expected source bytes/custody, uses a native SHA-256 and
+absent-key PUT, and checks remote metadata. It cannot select production, create
+public mappings, sign or admit a release. Durable private receipts distinguish an
+acknowledged write from an unknown outcome; inspection observes the exact object
+without retrying, deleting or claiming an absent in-flight write has failed.
+
+All 11 focused checks passed against a loopback S3 protocol fixture using the
+actual SDK. They cover source mutation, checksum/custody failures, conditional
+conflict, interruption after storage, receipt preservation and narrowly scoped
+static credentials. A separate 300 MiB-plus-17-byte stream passed exact length
+and digest checks. Stream cleanup was corrected to follow the final file identity
+check. Scoped structure/diff checks passed; existing locked dependency versions
+and integrities were unchanged (25 new dependency records).
+
+Real direct-S3 verification, including checksum visibility through the Workers
+R2 binding, is pending the owner's bucket-scoped credential profile. The owner
+was asked to store it locally, without sending secrets in chat. This does not
+block the remaining native package-update implementation. Detailed commands and
+the credential profile are in the companion deployment runbook; remote failure
+and reconciliation records are under
+`/private/tmp/branespace-large-delivery-20261019`. No public release, new hosted
+upload service, application rebuild, repin, exhaustive suite or qualification ran.
