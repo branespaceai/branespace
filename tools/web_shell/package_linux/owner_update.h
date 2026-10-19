@@ -32,6 +32,9 @@ struct brane_owner_update {
     char candidate[PATH_MAX], candidate_sha256[65], digest[65];
 };
 
+/* Canonical public intent for both one-account and all-account coordination. */
+int branespace_package_update_intent(const struct brane_package_update *update,
+    const struct brane_consumer_snapshot *inventory, char intent[4096]);
 int branespace_owner_update_start(const struct brane_package_update *update,
     const struct brane_consumer_snapshot *inventory, uid_t uid,
     struct brane_owner_update *session, int timeout_ms);
@@ -43,6 +46,9 @@ int branespace_owner_update_step(struct brane_owner_update *session,
 /* Close only the owned updater, never Core or its native service holder. EOF
  * permits pre-stop cancellation; timeout preserves unknown private outcomes. */
 void branespace_owner_update_close(struct brane_owner_update *session);
+/* Multi-account cleanup disconnects all peers first, then shares one bounded
+ * grace window. Zero still polls/reaps once and signals only its owned child. */
+void branespace_owner_update_close_bounded(struct brane_owner_update *session, int grace_ms);
 /* Called by the mapped candidate before loading Python. Both standard streams
  * must be the same local socket whose root peer is this process's parent. */
 int branespace_owner_update_peer(void);

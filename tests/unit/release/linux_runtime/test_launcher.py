@@ -287,6 +287,7 @@ class LinuxLauncherTests(unittest.TestCase):
                 str(source.parents[1] / "package_linux/consumer_command.c"),
                 str(source.parents[1] / "package_linux/owner_inspection.c"),
                 str(source.parents[1] / "package_linux/owner_update.c"),
+                str(source.parents[1] / "package_linux/transaction.c"),
                 "-o",
                 str(self.launcher),
             ],

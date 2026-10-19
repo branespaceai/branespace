@@ -327,6 +327,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   and fixed phase commands, binds replies to the complete request, and never
   repeats a phase after an uncertain reply. The UID handoff drops inherited
   installer descriptors as well as privileges; private exceptions stay private.
+  The all-account native coordinator records the exact public request in a private
+  root-owned journal before coordination. It prepares every account before any
+  stop, retains the file hold through private admission, then confirms private
+  completion separately from the public file receipt. An uncertain phase
+  invalidates the live transaction and preserves its progress; retained records do
+  not imply implemented recovery or authorize an automatic retry. The coordinator itself
+  is a private native helper outside the replaced application, never root Python.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact

@@ -7,6 +7,7 @@
 #include "../native/update_holder.h"
 #include "../package_linux/consumer_registry.h"
 #include "../package_linux/owner_update.h"
+#include "../package_linux/transaction.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -28,6 +29,8 @@ int main(int argc, char **argv) {
     char python[PATH_MAX], script[PATH_MAX];
     if (getuid() != geteuid() || getgid() != getegid())
         fail("Branespace cannot start through a privileged launcher.");
+    if (argc > 1 && !strcmp(argv[1], "--branespace-package-transaction"))
+        branespace_package_transaction_command(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "--branespace-application-guard"))
         branespace_linux_application_guard(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "--branespace-update-hold"))

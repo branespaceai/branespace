@@ -35,7 +35,7 @@ def candidate_fixture(resources, operation):
         persist_installed_runtime_metadata,
     )
 
-    assert os.getuid() == os.geteuid() == 65534
+    assert os.getuid() == os.geteuid() and os.getuid() in {65534, 10001}
     user = Path(pwd.getpwuid(os.getuid()).pw_dir)
     home = user / ("candidate-instance-" + resources.parent.name)
 
@@ -80,10 +80,21 @@ def candidate_fixture(resources, operation):
         selected = load(paths)
         assert (
             selected.spec.expected_compatibility_record_sha256
-            == "sha256:" + ("b" if expected == "completed" else "a") * 64
+            == "sha256:" + ("b" if expected in {"completed", "selected"} else "a") * 64
         )
-        assert not registration_update.registration_update_pending(paths)
-        registrations.SharedPackageRegistration.for_selection(paths, selected).require_active()
+        assert registration_update.registration_update_pending(paths) == (expected == "selected")
+        if expected != "selected":
+            shared = registrations.SharedPackageRegistration.for_selection(paths, selected)
+            pending = resources.parent / ("." + resources.name + ".branespace-update-pending")
+            if pending.exists():
+                try:
+                    shared.require_active()
+                except DesktopServiceError as error:
+                    assert expected == "stopped" and str(error) == "update_incomplete"
+                else:
+                    raise AssertionError("Global pending hold unexpectedly allowed inspection")
+            else:
+                shared.require_active()
         assert runner.read_state(paths)["state"] == "stopped"
         return 0
     assert operation in {"--package-owner-preflight", "--package-owner-update"}
@@ -134,6 +145,20 @@ def candidate_fixture(resources, operation):
         ),
     ):
         if operation == "--package-owner-update":
+            if (
+                mode in {"second-prepare-error", "second-publish-error", "second-finish-error"}
+                and os.getuid() == 65534
+            ):
+                with patch.object(
+                    direct_update._PackageOwnerUpdate,
+                    {
+                        "second-prepare-error": "prepare",
+                        "second-publish-error": "publish",
+                        "second-finish-error": "finish",
+                    }[mode],
+                    side_effect=RuntimeError("private fixture diagnostic"),
+                ):
+                    return direct_update._package_owner_update_main()
             if mode == "private-error":
                 with patch.object(
                     direct_update._PackageOwnerUpdate,
@@ -182,7 +207,7 @@ class PackageCandidateFixture(NativePackageFixture):
             (resources / "fixture-mode").write_text("accept")
         self.probe("prepare")
 
-    def probe(self, operation):
+    def probe(self, operation, *, uid=65534):
         result = subprocess.run(
             [
                 sys.executable,
@@ -196,7 +221,7 @@ class PackageCandidateFixture(NativePackageFixture):
                 operation,
             ],
             env={"PATH": "/usr/bin:/bin"},
-            preexec_fn=self.as_user(65534),
+            preexec_fn=self.as_user(uid),
             capture_output=True,
             timeout=15,
         )

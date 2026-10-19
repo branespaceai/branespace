@@ -120,22 +120,47 @@ static int reap(struct brane_owner_update *session, int timeout_ms, int *status)
     }
 }
 
-void branespace_owner_update_close(struct brane_owner_update *session) {
-    if (!session || session->parent != getpid()) return;
+void branespace_owner_update_close_bounded(struct brane_owner_update *session, int grace_ms) {
+    if (!session || session->parent != getpid() || grace_ms < 0 || grace_ms > 35000) return;
     if (session->socket >= 0) { shutdown(session->socket, SHUT_WR); close(session->socket); session->socket = -1; }
     if (session->process > 0) {
         int status = 0;
-        if (!reap(session, 35000, &status) && session->process > 0 && child_custody()) {
+        if (!reap(session, grace_ms, &status) && session->process > 0 && child_custody()) {
             /* This is only the temporary coordinator's process group. Existing
              * Core/service holders are independent, never children of this group. */
             kill(-session->process, SIGKILL);
             kill(session->process, SIGKILL);
-            reap(session, 1000, &status);
+            reap(session, grace_ms > 0 ? 1000 : 0, &status);
         }
     }
     if (session->installed_lease >= 0) close(session->installed_lease);
     if (session->candidate_lease >= 0) close(session->candidate_lease);
     session->installed_lease = session->candidate_lease = -1;
+}
+
+void branespace_owner_update_close(struct brane_owner_update *session) {
+    branespace_owner_update_close_bounded(session, 35000);
+}
+
+int branespace_package_update_intent(const struct brane_package_update *update,
+    const struct brane_consumer_snapshot *inventory, char intent[4096]) {
+    if (!update || !inventory || !intent || !update->application || !update->candidate || !update->owner ||
+        (strcmp(update->owner, "apt") && strcmp(update->owner, "dnf")) || !identifier(update->update_id) ||
+        !hex(update->previous_sha256, 64) || !hex(update->candidate_sha256, 64) ||
+        !hex(inventory->sha256, 64) || !strcmp(update->previous_sha256, update->candidate_sha256)) return 0;
+    size_t a = strnlen(update->application, PATH_MAX), b = strnlen(update->candidate, PATH_MAX);
+    if (!a || a >= PATH_MAX || !b || b >= PATH_MAX ||
+        (!strncmp(update->application, update->candidate, b) &&
+            (!update->application[b] || update->application[b] == '/')) ||
+        (!strncmp(update->candidate, update->application, a) &&
+            (!update->candidate[a] || update->candidate[a] == '/'))) return 0;
+    char quoted[PATH_MAX * 2 + 3];
+    if (!branespace_linux_json_quote(update->application, quoted, sizeof(quoted), 0)) return 0;
+    int length = snprintf(intent, 4096,
+        "{\"application\":%s,\"candidate_sha256\":\"%s\",\"owner\":\"%s\",\"previous_sha256\":\"%s\","
+        "\"registrations_sha256\":\"%s\",\"schema\":\"branespace.application_update_intent.v1\",\"update_id\":\"%s\"}",
+        quoted, update->candidate_sha256, update->owner, update->previous_sha256, inventory->sha256, update->update_id);
+    return length > 0 && length < 4096 ? length : 0;
 }
 
 int branespace_owner_update_start(const struct brane_package_update *update,
@@ -144,27 +169,18 @@ int branespace_owner_update_start(const struct brane_package_update *update,
     if (!session) return 0;
     *session = (struct brane_owner_update){.parent = getpid(), .process = -1, .socket = -1,
         .installed_lease = -1, .candidate_lease = -1, .phase = BRANE_OWNER_UNKNOWN};
+    char intent[4096];
     if (timeout_ms <= 0 || timeout_ms > 120000 || !child_custody() || !update || !inventory || uid == 0 || uid == (uid_t)-1 ||
-        !update->application || !update->candidate || !update->owner ||
-        (strcmp(update->owner, "apt") && strcmp(update->owner, "dnf")) || !identifier(update->update_id) ||
-        !hex(update->previous_sha256, 64) || !hex(update->candidate_sha256, 64) ||
-        !strcmp(update->previous_sha256, update->candidate_sha256) || !inventory->count ||
+        !branespace_package_update_intent(update, inventory, intent) || !inventory->count ||
         inventory->count > BRANE_CONSUMER_LIMIT || !branespace_consumer_registry_current(inventory)) return 0;
-    size_t a = strnlen(update->application, PATH_MAX), b = strnlen(update->candidate, PATH_MAX);
-    if (!a || a >= PATH_MAX || !b || b >= PATH_MAX ||
-        (!strncmp(update->application, update->candidate, b) &&
-            (!update->application[b] || update->application[b] == '/')) ||
-        (!strncmp(update->candidate, update->application, a) &&
-            (!update->candidate[a] || update->candidate[a] == '/'))) return 0;
     size_t owned = 0;
     for (size_t i = 0; i < inventory->count; i++) if (inventory->records[i].uid == uid) owned++;
     if (!owned || owned > 64) return 0;
-    char executable[PATH_MAX], installed[PATH_MAX], quoted[PATH_MAX * 2 + 3], intent[4096], digest[65];
+    char executable[PATH_MAX], installed[PATH_MAX], digest[65];
     int length = snprintf(executable, sizeof(executable), "%s/bin/branespace", update->candidate);
     int installed_length = snprintf(installed, sizeof(installed), "%s/bin/branespace", update->application);
     if (length <= 0 || (size_t)length >= sizeof(executable) || installed_length <= 0 ||
-        (size_t)installed_length >= sizeof(installed) ||
-        !branespace_linux_json_quote(update->application, quoted, sizeof(quoted), 0)) return 0;
+        (size_t)installed_length >= sizeof(installed)) return 0;
     /* The installer runs outside both trees; these are inert-byte leases, not
      * a claim that its own mapped executable is the installed application. */
     session->installed_lease = branespace_candidate_application_lease(installed, update->application);
@@ -174,11 +190,6 @@ int branespace_owner_update_start(const struct brane_package_update *update,
     if (session->installed_lease < 0 || session->candidate_lease < 0 ||
         !branespace_linux_fingerprint(update->application, digest) || strcmp(digest, update->previous_sha256) ||
         !branespace_linux_fingerprint(update->candidate, digest) || strcmp(digest, update->candidate_sha256)) goto done;
-    length = snprintf(intent, sizeof(intent),
-        "{\"application\":%s,\"candidate_sha256\":\"%s\",\"owner\":\"%s\",\"previous_sha256\":\"%s\","
-        "\"registrations_sha256\":\"%s\",\"schema\":\"branespace.application_update_intent.v1\",\"update_id\":\"%s\"}",
-        quoted, update->candidate_sha256, update->owner, update->previous_sha256, inventory->sha256, update->update_id);
-    if (length <= 0 || (size_t)length >= sizeof(intent)) goto done;
     request = calloc(REQUEST_LIMIT, 1);
     if (!request) goto done;
     size_t size = (size_t)snprintf(request, REQUEST_LIMIT, "branespace.package_owner_update.v1\n%s\n", intent);

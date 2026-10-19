@@ -5,15 +5,19 @@ and systemd's loaded-unit readback are substituted. The root driver stands in
 for the owning installer; no APT/DNF or live OS-managed service is claimed.
 """
 
+import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
+from . import test_candidate_preflight as native_candidate
 from .test_package_completion import PackageCompletionFixture
 
 
@@ -331,4 +335,245 @@ class PackageOwnerUpdateTests(PackageCompletionFixture):
         self.assertEqual(self.line(child), "rejected")
         stdout, stderr = child.communicate(timeout=5)
         self.assertEqual((child.returncode, stdout, stderr), (0, b"", b""), stderr.decode())
+        self.assertFalse(self.pending.exists())
+
+
+class PackageTransactionTests(native_candidate.PackageCandidateFixture):
+    """Two OS accounts, two real SQLite stores, one native file transaction."""
+
+    phase = native_candidate.PackageOwnerTransportTests.phase
+    line = native_candidate.PackageOwnerTransportTests.line
+    close = staticmethod(native_candidate.PackageOwnerTransportTests.close)
+
+    @classmethod
+    def setUpClass(cls):
+        import pwd
+
+        if sys.platform == "linux" and os.getuid() == 0:
+            try:
+                assert pwd.getpwuid(10001).pw_dir == "/brane-second-user"
+            except KeyError, AssertionError:
+                from unittest import SkipTest
+
+                raise SkipTest("Use the explicit disposable two-account runner") from None
+        super().setUpClass()
+        root = cls.binary.parents[2]
+        cls.driver = root / "BranespacePackageGuard"
+        shutil.copyfile(cls.binary, cls.driver)
+        cls.driver.chmod(0o500)
+
+    def setUp(self):
+        super().setUp()
+        self.probe("prepare", uid=10001)
+        self.addCleanup(
+            shutil.rmtree,
+            Path("/brane-second-user") / ("candidate-instance-" + self.root.name),
+            True,
+        )
+        (self.candidate / "version").write_text("candidate")
+        self.original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        self.assertEqual(len(self.original), 2)
+
+    def begin(self, *, mode="accept", owner="apt", update_id=None):
+        from branespace.app.runtime.custody.application_guard import ApplicationUpdateIntent
+        from branespace.app.runtime.desktop import bundles
+
+        (self.candidate / "fixture-mode").write_text(mode)
+        records = sorted(
+            self.original.values(), key=lambda raw: (int(raw.splitlines()[1]), raw.splitlines()[2])
+        )
+        self.intent = ApplicationUpdateIntent(
+            self.application,
+            owner,
+            update_id or str(uuid4()),
+            bundles.fingerprint(self.application),
+            bundles.fingerprint(self.candidate),
+            hashlib.sha256(b"branespace.package_consumers.v1\n" + b"".join(records)).hexdigest(),
+        )
+        process = subprocess.Popen(
+            [
+                str(self.driver),
+                "--branespace-package-transaction",
+                str(self.application),
+                str(self.candidate),
+                owner,
+                self.intent.update_id,
+                self.intent.previous_sha256,
+                self.intent.candidate_sha256,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={"PATH": "/usr/bin:/bin", "BRANE_PRIVATE_SENTINEL": "fixture-only"},
+            bufsize=0,
+        )
+        self.addCleanup(self.close, process)
+        return process
+
+    def end(self, process, *, successful=True):
+        process.stdin.write(b"close\n")
+        process.stdin.flush()
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual((process.returncode, stdout, stderr), (0 if successful else 75, b"", b""))
+
+    @property
+    def journal(self):
+        return (
+            self.root
+            / ("." + self.application.name + ".branespace-package-updates")
+            / self.intent.update_id
+        )
+
+    def ready(self, *, mode="accept"):
+        process = self.begin(mode=mode)
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "stop"), "0 1")
+        self.assertEqual(self.phase(process, "prepare"), "1 2")
+        return process
+
+    def replace(self, process):
+        self.assertEqual(self.phase(process, "stop"), "1 3")
+        self.assertTrue(self.pending.exists())
+        self.application.rename(self.root / "previous")
+        shutil.copytree(self.candidate, self.application)
+
+    def test_one_transaction_completes_two_ordinary_accounts(self):
+        process = self.ready()
+        request = (self.journal / "request").read_bytes()
+        self.assertTrue(request.startswith(b"branespace.package_transaction.v1\n"))
+        for record in self.original.values():
+            self.assertIn(record, request)
+        self.assertNotIn(b"/nonexistent", request)
+        self.assertNotIn(b"/brane-second-user", request)
+        self.assertEqual(self.journal.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.journal / "request").stat().st_mode & 0o777, 0o600)
+        self.replace(process)
+        self.assertEqual(self.phase(process, "publish"), "1 4")
+        self.assertEqual(self.phase(process, "finish"), "1 5")
+        self.assertEqual(self.phase(process, "finish"), "0 5")
+        self.end(process)
+        self.assertEqual((self.journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":completed", uid=uid)
+
+    def test_one_unavailable_account_postpones_everyone_before_replacement(self):
+        self.probe("starting", uid=65534)
+        process = self.begin()
+        self.assertEqual(self.line(process), "0 -1")
+        stdout, stderr = process.communicate(timeout=5)
+        self.assertEqual((process.returncode, stdout, stderr), (75, b"", b""))
+        self.probe("verify:" + self.intent.update_id + ":cancelled", uid=10001)
+        self.assertEqual((self.journal / "state").read_text(), "inspecting\n")
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
+        )
+        self.assertFalse(self.pending.exists())
+
+    def test_cancellation_closes_every_prepared_participant(self):
+        process = self.ready()
+        self.assertEqual(self.phase(process, "cancel"), "1 6")
+        self.end(process)
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":cancelled", uid=uid)
+        self.assertEqual((self.journal / "state").read_text(), "cancelled\n")
+        self.assertFalse(self.pending.exists())
+        original = (self.journal / "request").read_bytes()
+        process = self.begin(update_id=self.intent.update_id)
+        self.assertEqual(self.line(process), "0 -1")
+        stdout, stderr = process.communicate(timeout=5)
+        self.assertEqual((process.returncode, stdout, stderr), (75, b"", b""))
+        self.assertEqual((self.journal / "request").read_bytes(), original)
+        self.assertEqual((self.journal / "state").read_text(), "cancelled\n")
+
+    def test_incomplete_private_publication_preserves_the_root_file_hold(self):
+        process = self.ready(mode="second-publish-error")
+        self.replace(process)
+        self.assertEqual(self.phase(process, "publish"), "0 -1")
+        self.assertEqual(self.phase(process, "publish"), "0 -1")
+        self.assertEqual(self.phase(process, "finish"), "0 -1")
+        self.end(process, successful=False)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual((self.journal / "state").read_text(), "admitting\n")
+        self.probe("verify:" + self.intent.update_id + ":selected", uid=10001)
+        self.probe("verify:" + self.intent.update_id + ":stopped", uid=65534)
+
+    def test_incomplete_private_completion_retains_the_original_public_inventory(self):
+        process = self.ready(mode="second-finish-error")
+        self.replace(process)
+        self.assertEqual(self.phase(process, "publish"), "1 4")
+        self.assertEqual(self.phase(process, "finish"), "0 -1")
+        self.assertEqual(self.phase(process, "finish"), "0 -1")
+        self.end(process, successful=False)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.journal / "state").read_text(), "completing\n")
+        for record in self.original.values():
+            self.assertIn(record, (self.journal / "request").read_bytes())
+        self.probe("verify:" + self.intent.update_id + ":completed", uid=10001)
+        self.probe("verify:" + self.intent.update_id + ":selected", uid=65534)
+
+    def test_package_with_no_registered_accounts_updates_without_loading_python(self):
+        original_registry = self.registry
+        original_records = self.original
+        old = self.application
+        self.application = self.root / "unused-application"
+        self.candidate = self.root / "unused-candidate"
+        shutil.copytree(old, self.application)
+        marker = self.root / "python-was-loaded"
+        wrapper = self.application / "runtime/bin/python3.14"
+        wrapper.write_text(f"#!/bin/sh\nprintf 'unexpected' > '{marker}'\nexit 1\n")
+        shutil.copytree(self.application, self.candidate)
+        (self.candidate / "version").write_text("candidate")
+        self.assertEqual(
+            self.native("initialize", uid=0, command=self.application / "bin/branespace"), b"1\n"
+        )
+        self.original = {}
+        self.pending = self.root / ".unused-application.branespace-update-pending"
+        process = self.ready()
+        self.replace(process)
+        self.assertEqual(self.phase(process, "publish"), "1 4")
+        self.assertEqual(self.phase(process, "finish"), "1 5")
+        self.end(process)
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.journal / "state").read_text(), "completed\n")
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in original_registry.iterdir()}, original_records
+        )
+
+    def test_later_preparation_failure_cancels_the_already_prepared_account(self):
+        process = self.begin(mode="second-prepare-error")
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "prepare"), "0 -1")
+        self.assertEqual(self.phase(process, "stop"), "0 -1")
+        self.end(process, successful=False)
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":cancelled", uid=uid)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.journal / "state").read_text(), "preparing\n")
+
+    def test_transaction_entry_requires_a_private_root_helper(self):
+        arguments = [
+            "--branespace-package-transaction",
+            str(self.application),
+            str(self.candidate),
+            "apt",
+            str(uuid4()),
+            "a" * 64,
+            "b" * 64,
+        ]
+        ordinary = self.user_home(65534) / "BranespacePackageGuard"
+        shutil.copyfile(self.driver, ordinary)
+        ordinary.chmod(0o500)
+        os.chown(ordinary, 65534, 65534)
+        for command, uid in ((self.application / "bin/branespace", 0), (ordinary, 65534)):
+            result = subprocess.run(
+                [str(command), *arguments],
+                input=b"",
+                capture_output=True,
+                preexec_fn=self.as_user(uid),
+                timeout=5,
+            )
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (75, b"", b""))
+        self.assertFalse((self.root / ".branespace-rd.branespace-package-updates").exists())
         self.assertFalse(self.pending.exists())

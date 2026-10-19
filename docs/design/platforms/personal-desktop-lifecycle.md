@@ -11995,3 +11995,113 @@ interrupted-update continuation, partial public-publication repair, dormant
 registration reconciliation, backup-required updates and real running-service
 rehearsal also remain open. This checkpoint is R&D conformance evidence, not a
 package-manager release or qualification claim.
+
+## R&D checkpoint: all-account native package transaction (2026-10-19)
+
+The native coordinator now retains all registered account participants through
+one application-file transaction. Its fixed native entry requires a root-owned
+`BranespacePackageGuard` copy in a private directory outside both the installed
+and staged applications. No Python runs as root. The owning manager must still
+authenticate/stage the candidate and replace package files itself.
+
+Before contacting accounts, the coordinator freezes the public registry and saves
+the complete original public request under a root-owned 0700 directory beside
+the application. The 0600 request records the staged application, canonical
+application intent and exact original public inventory. Phase writes are flushed
+before uncertain operations and atomically advanced afterward. Existing attempt
+directories are refused; this entry does not guess whether an interrupted attempt
+can be replayed. These are installer operational records, not instance data.
+
+The coordinator first inspects every account, then prepares every participant
+before any stop. Once all stop acknowledgements arrive, it acquires the existing
+native file guard and verifies the old application under that guard. The owning
+installer can then replace the files. All participants must publish their admitted
+private selections before native file completion. The coordinator then releases
+the frozen public inventory so accounts can advance their own public registrations
+and confirm private completion. A file receipt alone is not a completed transaction.
+No-account updates take the same native file-custody path without loading Python.
+
+Every accepted phase is single-use within the live transaction. An uncertain
+phase invalidates further mutation through that process. Before stopping,
+cancellation releases every prepared participant. Disconnect cleanup delivers EOF
+to all accounts first and shares a cleanup grace period instead of granting each
+account another full window. After replacement, failure retains the pending file
+hold or the already-published file receipt plus exact incomplete progress. It does
+not silently restore files, roll back storage, replay publication or restart a
+previously stopped instance. The retained staged candidate remains required.
+
+The disposable fixture now uses two actual OS UIDs with separate private homes
+and real SQLite stores. The native helper performs all coordination and native
+file guarding; only the fixture's root process copies inert application bytes
+at the permitted replacement point. Private release/runtime authentication and
+loaded systemd readback remain substituted. No running OS-managed service is
+claimed. Synthetic account files are mounted only inside the networkless container;
+no host account, live instance or development database is changed.
+
+Eight scenarios pass through the real native entry: complete two-account update,
+unavailable-account postponement, cancellation plus refusal to reopen its attempt,
+failure after one private publication, failure after one private completion,
+no-account replacement without Python, later-account preparation failure after an
+earlier account is prepared, and rejection of ordinary-user/in-application helpers.
+The publication failure retains the global hold. The completion failure retains
+the original inventory even after one account has advanced its public record.
+
+An initial API-only failure test incorrectly required a registration inspection
+to succeed while the global hold was present. That inspection correctly returned
+`update_incomplete`; the fixture now asserts that refusal, and the scenario passes
+through the real native command. The failure is retained in
+`package-transaction-held-fixture-failure.log` under
+`/private/tmp/branespace-linux-consumers-20261019/`.
+
+Focused commands for the final native entry were:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_one_transaction_completes_two_ordinary_accounts \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_incomplete_private_publication_preserves_the_root_file_hold
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_one_unavailable_account_postpones_everyone_before_replacement \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_cancellation_closes_every_prepared_participant \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_incomplete_private_completion_retains_the_original_public_inventory \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_package_with_no_registered_accounts_updates_without_loading_python
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_later_preparation_failure_cancels_the_already_prepared_account \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_transaction_entry_requires_a_private_root_helper
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_native_disconnect_cancels_preparation_but_does_not_undo_a_stop \
+  tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_lost_stop_acknowledgement_is_never_dispatched_again \
+  tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_installer_descriptors_do_not_survive_the_native_privilege_drop \
+  tests.system.package_lifecycle.test_package_update.PackageOwnerUpdateTests.test_selected_database_admission_is_part_of_the_same_retained_update
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_launcher
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary
+```
+
+All **8** transaction checks and **4** per-account/storage regressions passed with
+ASan/UBSan, along with **12** launcher and **11** architecture checks: **35 distinct**
+focused checks. Sanitizer results are retained as
+`package-transaction-native-command-sanitized.log`,
+`package-transaction-native-failures-sanitized.log`,
+`package-transaction-native-admission-sanitized.log` and
+`package-transaction-owner-regressions-sanitized.log` in the same temporary evidence
+directory. Scoped Ruff, formatting, diff and affected directory structure checks
+passed. The existing per-account tests remain in their original class; imported
+test classes are not exposed for duplicate module discovery.
+
+This is a real native coordinator with a held command connection, not installed
+APT/DNF hook wiring. Package acquisition/staging and custody across separate hook
+processes, explicit interrupted-transaction recovery, partial public-publication
+repair, dormant registration reconciliation, backup-required updates and a real
+running-service rehearsal remain open. No release artifact, compatibility pin,
+public repository/feed or qualification claim changed.
