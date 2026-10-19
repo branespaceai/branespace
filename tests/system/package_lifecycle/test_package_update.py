@@ -438,6 +438,39 @@ class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
 
 
 class PackageTransactionTests(PackageTransactionFixture):
+    def test_hold_observes_custody_during_partial_unpack_without_mutating_journals(self):
+        process = self.ready()
+        self.assertEqual(self.phase(process, "hold"), "0 2")
+        self.assertEqual(self.phase(process, "stop"), "1 3")
+        request = (self.journal / "request").read_bytes()
+        state = (self.journal / "state").read_bytes()
+        (self.application / "version").write_text("partially unpacked")
+        for _ in range(2):
+            self.assertEqual(self.phase(process, "hold"), "1 3")
+            self.assertEqual((self.journal / "request").read_bytes(), request)
+            self.assertEqual((self.journal / "state").read_bytes(), state)
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":stopped", uid=uid)
+        self.application.rename(self.root / "previous")
+        shutil.copytree(self.candidate, self.application)
+        self.assertEqual(self.phase(process, "publish"), "1 4")
+        self.assertEqual(self.phase(process, "hold"), "0 4")
+        self.assertEqual(self.phase(process, "finish"), "1 5")
+        self.end(process)
+
+    def test_failed_hold_observation_cannot_later_complete_the_transaction(self):
+        process = self.ready()
+        self.assertEqual(self.phase(process, "stop"), "1 3")
+        original = (self.candidate / "version").read_text()
+        (self.candidate / "version").write_text("changed")
+        self.assertEqual(self.phase(process, "hold"), "0 -1")
+        (self.candidate / "version").write_text(original)
+        self.assertEqual(self.phase(process, "hold"), "0 -1")
+        self.assertEqual(self.phase(process, "publish"), "0 -1")
+        self.end(process, successful=False)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual((self.journal / "state").read_text(), "held\n")
+
     def test_one_transaction_completes_two_ordinary_accounts(self):
         process = self.ready()
         request = (self.journal / "request").read_bytes()

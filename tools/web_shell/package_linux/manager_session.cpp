@@ -253,8 +253,16 @@ void ManagerSession::begin(
     require(process > 0, "Branespace update coordinator could not start");
     int flags = fcntl(channel, F_GETFL);
     require(flags >= 0 && !fcntl(channel, F_SETFL, flags | O_NONBLOCK), "Branespace update channel could not be retained");
+    restoring = pending != nullptr;
     if (pending) reply("1 7");
     else { reply("1 1"); step("prepare", "1 2"); step("stop", "1 3"); }
+    held = true;
+}
+
+void ManagerSession::inspect_hold() {
+    require(parent == getpid() && held, "Branespace update has no live prepared transaction");
+    held = false;
+    step("hold", restoring ? "1 7" : "1 3");
     held = true;
 }
 

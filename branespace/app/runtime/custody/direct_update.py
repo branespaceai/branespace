@@ -434,6 +434,17 @@ class _PackageOwnerUpdate:
         self._phase("stopped")
         return "stopped"
 
+    def hold(self):
+        """Observe retained custody while the installer may be replacing its files."""
+        self._require("stopped")
+        self.snapshot.require_package_intent(self.inspected.intent, self.records)
+        if (
+            bundles.shared_fingerprint(self.inspected.worker)
+            != self.inspected.intent.candidate_sha256
+        ):
+            raise DesktopServiceError("replacement_changed")
+        return "stopped"
+
     def publish(self):
         """Called after the native parent verifies replacement under its hold."""
         self._require("stopped")
@@ -629,6 +640,8 @@ def _owner_update_session(stream, candidate, *, repair=False):
                     state = participant.prepare()
                 elif command == b"stop":
                     state = participant.stop()
+                elif command == b"hold":
+                    state = participant.hold()
                 elif command == b"publish":
                     state = participant.publish()
                 elif command == b"finish":

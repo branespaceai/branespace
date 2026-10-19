@@ -36,12 +36,14 @@ public:
     ~ManagerSession();
     ManagerSession(const ManagerSession &) = delete;
     ManagerSession &operator=(const ManagerSession &) = delete;
+    void inspect_hold();
     void complete();
 private:
     ManagerSession() = default;
     pid_t parent{-1}, process{-1};
     int channel{-1};
     bool held{false};
+    bool restoring{false};
     void begin(const std::filesystem::path &, const std::filesystem::path &,
         const std::string &, const std::string &, const std::string &,
         const PendingPackageUpdate * = nullptr);

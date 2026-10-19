@@ -254,6 +254,8 @@ int branespace_owner_update_step(struct brane_owner_update *session, const char 
         next = BRANE_OWNER_PREPARED, expected = "ready";
     else if (!strcmp(operation, "stop") && session->phase == BRANE_OWNER_PREPARED)
         next = BRANE_OWNER_STOPPED, expected = "stopped";
+    else if (!strcmp(operation, "hold") && session->phase == BRANE_OWNER_STOPPED)
+        next = BRANE_OWNER_STOPPED, expected = "stopped";
     else if (!strcmp(operation, "publish") && session->phase == BRANE_OWNER_STOPPED)
         next = BRANE_OWNER_SELECTED, expected = "selected";
     else if (!strcmp(operation, "finish") && session->phase == BRANE_OWNER_SELECTED)

@@ -12718,3 +12718,94 @@ open. This does not qualify another DNF version or CPU architecture, or recover 
 damaged/missing DNF integration library. No live instance, production deployment,
 release artifact, compatibility lock or public release changed. Qualification
 has not begun; the five-part goal remains active.
+
+## R&D checkpoint: retained custody across APT hooks (2026-10-20)
+
+The internal native APT bridge now joins separate `Pre-Install-Pkgs` and
+`Post-Invoke` hooks while retaining the existing all-account coordinator and its
+actual private runtime/storage handles. The pre-hook reports readiness only after
+both ordinary accounts have prepared and stopped and the native file hold exists.
+The post-hook completes that live transaction after its caller verifies the
+configured package; candidate/file verification and private publication still
+belong to the existing coordinator. Root never opens either private database or
+loads the application Python runtime.
+
+Actual APT 3.0.3 exposed two different process paths. The pre-hook runs under its
+short-lived shell; the post-hook additionally runs below APT's forked script
+dispatcher. The bridge retains the original manager's pidfd, admits only these
+bounded native ancestry shapes, and verifies the dispatcher against the original
+executable inode. It does not trust a PID supplied by the caller, a generic
+ancestor search, or an unrelated root process. A root-private local socket is
+addressed through a retained directory descriptor, so long candidate paths do not
+require a public temporary socket or changing the process working directory.
+The implementation follows APT's [pre-install hook source](https://github.com/Debian/apt/blob/3.0.3/apt-pkg/deb/dpkgpm.cc)
+and [post-invoke dispatcher](https://github.com/Debian/apt/blob/3.0.3/apt-pkg/contrib/fileutl.cc).
+
+A read-only `hold` observation keeps the root and same-user sessions alive during
+unpack/configure. It does not inspect an intentionally partial installed tree or
+write update journals. Candidate or custody failure invalidates that live session;
+completion cannot be retried through it. The original pending record survives
+manager exit, a failed package script, a missing post-hook or uncertain completion.
+Temporary participants close when the manager exits; this adds no daemon service.
+
+Five distinct actual-APT scenarios passed with two ordinary accounts and their
+real SQLite stores: successful replacement/completion, a busy owner postponing
+before dpkg followed by a fresh successful attempt, failed pre-install script,
+missing post-hook after successful unpack, and a 22-second pre-install pause.
+During the pause the pre-hook had exited, both accounts' actual runtime and
+storage locks remained unavailable to competing acquisitions, and an unrelated
+root completion peer was refused. The pause crossed the bridge's real inspection
+interval. Neither stopped instance was started. Two native regressions also
+passed: observation during partial unpack preserves journals, and changed
+candidate evidence invalidates the live transaction permanently.
+
+Focused commands (individual APT methods were selected in three bounded groups):
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-apt-bridge-20261020/run.py \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_separate_apt_hooks_complete_both_ordinary_accounts \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_failed_dpkg_preserves_pending_and_does_not_publish_or_restart
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-apt-bridge-20261020/run.py \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_busy_account_postpones_before_dpkg_then_fresh_attempt_completes \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_custody_survives_hook_exit_and_unrelated_root_peer_cannot_complete
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-apt-bridge-20261020/run.py \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_failed_dpkg_preserves_pending_and_does_not_publish_or_restart \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_missing_post_hook_keeps_successfully_unpacked_files_under_hold
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_hold_observes_custody_during_partial_unpack_without_mutating_journals \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_failed_hold_observation_cannot_later_complete_the_transaction
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+The APT groups passed in 26.910, 56.363 and 26.766 seconds; the two native checks
+passed in 23.276 seconds; both architecture checks passed. Native test builds use
+`-Wall -Wextra -Werror`, ASan and UBSan. Scoped Ruff, formatting, structure and diff
+checks passed. Logs remain in `/private/tmp/branespace-apt-bridge-20261020`:
+`native-hold-checks.log`, `apt-success-and-dpkg-failure.log`,
+`apt-busy-and-hook-custody.log` and `apt-missing-hook-and-failure-cleanup.log`.
+Earlier fixture/account, hook-protocol, short-lived-shell and restricted-process
+inspection failures were retained before correction. A separate disposable Debian
+image adds only the C++ compiler for the test; it is not an application dependency.
+The test container grants native process inspection only inside its own PID
+namespace, has no network and mounts repository inputs read-only; containers are
+removed after each group.
+
+These are unsigned local DEBs with a test-supplied candidate, substituted release
+admission and substituted systemd loaded-state readback. This is not yet the
+installed APT integration: native authenticated DEB staging, fixed package-owned
+hooks/configuration, exact installed integration inspection and APT retry recovery
+remain next. The existing builder was not changed or used to rebuild a release.
+Running/dormant-service workflows, reboot-lost holders, backup-required updates,
+healthy reinstall, downgrade and consumer-retiring uninstall remain open. No live
+instance, production deployment, compatibility lock or release qualification
+changed. The overall five-part goal remains active.

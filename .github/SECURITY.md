@@ -374,6 +374,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   script initializes the consumer registry only on first install; the update
   coordinator owns existing registrations. Disposable installed-hook tests do not
   qualify releases, other DNF versions or running services.
+  The internal APT bridge retains the same native coordinator and ordinary-user
+  custody between separate pre-install and post-invoke hooks. It binds the
+  original apt/apt-get process with a pidfd, verifies the bounded native hook
+  ancestry (including APT's post-hook fork), and accepts completion only from
+  that manager's root hook through a private local socket. It drops inherited
+  installer descriptors and retains no independent daemon service. Read-only
+  hold observations keep the existing owner sessions alive during replacement;
+  failed observations invalidate the live transaction without replay. Manager
+  exit or a missing hook closes temporary participants while preserving pending
+  recovery state. This bridge does not authenticate or stage DEBs, inspect dpkg
+  configuration, or constitute an installed APT hook: those caller obligations
+  remain separate. Its current disposable tests use explicit candidate inputs.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact

@@ -257,6 +257,21 @@ int branespace_package_transaction_step(struct brane_package_transaction *transa
     const char *operation, int timeout_ms) {
     if (!transaction || transaction->process != getpid() || getuid() != 0 || geteuid() != 0 ||
         getgid() != getegid() || !operation || timeout_ms <= 0 || timeout_ms > 120000) return 0;
+    if (!strcmp(operation, "hold") &&
+        (transaction->phase == BRANE_PACKAGE_HELD || transaction->phase == BRANE_PACKAGE_RESTORING)) {
+        int held = transaction->phase;
+        transaction->phase = BRANE_PACKAGE_UNKNOWN;
+        long long now = milliseconds();
+        if (now < 0 || !branespace_consumer_registry_current(&transaction->inventory) ||
+            !same_bytes(transaction->candidate, transaction->candidate_sha256) ||
+            !branespace_application_update_guard_current(transaction->application, transaction->intent,
+                transaction->intent_size, transaction->guard)) return 0;
+        for (size_t i = 0; i < transaction->participants_count; i++)
+            if (!branespace_owner_update_step(&transaction->participants[i], "hold", remaining(now + timeout_ms)))
+                return 0;
+        transaction->phase = held;
+        return 1;  // No journal, installed-tree or storage mutation during unpack.
+    }
     const char *state = NULL, *completed = NULL;
     int restore = transaction->phase == BRANE_PACKAGE_RESTORING;
     int next = BRANE_PACKAGE_UNKNOWN;
