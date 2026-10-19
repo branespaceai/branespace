@@ -10835,3 +10835,74 @@ The final diff, focused Ruff/format and all three affected-directory structure
 checks passed. Linux direct/package-owner orchestration, multi-user package
 accounting and APT/DNF hooks remain open; this does not qualify a normal update
 command or a release. No exhaustive suite, repin or release build was run.
+
+### Linux composed direct-update R&D (2026-10-19)
+
+The existing normal-update coordinator and interrupted-update continuation now
+support the Linux per-user application at
+`~/.local/share/branespace/application`. The candidate's native command can inspect
+and apply an exact update, including all saved consumers, compatible selected-DB
+admission, stopped-registration completion and running-service continuation.
+Linux application files use their native layout; macOS retains its existing
+bundle layout and fixed target. Shared/root-owned installations still require
+their package owner and are not admitted by this same-user path.
+
+Linux stages separate files beside the installed application and publishes them
+with `renameat2(RENAME_EXCHANGE)`. There is no remove/rename fallback or automatic
+reverse exchange. Interrupted or uncertain publication is inspected through the
+existing exact two-sided repair record. A changed systemd loaded definition,
+including a drop-in or pending daemon reload, now refuses during inspection before
+any stop or replacement; saved unit bytes remain independently checked. This is
+implementation of accepted ADR-162/175 normal-update semantics, not a new update
+authority or release policy.
+
+Focused checks used Python 3.14 with `-B`, disposable instances and the offline
+non-root Linux runner
+`/private/tmp/brane-linux-holder-builder-20261019/run_tests.py`:
+
+- `tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests` plus
+  `tests.unit.app.desktop.test_bundles.LocalBundleTests.test_linux_copy_and_exchange_preserve_both_exact_trees`
+  ran **27 cases in 288.493 seconds: 26 passed, one macOS-only launchd case
+  skipped**. This includes live Core/Shell, multiple consumers, controller exits,
+  uncertain exchange/publication, compatible DB admission and exact continuation.
+- After the loaded-definition precheck was added, selecting
+  `test_loaded_dropin_refuses_before_preparation_or_replacement`,
+  `test_native_installer_commands_run_the_composed_update` and
+  `test_running_and_stopped_consumers_complete_in_one_operation` passed
+  **3 cases in 27.796 seconds**. There are **27 distinct passing Linux cases**
+  across these runs. Unit fixtures supply systemd's loaded-state readback, with
+  actual saved unit bytes; they do not claim real manager activation.
+- macOS `python -B -m unittest -v` selecting the stopped-update, native-command,
+  live Core/Shell, lost-exchange-acknowledgement and native copy/exchange cases
+  passed all **five distinct cases**. The live case initially could not bind its
+  loopback listener under the tool sandbox; its permitted rerun passed in
+  **14.034 seconds**. The stopped/live pair passed again after the definition
+  precheck, **2 cases in 16.127 seconds**.
+
+The complete command then passed under an actual Debian 13/systemd 257 user
+manager in a disposable offline container. Its native candidate executable ran
+`shell desktop normal-update-plan` and `normal-update` with real service readback,
+private inventory, SQLite binding, file custody and atomic exchange. Both private
+registrations completed. The running instance retained its MainPID, control
+socket, instance identity and browser origin; its Core/Shell status endpoint
+returned 200. The second instance remained stopped. Reinspection reported
+`already_installed` without another restart, and an ordinary systemd stop/start
+launched the updated command successfully. Both units and the container were
+removed. No host directories were mounted.
+
+Release authentication and source-package coordinates remain explicit synthetic
+fixture seams. The first setup attempt tried to rename a fixture across the
+container's temporary/home filesystems and failed before service registration;
+copying the initial fixture corrected that setup without a product change. The
+successful result is
+`/private/tmp/brane-linux-composed-update-20261019/attempt-2.json`, with its log,
+manager log, earlier failure and runner sources alongside it. Focused logs are
+`/private/tmp/brane-linux-direct-update-20261019.log`,
+`/private/tmp/brane-linux-direct-update-definition-20261019.log` and
+`/private/tmp/brane-macos-direct-update-{regression,loopback,definition}-20261019.log`.
+
+Scoped Ruff/format, final diff and all four affected-directory structure checks
+passed. This completes Linux's composed direct-update mechanism, not authenticated
+installer acquisition, desktop update presentation, shared package coordination,
+APT/DNF hooks, login/reboot qualification or release qualification. No exhaustive
+suite, dependent repin, release build or public publication ran.

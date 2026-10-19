@@ -56,6 +56,29 @@ class LocalBundleTests(unittest.TestCase):
         with patch.object(bundles, "MAX_ENTRIES", 1), self.assertRaises(DesktopServiceError):
             bundles.fingerprint(self.app)
 
+    @unittest.skipUnless(sys.platform == "linux", "Native Linux tree publication")
+    def test_linux_copy_and_exchange_preserve_both_exact_trees(self):
+        self.file.chmod(0o700)
+        os.setxattr(self.file, "user.branespace_fixture", b"retained")
+        (self.app / "relative-link").symlink_to("binary")
+        previous = bundles.fingerprint(self.app)
+        staged = self.root / "Staged"
+        bundles.copy(self.app, staged, user_home=self.root)
+        self.assertEqual(bundles.fingerprint(staged), previous)
+        self.assertNotEqual(self.file.stat().st_ino, (staged / "binary").stat().st_ino)
+        self.assertEqual(os.getxattr(staged / "binary", "user.branespace_fixture"), b"retained")
+        (staged / "binary").write_bytes(b"next version")
+        candidate = bundles.fingerprint(staged, flush=True)
+        bundles.swap(self.app, staged)
+        self.assertEqual(
+            (bundles.fingerprint(self.app), bundles.fingerprint(staged)), (candidate, previous)
+        )
+        with self.assertRaisesRegex(DesktopServiceError, "replacement_unverified"):
+            bundles.swap(self.app, self.root / "Missing")
+        self.assertEqual(
+            (bundles.fingerprint(self.app), bundles.fingerprint(staged)), (candidate, previous)
+        )
+
     def test_process_observation_refuses_unknown_consumers_and_unavailable_inspection(self):
         from subprocess import CompletedProcess
 

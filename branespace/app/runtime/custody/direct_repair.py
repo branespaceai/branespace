@@ -1,4 +1,4 @@
-"""Exact continuation of an interrupted direct macOS application update.
+"""Exact continuation of an interrupted direct macOS/Linux application update.
 
 Recognize the two exact sides of the atomic exchange without reversing it.
 Running consumers require their existing native holder's recovered descriptors;
@@ -310,7 +310,7 @@ def inspect_pending(anchor, spec, snapshot):
     guard._validate_helper()
     with (
         guard.helper.open("rb") as helper,
-        (worker / "Contents/MacOS/BranespaceCLI").open("rb") as candidate,
+        update._command(worker).open("rb") as candidate,
     ):
         if (
             hashlib.file_digest(helper, "sha256").digest()

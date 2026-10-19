@@ -98,8 +98,7 @@ def run_app_command(args) -> int:
     try:
         paths = paths_for(
             resolve_home(args.home),
-            macos_only=args.action
-            in {"replacement-plan", "replace-app", "normal-update-plan", "normal-update"},
+            macos_only=args.action in {"replacement-plan", "replace-app"},
         )
         spec = application.app_spec(args.resources, paths.home)
         if args.action == "verify":

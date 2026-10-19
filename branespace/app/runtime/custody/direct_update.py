@@ -1,4 +1,4 @@
-"""Same-user direct macOS update, composed by the verified candidate application.
+"""Same-user direct macOS/Linux update, composed by the verified candidate application.
 
 The candidate runs outside the installed application throughout this operation.
 Acquisition/signature verification precedes entry; this module grants no download
@@ -21,7 +21,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from branespace.app.runtime.desktop import application, bundles, management, runner
+from branespace.app.runtime.desktop import (
+    application,
+    bundles,
+    launchd,
+    management,
+    runner,
+    systemd,
+)
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     directory,
@@ -29,7 +36,6 @@ from branespace.app.runtime.desktop.files import (
     locked,
     write_bytes,
 )
-from branespace.app.runtime.desktop.launchd import _native_launcher
 from branespace.app.runtime.desktop.selection import ServicePaths
 from branespace.app.runtime.storage.selection import _binding_descriptor, select_core_storage
 from branespace.app.runtime.web_shell.control import WebShellControlError
@@ -96,14 +102,28 @@ class _Inspection:
 def _target(anchor):
     if (
         type(anchor) is not ServicePaths
-        or anchor.platform != "darwin"
-        or sys.platform != "darwin"
+        or anchor.platform not in {"darwin", "linux"}
+        or sys.platform != anchor.platform
         or os.getuid() == 0
         or os.getuid() != os.geteuid()
         or os.getgid() != os.getegid()
     ):
-        raise DesktopServiceError("macos_user_required")
-    return anchor.user_home / "Applications/Branespace.app"
+        raise DesktopServiceError("desktop_user_required")
+    return anchor.user_home / (
+        ".local/share/branespace/application"
+        if anchor.platform == "linux"
+        else "Applications/Branespace.app"
+    )
+
+
+def _resources(application):
+    return application if sys.platform == "linux" else application / "Contents/Resources"
+
+
+def _command(application):
+    return application / (
+        "bin/branespace" if sys.platform == "linux" else "Contents/MacOS/BranespaceCLI"
+    )
 
 
 def _running(paths):
@@ -126,11 +146,11 @@ def _replacement(selected, spec, target):
         spec=replace(
             spec,
             **{
-                key: target / "Contents/Resources/release" / name
+                key: _resources(target) / "release" / name
                 for key, name in application.RELEASE_FILES.items()
             },
             app_home=selected.spec.app_home,
-            plugin_source_roots=(target / "Contents/Resources/plugins",),
+            plugin_source_roots=(_resources(target) / "plugins",),
         ),
     )
 
@@ -140,9 +160,9 @@ def _candidate(anchor, spec):
     if type(spec) is not WebShellLaunchSpec:
         raise DesktopServiceError("invalid_app_bundle")
     resources = spec.compatibility_record_path.parent.parent
-    worker = resources.parent.parent
+    worker = resources if anchor.platform == "linux" else resources.parent.parent
     if (
-        resources != worker / "Contents/Resources"
+        resources != _resources(worker)
         or worker == target
         or worker.is_relative_to(target)
         or target.is_relative_to(worker)
@@ -177,8 +197,10 @@ def _inspect(anchor, spec, snapshot):
     for consumer in snapshot.consumers:
         paths, selected = consumer.paths, consumer.selection
         require_no_registration_update(paths)
-        if _native_launcher(selected) != target / "Contents/MacOS/BranespaceCLI":
+        platform = systemd if paths.platform == "linux" else launchd
+        if platform._native_launcher(selected) != _command(target):
             raise DesktopServiceError("registration_changed")
+        management.manager(paths).require_definition(selected)
         running = _running(paths)
         after = _replacement(selected, spec, target)
         with personal_storage_runtime(paths.home, require_existing=True):
@@ -251,7 +273,7 @@ def _stage(anchor, inspected):
     if bundles.fingerprint(staged, flush=True) != inspected.intent.candidate_sha256:
         raise DesktopServiceError("replacement_changed")
     helper = attempt / "BranespacePackageGuard"
-    shutil.copyfile(inspected.worker / "Contents/MacOS/BranespaceCLI", helper)
+    shutil.copyfile(_command(inspected.worker), helper)
     helper.chmod(0o500)
     with helper.open("rb") as stream:
         os.fsync(stream.fileno())

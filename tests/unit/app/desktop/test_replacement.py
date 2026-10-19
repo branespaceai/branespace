@@ -19,9 +19,26 @@ from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyAct
 from tests.unit.app.desktop.fixtures import NormalDirectUpdateFixture, prepared
 
 
-@unittest.skipUnless(sys.platform == "darwin", "Native macOS direct update")
+@unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native POSIX direct update")
 class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
     """Real native/SQLite/registration composition; release authentication is synthetic."""
+
+    @unittest.skipUnless(sys.platform == "linux", "Loaded systemd definition inspection")
+    def test_loaded_dropin_refuses_before_preparation_or_replacement(self):
+        from branespace.app.runtime.custody import direct_update
+        from branespace.app.runtime.desktop.systemd import SystemdUserService
+
+        before, state = bundles.fingerprint(self.app), self.paths.state.read_bytes()
+        expected = self.inspect()["expected_update"]
+        loaded = SystemdUserService(self.paths)._state() | {"DropInPaths": "/changed.conf"}
+        with (
+            patch.object(SystemdUserService, "_state", return_value=loaded),
+            patch.object(direct_update, "_stage", side_effect=AssertionError("staged update")),
+            self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+        ):
+            self.apply(expected)
+        self.assertEqual(bundles.fingerprint(self.app), before)
+        self.assertEqual(self.paths.state.read_bytes(), state)
 
     def repair_after_updater_exit(self, stage):
         import time
@@ -158,7 +175,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
 
     def test_candidate_change_after_review_never_stops_or_replaces(self):
         expected, original = self.inspect()["expected_update"], bundles.fingerprint(self.app)
-        (self.candidate / "Contents/Resources/candidate-version.txt").write_text("changed")
+        (self.candidate / self.relative_resources / "candidate-version.txt").write_text("changed")
         with self.assertRaisesRegex(DesktopServiceError, "update_selection_changed"):
             self.apply(expected)
         self.assertEqual(bundles.fingerprint(self.app), original)
@@ -193,7 +210,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual(load(self.paths), self.selected)
         self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
         retained = next(self.app.parent.glob(".branespace-app-updates/normal-*/Retained.app"))
-        changed = retained / "Contents/Resources/changed-fixture.txt"
+        changed = retained / self.relative_resources / "changed-fixture.txt"
         changed.write_text("changed")
         with self.assertRaisesRegex(DesktopServiceError, "replacement_changed"):
             self.inspect()
@@ -218,11 +235,12 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual(load(self.paths), self.selected)
         self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
         before = self.inspect()["expected_update"]
-        original = (self.candidate / "Contents/Resources/candidate-version.txt").read_bytes()
-        (self.candidate / "Contents/Resources/candidate-version.txt").write_bytes(b"changed")
+        candidate_version = self.candidate / self.relative_resources / "candidate-version.txt"
+        original = candidate_version.read_bytes()
+        candidate_version.write_bytes(b"changed")
         with self.assertRaisesRegex(DesktopServiceError, "replacement_changed"):
             self.apply(before)
-        (self.candidate / "Contents/Resources/candidate-version.txt").write_bytes(original)
+        candidate_version.write_bytes(original)
         with patch.object(bundles, "swap", side_effect=AssertionError("exchange replay")):
             self.assertEqual(self.apply(before)["state"], "updated")
 
@@ -396,6 +414,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         os.environ.get("BRANESPACE_TEST_LAUNCHD") == "1",
         "Opt-in disposable job in the current GUI launchd domain",
     )
+    @unittest.skipUnless(sys.platform == "darwin", "Real launchd job ownership")
     def test_launchd_keeps_its_job_and_pid_through_the_normal_update(self):
         import http.client
         import re
@@ -471,7 +490,9 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             state = prepare(group, **kwargs)
             self.assertEqual(state, "ready")
             staged = next(self.app.parent.glob(".branespace-app-updates/normal-*/Retained.app"))
-            (staged / "Contents/Resources/candidate-version.txt").write_text("changed after ready")
+            (staged / self.relative_resources / "candidate-version.txt").write_text(
+                "changed after ready"
+            )
             return state
 
         with (
@@ -496,7 +517,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         prefix = ["shell", "desktop"]
         arguments = [
             "--resources",
-            str(self.candidate / "Contents/Resources"),
+            str(self.candidate / self.relative_resources),
             "--home",
             str(self.home),
         ]

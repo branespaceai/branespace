@@ -49,6 +49,7 @@ def prepared(test, *, platform="darwin"):
 class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
     def setUp(self):
         from branespace.app.runtime.custody import direct_update, registration_update
+        from branespace.app.runtime.desktop import systemd
         from branespace.app.runtime.desktop.selection import DesktopSelection, save
         from branespace.app.runtime.storage.selection import initialize_selected_core
         from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
@@ -57,17 +58,33 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
             persist_installed_runtime_metadata,
         )
 
-        with patch("tempfile.tempdir", "/private/tmp"):
+        with patch("tempfile.tempdir", "/tmp" if sys.platform == "linux" else "/private/tmp"):
             super().setUp()
         self.user = self.root / "user"
         self.user.mkdir(mode=0o700)
-        target = self.user / "Applications/Branespace.app"
-        target.parent.mkdir(mode=0o700)
+        target = self.user / (
+            ".local/share/branespace/application"
+            if sys.platform == "linux"
+            else "Applications/Branespace.app"
+        )
+        target.parent.mkdir(mode=0o700, parents=True)
         self.app.rename(target)
-        self.app, self.binaries = target, target / "Contents/MacOS"
+        self.app, self.binaries = (
+            target,
+            target / ("bin" if sys.platform == "linux" else "Contents/MacOS"),
+        )
+        self.relative_resources = (
+            Path(".") if sys.platform == "linux" else Path("Contents/Resources")
+        )
+        self.resources = target / self.relative_resources
+        self.native_command = (
+            Path("bin/branespace")
+            if sys.platform == "linux"
+            else Path("Contents/MacOS/BranespaceCLI")
+        )
         self.home = self.root / "home"
         initialize_selected_core(self.home)
-        self.paths = ServicePaths(self.home, self.user)
+        self.paths = ServicePaths(self.home, self.user, sys.platform)
         self.paths.prepare()
         self.metadata = persist_installed_runtime_metadata(
             self.home,
@@ -75,29 +92,29 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         )
         self.old_spec = WebShellLaunchSpec(
             **{
-                key: target / "Contents/Resources/release" / name
+                key: self.resources / "release" / name
                 for key, name in application.RELEASE_FILES.items()
             },
             expected_compatibility_record_sha256="sha256:" + "a" * 64,
             app_home=self.home,
-            plugin_source_roots=(target / "Contents/Resources/plugins",),
+            plugin_source_roots=(self.resources / "plugins",),
         )
         self.selected = DesktopSelection(
             self.old_spec,
             self.metadata.installation_id,
-            target / "Contents/Resources/runtime/bin/python3.14",
+            self.resources / "runtime/bin/python3.14",
         )
         save(self.paths, self.selected)
-        LaunchAgent(self.paths).publish(self.selected)
+        self.publish_definition(self.paths, self.selected)
         runner.record(self.paths, "stopped", attempts=[])
         self.spec = replace(
             self.old_spec,
             **{
-                key: self.candidate / "Contents/Resources/release" / name
+                key: self.candidate / self.relative_resources / "release" / name
                 for key, name in application.RELEASE_FILES.items()
             },
             expected_compatibility_record_sha256="sha256:" + "b" * 64,
-            plugin_source_roots=(self.candidate / "Contents/Resources/plugins",),
+            plugin_source_roots=(self.candidate / self.relative_resources / "plugins",),
         )
         self.verify = self.enterContext(patch.object(direct_update, "verify_web_shell_release"))
         self.enterContext(patch.object(registration_update, "verify_web_shell_release"))
@@ -106,6 +123,31 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         self.enterContext(
             patch.object(application, "app_spec", side_effect=lambda *_args: self.spec)
         )
+        if sys.platform == "linux":
+            # Offline fixture: exact saved unit bytes are real; only the loaded
+            # manager readback is supplied here. Real systemd is rehearsed separately.
+            self.enterContext(
+                patch.object(
+                    systemd.SystemdUserService,
+                    "_state",
+                    autospec=True,
+                    side_effect=lambda service: {
+                        "LoadState": "loaded",
+                        "FragmentPath": str(service.paths.unit),
+                        "DropInPaths": "",
+                        "NeedDaemonReload": "no",
+                    },
+                )
+            )
+
+    def publish_definition(self, paths, selected):
+        from branespace.app.runtime.desktop import systemd
+        from branespace.app.runtime.desktop.files import write_bytes
+
+        if sys.platform == "linux":
+            write_bytes(paths.unit, systemd.definition(paths, selected))
+        else:
+            LaunchAgent(paths).publish(selected)
 
     def inspect(self):
         from branespace.app.runtime.custody.direct_update import inspect_update
@@ -147,7 +189,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
             f"native_resume_fixture({str(self.root)!r},{sys.executable!r})"
         )
         for bundle in (self.app, self.candidate):
-            runtime = bundle / "Contents/Resources/runtime/bin/python3.14"
+            runtime = bundle / self.relative_resources / "runtime/bin/python3.14"
             runtime.write_text(
                 "#!/bin/sh\nexec "
                 + shlex.join([sys.executable, "-I", "-B", "-c", driver])
@@ -182,7 +224,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         self.prepare_real_service()
         self.service = subprocess.Popen(
             [
-                str(self.app / "Contents/MacOS/BranespaceCLI"),
+                str(self.app / self.native_command),
                 "shell",
                 "service",
                 "run",
@@ -243,7 +285,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         metadata = persist_installed_runtime_metadata(
             home, InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued()
         )
-        paths = ServicePaths(home, self.user)
+        paths = ServicePaths(home, self.user, sys.platform)
         paths.prepare()
         selected = replace(
             self.selected,
@@ -251,6 +293,6 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
             installation_id=metadata.installation_id,
         )
         save(paths, selected)
-        LaunchAgent(paths).publish(selected)
+        self.publish_definition(paths, selected)
         runner.record(paths, "needs_attention", attempts=[1.0], reason="recovery_limit")
         return paths

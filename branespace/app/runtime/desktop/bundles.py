@@ -1,4 +1,4 @@
-"""Local macOS bundle inspection and publication, never download authentication."""
+"""Local application inspection and native publication, never download authentication."""
 
 from __future__ import annotations
 
@@ -6,8 +6,10 @@ import ctypes
 import hashlib
 import os
 import plistlib
+import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -160,6 +162,12 @@ def verify(app: Path, *, user_home: Path) -> None:
 def copy(source: Path, target: Path, *, user_home: Path) -> None:
     if target.exists() or target.is_symlink():
         raise DesktopServiceError("replacement_changed")
+    if sys.platform == "linux":
+        # The caller binds the source and staged trees with fingerprint before
+        # any update preparation. Preserve contained links instead of following
+        # them; regular files get fresh inodes and copy2 retains available metadata.
+        shutil.copytree(source, target, symlinks=True)
+        return
     # ditto retains resource forks, extended attributes (including quarantine)
     # and ACLs. Python's copytree alone does not promise macOS metadata custody.
     run(
@@ -190,13 +198,30 @@ def require_unused(app: Path) -> None:
 def swap(installed: Path, staged: Path) -> None:
     """One filesystem exchange: the previous bundle remains at the staging path.
 
-    Darwin RENAME_SWAP is 0x2 (sys/stdio.h). Unsupported filesystems fail without
-    falling back to a remove/rename sequence or an automatic reverse exchange.
+    Darwin RENAME_SWAP and Linux RENAME_EXCHANGE are 0x2. Unsupported filesystems
+    fail without a remove/rename fallback or an automatic reverse exchange.
     """
-    rename = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).renamex_np
-    rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    if sys.platform == "linux":
+        try:
+            rename = ctypes.CDLL(None, use_errno=True).renameat2
+        except AttributeError as error:
+            raise DesktopServiceError("replacement_unverified") from error
+        rename.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        arguments = (-100, os.fsencode(installed), -100, os.fsencode(staged), 0x2)  # AT_FDCWD
+    elif sys.platform == "darwin":
+        rename = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        arguments = (os.fsencode(installed), os.fsencode(staged), 0x2)
+    else:
+        raise DesktopServiceError("replacement_unverified")
     rename.restype = ctypes.c_int
-    if rename(os.fsencode(installed), os.fsencode(staged), 0x2) != 0:
+    if rename(*arguments) != 0:
         raise DesktopServiceError("replacement_unverified")
     sync_directory(installed.parent)
     sync_directory(staged.parent)
