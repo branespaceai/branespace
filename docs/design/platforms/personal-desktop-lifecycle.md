@@ -12883,3 +12883,68 @@ and integration-file inspection, APT retry recovery and the remaining lifecycle
 rehearsals are still open. This change does not repin dependent repositories, rebuild an
 application/release artifact, deploy production, alter a live home or enter release
 qualification. The overall goal remains active.
+
+## R&D checkpoint: authenticated APT candidate inputs (2026-10-20)
+
+The native acquisition component now authenticates the exact DEB selected by
+APT before inert staging. It consumes APT's actual version-3 hook configuration
+and matching install/configure actions, including explicit package version and
+architecture. The configuration remains in memory because it may contain proxy
+credentials; diagnostics do not echo it. Removal, ambiguous actions, architecture
+changes and downgrade are refused by this bounded incoming-package reader.
+
+APT cache records locate the configured repository and index; they are not proof
+of authentication. The component captures its explicit, owner-protected Signed-By
+key files and InRelease and uses APT's native `sqv`/`gpgv` acquisition method to
+verify the signature. It checks the signed validity interval and native expiry
+policy, the signed hash of the decompressed Packages index, and the exact
+name/version/architecture/size/SHA-256 package record. It refuses implicit trust,
+global-key fallback, altered inputs, duplicate fields and disabled verification.
+This uses APT's public native interfaces, with no custom cryptography or new Core
+boundary. See the upstream [hook protocol](https://github.com/Debian/apt/blob/3.0.3/apt-pkg/deb/dpkgpm.cc)
+and [native signature method](https://github.com/Debian/apt/blob/3.0.3/methods/sqv.cc).
+
+The challenge review identified a separate handoff condition: dpkg opens APT's
+original package pathname after the hook, rather than the retained staging copy.
+That original path and file must therefore remain protected by root. The reader
+rejects ordinary-user-owned or writable inputs instead of changing their ownership
+in place. A native repository download and a protected local package both passed;
+neither staged application launcher ran. The limits concern public distribution
+metadata/application bytes, not instance files or backup contents.
+
+Eighteen focused tests passed in 4.561 seconds under ASan and UBSan, with native
+sources compiled using `-Wall -Wextra -Werror`. They cover the complete signed
+chain; changed signature, key, pin, index and package bytes; expired, future-dated
+and unbounded metadata; stricter native expiry and disabled checks; implicit trust;
+duplicate package fields; canonical hook protocol; protected original input;
+actual APT pre-hook success and refusal before dpkg; and ordinary native download
+from a loopback repository. Keys are generated only inside the disposable test
+container. Container networking is disabled except its own loopback, source mounts
+are read-only, and dpkg scripts write only disposable fixture markers. The
+container is removed after each run. No instance owner was contacted in these
+acquisition tests.
+
+```text
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_authentication
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+Both architecture checks passed. Focused Ruff, formatting, source/test structure
+and diff checks passed. The final log is retained as
+`/private/tmp/branespace-apt-authentication-20261020/authentication-18-checks.log`.
+The earlier attempted use of a hidden APT helper failed at native linking and was
+replaced with its public string-encoding interface; its failure log is retained.
+The fixture image adds GnuPG only to generate disposable signing identities; the
+application verifier uses the platform's native APT method.
+
+This slice does not refresh repositories or authorize stale-cache success after a
+required refresh failure. It does not yet install the package-owned hook, connect
+the authenticated selection to the retained all-account bridge, verify final dpkg
+and integration bytes, or recover an interrupted APT update. Those remain the
+next integration work, followed by the remaining lifecycle rehearsals. No live
+home, release artifact, compatibility lock, production deployment or qualification
+state changed. The five-part goal remains active in R&D.

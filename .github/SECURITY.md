@@ -392,9 +392,20 @@ Branespace is currently a local-first, same-user, trusted-host system:
   control-record reader. It rejects unsupported formats, unrelated paths,
   duplicate entries, hard links, escaping links and privileged modes. The optional
   native hook and its fixed APT configuration must appear together. Archive
-  staging is inert and grants no trust by itself: authenticating the digest from
-  the configured signed repository, exact dpkg completion readback, installed-hook
-  integration and native loader dependencies remain caller/builder work.
+  staging is inert and grants no trust by itself. Its separate APT authentication
+  component uses the manager's effective v3 hook configuration and exact selected
+  coordinates. Cache records only locate inputs: the component captures scoped
+  owner-protected keys and InRelease, invokes APT's native signature verifier,
+  checks signed and native expiry, and binds the index hash and exact package
+  record to the complete DEB digest. Global keys, implicit trust and disabled
+  verification are refused. The original DEB pathname also remains protected by
+  the installation owner because dpkg later reopens it. Effective configuration
+  may contain credentials and is never logged or retained. This component does
+  not refresh repositories or turn a required refresh failure into success.
+  Actual pre-hook tests authenticate and stage before dpkg, including a native
+  repository download. Exact dpkg completion readback, fixed installed-hook
+  integration, retry recovery and native loader dependencies remain caller/builder
+  work; the authentication component grants no instance or service authority.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact
