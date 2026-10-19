@@ -54,9 +54,9 @@ from .registration_update import (
 )
 from .storage import (
     admit_selected_core_update,
-    finish_selected_core_update_publication,
     inspect_selected_core_update,
     inspect_selected_core_update_under_maintenance,
+    resume_selected_core_update,
 )
 from .updates import InstanceUpdateObservation
 
@@ -464,7 +464,7 @@ def finish_pending(snapshot, pending):
                     inspected.plans, scopes, pending.publications, strict=True
                 ):
                     if publication is not None:
-                        finish_selected_core_update_publication(
+                        resume_selected_core_update(
                             plan.after.spec.app_home,
                             custody=storage[plan.after.spec.app_home],
                             expected=publication,

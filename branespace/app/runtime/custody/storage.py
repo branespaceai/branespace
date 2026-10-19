@@ -127,6 +127,53 @@ def admit_selected_core_update(
     return result
 
 
+def resume_selected_core_update(
+    home: Path,
+    *,
+    custody: StorageMaintenanceCustody,
+    expected: CoreStorageMaintenance,
+    vault: BootCredentialResolver | None = None,
+) -> CoreStorageOperationResult:
+    """Continue only a proven uncommitted code-only admission, or publish its receipt.
+
+    The exact retained intent and live exclusive gate are necessary, but do not
+    prove the database outcome. The adapter must prove either the prior canonical
+    revision with no pending schema work, or the completed candidate revision.
+    Failure of both read-only proofs retains the update without another mutation.
+    """
+    if type(expected) is not CoreStorageMaintenance:
+        raise CoreStorageUnavailable("Storage repair requires its exact retained intent.")
+    before, after = expected.before, expected.after
+    _require_update_boundary(home, before, after)
+    require_storage_maintenance(custody, home)
+    if capture_maintenance_state(home) != (before, expected):
+        raise CoreStorageUnavailable("Storage repair intent changed before inspection.")
+    try:
+        inspected = _inspect(home, before, after, vault, maintenance=expected)
+    except CoreStorageUnavailable:
+        # This is another read-only proof, not an inference from inspection failure.
+        # Only the exact canonical candidate receipt can authorize publication.
+        return finish_selected_core_update_publication(
+            home, custody=custody, expected=expected, vault=vault
+        )
+    if inspected.intent != expected:
+        raise CoreStorageUnavailable("Storage repair scope differs from its retained intent.")
+    inspected.storage.require_compatible_forward()
+    if inspected.storage.database_backup_required:
+        raise CoreStorageUnavailable(
+            "Storage update requires a demonstrated backup/recovery route."
+        )
+    require_storage_maintenance(custody, home)
+    result = maintain_selected_core_under_maintenance(home, custody=custody, vault=vault)
+    if (
+        result.applied_count != 0
+        or capture_settled_binding(home) != after
+        or select_core_storage(home, vault=vault).binding != after
+    ):
+        raise CoreStorageUnavailable("Exact resumed storage admission was not confirmed.")
+    return result
+
+
 def finish_selected_core_update_publication(
     home: Path,
     *,
@@ -185,8 +232,17 @@ def _require_update_boundary(home, before, after):
         raise CoreStorageUnavailable("Storage update requires a canonical existing home.")
 
 
-def _inspect(home, before, after, vault):
-    if capture_settled_binding(home) != before:
+def _inspection_binding(home, maintenance):
+    if maintenance is None:
+        return capture_settled_binding(home)
+    binding, intent = capture_maintenance_state(home)
+    if intent != maintenance:
+        raise CoreStorageUnavailable("Storage repair intent changed during inspection.")
+    return binding
+
+
+def _inspect(home, before, after, vault, *, maintenance=None):
+    if _inspection_binding(home, maintenance) != before:
         raise CoreStorageUnavailable("Storage selection changed before update inspection.")
     descriptor = _binding_descriptor(after, home, fresh=True)
     if descriptor.artifact_digest != after.artifact_digest:
@@ -201,7 +257,7 @@ def _inspect(home, before, after, vault):
         or scope.after != after.admitted_revision
         or scope.migration_digest != services.migration_digest()
         or _binding_descriptor(after, home, fresh=True) != descriptor
-        or capture_settled_binding(home) != before
+        or _inspection_binding(home, maintenance) != before
     ):
         raise CoreStorageUnavailable("Storage update scope changed during inspection.")
     return SelectedStorageUpdateScope(

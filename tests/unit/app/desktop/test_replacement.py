@@ -40,12 +40,15 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         if process == 0:
             try:
                 swap, restart = bundles.swap, direct_update._restart
+                stage_intent = maintenance.stage_maintenance
 
                 def crash(*args, **kwargs):
                     if stage == "after_exchange":
                         swap(*args, **kwargs)
                     elif stage == "after_readiness":
                         restart(*args, **kwargs)
+                    elif stage == "before_database_commit":
+                        stage_intent(*args, **kwargs)
                     os._exit(42)  # Lose all updater descriptors without cleanup.
 
                 owner, operation = {
@@ -55,6 +58,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
                     "before_restart": (direct_update, "_restart"),
                     "after_readiness": (direct_update, "_restart"),
                     "after_database_commit": (maintenance, "publish_maintained_binding"),
+                    "before_database_commit": (maintenance, "stage_maintenance"),
                 }[stage]
                 with patch.object(owner, operation, side_effect=crash):
                     self.apply()
@@ -126,6 +130,9 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
 
     def test_running_update_recovers_committed_but_unpublished_database_admission(self):
         self.repair_after_updater_exit("after_database_commit")
+
+    def test_running_update_recovers_before_database_admission_was_committed(self):
+        self.repair_after_updater_exit("before_database_commit")
 
     def test_stopped_update_replaces_and_registers_without_start_or_pairing(self):
         from branespace.app.runtime.custody.registration_update import registration_update_pending

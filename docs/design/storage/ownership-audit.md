@@ -2458,3 +2458,51 @@ publication rehearsal is claimed. Uncommitted or ambiguous database maintenance,
 missing holders after reboot, schema-changing update recovery and the other
 previously recorded distribution gaps remain unfinished. Windows reconnection
 and the two owner architecture responses remain pending.
+
+### Proven uncommitted update admission — 2026-10-19
+
+The exact interrupted-update repair now also handles a saved maintenance intent
+whose database admission has not committed. Under retained exclusive storage
+custody, the selected adapter must prove the exact prior canonical revision and
+an already complete migration catalog. Only this code-only state continues the
+existing bounded admission operation. The intent, candidate and catalog are
+revalidated; the resulting canonical revision and boot publication are read back.
+
+Failure to prove the prior state is not treated as proof of failure or permission
+to repeat work. Repair instead tries the existing read-only candidate-receipt
+proof, which permits only boot publication for an already completed admission.
+If neither proof succeeds, no mutation is attempted. Required schema backup,
+changed inputs, an unrelated pending intent, released custody and unknown native
+schema outcomes remain closed. No new data-layer contract, SQL, schema, provider
+selection or credential authority was introduced. This composes ADR-162/175's
+existing exact normal-update and receipt-reconciliation boundaries.
+
+Focused verification used the existing Python 3.14 environment with
+`-B -m unittest -v`:
+
+- A disposable real native/Core/Shell updater was terminated after its exact
+  storage intent was staged but before admission. The old repair could not
+  finish because no candidate receipt existed. Failure evidence:
+  `/private/tmp/brane-update-before-admission-reproduction.log`.
+  The corrected same-process continuation passed in
+  `/private/tmp/brane-update-before-admission-first.log` (1 check, 17.696 seconds).
+- `tests.integration.substrate.restore.sqlite.test_registration_update`,
+  `tests.integration.substrate.restore.custody.test_update_inspection.SQLiteUpdateInspectionTests`,
+  the three direct-update cases for interruption before admission, interruption
+  after admission, and lost boot-publication acknowledgement, plus
+  `tests.architecture.application.test_desktop_service_boundary` passed
+  **38 checks in 173.616 seconds**:
+  `/private/tmp/brane-update-admission-continuation.log`.
+  The new SQLite scenarios verify one canonical admission, no second maintenance
+  after a lost commit acknowledgement, unavailable-observation refusal, and
+  backup refusal even when a pending schema migration has an explicit forward
+  review. Changed intent/candidate and released-custody checks exercise both
+  publication-only repair and the composed continuation entry.
+- Scoped Ruff, formatting, whitespace and all three affected code-directory
+  structure checks passed. The prior full affected regression matrix was not
+  repeated; no benchmark, exhaustive suite, release build or repin was run.
+
+These are disposable SQLite/native-macOS R&D results. Live server-provider
+continuation, Windows completion, missing native holders after reboot,
+schema-changing recovery and package-manager coordination remain to rehearse or
+implement. The dev home and the pending Windows test edit remain untouched.
