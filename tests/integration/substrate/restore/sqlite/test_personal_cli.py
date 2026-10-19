@@ -6,9 +6,11 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from branespace.app.cli.main import main
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
@@ -203,6 +205,315 @@ class PersonalBackupCLITests(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
                 self.assertNotIn("synthetic-private-detail", errors.getvalue())
                 self.assertNotIn("Traceback", errors.getvalue())
+
+
+@unittest.skipUnless(os.name in {"posix", "nt"}, "installed backup needs native control")
+class InstalledBackupCLITests(unittest.TestCase):
+    """Real Core, native idle protocol and archive; only the OS manager is replaced."""
+
+    artifact = SQLitePersonalBackupTests.artifact
+    verify_completion = SQLitePersonalBackupTests.verify_completion
+
+    def setUp(self):
+        from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
+        from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+        from branespace.bootstrap.home.installed_runtime import (
+            InstalledRuntimeMetadata,
+            persist_installed_runtime_metadata,
+        )
+        from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
+
+        with patch.object(
+            tempfile, "tempdir", "/tmp" if os.name == "posix" else tempfile.gettempdir()
+        ):
+            SQLitePersonalBackupTests.setUp(self)
+        self.sources = CONVERSATION_PLUGIN_SOURCE_ROOT
+        user = self.root / "desktop-user"
+        if os.name == "nt":
+            from branespace.bootstrap.windows.custody import ensure_private_home
+
+            ensure_private_home(user, ())
+            self.paths = ServicePaths(self.home, user, "win32", user / "AppData/Local")
+        else:
+            user.mkdir(mode=0o700)
+            self.paths = ServicePaths(self.home, user)
+        self.paths.prepare()
+        metadata = persist_installed_runtime_metadata(
+            self.home,
+            InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
+        )
+        self.selection = DesktopSelection(
+            WebShellLaunchSpec(
+                compatibility_record_path=user / "release.json",
+                expected_compatibility_record_sha256="sha256:" + "a" * 64,
+                compatibility_lock_path=user / "lock.json",
+                shell_archive_path=user / "shell.tar.gz",
+                core_wheel_path=user / "core.whl",
+                integration_contract_path=user / "contract.md",
+                app_home=self.home,
+                plugin_source_roots=(self.sources,),
+            ),
+            metadata.installation_id,
+            Path(sys.executable).absolute(),
+        )
+        save(self.paths, self.selection)
+        self.stops = self.starts = 0
+        self.after_stop = lambda: None
+        self.after_start = lambda: None
+
+    def cli(self, *extra):
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            code = main(
+                [
+                    "backup",
+                    "create",
+                    "--home",
+                    str(self.home),
+                    "--destination",
+                    str(self.directory),
+                    *map(str, extra),
+                ]
+            )
+        return code, json.loads(output.getvalue()) if output.getvalue() else None, errors.getvalue()
+
+    @contextmanager
+    def installed(self, *, active=True):
+        from fastapi.testclient import TestClient
+
+        from branespace.app.runtime.custody import personal_backup
+        from branespace.app.runtime.desktop import management
+        from branespace.app.runtime.desktop.selection import DesktopSelection
+        from branespace.app.server.application.main import create_server_app
+        from tests.integration.onboarding.test_server_update_preparation import (
+            ServerUpdatePreparationTests,
+        )
+
+        server = ExitStack()
+        self.addCleanup(server.close)
+        running = active
+
+        def open_core():
+            server.enter_context(personal_storage_runtime(self.home, require_existing=True))
+            with patch(
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
+                return_value="disposable-backup",
+            ):
+                app = create_server_app(app_home=self.home, plugin_source_roots=(self.sources,))
+            self.client = server.enter_context(
+                TestClient(app, headers={"Authorization": "Bearer disposable-backup"})
+            )
+            server.enter_context(ServerUpdatePreparationTests.native_control(self, self.client))
+            self.owner = app.state.update_preparation
+
+        if active:
+            open_core()
+
+        def stop(paths):
+            nonlocal running
+            self.assertEqual(paths, self.paths)
+            self.assertEqual(self.client.get("/api/v1/events").status_code, 503)
+            self.stops += 1
+            server.close()
+            running = False
+            self.after_stop()
+
+        def start(paths, manager):
+            nonlocal running
+            self.assertEqual(paths, self.paths)
+            self.starts += 1
+            self.after_start()
+            open_core()
+            running = True
+            self.assertEqual(self.client.get("/api/v1/events").status_code, 200)
+
+        with (
+            patch.object(personal_backup, "paths_for", return_value=self.paths),
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(management, "manager", return_value=Mock()),
+            patch.object(management, "_runner_active", side_effect=lambda _: running),
+            patch.object(
+                management,
+                "_origin",
+                side_effect=lambda _: "http://127.0.0.1:49152" if running else None,
+            ),
+            patch.object(management, "_stop", side_effect=stop),
+            patch.object(management, "_start", side_effect=start),
+        ):
+            try:
+                yield
+            finally:
+                server.close()
+
+    def test_idle_service_backup_restarts_and_retains_database_and_files(self):
+        from branespace.bootstrap.storage.history import read_history_binding
+
+        content = b"Synthetic installed artifact\0" * 70_000
+        self.artifact(content)
+        with self.installed():
+            code, result, errors = self.cli()
+            self.assertEqual(code, 0, errors)
+            self.assertEqual(result["service_state"], "running")
+            self.assertEqual(self.client.get("/api/v1/events").status_code, 200)
+        self.assertEqual((self.stops, self.starts), (1, 1))
+        self.assertEqual(result["object_bytes"], len(content))
+        manifest = personal_restore.verify_personal_backup(
+            home=self.home, backup_directory=self.directory
+        )
+        self.verify_completion(manifest)
+        binding = read_history_binding(self.home, self.selected.binding.identity)
+        self.assertEqual(Path(binding.descriptor.directory), self.paths.directory / "recovery")
+
+    def test_busy_instance_postpones_without_stopping_or_creating_archive(self):
+        with (
+            self.installed(),
+            patch.object(self.owner._computer, "has_active_work", return_value=True),
+        ):
+            code, result, errors = self.cli()
+            self.assertEqual(code, 1)
+            self.assertIsNone(result)
+            self.assertIn("Backup postponed", errors)
+            self.assertEqual(self.client.get("/api/v1/events").status_code, 200)
+            self.assertEqual((self.stops, self.starts), (0, 0))
+            self.assertFalse(self.directory.exists())
+            self.assertFalse((self.paths.directory / "recovery").exists())
+
+    def test_stopped_registered_instance_is_not_started(self):
+        with self.installed(active=False):
+            code, result, errors = self.cli()
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(result["service_state"], "stopped")
+        self.assertEqual((self.stops, self.starts), (0, 0))
+
+    def test_existing_destination_is_rejected_before_pausing_service(self):
+        self.directory.mkdir()
+        (self.directory / "retained").write_text("Existing backup")
+        with self.installed():
+            code, result, errors = self.cli()
+            self.assertEqual(self.client.get("/api/v1/events").status_code, 200)
+        self.assertEqual(code, 1)
+        self.assertIsNone(result)
+        self.assertEqual((self.stops, self.starts), (0, 0))
+        self.assertEqual((self.directory / "retained").read_text(), "Existing backup")
+
+    def test_failed_restart_retains_confirmed_backup_without_repeating_it(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+        from branespace.app.runtime.desktop.runner import read_state
+
+        def fail():
+            raise DesktopServiceError("service_start_unverified")
+
+        self.after_start = fail
+        with self.installed():
+            code, result, errors = self.cli()
+        self.assertEqual(code, 1)
+        self.assertEqual(result["status"], "retained")
+        self.assertEqual(result["service_state"], "needs_attention")
+        self.assertIn("Backup completed", errors)
+        self.assertEqual((self.stops, self.starts), (1, 1))
+        self.assertEqual(read_state(self.paths)["reason"], "backup_restart_required")
+        manifest = personal_restore.verify_personal_backup(
+            home=self.home, backup_directory=self.directory
+        )
+        self.assertEqual(result["backup_id"], manifest.backup_id)
+
+    def test_changed_registration_after_stop_never_captures_or_restarts(self):
+        from dataclasses import replace
+
+        from branespace.app.runtime.desktop.runner import read_state
+        from branespace.app.runtime.desktop.selection import save
+
+        self.after_stop = lambda: save(
+            self.paths,
+            replace(
+                self.selection,
+                spec=replace(
+                    self.selection.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64
+                ),
+            ),
+        )
+        with self.installed():
+            code, result, errors = self.cli()
+        self.assertEqual(code, 1)
+        self.assertIsNone(result)
+        self.assertEqual((self.stops, self.starts), (1, 0))
+        self.assertFalse(self.directory.exists())
+        self.assertEqual(read_state(self.paths)["reason"], "backup_failed")
+
+    def test_uncertain_stop_never_captures_or_retries(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+
+        def fail():
+            raise DesktopServiceError("service_stop_unverified")
+
+        self.after_stop = fail
+        with self.installed():
+            code, result, errors = self.cli()
+        self.assertEqual(code, 1)
+        self.assertIsNone(result)
+        self.assertEqual((self.stops, self.starts), (1, 0))
+        self.assertFalse(self.directory.exists())
+
+    def test_another_runtime_blocks_capture_after_stop(self):
+        other = ExitStack()
+        self.addCleanup(other.close)
+        self.after_stop = lambda: other.enter_context(personal_storage_runtime(self.home))
+        with self.installed():
+            code, result, errors = self.cli()
+        self.assertEqual(code, 1)
+        self.assertIsNone(result)
+        self.assertEqual((self.stops, self.starts), (1, 0))
+        self.assertFalse(self.directory.exists())
+
+    def test_existing_recovery_custody_is_preserved(self):
+        from branespace.bootstrap.storage.history import read_history_binding
+
+        personal.create_personal_backup(
+            home=self.home, directory=self.root / "first", admission_directory=self.external
+        )
+        before = read_history_binding(self.home, self.selected.binding.identity)
+        with self.installed():
+            code, result, errors = self.cli()
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(result["service_state"], "running")
+        self.assertEqual(read_history_binding(self.home, self.selected.binding.identity), before)
+        self.assertFalse((self.paths.directory / "recovery").exists())
+
+    def test_failed_capture_never_reports_completion_or_restarts(self):
+        from branespace.app.runtime.desktop.runner import read_state
+
+        with (
+            self.installed(),
+            patch.object(
+                personal,
+                "create_personal_backup_under_maintenance",
+                side_effect=RuntimeError("synthetic-private-provider-detail"),
+            ) as capture,
+        ):
+            code, result, errors = self.cli()
+        self.assertEqual(code, 1)
+        self.assertIsNone(result)
+        self.assertNotIn("synthetic-private-provider-detail", errors)
+        self.assertEqual((self.stops, self.starts), (1, 0))
+        self.assertEqual(capture.call_count, 1)
+        self.assertEqual(read_state(self.paths)["reason"], "backup_failed")
+
+    def test_native_app_requires_its_exact_registered_release(self):
+        from dataclasses import replace
+
+        from branespace.app.runtime.custody.personal_backup import create_backup
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+
+        with self.installed(), self.assertRaises(DesktopServiceError):
+            create_backup(
+                home=self.home,
+                directory=self.directory,
+                expected_spec=replace(
+                    self.selection.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64
+                ),
+            )
+        self.assertEqual((self.stops, self.starts), (0, 0))
+        self.assertFalse(self.directory.exists())
 
 
 if __name__ == "__main__":

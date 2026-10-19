@@ -432,14 +432,23 @@ without a Shell URL does not supervise runtime replacement.
 
 The R&D backup commands use the instance's selected database adapter for SQLite,
 PostgreSQL, Oracle, MySQL or SQL Server. Referenced physical files are streamed
-into a separate ZIP64 archive. The current host archive implementation requires
-macOS or Linux; Windows custody and release qualification remain pending.
+into a separate ZIP64 archive. Windows SQLite backup/recovery has focused native
+coverage; full installed-service and database-engine qualification remain pending.
 
-Stop every Branespace process using the instance. For its first backup, choose a
-new private recovery directory outside both the instance home and backup. Keep
-that directory for future backups and restoration; it holds independent recovery
-admission and is not part of the backup itself. Use durable private locations for
-real data; these example paths are disposable:
+`backup create` pauses an idle registered background instance, captures its
+selected database and files, then restarts it at the same origin. Active work
+postpones backup. A previously stopped instance stays stopped. The native macOS
+app also provides **Back up…** for registered instances. Its first backup creates
+private recovery custody beside the service registration; an existing recovery
+directory is preserved. A failed restart is reported separately from a completed
+backup.
+
+For an unregistered development instance, stop its processes first and supply
+`--admission-directory` on its first backup. Choose a new private directory outside
+both the instance home and backup. Keep that directory for future backups and
+restoration; it holds independent recovery admission and is not part of the backup
+itself. Use durable private locations for real data; these example paths are
+disposable:
 
 ```sh
 branespace backup create \
@@ -452,7 +461,8 @@ branespace backup verify \
   --snapshot "$HOME/branespace-demo-snapshot"
 ```
 
-Later backups omit `--admission-directory` and use a new `--destination`. The
+Later backups omit `--admission-directory` and use a new `--destination`. Verification
+and explicit restoration still require a stopped instance. The
 selected adapter needs its configured maintenance authority and native utilities;
 use `--native-tool-directory` when those utilities are outside its normal lookup.
 The manifest binds the database, physical files and required non-secret boot

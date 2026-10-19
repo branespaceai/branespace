@@ -24,6 +24,8 @@ REASONS = frozenset(
         "runtime_recovery_failed",
         "interrupted_start",
         "plugin_preparation_failed",
+        "backup_failed",
+        "backup_restart_required",
         UPDATE_REVIEW_PENDING,
     }
 )

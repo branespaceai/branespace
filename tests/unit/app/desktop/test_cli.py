@@ -3,6 +3,7 @@ import io
 import json
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.cli.commands.desktop import application as command
@@ -15,6 +16,86 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopCliTests(unittest.TestCase):
+    def test_native_backup_passes_exact_app_and_returns_closed_result(self):
+        paths, selected = prepared(self)
+        for service_state in ("running", "stopped", "needs_attention"):
+            with self.subTest(service_state=service_state):
+                output = io.StringIO()
+                destination = paths.home.parent / "archive"
+                native_tools = paths.home.parent / "database-tools"
+                with (
+                    patch.object(command, "paths_for", return_value=paths),
+                    patch.object(application, "app_spec", return_value=selected.spec),
+                    patch.object(
+                        command.personal_backup,
+                        "create_backup",
+                        return_value=SimpleNamespace(service_state=service_state),
+                    ) as backup,
+                    contextlib.redirect_stdout(output),
+                ):
+                    code = main(
+                        [
+                            "shell",
+                            "desktop",
+                            "backup",
+                            "--resources",
+                            str(paths.home.parent),
+                            "--home",
+                            str(paths.home),
+                            "--destination",
+                            str(destination),
+                            "--native-tool-directory",
+                            str(native_tools),
+                        ]
+                    )
+                self.assertEqual(code, 0)
+                self.assertEqual(
+                    json.loads(output.getvalue()),
+                    {
+                        "state": "backup_retained",
+                        "service_state": service_state,
+                    },
+                )
+                backup.assert_called_once_with(
+                    home=paths.home,
+                    directory=destination,
+                    native_tool_directory=native_tools,
+                    expected_spec=selected.spec,
+                )
+
+    def test_native_backup_reports_postponement_and_redacts_provider_failure(self):
+        paths, selected = prepared(self)
+        cases = (
+            (command.personal_backup.BackupPostponed("private-detail"), "backup_postponed"),
+            (RuntimeError("private-detail"), "backup_failed"),
+        )
+        for error, reason in cases:
+            with self.subTest(reason=reason):
+                output = io.StringIO()
+                with (
+                    patch.object(command, "paths_for", return_value=paths),
+                    patch.object(application, "app_spec", return_value=selected.spec),
+                    patch.object(command.personal_backup, "create_backup", side_effect=error),
+                    contextlib.redirect_stdout(output),
+                ):
+                    code = main(
+                        [
+                            "shell",
+                            "desktop",
+                            "backup",
+                            "--resources",
+                            str(paths.home.parent),
+                            "--home",
+                            str(paths.home),
+                            "--destination",
+                            str(paths.home.parent / "archive"),
+                        ]
+                    )
+                self.assertEqual(code, 1)
+                self.assertEqual(
+                    json.loads(output.getvalue()), {"state": "needs_attention", "reason": reason}
+                )
+
     def test_linux_desktop_status_uses_real_paths_without_opening_storage(self):
         paths, selected = prepared(self, platform="linux")
         paths.selection.unlink()

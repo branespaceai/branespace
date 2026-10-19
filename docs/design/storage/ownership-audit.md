@@ -1571,3 +1571,45 @@ and closed diagnostic content. Windows path syntax is a synthetic check, not a
 new native-Windows execution claim. Scoped Ruff, formatting, whitespace and the
 unchanged structure checker pass for all six affected parents. No product suite,
 benchmark or release-qualification gate was run.
+
+### Installed personal backup lifecycle — 2026-10-19
+
+The public `backup create` command now coordinates an already registered personal
+instance through the existing native idle-preparation protocol. It holds exact
+registration and selected-store checks, postpones busy/unavailable work before
+capture, settles ordinary service shutdown, and retains runner and storage
+maintenance exclusion through selected-adapter database/file publication. Only a
+previously running instance restarts. A known invalid destination is rejected
+before pausing. First installed capture uses independent private recovery custody
+beside its native registration; previously enrolled custody is retained. The
+stopped unregistered CLI path and separately reviewed restoration remain intact.
+
+The macOS native app has a `Back up…` action with destination selection and an
+optional database-tools directory. Its private command binds the exact app
+selection and returns closed presentation data. Backup completion and failed
+restart remain distinct: the retained manifest is reported even when restart
+requires attention. Unknown stop/capture does not replay or report completion.
+No SQL, driver or backup format moved into lifecycle/UI code.
+
+Python 3.14 `-B -m unittest -v` ran
+`tests.integration.substrate.restore.sqlite.test_personal_cli`,
+`tests.unit.app.desktop.test_cli`, and
+`tests.architecture.application.test_desktop_service_boundary`:
+**59 passed in 73.743 seconds**, recorded in
+`/private/tmp/brane-installed-backup-regression.log`. The installed scenarios use
+real Core, native control, selected SQLite, physical files and a reopened Core;
+the OS service-manager actions and release-file validation are fixture seams.
+Checks cover busy intake, changed registration, competing runtime, uncertain
+stop/capture, existing destination/custody and failed restart. The subsequent
+native-tools forwarding check passed separately in
+`/private/tmp/brane-native-backup-tools.log`.
+
+`xcrun swiftc -typecheck -swift-version 5 -framework AppKit
+-import-objc-header tools/web_shell/native/application_lease.h
+tools/web_shell/distribution/DesktopApp.swift` passed with a disposable module
+cache; output is `/private/tmp/brane-desktop-backup-typecheck.log`. Scoped Ruff,
+formatting, whitespace and unchanged structure checks pass for all eight code
+parents. The challenge pass added pre-stop destination rejection and native-tool
+selection without broadening PATH. Actual OS-managed stop/restart and visual app
+interaction remain unverified for this slice; Mac controls currently report
+locked. No signed bundle, release pin or canonical qualification was rebuilt.

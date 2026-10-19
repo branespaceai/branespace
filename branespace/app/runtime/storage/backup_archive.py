@@ -211,7 +211,8 @@ def read_retained_manifest(directory: Path, lease):
     return read_manifest(directory, retained=receipt)
 
 
-def create_archive_directory(directory, home, anchor):
+def validate_archive_destination(directory, home, anchor):
+    """Reject a known unusable destination before an installed service is paused."""
     if (
         not directory.is_absolute()
         or directory in (home, anchor)
@@ -224,6 +225,16 @@ def create_archive_directory(directory, home, anchor):
         raise CoreStorageUnavailable(
             "Backup archive must be a separate absolute private directory."
         )
+    try:
+        directory.lstat()
+    except FileNotFoundError:
+        return
+    raise CoreStorageUnavailable("Backup requires a new archive directory.")
+
+
+def create_archive_directory(directory, home, anchor):
+    # Recheck under maintenance; creation itself remains exclusive against races.
+    validate_archive_destination(directory, home, anchor)
     if os.name == "nt":
         from branespace.bootstrap.windows.custody import create_private_directory
 

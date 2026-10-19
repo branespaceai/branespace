@@ -16,6 +16,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var storageButton: NSButton!
     private var updateButton: NSButton!
     private var installButton: NSButton!
+    private var backupButton: NSButton!
     private var timer: Timer?
     private var polling = false
     private var busy = false
@@ -69,6 +70,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         disableButton = button("Disable background startup…", #selector(disableBackground))
         pairButton = button("Pair this browser…", #selector(pairBrowser))
         stopButton = button("Stop Branespace…", #selector(stopBranespace))
+        backupButton = button("Back up…", #selector(backUp))
         chooseButton = button("Choose instance…", #selector(chooseInstance))
         storageButton = button("Review storage…", #selector(reviewStorage))
         updateButton = button("Review app update…", #selector(reviewAppUpdate))
@@ -76,7 +78,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let actions = NSStackView(views: [openButton, enableButton])
         actions.orientation = .horizontal
         actions.spacing = 10
-        let controls = NSStackView(views: [pairButton, stopButton])
+        let controls = NSStackView(views: [pairButton, stopButton, backupButton])
         controls.orientation = .horizontal
         controls.spacing = 8
         let instanceActions = NSStackView(views: [chooseButton, storageButton, updateButton])
@@ -122,6 +124,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         disableButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
         pairButton.isEnabled = installed && !busy && ["running", "foreground"].contains(state)
         stopButton.isEnabled = installed && !busy && (["running", "foreground", "starting"].contains(state) || foreground?.isRunning == true)
+        backupButton.isEnabled = installed && !busy && backgroundRegistered && ["running", "stopped"].contains(state)
         chooseButton.isEnabled = !busy && foreground?.isRunning != true
         storageButton.isHidden = !installed || state == "app_update_required"
         storageButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
@@ -185,6 +188,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "Background startup was interrupted. Choose Open Branespace to start this instance again. Your instance data has been retained."
         case "plugin_preparation_failed":
             return "Plugin setup could not finish. Check the plugin's activation status before trying again."
+        case "backup_failed":
+            return "Backup could not finish. Check the destination and the selected database's maintenance credentials and backup tools. An incomplete backup cannot be used for recovery. Choose Open Branespace to check whether the instance can restart."
+        case "backup_postponed":
+            return "The instance is busy or unavailable. Let its current work finish, then try Back up again. No backup was created."
+        case "backup_restart_required":
+            return "Your backup completed, but Branespace could not restart. Choose Open Branespace to try starting this instance again."
         case "browser_pairing_required":
             return "Finish pairing in the browser first. If the link expired, choose Pair this browser and try again."
         case "registration_changed", "installation_changed":
@@ -216,7 +225,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func process(_ action: String, expectedUpdate: String? = nil) -> Process {
+    private func process(_ action: String, expectedUpdate: String? = nil,
+                         backupDestination: URL? = nil, nativeTools: URL? = nil) -> Process {
         let task = Process()
         // Foundation closes unrelated descriptors. Enter through the native
         // command so each child can obtain application custody before Python.
@@ -225,6 +235,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         task.arguments = ["shell", "desktop", action,
                           "--resources", resources.path, "--home", home.path]
         if let expectedUpdate { task.arguments! += ["--expected-update", expectedUpdate] }
+        if let backupDestination { task.arguments! += ["--destination", backupDestination.path] }
+        if let nativeTools { task.arguments! += ["--native-tool-directory", nativeTools.path] }
         task.currentDirectoryURL = URL(fileURLWithPath: "/")
         task.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
                             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
@@ -234,8 +246,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func request(_ action: String, expectedUpdate: String? = nil,
+                         backupDestination: URL? = nil, nativeTools: URL? = nil,
                          completion: @escaping ([String: Any]) -> Void) {
-        let task = process(action, expectedUpdate: expectedUpdate)
+        let task = process(action, expectedUpdate: expectedUpdate,
+                           backupDestination: backupDestination, nativeTools: nativeTools)
         let pipe = Pipe()
         task.standardOutput = pipe
         DispatchQueue.global().async {
@@ -339,6 +353,46 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func enableBackground() { perform(startAtLogin ? "resume" : "enable") }
+
+    @objc private func backUp() {
+        guard !busy, backgroundRegistered, ["running", "stopped"].contains(state) else { return }
+        let panel = NSSavePanel()
+        panel.title = "Back up Branespace"
+        panel.message = "Choose a new backup folder. Branespace pauses an idle workspace, saves its database and files, then restarts it if it was running. Active work postpones backup."
+        panel.nameFieldStringValue = "Branespace Backup " + Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        panel.prompt = "Back Up"
+        panel.canCreateDirectories = true
+        let chooseTools = NSButton(checkboxWithTitle: "Choose a database tools folder (optional)", target: nil, action: nil)
+        chooseTools.sizeToFit()
+        panel.accessoryView = chooseTools
+        guard panel.runModal() == .OK, let target = panel.url else { return }
+        var tools: URL?
+        if chooseTools.state == .on {
+            let toolsPanel = NSOpenPanel()
+            toolsPanel.title = "Choose database backup tools"
+            toolsPanel.message = "Choose the folder containing the client utilities for your database. SQLite does not need separate tools."
+            toolsPanel.canChooseDirectories = true
+            toolsPanel.canChooseFiles = false
+            toolsPanel.allowsMultipleSelection = false
+            guard toolsPanel.runModal() == .OK, let chosen = toolsPanel.url else { return }
+            tools = chosen
+        }
+        busy = true
+        render()
+        heading.stringValue = "Backing up Branespace"
+        detail.stringValue = "Saving the selected database and its files. Please keep this window open. Large backups can take a while."
+        request("backup", backupDestination: target, nativeTools: tools) { reply in
+            self.busy = false
+            if reply["state"] as? String == "backup_retained" {
+                let restarted = reply["service_state"] as? String != "needs_attention"
+                self.showError(restarted ? "Backup completed" : "Backup completed; restart needs attention",
+                    "Saved to " + target.path + (restarted ? "." : ". Choose Open Branespace to try starting the instance again."))
+            } else {
+                self.showError("Backup could not finish", self.message(reply["reason"] as? String ?? "backup_failed"))
+            }
+            self.refresh()
+        }
+    }
 
     @objc private func disableBackground() {
         guard !busy, !quitting, backgroundRegistered,

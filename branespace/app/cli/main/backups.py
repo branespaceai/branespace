@@ -8,7 +8,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from branespace.app.services.backups import personal, personal_restore
+from branespace.app.runtime.custody import personal_backup
+from branespace.app.services.backups import personal_restore
 from branespace.bootstrap.home.paths import resolve_home
 
 CommandHandler = Callable[[argparse.Namespace], int]
@@ -27,13 +28,15 @@ def register_backup_parsers(
         "backup", help="Back up or recover this instance's selected database and physical files."
     )
     actions = backup.add_subparsers(dest="backup_command", required=True)
-    create = actions.add_parser("create", help="Capture a stopped personal instance.")
+    create = actions.add_parser(
+        "create", help="Back up a personal instance; pause and restart an idle installed service."
+    )
     add_home_argument(create)
     create.add_argument("--destination", type=Path, required=True, help="New backup directory.")
     create.add_argument(
         "--admission-directory",
         type=Path,
-        help="Independent private recovery directory; required for this instance's first backup.",
+        help="Independent recovery directory; installed services use their private registration.",
     )
     _tools(create)
     create.set_defaults(func=run_backup_create)
@@ -114,20 +117,36 @@ def _backup_result(manifest, *, status):
 
 def run_backup_create(args: argparse.Namespace) -> int:
     try:
-        manifest = personal.create_personal_backup(
+        outcome = personal_backup.create_backup(
             home=resolve_home(args.home),
             directory=args.destination.absolute(),
             admission_directory=_absolute(args.admission_directory),
             native_tool_directory=_absolute(args.native_tool_directory),
         )
-        _write(_backup_result(manifest, status="retained"))
+        result = _backup_result(outcome.manifest, status="retained")
+        result["service_state"] = outcome.service_state
+        _write(result)
+        if outcome.service_state == "needs_attention":
+            print(
+                "Backup completed, but the service could not restart. Open Branespace to review it.",
+                file=sys.stderr,
+            )
+            return 1
         return 0
+    except personal_backup.BackupPostponed:
+        print(
+            "Backup postponed because the installed instance is busy or unavailable. "
+            "No backup was created. Try again when its work has finished.",
+            file=sys.stderr,
+        )
+        return 1
     except Exception:
         # Provider/native exception text may contain credentials or private data.
         print(
-            "Backup was not confirmed. Stop this instance and check its storage maintenance "
-            "credentials and native tools. The first backup needs --admission-directory outside "
-            "the home and backup. An incomplete directory is not a recovery point.",
+            "Backup was not confirmed. Check its storage maintenance credentials and native tools. "
+            "Stop this instance if it is running outside the installed service. An unregistered "
+            "instance's first backup needs --admission-directory outside the home and backup. "
+            "An incomplete directory is not a recovery point; an installed service may need attention.",
             file=sys.stderr,
         )
         return 1

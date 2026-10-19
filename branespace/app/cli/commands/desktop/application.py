@@ -6,6 +6,7 @@ import json
 import signal
 from pathlib import Path
 
+from branespace.app.runtime.custody import personal_backup
 from branespace.app.runtime.desktop import application, management, replacement, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.selection import paths_for
@@ -40,6 +41,8 @@ _REASONS = frozenset(
         "service_config_home_unsupported",
         "service_manager_unavailable",
         "service_lingering_unsupported",
+        "backup_failed",
+        "backup_postponed",
     }
 )
 
@@ -61,10 +64,13 @@ def register_app_parser(commands, *, add_home_argument) -> None:
             "resume",
             "replacement-plan",
             "replace-app",
+            "backup",
         ),
     )
     parser.add_argument("--resources", type=Path, required=True)
     parser.add_argument("--expected-update", help="Exact inspected app-update selection digest.")
+    parser.add_argument("--destination", type=Path, help="New backup directory.")
+    parser.add_argument("--native-tool-directory", type=Path)
     add_home_argument(parser)
     parser.set_defaults(func=run_app_command)
 
@@ -130,6 +136,27 @@ def run_app_command(args) -> int:
             if run_web_shell_pair(args):
                 raise DesktopServiceError("pairing_unavailable")
             result = {"state": "pairing_opened"}
+        elif args.action == "backup":
+            if args.destination is None:
+                raise DesktopServiceError("backup_failed")
+            try:
+                outcome = personal_backup.create_backup(
+                    home=paths.home,
+                    directory=args.destination.absolute(),
+                    native_tool_directory=(
+                        None
+                        if args.native_tool_directory is None
+                        else args.native_tool_directory.absolute()
+                    ),
+                    expected_spec=spec,
+                )
+            except personal_backup.BackupPostponed:
+                raise DesktopServiceError("backup_postponed") from None
+            except DesktopServiceError:
+                raise
+            except Exception:
+                raise DesktopServiceError("backup_failed") from None
+            result = {"state": "backup_retained", "service_state": outcome.service_state}
         else:
             if application.require_same_selection(paths, spec):
                 management.stop(paths)
