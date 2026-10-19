@@ -1,6 +1,5 @@
 """Protected fixed restore intent and irreversible replacement-entry observation."""
 
-import os
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -179,12 +178,13 @@ def list_restore_records(lease: HistoryAnchorLease):
     """Discover lost response identities without admitting any saved preparation."""
     lease._require()
     names = []
-    with os.scandir(lease._directory) as entries:
-        for entry in entries:
-            if entry.name.startswith("restore-") and entry.name.endswith(".json"):
-                names.append(entry.name[8:-5])
-                if len(names) > 1000:
-                    raise CoreStorageUnavailable("Restore intent inventory exceeds its bound.")
+    from branespace.bootstrap.storage.history_files import anchor_names
+
+    for name in anchor_names(lease._directory):
+        if name.startswith("restore-") and name.endswith(".json"):
+            names.append(name[8:-5])
+            if len(names) > 1000:
+                raise CoreStorageUnavailable("Restore intent inventory exceeds its bound.")
     records = tuple(read_restore_record(lease, name) for name in sorted(names))
     if any(record is None for record in records):
         raise CoreStorageUnavailable("Restore intent inventory changed.")

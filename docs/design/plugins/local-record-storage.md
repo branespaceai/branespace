@@ -16,12 +16,12 @@ encoding; reads no longer decode that encoding. SQLite, PostgreSQL, Oracle and
 MySQL also have actual CRM recovery evidence from disposable rehearsals. The native archive
 checks use fresh-schema test profiles; release fingerprints remain unchanged.
 
-SQL Server has selected-session field and operator-preparation wiring. Its
-generated record constraints pass 29 native cases, and its UTC timestamp expression
-returns the required whole-second format. The full fresh native database workflow
-has not run. Its admitted catalog fingerprint still predates the unified schema;
-complete native recovery and changing-catalog
-backup/restore remain unfinished. It has no serialized fallback. The existing
+SQL Server now also has disposable fresh-schema native recovery evidence, including
+restoration of native field values without decoding retained documents, removal of
+later layouts and reconstruction of missing historical layouts. The
+[SQL Server reconstruction checkpoint](../platforms/personal-desktop-lifecycle.md#rd-checkpoint-sql-server-native-record-reconstruction-2026-10-19)
+records exact commands, interruption coverage and limitations. Canonical release
+fingerprints remain unchanged; this is R&D evidence. It has no serialized fallback. The existing
 `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
 projection, separate from complete native business fields. Automatic idle-service
 schema preparation, plugin-owner normalization review, permanent record deletion

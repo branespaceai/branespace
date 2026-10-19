@@ -21,6 +21,12 @@ PAGE_SIZE = 100
 
 @contextmanager
 def private_archive_directory(path: Path):
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import private_directory
+
+        with private_directory(path) as directory:
+            yield directory
+        return
     descriptor = None
     try:
         if not path.is_absolute() or path.resolve(strict=True) != path:
@@ -239,6 +245,18 @@ def verify_objects(directory: Path, manifest: ObjectArchiveManifest):
 
 @contextmanager
 def _zip_archive(directory_descriptor, *, create=False):
+    if os.name == "nt":
+        from branespace.bootstrap.windows.streams import private_binary_file
+
+        try:
+            with (
+                private_binary_file(directory_descriptor, "objects.zip", create=create) as stream,
+                ZipFile(stream, "w" if create else "r", allowZip64=True) as archive,
+            ):
+                yield archive
+        except BadZipFile:
+            raise CoreStorageUnavailable("Backup ZIP is incomplete or corrupt.") from None
+        return
     flags = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
     flags |= os.O_RDWR | os.O_CREAT | os.O_EXCL if create else os.O_RDONLY
     descriptor = os.open("objects.zip", flags, 0o600, dir_fd=directory_descriptor)

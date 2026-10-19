@@ -8,7 +8,7 @@ from pathlib import Path
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
-def require_external_directory(home: Path, path: Path) -> None:
+def _require_external_path(home: Path, path: Path) -> None:
     if (
         not path.is_absolute()
         or path == home
@@ -16,6 +16,10 @@ def require_external_directory(home: Path, path: Path) -> None:
         or home.is_relative_to(path)
     ):
         raise CoreStorageUnavailable("History admission must be outside the Core home.")
+
+
+def require_external_directory(home: Path, path: Path) -> None:
+    _require_external_path(home, path)
     try:
         if path.resolve(strict=True) != path or home.resolve(strict=True) != home:
             raise CoreStorageUnavailable("History admission path custody is invalid.")
@@ -26,8 +30,22 @@ def require_external_directory(home: Path, path: Path) -> None:
 @contextmanager
 def anchor_directory(home: Path, path: Path, *, exclusive: bool, create: bool = False):
     """Keep the exact stable lock inode through the complete admitted operation."""
+    _require_external_path(home, path)
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import locked_directory
+
+        with locked_directory(
+            path,
+            filename="admission.lock",
+            exclusive=exclusive,
+            create=create,
+            create_directory=create,
+        ) as directory:
+            require_external_directory(home, path)
+            yield directory
+        return
     if os.name != "posix":
-        raise CoreStorageUnavailable("History admission requires a POSIX host.")
+        raise CoreStorageUnavailable("History admission is unavailable on this host.")
     import fcntl
 
     directory = lock = None
@@ -83,3 +101,17 @@ def anchor_directory(home: Path, path: Path, *, exclusive: bool, create: bool = 
             os.close(lock)
         if directory is not None:
             os.close(directory)
+
+
+def anchor_names(directory):
+    """Enumerate the retained directory, never reopen a caller-supplied path."""
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import WindowsBootstrapDirectory
+
+        if type(directory) is not WindowsBootstrapDirectory:
+            raise CoreStorageUnavailable("History admission custody is invalid.")
+        yield from directory.names()
+        return
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            yield entry.name

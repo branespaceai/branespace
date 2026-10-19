@@ -10088,3 +10088,60 @@ their separate native service evidence, not a new five-engine CLI qualification.
 Windows archive custody, native/UI backup controls, normal-update integration and
 the complete installed rehearsal remain. No performance benchmark, exhaustive
 suite, release repin, qualification, public deployment or dev-home modification ran.
+
+### R&D checkpoint: native Windows recovery files (2026-10-19)
+
+Windows recovery anchors now use retained private NTFS handles and native shared/
+exclusive locks. Recovery-intent enumeration uses that retained directory rather
+than reopening a pathname. Private backup directories are created exclusively;
+existing directories and destinations inside the home or admission directory are
+refused. ZIP64 creation, verification and extraction stream physical files without
+a per-file byte cap. Native object storage uses the existing `LocalObjectStore`
+interface, rejects links/alternate streams/nonprivate files, verifies content
+addresses and preserves already-published bytes after a lost acknowledgement.
+No relational data moves out of the selected database.
+
+Under the dedicated non-administrator Windows test account, the final command was:
+
+```text
+python.exe -B -m unittest discover
+  -s tests/integration/substrate/restore/windows -t . -v
+```
+
+Result: **24 passed in 3.590 seconds**. This includes real cross-process lock
+contention, paged directory enumeration, closed recovery intents, private archive
+creation, streamed physical-file round trips, duplicate/corrupt imports and lost
+publication acknowledgement. The disposable source bundle SHA-256 was
+`7f051108f087d2cf47e426bb80eaac9015b25ef10b73f16880aef4382740475f`;
+`attempt4.stderr.log` remains under the test account's
+`branespace-rnd/recovery-native-20261019` directory. Earlier successful runs covered
+15 anchor/archive cases and seven object cases; they are not counted again.
+The history-test file subsequently received formatting only.
+
+The focused local command passed **55 tests in 34.849 seconds**:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q
+  tests.integration.substrate.objects.test_object_store.LocalObjectStoreTests
+  tests.integration.substrate.objects.test_object_transfer
+  tests.integration.substrate.restore.custody.test_backup_objects
+  tests.integration.substrate.restore.sqlite.test_personal_cli.PersonalBackupCLITests
+  tests.architecture.application.test_backup_storage_boundary
+```
+
+The architecture module's `ImportReferenceTests` passed **21 tests** after rerunning
+with access to write its own disposable worktree fixtures; the initial sandbox
+denials were not product failures. An earlier broader object test selection exposed
+five obsolete migration-prefix digest checks. They required preserving the old
+split-storage schema, contrary to the owner-approved pre-release reset recorded in
+ADR-175 and the ownership audit, so those checks were removed. Current migration
+validation and fresh-database behavior checks remain. Scoped lint, formatting,
+structure and diff checks passed; review covered handle ownership, retained path
+identity, exclusive publication and uncertain outcomes.
+
+This completes the Windows physical-file/anchor slice, not Windows database backup.
+The public personal-backup service still refuses Windows until each selected
+adapter's native database archive and replacement path has corresponding evidence.
+Native/UI controls, idle schema preparation, update integration and the complete
+installed rehearsal remain. No performance benchmark, qualification, release
+repin, public deployment or modification of the owner's development database ran.

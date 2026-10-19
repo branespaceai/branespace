@@ -108,6 +108,30 @@ def _decode_name(data: bytes) -> str:
         raise OSError(_ERROR) from exc
 
 
+def directory_page_names(data: bytes) -> tuple[str, ...]:
+    """Decode one bounded FILE_ID_EXTD_DIR_INFO page from a retained handle."""
+    names, offset = [], 0
+    while True:
+        if offset + 88 > len(data):
+            raise OSError(_ERROR)
+        next_offset = int.from_bytes(data[offset : offset + 4], "little")
+        size = int.from_bytes(data[offset + 60 : offset + 64], "little")
+        end = offset + next_offset if next_offset else len(data)
+        if (
+            not 0 < size <= 510
+            or size % 2
+            or end > len(data)
+            or offset + 88 + size > end
+            or next_offset
+            and (next_offset % 8 or next_offset < 88)
+        ):
+            raise OSError(_ERROR)
+        names.append(_decode_name(data[offset + 88 : offset + 88 + size]))
+        if not next_offset:
+            return tuple(names)
+        offset += next_offset
+
+
 def require_unnamed_stream_page(data: bytes, *, directory: bool, size: int) -> None:
     """A regular artifact has exactly its unnamed data stream, never an ADS."""
     if len(data) < 24:
@@ -207,6 +231,20 @@ class WindowsBootstrapApi:
     def close(self, handle: int) -> None:
         if not self._close(handle):
             self._raise(self._last_error())
+
+    def names(self, handle: int):
+        restart = True
+        while True:
+            buffer = c.create_string_buffer(65536)
+            if not self._info(handle, 20 if restart else 19, buffer, len(buffer)):
+                error = self._last_error()
+                if error == 18:  # ERROR_NO_MORE_FILES
+                    return
+                self._raise(error)
+            restart = False
+            for name in directory_page_names(buffer.raw):
+                if name not in {".", ".."}:
+                    yield name
 
     def open(
         self,

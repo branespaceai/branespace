@@ -40,8 +40,15 @@ class LocalObjectStore:
     def __init__(self, *, root: Path) -> None:
         selected = Path(root).expanduser()
         self._root = selected if selected.is_absolute() else selected.absolute()
+        self._windows_store = None
+        if os.name == "nt":
+            from ..windows.store import WindowsLocalObjectStore
+
+            self._windows_store = WindowsLocalObjectStore(root=self._root)
 
     def put(self, content: bytes) -> StoredObject:
+        if self._windows_store is not None:
+            return self._windows_store.put(content)
         object_id = ObjectId.from_bytes(content)
         digest = object_id.value
         with _open_object_parent(
@@ -106,17 +113,23 @@ class LocalObjectStore:
 
     def export_to(self, object_id: ObjectId, destination) -> StoredObject:
         """Stream one verified object into a backup member."""
+        if self._windows_store is not None:
+            return self._windows_store.export_to(object_id, destination)
         from .transfer import export_object
 
         return export_object(self, object_id, destination)
 
     def import_from(self, object_id: ObjectId, source, *, size_bytes: int) -> StoredObject:
         """Restore one verified backup member without overwriting existing content."""
+        if self._windows_store is not None:
+            return self._windows_store.import_from(object_id, source, size_bytes=size_bytes)
         from .transfer import import_object
 
         return import_object(self, object_id, source, size_bytes=size_bytes)
 
     def get(self, object_id: ObjectId) -> bytes:
+        if self._windows_store is not None:
+            return self._windows_store.get(object_id)
         with _open_object_parent_for_read(self._root, object_id) as custody:
             parent_descriptor = custody.prefix_descriptor
             descriptor = _open_object_file_at(parent_descriptor, object_id)
@@ -134,6 +147,8 @@ class LocalObjectStore:
         return content
 
     def get_bounded(self, object_id: ObjectId, *, max_bytes: int) -> bytes | None:
+        if self._windows_store is not None:
+            return self._windows_store.get_bounded(object_id, max_bytes=max_bytes)
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int):
             raise ValueError("max_bytes must be an integer.")
         if max_bytes < 0:
@@ -158,6 +173,8 @@ class LocalObjectStore:
         return content
 
     def inspect_metadata(self, object_id: ObjectId) -> StoredObject:
+        if self._windows_store is not None:
+            return self._windows_store.inspect_metadata(object_id)
         with _open_object_parent_for_read(self._root, object_id) as custody:
             parent_descriptor = custody.prefix_descriptor
             descriptor = _open_object_file_at(parent_descriptor, object_id)
@@ -173,10 +190,14 @@ class LocalObjectStore:
         return StoredObject(object_id=object_id, size_bytes=size_bytes)
 
     def inspect(self, object_id: ObjectId) -> StoredObject:
+        if self._windows_store is not None:
+            return self._windows_store.inspect(object_id)
         content = self.get(object_id)
         return StoredObject(object_id=object_id, size_bytes=len(content))
 
     def exists(self, object_id: ObjectId) -> bool:
+        if self._windows_store is not None:
+            return self._windows_store.exists(object_id)
         try:
             with _open_object_parent_for_read(self._root, object_id) as custody:
                 parent_descriptor = custody.prefix_descriptor
@@ -195,6 +216,8 @@ class LocalObjectStore:
 
     def delete(self, object_id: ObjectId) -> bool:
         """Remove one exact local object without following filesystem links."""
+        if self._windows_store is not None:
+            return self._windows_store.delete(object_id)
 
         try:
             with _open_object_parent_for_read(self._root, object_id) as custody:

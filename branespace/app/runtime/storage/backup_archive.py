@@ -16,7 +16,6 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     CoreStoreIdentity,
 )
-from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
 
 from .backup_configuration import ConfigurationArchive
 from .backup_objects import ObjectArchiveManifest, capture_objects, private_archive_directory
@@ -225,6 +224,11 @@ def create_archive_directory(directory, home, anchor):
         raise CoreStorageUnavailable(
             "Backup archive must be a separate absolute private directory."
         )
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import create_private_directory
+
+        create_private_directory(directory)
+        return
     try:
         directory.mkdir(mode=0o700)
     except FileExistsError:
@@ -241,6 +245,8 @@ def create_archive_directory(directory, home, anchor):
 def prepare_backup_manifest(
     *, home, revision, history, captured, directory, boundary=None, configuration=None
 ):
+    from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
+
     if type(captured) is not CapturedCoreBackup:
         raise CoreStorageUnavailable("Storage capture did not return its declared contract.")
     fingerprint, retention = captured.fingerprint, captured.retention

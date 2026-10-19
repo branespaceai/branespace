@@ -57,11 +57,13 @@ def _private(api, handle):
     return facts
 
 
-def _new_directory(api, parent, name):
+def _new_directory(api, parent, name, *, exclusive=False):
     with api.security.descriptor("mutable") as descriptor:
         try:
             handle = api.open(parent, name, directory=True, create=True, descriptor=descriptor)
         except FileExistsError:
+            if exclusive:
+                raise
             handle = api.open(parent, name, directory=True, writable=True)
     try:
         _private(api, handle)
@@ -74,7 +76,7 @@ def _new_directory(api, parent, name):
 
 
 @contextmanager
-def _absolute(api, path: Path, *, create: bool = False):
+def _absolute(api, path: Path, *, create: bool = False, new_leaf: bool = False):
     """Retain all no-reparse ancestors; deny their rename throughout custody."""
     parts = _path_parts(path)
     with ExitStack() as stack:
@@ -83,17 +85,25 @@ def _absolute(api, path: Path, *, create: bool = False):
         previous_name = None
         for index, name in enumerate(parts):
             is_leaf = index == len(parts) - 1
-            try:
-                child = api.open(current, name, directory=True, writable=is_leaf)
-            except FileNotFoundError:
-                if not create or current is None:
-                    raise
-                # Reopen the exact parent with write rights before creation and
-                # flushing. Existing read-only ancestors require no mutation.
+            if new_leaf and is_leaf:
                 with api.opened(parent, previous_name, directory=True, writable=True) as writable:
                     if api.facts(writable).identity != api.facts(current).identity:
                         raise CoreStorageUnavailable(_ERROR) from None
-                    child = _new_directory(api, writable, name)
+                    child = _new_directory(api, writable, name, exclusive=True)
+            else:
+                try:
+                    child = api.open(current, name, directory=True, writable=is_leaf)
+                except FileNotFoundError:
+                    if not create or current is None:
+                        raise
+                    # Reopen the exact parent with write rights before creation
+                    # and flushing; existing ancestors need no mutation.
+                    with api.opened(
+                        parent, previous_name, directory=True, writable=True
+                    ) as writable:
+                        if api.facts(writable).identity != api.facts(current).identity:
+                            raise CoreStorageUnavailable(_ERROR) from None
+                        child = _new_directory(api, writable, name)
             stack.callback(api.close, child)
             parent, current, previous_name = current, child, name
             if index == 0:
@@ -101,6 +111,18 @@ def _absolute(api, path: Path, *, create: bool = False):
         api.local_volume(current)
         _private(api, current)
         yield current
+
+
+def create_private_directory(path: Path) -> None:
+    """Create one absent private leaf without adopting or creating its ancestors."""
+    api = WindowsBootstrapApi()
+    try:
+        with _absolute(api, path, new_leaf=True):
+            pass
+    except FileExistsError:
+        raise CoreStorageUnavailable("Backup requires a new archive directory.") from None
+    except OSError as exc:
+        raise CoreStorageUnavailable(_ERROR) from exc
 
 
 def ensure_private_home(home: Path, directories: tuple[str, ...]) -> None:
@@ -140,6 +162,13 @@ class WindowsBootstrapDirectory:
     def flush(self):
         self.require()
         self.api.flush(self.handle)
+
+    def names(self):
+        self.require()
+        for name in self.api.names(self.handle):
+            _component(name)
+            yield name
+        self.require()
 
     def read(self, filename: str, max_bytes: int) -> bytes | None:
         self.require()
