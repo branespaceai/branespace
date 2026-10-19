@@ -14,11 +14,11 @@ from branespace.app.services.extensions.views.catalog import (
     activated_plugin_view_type_value,
     project_activated_plugin_view_types,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.extensions.plugin_views import PLUGIN_VIEW_RESULT_BRANE_TYPE
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
@@ -145,8 +145,8 @@ class ToolViewResultService:
                     continue
                 canonical = require_function_tool_turn(turn)
                 self._require_conversation(session, canonical.conversation_id)
-                stored = LocalObjectStore(root=self.home / "objects").put(content)
-                session.plugin_view_results.capture(
+                stored = StoredObject(ObjectId.from_bytes(content), len(content))
+                event = session.plugin_view_results.capture(
                     scope=scope,
                     principal_scope=principal,
                     expected=settled,
@@ -154,6 +154,13 @@ class ToolViewResultService:
                     binding=binding,
                     stored=stored,
                 )
+                if event is not None:
+                    session.structured_content.publish(
+                        brane_id=event.payload["result_id"],
+                        schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                        content=content,
+                        scope=scope,
+                    )
                 self._require_current(session, scope)
 
     def _eligible(self, session, event, views):
@@ -262,14 +269,18 @@ class ToolViewResultService:
         )
         with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
             event, offer = self._selected_result(session, **selector)
-        raw = LocalObjectStore(root=self.home / "objects").get_bounded(
-            ObjectId(event.payload["content_object_id"]), max_bytes=MAX_PRESENTATION_BYTES
-        )
+            raw = session.structured_content.read(
+                brane_id=event.payload["result_id"],
+                schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                object_id=ObjectId(event.payload["content_object_id"]),
+                max_bytes=MAX_PRESENTATION_BYTES,
+            )
+            self._require_current(session)
         if raw is None or len(raw) != event.payload["content_size_bytes"]:
             raise ValueError("presentation_result_content_unavailable")
         data = parse_bounded_json(raw.decode("utf-8"), maximum_bytes=MAX_PRESENTATION_BYTES)
-        # Object I/O must not retain a database snapshot. Recheck the capture,
-        # private scope and renderer together in fresh state before disclosure.
+        # Parsing holds no database snapshot. Recheck the capture, private scope
+        # and renderer together in fresh state before disclosure.
         with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
             current, _ = self._selected_result(session, **selector)
             if current != event:

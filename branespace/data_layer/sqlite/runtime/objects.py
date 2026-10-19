@@ -20,6 +20,7 @@ from branespace.data_layer.sqlite.substrate.identity.store import (
 )
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.tool_results.content import capture_tool_result_relations
 from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
 from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
@@ -210,6 +211,25 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         ownership=ownership,
         limit=MAX_OBJECT_REFERENCES,
     )
+    tool_results = capture_tool_result_relations(
+        snapshot,
+        result_ids=tuple(
+            row["id"]
+            for row in connection.execute(
+                "SELECT id FROM branes WHERE brane_type='core.plugin_view_result.v1' ORDER BY id LIMIT ?",
+                (MAX_OBJECT_REFERENCES + 1,),
+            ).fetchall()
+        ),
+        branes=branes,
+        events=events,
+        relations=relations,
+        ownership=ownership,
+        content_store=content_store,
+        load_owner=lambda identity: connection.execute(
+            "SELECT * FROM resource_ownerships WHERE resource_id=?", (identity,)
+        ).fetchone(),
+        limit=MAX_OBJECT_REFERENCES,
+    )
     rows = connection.execute(
         "SELECT DISTINCT relation_id FROM relation_participants WHERE target_type='object' "
         "ORDER BY relation_id LIMIT ?",
@@ -220,8 +240,12 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
     roster, owners, messages, input_receipts = set(), {}, set(), set()
     admitted_content, input_schemas = set(), {}
     seen_record_relations, seen_artifact_relations, seen_schedule_relations = set(), set(), set()
+    seen_tool_results = set()
     for row in rows:
         snapshot.require_active()
+        if row["relation_id"] in tool_results:
+            seen_tool_results.add(row["relation_id"])
+            continue
         if row["relation_id"] in artifact_objects:
             seen_artifact_relations.add(row["relation_id"])
             roster.add(artifact_objects[row["relation_id"]])
@@ -427,6 +451,8 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
                     "Backup input database content is unavailable."
                 ) from None
         admitted_content.add((conversation_id, object_id))
+    if seen_tool_results != tool_results:
+        raise CoreStorageUnavailable("Backup tool-result content graph is incomplete.")
     if seen_artifact_relations != set(artifact_objects):
         raise CoreStorageUnavailable("Backup artifact content relation is unavailable.")
     if seen_schedule_relations != schedule_objects:

@@ -1157,3 +1157,76 @@ reconciliation was run. The private migration backend still has other legacy
 test consumers and is not yet deleted. This is focused SQLite R&D evidence,
 not native multi-engine or release qualification. No live-home, main-checkout,
 plugin-checkout, package or publication state changed.
+
+## Tool-result snapshots in the selected database — 2026-10-19
+
+A real typed-worker reproduction found another structured-content split:
+`ToolViewResultService` retained its presentation JSON in `objects/`, while its
+canonical capture and provenance lived in the selected database. Reading the
+same digest through the selected structured-content port failed. A separate
+reproduction showed backup rejecting the result's object-reference contract and
+conversation deletion retaining the result brane. These failures are preserved
+in `/private/tmp/brane-tool-result-storage-before.log` and
+`/private/tmp/brane-tool-result-lifecycle-before.log`.
+
+Capture now publishes the exact presentation bytes through
+`StructuredContentStore` in the same transaction as its result brane, event and
+provenance. Reads use that interface in the selected snapshot, then renew owner,
+history and renderer checks before disclosure. Missing database content does
+not fall back to a file, and a failed capture never replays the settled tool.
+This applies ADR-175's accepted selected-database ownership; no new store,
+permission, plugin contract, DDL or compatibility path is introduced.
+
+All five native adapters account for the verified result graph and database body
+during backup, without adding it to the physical-file archive. Conversation
+deletion removes its result branes and references in the same transaction.
+Existing database constraints reclaim the body only after its last reference;
+content-free capture history remains. Physical artifacts keep their separate
+file-store ownership. The existing bounded presentation contract is unchanged.
+
+Focused verification used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python
+-B -m unittest` from the isolated worktree:
+
+- `tests.integration.extensions.plugin_views.test_selected_tool_results.SQLiteCapturedToolResultTests`:
+  13 initial cases passed in 60.141 seconds. Four subsequent lifecycle cases
+  passed in 19.612 seconds, covering shared-body preservation, deletion rollback,
+  damaged backup refusal and full native backup/recovery. The overlapping backup
+  case was extended to include restoration; it is not an additional distinct test.
+- The same module's `PostgreSQLCapturedToolResultTests`: 12 initial real-worker
+  cases passed in 145.849 seconds; the new native roster/shared-body/rollback
+  cases passed separately (3 in 35.748 seconds).
+- SQLite's new native-roster case plus
+  `tests.architecture.plugins.test_accepted_sandboxed_plugin_view_adr.ToolResultStorageBoundaryTests`,
+  `tests.architecture.application.test_backup_storage_boundary`, and the
+  `ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces`
+  and `test_kernel_does_not_import_concrete_layers` methods in
+  `tests.architecture.repository.test_import_and_core_boundaries`: 12 passed in
+  5.679 seconds.
+- `tests.integration.extensions.plugin_views.test_tool_result_content_lifecycle`:
+  its `SQLiteResultContentTests`, `PostgreSQLResultContentTests`,
+  `OracleResultContentTests`, `MySQLResultContentTests` and
+  `SQLServerResultContentTests` each passed against its real native engine.
+  This smaller test uses a synthetic capture graph to exercise populated native
+  inventory, body/reference custody, deletion and the resulting empty inventory;
+  it does not claim a full worker run on the latter three engines.
+
+The SQL Server client's first attempt lacked an unrelated HTTP-test dependency;
+that dependency was removed from the fixture before the successful run. Existing
+application dependencies were not changed. Native runs used disposable containers
+or uniquely owned Oracle test schemas; cleanup completed. Logs are under
+`/private/tmp/brane-tool-result-*`. There are 48 distinct passing cases across
+these focused selections, not an exhaustive suite or release qualification.
+
+The final challenge pass covered same-transaction publication, duplicate and
+uncertain capture outcomes, disclosure after revocation, foreign history, shared
+content, deletion rollback, missing graph/body backup refusal and restored data.
+Scoped Ruff, format, diff and unchanged structure checks passed. The new shared
+adapter helper leaves `data_layer` at 14 immediate entries. A focused native test
+module was added; global test inventory/digest reconciliation was not run.
+
+The runtime has no remaining consumer of the private plugin SQLite migration
+backend, but 18 legacy test/support modules still import it; retirement is still
+open. The standalone Adobe PDF/Mailopoly/Zoom operation-ledger conversion remains
+pending architecture approval. Browser-coordinated schema preparation and the
+complete installed update/recovery rehearsal also remain. No benchmark,
+compatibility import, release artifact, public deployment or dev-home reset ran.

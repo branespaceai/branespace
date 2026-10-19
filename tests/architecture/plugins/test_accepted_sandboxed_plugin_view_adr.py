@@ -241,3 +241,6 @@ class ToolResultStorageBoundaryTests(unittest.TestCase):
             for imported in imported_module_names(Path(module.__file__)):
                 self.assertFalse(imported.startswith("branespace.data_layer"), imported)
                 self.assertFalse(imported.startswith("branespace.app.runtime.storage"), imported)
+                self.assertFalse(
+                    imported.startswith("branespace.bootstrap.adapters.object_store"), imported
+                )

@@ -8,6 +8,7 @@ from branespace.data_layer.sqlite.agents.pending_inputs.managed import (
 )
 from branespace.data_layer.sqlite.runtime.exclusions import cleanup_cutoff
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.tool_results.content import deletion_result_inventory
 from branespace.kernel.domain.agents.sessions.deletion import (
     TURN_DELETION_EVENT_TYPES,
     AgentSessionDeletionProjection,
@@ -183,7 +184,8 @@ class SQLiteAgentSessionDeletionStore:
         # Canonical revisions retain content even when historical relations need repair.
         input_objects = self._pending_content_inventory(session_id, scope=scope)
         content_object_ids = tuple(dict.fromkeys((*content_object_ids, *input_objects)))
-        owned_brane_ids = (session_id, *turn_ids, *message_ids, *input_ids)
+        result_ids, result_objects = self._tool_result_inventory(session_id)
+        owned_brane_ids = (session_id, *turn_ids, *message_ids, *input_ids, *result_ids)
         relation_ids = self._relations_touching_branes(owned_brane_ids)
 
         self._connection.executemany(
@@ -241,17 +243,23 @@ class SQLiteAgentSessionDeletionStore:
         )
         self._connection.executemany(
             "DELETE FROM structured_content_references WHERE brane_id = ?",
-            ((brane_id,) for brane_id in (*input_ids, *message_ids, *turn_ids, session_id)),
+            (
+                (brane_id,)
+                for brane_id in (*result_ids, *input_ids, *message_ids, *turn_ids, session_id)
+            ),
         )
         self._connection.executemany(
             "DELETE FROM branes WHERE id = ?",
-            ((brane_id,) for brane_id in (*input_ids, *message_ids, *turn_ids, session_id)),
+            (
+                (brane_id,)
+                for brane_id in (*result_ids, *input_ids, *message_ids, *turn_ids, session_id)
+            ),
         )
         return AgentSessionDeletionProjection(
             session_id=session_id,
             turn_count=len(turn_ids),
             message_count=len(message_ids),
-            content_object_count=len(content_object_ids),
+            content_object_count=len(set(content_object_ids) | result_objects),
         )
 
     def pending_cleanup_authorities(self, *, scope, limit=100):
@@ -503,4 +511,17 @@ class SQLiteAgentSessionDeletionStore:
         )
         return pending_input_content_inventory(
             conversation_id, rows=rows, events=events, actor_ids=actors
+        )
+
+    def _tool_result_inventory(self, conversation_id):
+        rows = self._connection.execute(
+            "SELECT e.*, b.id AS live_result_id FROM events e JOIN branes b ON "
+            "b.source_event_id=e.id WHERE b.brane_type='core.plugin_view_result.v1' AND "
+            "e.event_type='plugin.view_result.captured.v1' AND "
+            "e.source='kernel.plugin_view_results' AND json_extract(e.payload_json, "
+            "'$.conversation_id') = ? ORDER BY e.sequence",
+            (conversation_id,),
+        ).fetchall()
+        return deletion_result_inventory(
+            rows, decode_event=event_from_row, conversation_id=conversation_id
         )

@@ -147,6 +147,179 @@ class PostgreSQLToolResultTests(SelectedToolResultContract, unittest.TestCase):
 
 
 class CapturedToolResultContract(ToolResultFixture):
+    def content_store_type(self):
+        with self.reopen().session(readonly=True) as session:
+            return type(session.structured_content)
+
+    def test_native_roster_accounts_for_database_snapshot(self):
+        from types import SimpleNamespace
+
+        self.run_result()
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            snapshot = SimpleNamespace(
+                _connection=session._connection,
+                _transactions=session.transactions,
+                require_active=session._require_read_participants,
+            )
+            self.assertEqual(self.capture_roster(snapshot), ())
+
+    def test_snapshot_is_retained_in_the_selected_database(self):
+        self.run_result()
+        _, event, _ = self.result_facts()
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            content = session.structured_content.read(
+                brane_id=event.payload["result_id"],
+                schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                object_id=ObjectId(event.payload["content_object_id"]),
+                max_bytes=32768,
+            )
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        self.assertEqual(content, canonical_json_bytes(PRESENTATION))
+        self.assertFalse(any(path.is_file() for path in (self.home / "objects").rglob("*")))
+
+    def test_conversation_deletion_removes_its_snapshot_and_retains_capture_history(self):
+        from branespace.kernel.domain.substrate.objects import ObjectNotFoundError
+
+        turn = self.run_result()
+        _, event, _ = self.result_facts()
+        command = dict(
+            session_id=turn.conversation_id,
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+        )
+        self.sessions.archive_session(**command, idempotency_key="archive-result")
+        self.sessions.delete_archived_session(**command, idempotency_key="delete-result")
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.branes.get_brane(event.payload["result_id"]))
+            self.assertIsNone(session.relations.get_relation(event.payload["result_id"]))
+            self.assertEqual(session.events.get_event(event.id), event)
+            with self.assertRaises(ObjectNotFoundError):
+                session.structured_content.read(
+                    brane_id=event.payload["result_id"],
+                    schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                    object_id=ObjectId(event.payload["content_object_id"]),
+                    max_bytes=32768,
+                )
+        self.assertEqual(len(self.source.requests()), 2)
+
+    def test_conversation_deletion_preserves_another_reference_to_the_same_body(self):
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        turn = self.run_result()
+        _, event, _ = self.result_facts()
+        other = str(uuid4())
+        with self.reopen().session() as session, session.transaction() as scope:
+            fact = session.events.append(
+                event_type="test.independent_snapshot", source="test", actor_id=None, payload={}
+            )
+            session.branes.create_brane(
+                brane_id=other, brane_type="test.snapshot", source_event_id=fact.id
+            )
+            session.structured_content.publish(
+                brane_id=other,
+                schema_id="test.snapshot",
+                content=canonical_json_bytes(PRESENTATION),
+                scope=scope,
+            )
+        command = dict(
+            session_id=turn.conversation_id,
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+        )
+        self.sessions.archive_session(**command, idempotency_key="archive-shared-result")
+        self.sessions.delete_archived_session(**command, idempotency_key="delete-shared-result")
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.branes.get_brane(event.payload["result_id"]))
+            self.assertEqual(
+                session.structured_content.read(
+                    brane_id=other,
+                    schema_id="test.snapshot",
+                    object_id=ObjectId(event.payload["content_object_id"]),
+                    max_bytes=32768,
+                ),
+                canonical_json_bytes(PRESENTATION),
+            )
+
+    def test_deletion_rollback_keeps_snapshot_and_conversation_together(self):
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        turn = self.run_result()
+        _, event, _ = self.result_facts()
+        command = dict(
+            session_id=turn.conversation_id,
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+        )
+        self.sessions.archive_session(**command, idempotency_key="archive-rollback-result")
+        with self.reopen().session() as session:
+            store_type = type(session.deletions)
+        remove = store_type.delete_archived_session
+
+        def fail_after_removal(store, **values):
+            remove(store, **values)
+            raise RuntimeError("injected deletion rollback")
+
+        with (
+            patch.object(store_type, "delete_archived_session", fail_after_removal),
+            self.assertRaises(RuntimeError),
+        ):
+            self.sessions.delete_archived_session(
+                **command, idempotency_key="delete-rollback-result"
+            )
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNotNone(session.branes.get_brane(event.payload["result_id"]))
+            self.assertIsNotNone(session.branes.get_brane(turn.conversation_id))
+            self.assertEqual(
+                session.structured_content.read(
+                    brane_id=event.payload["result_id"],
+                    schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                    object_id=ObjectId(event.payload["content_object_id"]),
+                    max_bytes=32768,
+                ),
+                canonical_json_bytes(PRESENTATION),
+            )
+
+    def test_missing_database_snapshot_never_falls_back_to_a_file(self):
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        turn = self.run_result()
+        client, service = self.result_client()
+        (offer,) = service.list(conversation_id=turn.conversation_id)["items"]
+        _, event, _ = self.result_facts()
+        LocalObjectStore(root=self.home / "objects").put(canonical_json_bytes(PRESENTATION))
+        with self.reopen().session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(
+                brane_id=event.payload["result_id"], scope=scope
+            )
+        with patch.object(
+            LocalObjectStore, "get_bounded", side_effect=AssertionError("File fallback")
+        ) as file_read:
+            response = client.post(
+                "/api/v1/plugin-view-results/read",
+                headers=AUTHORIZATION,
+                json=dict(
+                    conversation_id=turn.conversation_id,
+                    result_id=offer["result_id"],
+                    source_binding_digest=offer["source_binding_digest"],
+                    view={
+                        key: offer["view"][key]
+                        for key in (
+                            "declaring_plugin_id",
+                            "plugin_version",
+                            "view_type_id",
+                            "declaration_digest",
+                            "manifest_digest",
+                            "activation_lifecycle_revision",
+                            "runtime_artifact_revision",
+                        )
+                    },
+                ),
+            )
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertNotIn("rows", response.text)
+            file_read.assert_not_called()
+
     def test_actual_worker_capture_reopen_http_display_and_feedback(self):
         turn = self.run_result()
         client, service = self.result_client()
@@ -298,7 +471,7 @@ class CapturedToolResultContract(ToolResultFixture):
                 scope=scope, **(values | {"principal_scope": other})
             )
         with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("foreign bytes")
+            self.content_store_type(), "read", side_effect=AssertionError("foreign bytes")
         ) as content:
             response = client.get(
                 "/api/v1/plugin-view-results",
@@ -373,7 +546,9 @@ class CapturedToolResultContract(ToolResultFixture):
         )
         self.assertEqual(len(self.source.requests()), 2)
 
-    def test_renderer_disabled_during_object_read_prevents_content_release(self):
+    def test_renderer_disabled_after_snapshot_read_prevents_content_release(self):
+        from branespace.app.services.extensions.views import tool_results
+
         turn = self.run_result()
         client, service = self.result_client()
         (offer,) = service.list(conversation_id=turn.conversation_id)["items"]
@@ -394,10 +569,10 @@ class CapturedToolResultContract(ToolResultFixture):
                 )
             },
         )
-        original, disabled = LocalObjectStore.get_bounded, []
+        original, disabled = tool_results.parse_bounded_json, []
 
-        def revoke_before_return(store, *args, **kwargs):
-            raw = original(store, *args, **kwargs)
+        def revoke_before_return(*args, **kwargs):
+            data = original(*args, **kwargs)
             disable_plugin(
                 home=self.home,
                 plugin_id=offer["view"]["declaring_plugin_id"],
@@ -406,9 +581,9 @@ class CapturedToolResultContract(ToolResultFixture):
                 storage_provider=self.reopen(),
             )
             disabled.append(True)
-            return raw
+            return data
 
-        with patch.object(LocalObjectStore, "get_bounded", revoke_before_return):
+        with patch.object(tool_results, "parse_bounded_json", revoke_before_return):
             response = client.post(
                 "/api/v1/plugin-view-results/read", headers=AUTHORIZATION, json=body
             )
@@ -418,7 +593,7 @@ class CapturedToolResultContract(ToolResultFixture):
         self.assertEqual(service.list(conversation_id=turn.conversation_id)["items"], [])
         self.assertEqual(len(self.source.requests()), 2)
 
-    def run_capture_failure(self, *, unknown):
+    def run_capture_failure(self, *, unknown, body_failure=False):
         original = ToolViewResultService.capture
         injected = []
 
@@ -446,6 +621,18 @@ class CapturedToolResultContract(ToolResultFixture):
 
                             with patch.object(session, "transaction", lose_acknowledgement):
                                 yield session
+                        elif body_failure:
+                            publish = session.structured_content.publish
+
+                            def fail_after_content(**values):
+                                publish(**values)
+                                injected.append("body_write")
+                                raise RuntimeError("synthetic content failure")
+
+                            with patch.object(
+                                session.structured_content, "publish", fail_after_content
+                            ):
+                                yield session
                         else:
 
                             def fail_graph(**values):
@@ -464,7 +651,9 @@ class CapturedToolResultContract(ToolResultFixture):
 
         with patch.object(ToolViewResultService, "capture", capture):
             self.run_result()
-        self.assertEqual(injected, ["commit_ack" if unknown else "graph_write"])
+        self.assertEqual(
+            injected, ["commit_ack" if unknown else "body_write" if body_failure else "graph_write"]
+        )
         _, service = self.result_client()
         offers = service.list(conversation_id=self.result_turn.conversation_id)["items"]
         self.assertEqual(len(offers), 1 if unknown else 0)
@@ -482,6 +671,7 @@ class CapturedToolResultContract(ToolResultFixture):
                 len(session.runtime.read_moves_for_run(run_id=self.result_turn.run_id, limit=10)), 3
             )
         self.assertEqual(len(self.source.requests()), 2)
+        self.assertFalse(any(path.is_file() for path in (self.home / "objects").rglob("*")))
         return settlements
 
     def test_capture_rollback_preserves_tool_settlement_without_replay(self):
@@ -490,18 +680,158 @@ class CapturedToolResultContract(ToolResultFixture):
     def test_lost_capture_commit_acknowledgement_never_replays_the_tool(self):
         self.run_capture_failure(unknown=True)
 
+    def test_failed_content_publication_rolls_back_capture_without_replaying_tool(self):
+        from branespace.kernel.domain.substrate.objects import ObjectNotFoundError
+
+        published = []
+        content_type = self.content_store_type()
+        original = content_type.publish
+
+        def observed(store, **values):
+            result = original(store, **values)
+            published.append((values["brane_id"], result.object_id))
+            return result
+
+        with patch.object(content_type, "publish", observed):
+            self.run_capture_failure(unknown=False, body_failure=True)
+        captures = [
+            (brane, object_id)
+            for brane, object_id in published
+            if object_id == ObjectId.from_bytes(b'{"rows":[{"value":7}]}')
+        ]
+        self.assertEqual(len(captures), 1)
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            brane, object_id = captures[0]
+            self.assertIsNone(session.branes.get_brane(brane))
+            with self.assertRaises(ObjectNotFoundError):
+                session.structured_content.read(
+                    brane_id=brane,
+                    schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                    object_id=object_id,
+                    max_bytes=32768,
+                )
+
 
 class SQLiteCapturedToolResultTests(CapturedToolResultContract, unittest.TestCase):
+    from branespace.data_layer.sqlite.runtime.objects import capture_object_roster
+
+    capture_roster = staticmethod(capture_object_roster)
+
     def setUp(self):
         self.setup_result(test_profile.SQLiteProfileTests.setUp)
 
     reopen = test_profile.SQLiteProfileTests.reopen
+
+    def test_backup_retains_snapshot_in_database_without_a_physical_object(self):
+        import tempfile
+        from contextlib import closing
+        from pathlib import Path
+
+        from branespace.app.services.backups.personal import create_personal_backup
+        from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        self.run_result()
+        _, event, _ = self.result_facts()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        archive = root / "archive"
+        manifest = create_personal_backup(
+            home=self.home, directory=archive, admission_directory=root / "admission"
+        )
+        self.assertEqual(manifest.objects.object_count, 0)
+        with closing(connect_readonly_database(archive / "core.dump")) as copied:
+            row = copied.execute(
+                "SELECT o.payload_text FROM structured_content_objects o "
+                "JOIN structured_content_references r ON r.object_id=o.object_id "
+                "WHERE r.brane_id=? AND r.schema_id=? AND r.object_id=?",
+                (
+                    event.payload["result_id"],
+                    PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                    event.payload["content_object_id"],
+                ),
+            ).fetchone()
+            self.assertEqual(row[0].encode(), canonical_json_bytes(PRESENTATION))
+        from branespace.app.services.backups.personal_restore import (
+            apply_personal_restore,
+            prepare_personal_restore,
+        )
+
+        prepared = prepare_personal_restore(
+            home=self.home, backup_directory=archive, safety_directory=root / "safety"
+        )
+        restored = apply_personal_restore(
+            home=self.home,
+            restore_id=prepared.intent.restore_id,
+            review_digest=prepared.intent.review_ack_digest,
+        )
+        self.assertEqual(restored.phase, "settled")
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.structured_content.read(
+                    brane_id=event.payload["result_id"],
+                    schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                    object_id=ObjectId(event.payload["content_object_id"]),
+                    max_bytes=32768,
+                ),
+                canonical_json_bytes(PRESENTATION),
+            )
+
+    def test_backup_rejects_missing_snapshot_body_or_provenance(self):
+        import tempfile
+        from pathlib import Path
+
+        from branespace.app.services.backups.personal import create_personal_backup
+        from branespace.data_layer.sqlite.database.manager import database_path
+        from branespace.kernel.domain.substrate.objects import ObjectNotFoundError
+
+        self.run_result()
+        _, event, _ = self.result_facts()
+        # Restore the body before testing the independent missing-relation case.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = database_path(self.home)
+        for corruption in ("missing-body", "missing-relation"):
+            with self.subTest(corruption=corruption):
+                with sqlite3.connect(path) as connection:
+                    connection.execute("PRAGMA foreign_keys=ON")
+                    if corruption == "missing-body":
+                        connection.execute(
+                            "DELETE FROM structured_content_references WHERE brane_id=?",
+                            (event.payload["result_id"],),
+                        )
+                    else:
+                        connection.execute(
+                            "DELETE FROM relations WHERE id=?", (event.payload["result_id"],)
+                        )
+                archive = root / corruption
+                with self.assertRaises((CoreStorageUnavailable, ObjectNotFoundError)):
+                    create_personal_backup(
+                        home=self.home,
+                        directory=archive,
+                        admission_directory=root / (corruption + "-admission"),
+                    )
+                self.assertFalse((archive / "manifest.json").exists())
+                if corruption == "missing-body":
+                    from branespace.kernel.domain.capabilities.contract_encoding import (
+                        canonical_json_bytes,
+                    )
+
+                    with self.reopen().session() as session, session.transaction() as scope:
+                        session.structured_content.publish(
+                            brane_id=event.payload["result_id"],
+                            schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
+                            content=canonical_json_bytes(PRESENTATION),
+                            scope=scope,
+                        )
 
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLCapturedToolResultTests(CapturedToolResultContract, unittest.TestCase):
+    from branespace.data_layer.postgresql.database.object_manifest import capture_object_roster
+
+    capture_roster = staticmethod(capture_object_roster)
+
     def setUp(self):
         self.setup_result(test_profile.PostgreSQLProfileTests.setUp)
 

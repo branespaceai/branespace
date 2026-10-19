@@ -26,7 +26,9 @@ class PluginViewResultStore(Protocol):
 
         The conversation must belong to the principal. Standalone Runs produce
         no capture. Exact duplicates return the original fact; conflicts fail.
-        Content bytes remain in the separately owned object store.
+        The caller publishes the exact bytes through StructuredContentStore,
+        bound to the returned result brane, in this same writer transaction.
+        This port retains provenance; it grants no file-store authority.
         """
         ...
 
