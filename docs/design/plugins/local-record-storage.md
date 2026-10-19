@@ -25,9 +25,10 @@ fingerprints remain unchanged; this is R&D evidence. It has no serialized fallba
 `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
 projection, separate from complete native business fields. Native CLI activation
 now coordinates idle-service schema preparation through the existing preparation
-and exclusive-maintenance gates. Browser-triggered coordination, real OS-manager
-rehearsal, plugin-owner normalization review, permanent record deletion and the
-complete disposable installation/update/recovery workflow remain open.
+and exclusive-maintenance gates. The current CRM/ERP field review is recorded
+below. Browser-triggered coordination, real OS-manager rehearsal and the complete
+disposable installation/update/recovery workflow remain open. Logical deletion is
+implemented; physical erasure remains outside ADR-150's accepted contract.
 
 The initial audit of official plugin commit
 `95e152f568246b74e8f56c3da6d28b28c5bc6c6c` found these consumers:
@@ -96,6 +97,54 @@ No business uniqueness rule is inferred from a label such as `sku`,
 `invoice_number` or `email`. The existing demonstrations do not promise such
 uniqueness. Explicit candidate keys and foreign keys establish the declared model;
 new business rules require their owner's declared schema change.
+
+### Current CRM/ERP field review — 2026-10-19
+
+Reviewed official plugin commit `17d5b3e`, including both manifests, their
+`AGENTS.md`/README domain definitions, CRM report construction and both DML delete
+dispatchers. The review concerns these demonstration models, not an inferred
+accounting, deduplication or enterprise business model.
+
+The stable record identity identifies an entity; `version_id` and
+`(record_id, revision)` are candidate keys of its immutable field row. Scalar
+business facts depend on that version. Owned nested objects retain that key;
+ordered collections add their positions to the parent key and use parent foreign
+keys. Optional-presence markers preserve absence independently of empty or null
+values. They are encoding metadata, not independent business entities.
+
+| Declared records | Dependencies and references reviewed |
+| --- | --- |
+| CRM account and contact | Account/contact attributes belong to their own versions. A contact references its primary account; it does not copy account attributes. Email and phone are attributes, not declared candidate keys. |
+| CRM contact/account relationship | The relationship is an independently versioned role/status record with both target foreign keys. No uniqueness of a contact/account pair is promised. |
+| CRM opportunity and activity | Explicit references identify the related account, contact or opportunity. Their own stage, amount, probability, due date and notes are independently supplied facts; no inferred equality of the referenced accounts is imposed. |
+| CRM saved report | Query conditions, operands, ordering, selected fields and result order use typed child rows. Each result references the exact contact revision. Captured labels and summaries are explicitly named historical projections (`crm.contact.summary.v1`), constructed in `crm_dml/reports.py`; they do not replace contact truth or claim a transactionally complete query. |
+| ERP partner, item and warehouse | Each owns its descriptive attributes. Partner/SKU/warehouse codes are not declared unique. Item prices and default reorder values are supplied facts. |
+| ERP stock position | Item and warehouse foreign keys identify its subjects. Quantity, bin and position-specific reorder value belong to the position; the latter is not a duplicated derived item default. The demo promises no unique item/warehouse/bin business key. |
+| ERP order and line | Lines reference their order, item and optional warehouse. Quantity and agreed unit price belong to each line, not to the current item price. Line numbers have no promised uniqueness constraint. |
+| ERP invoice and payment | Invoice partner/order and payment invoice references remain explicit. Invoice totals, status and payment amounts are supplied register facts. The demo implements no accounting settlement or rule deriving invoice partner/currency/total from its order. |
+
+No additional functional dependencies follow from these currently declared
+business rules. Adding a uniqueness, posting or settlement rule would require
+the plugin owner to declare and enforce it; field names alone cannot establish
+such a rule. Historical report projections and generic display/semantic indexes
+remain explicitly derived state under the event/projection model. They are not
+evidence that every stored projection is a canonical 3NF business relation.
+
+An inert declaration/DDL-plan review through `load_plugin_manifest`,
+`compile_record_layout`, `materialization_layouts` and each adapter's
+`record_schema_objects` passed for all 14 types. CRM has 23 field/child tables and
+nine declared references; ERP has 14 and nine. Native object names were unique
+within and across both plugins for SQLite, PostgreSQL, Oracle, MySQL and SQL
+Server. This read-only check executed no SQL and is not an additional native
+database or release qualification result. Existing native write/reference/
+recovery checkpoints supply that separate behavior evidence.
+
+Both plugins already map their legitimate DML `delete` operation to the public
+`DomainRecordServiceV1.tombstone` operation. It removes the record from active
+results while retaining immutable history and inbound historical references.
+The selected database commits the lifecycle event, current projection and
+idempotency outcome together. Permanent purge is not needed to close this storage
+placement change and must not be added silently as a different deletion policy.
 
 ## Native preparation and activation
 
