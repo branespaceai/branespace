@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from .files import DesktopServiceError, directory, json_bytes
+from .inputs import directory as application_directory
 
 MAX_ENTRIES = 100_000
 MAX_BYTES = 8 * 1024**3
@@ -26,6 +27,22 @@ def fingerprint(root: Path, *, flush: bool = False) -> str:
     isolate a hostile process running as the same OS user.
     """
     directory(root)
+    return _fingerprint(root, owner=os.getuid(), flush=flush)
+
+
+def shared_fingerprint(root: Path) -> str:
+    """Read the native Linux owner's immutable tree without granting writes.
+
+    Package coordination retains native custody separately. Matching this digest
+    proves bytes/ownership only, never download authenticity or idle consumers.
+    """
+    if sys.platform != "linux":
+        raise DesktopServiceError("invalid_app_bundle")
+    application_directory(root)
+    return _fingerprint(root, owner=0, flush=False)
+
+
+def _fingerprint(root: Path, *, owner: int, flush: bool) -> str:
     digest = hashlib.sha256()
     count = total = 0
     pending = [root]
@@ -36,9 +53,7 @@ def fingerprint(root: Path, *, flush: bool = False) -> str:
         if count > MAX_ENTRIES:
             raise DesktopServiceError("invalid_app_bundle")
         before = path.lstat()
-        if before.st_uid != os.getuid() or (
-            not stat.S_ISLNK(before.st_mode) and before.st_mode & 0o022
-        ):
+        if before.st_uid != owner or (not stat.S_ISLNK(before.st_mode) and before.st_mode & 0o022):
             raise DesktopServiceError("invalid_app_bundle")
         item = {"path": path.relative_to(root).as_posix(), "mode": stat.S_IMODE(before.st_mode)}
         if stat.S_ISDIR(before.st_mode):

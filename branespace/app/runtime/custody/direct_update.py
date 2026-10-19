@@ -1,11 +1,12 @@
-"""Same-user direct macOS/Linux update, composed by the verified candidate application.
+"""Same-user update composition in the verified candidate application.
 
 The candidate runs outside the installed application throughout this operation.
 Acquisition/signature verification precedes entry; this module grants no download
 trust or package-manager authority. It coordinates every saved consumer of the
 fixed personal application and keeps private custody through replacement,
 selected-storage admission, registration and readiness. Unknown effects are not
-retried or reversed. Shared/package installations need their owning coordinator.
+retried or reversed. The shared-package context retains only its ordinary user's
+custody; its native installation owner alone replaces and completes package files.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, replace
@@ -54,6 +56,7 @@ from .receiver import inspect_native_update_custody, receive_native_update_custo
 from .registration_update import (
     RegistrationUpdatePlan,
     complete_stopped_registration_update,
+    publish_package_registration_update,
     publish_registration_update,
     require_no_registration_update,
 )
@@ -291,6 +294,255 @@ def inspect_package_update(
         yield snapshot, inspected
 
 
+class _PackageOwnerUpdate:
+    """One live ordinary-account participant in a native package transaction.
+
+    The native parent retains the authenticated candidate and shared inventory,
+    coordinates every UID, then owns file replacement and its completion receipt.
+    This object never performs either privileged operation. A private operational
+    journal survives loss of the participant, without pretending to reconstruct
+    live runtime/storage handles or automatically replay an uncertain action.
+    """
+
+    def __init__(self, anchor, snapshot, inspected, records):
+        self.snapshot, self.inspected, self.records = snapshot, inspected, records
+        self._owner = os.getpid(), threading.get_ident()
+        self._active, self.state = True, "inspected"
+        self._custody = ExitStack()
+        self._storage, self._runtimes, self._received, self._runner_gates = {}, {}, {}, {}
+        self._group = None
+        workspace = anchor.directory.parent.parent / "package-updates"
+        directory(workspace, private=True, create=True)
+        self.attempt = workspace / inspected.intent.update_id
+        self.attempt.mkdir(mode=0o700)  # A retry needs exact reconciliation, never a fresh attempt.
+        self.helper = self.attempt / "BranespacePackageGuard"
+        shutil.copyfile(_command(inspected.worker), self.helper)
+        self.helper.chmod(0o500)
+        with self.helper.open("rb") as stream:
+            os.fsync(stream.fileno())
+        self._unchanged()
+        write_bytes(
+            self.attempt / "intent.json",
+            json_bytes(
+                {
+                    "schema": "branespace.package_owner_update.v1",
+                    "application": inspected.intent.payload(),
+                    "private_registrations_sha256": snapshot.sha256,
+                    "registrations": _registration_evidence(inspected),
+                }
+            ),
+        )
+        self._phase("inspected")
+        bundles.sync_directory(workspace)
+
+    def _require(self, *states):
+        if (
+            not self._active
+            or self._owner != (os.getpid(), threading.get_ident())
+            or self.state not in states
+        ):
+            raise DesktopServiceError("update_incomplete")
+        self.snapshot.require_current()
+
+    def _phase(self, state):
+        self.state = state
+        write_bytes(
+            self.attempt / "state.json",
+            json_bytes({"schema": "branespace.package_owner_update_state.v1", "phase": state}),
+            replace=True,
+        )
+
+    def _unchanged(self, *, replaced=False):
+        self.snapshot.require_package_intent(self.inspected.intent, self.records)
+        intent = self.inspected.intent
+        if bundles.shared_fingerprint(
+            self.inspected.worker
+        ) != intent.candidate_sha256 or bundles.shared_fingerprint(intent.application) != (
+            intent.candidate_sha256 if replaced else intent.previous_sha256
+        ):
+            raise DesktopServiceError("replacement_changed")
+        if not replaced:
+            for plan in self.inspected.plans:
+                if capture_settled_binding(plan.before.spec.app_home) != plan.storage_before:
+                    raise DesktopServiceError("storage_selection_changed")
+
+    def prepare(self):
+        self._require("inspected")
+        self._unchanged()
+        self._phase("preparing")
+        for consumer, plan in zip(self.snapshot.consumers, self.inspected.plans, strict=True):
+            if not plan.was_running:
+                home = consumer.paths.home
+                gate = self._custody.enter_context(ExitStack())
+                self._runner_gates[home] = gate
+                gate.enter_context(locked(consumer.paths.directory / "runner.lock"))
+                self._runtimes[home] = self._custody.enter_context(
+                    _acquire_installed_runtime_lock(home)
+                )
+                self._storage[home] = self._custody.enter_context(
+                    personal_storage_maintenance(home, require_existing=True)
+                )
+        running = tuple(
+            plan.before.spec.app_home for plan in self.inspected.plans if plan.was_running
+        )
+        if running:
+            self._group = InstanceUpdateGroup(
+                running,
+                update_id=self.inspected.intent.update_id,
+                selection_digest=self.inspected.intent.selection_digest,
+            )
+            if self._group.prepare(timeout_seconds=15) != "ready":
+                raise DesktopServiceError("update_postponed")
+        self._unchanged()
+        self._phase("prepared")
+        return "ready"
+
+    def stop(self):
+        self._require("prepared")
+        self._unchanged()
+        self._phase("stopping")
+        if self._group is not None:
+            stopped = self._group.stop(timeout_seconds=30)
+            if stopped == "postponed":
+                self._phase("postponed")
+                raise DesktopServiceError("update_postponed")
+            if stopped != "stopped":
+                raise DesktopServiceError("update_incomplete")
+            for observation in self._group.observations:
+                home = observation.home
+                custody = self._custody.enter_context(_receive(observation))
+                self._received[home] = custody
+                directory_fd, _, storage_fd, _, _, _ = custody.descriptors
+                self._storage[home] = self._custody.enter_context(
+                    borrow_native_storage_maintenance(
+                        home, directory=directory_fd, descriptor=storage_fd
+                    )
+                )
+        self._unchanged()
+        self._phase("stopped")
+        return "stopped"
+
+    def publish(self):
+        """Called after the native parent verifies replacement under its hold."""
+        self._require("stopped")
+        self._unchanged(replaced=True)
+        self._phase("admitting_storage")
+        for plan, scope in zip(self.inspected.plans, self.inspected.scopes, strict=True):
+            if scope is not None:
+                admit_selected_core_update(
+                    plan.after.spec.app_home,
+                    custody=self._storage[plan.after.spec.app_home],
+                    expected=scope,
+                )
+        self._phase("registering")
+        for plan in self.inspected.plans:
+            publish_registration_update(
+                self.snapshot, plan, custody=self._storage[plan.after.spec.app_home]
+            )
+        self._unchanged(replaced=True)
+        self._phase("selected")
+        return "selected"
+
+    def finish(self):
+        """Require native completion before public publication and normal restart."""
+        self._require("selected")
+        self._unchanged(replaced=True)
+        with NativeApplicationGuard(self.helper, self.inspected.intent, mode="resume") as guard:
+            guard.require_completed()
+            self._phase("completing")
+            for plan in self.inspected.plans:
+                publish_package_registration_update(
+                    self.snapshot,
+                    plan,
+                    custody=self._storage[plan.after.spec.app_home],
+                    application_guard=guard,
+                    package_records=self.records,
+                )
+            self._phase("restarting")
+            for plan in self.inspected.plans:
+                if not plan.was_running:
+                    home = plan.after.spec.app_home
+                    self._runner_gates[home].close()
+                    complete_stopped_registration_update(
+                        self.snapshot,
+                        plan,
+                        custody=self._storage[home],
+                        runtime_custody=self._runtimes[home],
+                        application_guard=guard,
+                        package_records=self.records,
+                    )
+            _restart(
+                self._received,
+                {}
+                if self._group is None
+                else {item.home: item for item in self._group.observations},
+                self.inspected.intent,
+            )
+            self.snapshot.require_current()
+            self._phase("completed")
+        return {
+            "state": "updated",
+            "update_id": self.inspected.intent.update_id,
+            "instances": len(self.inspected.plans),
+            "restarted_instances": len(self._received),
+        }
+
+    def cancel(self):
+        self._require("inspected", "preparing", "prepared", "postponed")
+        self._phase("cancelling")
+        if self._group is not None and self._group.cancel(timeout_seconds=15) != "postponed":
+            raise DesktopServiceError("update_incomplete")
+        self._phase("cancelled")
+        return "postponed"
+
+    def close(self):
+        if not self._active:
+            return
+        if self._owner != (os.getpid(), threading.get_ident()):
+            raise DesktopServiceError("update_incomplete")
+        try:
+            if self.state in {"inspected", "preparing", "prepared", "postponed"}:
+                self.cancel()
+        finally:
+            self._active = False
+            self._custody.close()
+
+
+@contextmanager
+def package_owner_update(anchor, candidate_spec, intent, records):
+    """Retain one UID's exact preparation through its native parent's transaction.
+
+    The parent supplies the original full public inventory and keeps its native
+    lease until file completion. It must retain the staged candidate outside the
+    installed tree until every participant finishes. This is not a root entry,
+    release authenticator, package-manager hook or durable retry implementation.
+    """
+    if (
+        type(intent) is not ApplicationUpdateIntent
+        or intent.owner not in {"apt", "dnf"}
+        or type(records) is not tuple
+        or not 1 <= len(records) <= 4096
+        or any(type(raw) is not bytes or not 0 < len(raw) < 512 for raw in records)
+    ):
+        raise DesktopServiceError("invalid_update_registration")
+    uid = str(os.getuid()).encode("ascii")
+    owned = tuple(raw for raw in records if raw.split(b"\n", 2)[1:2] == [uid])
+    with inspect_package_update(
+        anchor, intent.application, candidate_spec, owned, update_id=intent.update_id
+    ) as (snapshot, plans):
+        snapshot.require_package_intent(intent, records)
+        if plans is None:
+            raise DesktopServiceError("update_selection_changed")
+        inspected = _Inspection(
+            intent, *plans, candidate_spec.compatibility_record_path.parent.parent
+        )
+        participant = _PackageOwnerUpdate(anchor, snapshot, inspected, records)
+        try:
+            yield participant
+        finally:
+            participant.close()
+
+
 def inspect_update(anchor: ServicePaths, candidate_spec: WebShellLaunchSpec) -> dict:
     """Inspect the already authenticated, explicit local candidate without stopping."""
     from .direct_repair import inspect_pending
@@ -333,23 +585,25 @@ def _stage(anchor, inspected):
                 "schema": "branespace.direct_application_update.v2",
                 "application": inspected.intent.payload(),
                 "expected_update": inspected.digest,
-                "registrations": [
-                    {
-                        "evidence": plan.evidence(),
-                        "before_release": plan.before.spec.expected_compatibility_record_sha256,
-                        "before_artifact": plan.storage_before.artifact_digest,
-                        "after_artifact": plan.storage_after.artifact_digest,
-                        "before_revision": plan.storage_before.selection_revision,
-                        "migration_digest": None
-                        if scope is None
-                        else scope.intent.migration_digest,
-                    }
-                    for plan, scope in zip(inspected.plans, inspected.scopes, strict=True)
-                ],
+                "registrations": _registration_evidence(inspected),
             }
         ),
     )
     return attempt, staged, helper
+
+
+def _registration_evidence(inspected):
+    return [
+        {
+            "evidence": plan.evidence(),
+            "before_release": plan.before.spec.expected_compatibility_record_sha256,
+            "before_artifact": plan.storage_before.artifact_digest,
+            "after_artifact": plan.storage_after.artifact_digest,
+            "before_revision": plan.storage_before.selection_revision,
+            "migration_digest": None if scope is None else scope.intent.migration_digest,
+        }
+        for plan, scope in zip(inspected.plans, inspected.scopes, strict=True)
+    ]
 
 
 def _phase(attempt, phase):

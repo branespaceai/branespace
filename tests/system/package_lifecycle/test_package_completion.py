@@ -261,7 +261,10 @@ def owner_fixture(application, scenario):
         print("completed", flush=True)
 
 
-class PackageInstanceCompletionTests(NativePackageFixture):
+class PackageCompletionFixture(NativePackageFixture):
+    owner_module = "tests.system.package_lifecycle.test_package_completion"
+    owner_function = "owner_fixture"
+
     def setUp(self):
         super().setUp()
         (self.application / "version").write_text("old")
@@ -293,9 +296,7 @@ class PackageInstanceCompletionTests(NativePackageFixture):
         process.stdin.write(value.encode() + b"\n")
         process.stdin.flush()
 
-    def run_completion(self, scenario="success", *, owner="apt"):
-        import fcntl
-
+    def begin_owner(self, scenario="success", *, owner="apt", before_send=None):
         child = subprocess.Popen(
             [
                 sys.executable,
@@ -303,8 +304,8 @@ class PackageInstanceCompletionTests(NativePackageFixture):
                 "-B",
                 "-c",
                 'import sys;from pathlib import Path;sys.path.insert(0,"/core");'
-                "from tests.system.package_lifecycle.test_package_completion import owner_fixture;"
-                "owner_fixture(Path(sys.argv[1]),sys.argv[2])",
+                f"from {self.owner_module} import {self.owner_function};"
+                f"{self.owner_function}(Path(sys.argv[1]),sys.argv[2])",
                 str(self.application),
                 scenario,
             ],
@@ -315,11 +316,16 @@ class PackageInstanceCompletionTests(NativePackageFixture):
             preexec_fn=self.as_user(65534),
         )
         self.addCleanup(self.close, child)
-        own = json.loads(self.line(child))["record"].encode()
+        initial = json.loads(self.line(child))
+        owned = tuple(raw.encode() for raw in initial.get("records", [initial.get("record")]))
         self.assertEqual(self.change(None, "preparing"), b"1\n")
         self.assertEqual(self.change("preparing", "active"), b"1\n")
         foreign = self.raw("active")
-        records = (foreign, own)  # Native order is numeric UID, then registration.
+        records = tuple(
+            sorted(
+                (foreign, *owned), key=lambda raw: (int(raw.splitlines()[1]), raw.splitlines()[2])
+            )
+        )
         intent = ApplicationUpdateIntent(
             self.application,
             owner,
@@ -328,12 +334,20 @@ class PackageInstanceCompletionTests(NativePackageFixture):
             bundles.fingerprint(self.candidate),
             hashlib.sha256(b"branespace.package_consumers.v1\n" + b"".join(records)).hexdigest(),
         )
+        if before_send is not None:
+            before_send()
         self.send(
             child,
             json.dumps(
                 {"intent": intent.payload(), "records": [raw.decode() for raw in reversed(records)]}
             ),
         )
+        return child, intent, owned, foreign
+
+    def run_completion(self, scenario="success", *, owner="apt", expected=None):
+        import fcntl
+
+        child, intent, owned, foreign = self.begin_owner(scenario, owner=owner)
         self.assertEqual(self.line(child), "locked")
         frame = canonical(
             intent.payload()
@@ -351,12 +365,13 @@ class PackageInstanceCompletionTests(NativePackageFixture):
         guard.stdin.flush()
         self.assertEqual(json.loads(self.line(guard))["state"], "held")
         self.application.rename(self.root / "previous")
-        self.candidate.rename(self.application)
+        shutil.copytree(self.candidate, self.application)
         self.send(child, "publish")
         self.assertEqual(self.line(child), "selected")
         # Root's fixture observes only the protected public inventory.
-        own_path = self.registry / ("65534-" + own.splitlines()[2].decode())
-        self.assertEqual(own_path.read_bytes(), own)
+        for own in owned:
+            own_path = self.registry / ("65534-" + own.splitlines()[2].decode())
+            self.assertEqual(own_path.read_bytes(), own)
         if scenario != "pending":
             for operation, state in (
                 ("verify_candidate", "candidate_bytes_verified"),
@@ -384,7 +399,7 @@ class PackageInstanceCompletionTests(NativePackageFixture):
                 fcntl.flock(descriptor, fcntl.LOCK_UN)
                 self.send(child, "retry")
             outcome = self.line(child)
-        expected = (
+        expected = expected or (
             "held"
             if scenario in {"pending", "foreign-publication", "partial"}
             else "published"
@@ -396,6 +411,8 @@ class PackageInstanceCompletionTests(NativePackageFixture):
         self.assertEqual((child.returncode, stdout, stderr), (0, b"", b""), stderr.decode())
         self.assertEqual((self.registry / ("10001-" + self.registration)).read_bytes(), foreign)
 
+
+class PackageInstanceCompletionTests(PackageCompletionFixture):
     def test_stopped_owner_completes_real_storage_and_registration_after_apt_replacement(self):
         self.run_completion()
 

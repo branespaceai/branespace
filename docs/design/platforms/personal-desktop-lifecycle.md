@@ -11829,3 +11829,77 @@ The complete per-user coordinator, durable interrupted-package continuation,
 partial-publication repair, dormant-instance reconciliation and native APT/DNF
 transaction wiring remain unfinished. No actual package-managed service update,
 release qualification, public publication or compatibility repin is claimed.
+
+## R&D checkpoint: retained package-owner coordination (2026-10-19)
+
+`package_owner_update` now retains one ordinary account's exact private inventory,
+plans and custody through preparation, shutdown, selected-storage admission,
+registration publication and completion. It uses the existing native instance
+controls and same-PID restart composition. The native installer still owns the
+authenticated candidate, cross-user coordination, shared inventory, application
+replacement and file-completion receipt. This participant cannot replace shared
+files or complete the root guard.
+
+Before preparation, a private operational record saves the bound application
+intent, original private inventory digest, prior running states and exact
+storage/release evidence. The fixed guard helper is copied outside the replaced
+application. A separate read-only fingerprint accepts only an entirely root-owned
+Linux tree; personal fingerprint, copy and exchange retain current-user custody.
+The participant holds stopped-instance runner/runtime/storage gates and retains
+native custody from running instances. After publication, only the exact native
+completion receipt permits public registration advancement and service completion.
+Cancellation is limited to preparation; repeated or out-of-order mutating phases
+are refused. Interrupted phases keep their private coordinates and existing holds.
+
+The focused Linux fixture coordinates one or two actual SQLite instances around
+native root file replacement, verifies the retained locks, preserves attention
+state and pairing metadata, checks cancellation and busy runtime admission, and
+rejects a changed or ordinary-user-owned candidate. A lost registration-publication
+reply keeps the private journal selected and the coordinator at `completing`,
+without issuing the mutation again. Another case admits a new Core artifact to
+the selected SQLite database once, preserving store/history identity and checking
+its canonical admission event. Only that fixture's prior code digest is synthetic;
+database initialization, compatibility inspection and admission are real.
+
+Focused commands:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_package_update \
+  tests.system.package_lifecycle.test_package_completion.PackageInstanceCompletionTests.test_stopped_owner_completes_real_storage_and_registration_after_apt_replacement
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_package_update.PackageOwnerUpdateTests.test_selected_database_admission_is_part_of_the_same_retained_update
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_stopped_update_replaces_and_registers_without_start_or_pairing \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_and_stopped_consumers_complete_in_one_operation \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_partial_publication_repair_does_not_repeat_database_admission \
+  tests.architecture.application.test_desktop_service_boundary
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_shared_application_reads_preserve_private_service_and_replacement_custody
+```
+
+The initial sanitizer command passed **9** checks (eight new participant scenarios
+and one existing completion regression); the subsequently added storage-admission
+scenario passed separately. Results are retained in `package-owner-sanitized.log`
+and `package-owner-admission-sanitized.log` under
+`/private/tmp/branespace-linux-consumers-20261019/`.
+
+The macOS regression command passed eighteen checks, skipped the Linux-only native
+copy/exchange case, and exposed the shared-input architecture test's old consumer
+allowlist. That invariant now includes `bundles.py` while restricting its shared
+input call to `shared_fingerprint`; the corrected check passed separately. Thus
+all **19** applicable macOS/architecture checks passed across those runs. Scoped
+Ruff, formatting, diff and all four affected directory structure checks passed.
+
+Portable release verification and loaded-systemd state are explicit substitutions
+in the package fixture. The running package participant, real package-manager
+hooks, native cross-user transport and durable interrupted-package continuation
+still need integration/rehearsal. The journal is retained recovery input, not an
+implemented retry path or proof that private handles survived. No live instance,
+qualified artifact, compatibility pin, public feed or release claim changed.

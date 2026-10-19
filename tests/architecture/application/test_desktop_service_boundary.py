@@ -110,7 +110,24 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
                     )
                 ):
                     consumers.add(path.name)
-        self.assertEqual(consumers, {"application.py", "catalog.py", "launchd.py", "systemd.py"})
+        self.assertEqual(
+            consumers, {"application.py", "bundles.py", "catalog.py", "launchd.py", "systemd.py"}
+        )
+        bundle_tree = ast.parse((ROOT / "branespace/app/runtime/desktop/bundles.py").read_text())
+        # The package participant needs only a root-owned read. Keep shared
+        # admission out of personal fingerprint/copy/exchange implementations.
+        shared_readers = {
+            function.name
+            for function in bundle_tree.body
+            if isinstance(function, ast.FunctionDef)
+            and any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "application_directory"
+                for node in ast.walk(function)
+            )
+        }
+        self.assertEqual(shared_readers, {"shared_fingerprint"})
 
     def test_versioned_runtime_support_preserves_legacy_authority_and_ownership(self):
         adr = (
