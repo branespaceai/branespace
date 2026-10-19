@@ -16,6 +16,7 @@ from branespace.app.services.extensions.runtime.loading.queries import PluginRun
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
@@ -97,7 +98,7 @@ def _runtime_history_reader(app_home, runtime_snapshot, borrowed_reader):
     publication = runtime_snapshot._publication_metadata
     if (
         type(publication) is not RuntimePublicationMetadata
-        or publication.home != app_home.expanduser().resolve()
+        or publication.home != resolve_home(app_home)
         or publication.storage_provider is None
         or type(publication.history) is not CoreHistoryAdmission
         or (publication.cursor.store_id, publication.cursor.history_id)

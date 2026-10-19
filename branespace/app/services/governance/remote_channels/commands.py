@@ -386,10 +386,11 @@ class _ChannelProviderCalls:
         from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
             _capture_published_runtime_participant,
         )
+        from branespace.bootstrap.home.paths import resolve_home
 
         if _guard is not _GUARD or type(mounted) is not MountedPluginRuntime:
             raise RemoteChannelUnavailable("channel_runtime_unavailable")
-        self.home = Path(home).resolve()
+        self.home = resolve_home(Path(home))
         self.roots = tuple(Path(root).resolve() for root in roots)
         self.mounted = mounted
         self.plugin_id = require_identity(plugin_id)

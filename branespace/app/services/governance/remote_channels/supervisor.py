@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, RLock, Thread
 
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.channel_transport import CHANNEL_SEND_CAPABILITY
 from branespace.kernel.domain.governance.remote_channels import RemoteChannelUnavailable
 
@@ -32,7 +33,7 @@ class _Host:
 
 class ChannelHostSupervisor:
     def __init__(self, *, home, roots, mounted, storage_provider, lifecycle_admission=None):
-        self.home, self.roots, self.mounted = Path(home).resolve(), tuple(roots), mounted
+        self.home, self.roots, self.mounted = resolve_home(Path(home)), tuple(roots), mounted
         self.storage_provider = storage_provider
         self._admission = lifecycle_admission
         self._lock = RLock()

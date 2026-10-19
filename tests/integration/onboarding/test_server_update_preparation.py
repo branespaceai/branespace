@@ -158,7 +158,6 @@ class InstalledRecordPreparationTests(unittest.TestCase):
             finally:
                 server.close()
 
-    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
     def test_cli_prepares_idle_service_then_restarts_with_current_activation(self):
         from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 
@@ -183,7 +182,6 @@ class InstalledRecordPreparationTests(unittest.TestCase):
         ):
             session.record_fields.require_prepared(self.request)
 
-    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
     def test_active_work_postpones_without_stop_and_reopens_intake(self):
         with (
             self.installed() as (client, owner),
@@ -196,7 +194,6 @@ class InstalledRecordPreparationTests(unittest.TestCase):
             self.assertEqual((self.stops, self.starts), (0, 0))
             self.assertEqual(self._catalog_count(), 0)
 
-    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
     def test_changed_declaration_after_stop_never_prepares_or_restarts(self):
         import json
 
@@ -217,7 +214,6 @@ class InstalledRecordPreparationTests(unittest.TestCase):
         self.assertEqual(self._catalog_count(), 0)
         self.assertEqual(read_state(self.paths)["reason"], "plugin_preparation_failed")
 
-    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
     def test_another_runtime_prevents_ddl_after_service_stop(self):
         from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
@@ -307,7 +303,6 @@ class InstalledRecordPreparationTests(unittest.TestCase):
         self.assertGreater(self._catalog_count(), 0)
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
 
-    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
     def test_unconfirmed_stop_does_not_prepare_or_restart(self):
         from branespace.app.runtime.desktop.files import DesktopServiceError
         from branespace.app.runtime.desktop.runner import read_state
@@ -323,7 +318,6 @@ class InstalledRecordPreparationTests(unittest.TestCase):
         self.assertEqual(self._catalog_count(), 0)
         self.assertEqual(read_state(self.paths)["reason"], "plugin_preparation_failed")
 
-    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
     def test_failed_restart_preserves_activation_without_replaying_preparation(self):
         from branespace.app.runtime.desktop.files import DesktopServiceError
         from branespace.app.runtime.desktop.runner import read_state
@@ -463,7 +457,6 @@ class ServerUpdatePreparationTests(unittest.TestCase):
             self.assertFalse(public_thread.is_alive())
             self.assertFalse(core_thread.is_alive())
 
-    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
     def test_native_two_hop_lost_acknowledgement_is_inspectable_and_cancelled_exactly(self):
         from branespace.app.runtime.web_shell.control import (
             WebShellUpdateRequest,

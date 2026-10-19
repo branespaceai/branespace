@@ -14,6 +14,7 @@ from branespace.app.services.extensions.views.catalog import (
     activated_plugin_view_type_value,
     project_activated_plugin_view_types,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.plugin_views import PLUGIN_VIEW_RESULT_BRANE_TYPE
 from branespace.kernel.domain.governance.identity import PrincipalScope
@@ -36,7 +37,7 @@ class ToolViewResultService:
         self._history, self._principal = None, None
         if mounted_runtime is not None:
             publication = current_runtime_loading_result(mounted_runtime)._publication_metadata
-            if publication is None or publication.home != self.home.resolve():
+            if publication is None or publication.home != resolve_home(self.home):
                 raise CoreStorageUnavailable("Tool-result runtime storage is unavailable.")
             self._history = publication.history
 

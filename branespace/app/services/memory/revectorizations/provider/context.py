@@ -18,6 +18,7 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -203,7 +204,7 @@ class _MemoryRevectorizationProviderContextController:
         self._active = True
         self._active_generation_pin = active_generation_pin
         self._active_generation_role_value = active_generation_role
-        self._app_home = app_home.expanduser().resolve()
+        self._app_home = resolve_home(app_home)
         self._claimed = False
         self._command_origin = command_origin
         self._database_confirmation = False

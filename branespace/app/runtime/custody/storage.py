@@ -228,7 +228,14 @@ def _require_update_boundary(home, before, after):
         )
     ):
         raise CoreStorageUnavailable("Storage update must preserve its exact selected database.")
-    if not home.is_absolute() or home.resolve(strict=True) != home:
+    if not home.is_absolute():
+        raise CoreStorageUnavailable("Storage update requires a canonical existing home.")
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import private_directory
+
+        with private_directory(home):
+            pass
+    elif home.resolve(strict=True) != home:
         raise CoreStorageUnavailable("Storage update requires a canonical existing home.")
 
 

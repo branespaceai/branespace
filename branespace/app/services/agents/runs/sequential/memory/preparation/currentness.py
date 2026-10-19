@@ -33,6 +33,7 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _MemoryProfileCoordinationPairCurrentnessSeal,
     _seal_memory_profile_coordination_pair_currentness,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
@@ -550,7 +551,7 @@ def _mint_sequential_adr121_memory_pair_currentness_from_presealed_pair(
         )
         if captured_identity is not execution_identity:
             raise ValueError
-        home = app_home.resolve()
+        home = resolve_home(app_home)
         _require_exact_execution_pair(
             execution_identity=execution_identity,
             recall_plan=recall_plan,

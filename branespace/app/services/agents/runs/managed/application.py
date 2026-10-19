@@ -13,6 +13,7 @@ from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialTarget,
     parse_node_bearer,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunRequest,
@@ -80,7 +81,7 @@ class ManagedExecutionApplication:
         if contracts is not None and (
             type(contracts) is not RegisteredManagedContracts
             or contracts.publication.storage_provider is not storage
-            or contracts.publication.home != Path(home).expanduser().resolve()
+            or contracts.publication.home != resolve_home(Path(home))
         ):
             raise ValueError("Managed runtime publication must match the selected service.")
         self.home, self.storage, self.namespace = Path(home), storage, namespace

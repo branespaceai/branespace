@@ -9,6 +9,7 @@ from branespace.app.services.memory.revectorizations.operator.queries import (
     project_memory_revectorization_status,
 )
 from branespace.app.services.relevance.maintenance.operator import project_index_work_progress
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,
@@ -46,7 +47,7 @@ def read_background_work(
             snapshot = storage.background_work.read_snapshot(
                 limit=limit,
                 after=after,
-                authority_scope=f"app_home:{home.expanduser().resolve()}",
+                authority_scope=f"app_home:{resolve_home(home)}",
             )
             items = tuple(_project(source) for source in snapshot.sources)
             storage.history.require_current(history)

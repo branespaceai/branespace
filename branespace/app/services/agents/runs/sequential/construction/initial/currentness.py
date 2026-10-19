@@ -407,7 +407,7 @@ def _capture_attempt(
             or request.payload != prepare_result.plan.payload["request"]
             or computer._challenge_token_for_currentness()
             != prepare_result.challenge_packet.challenge_token.to_transport_value()
-            or model.app_home.expanduser().resolve() != home
+            or resolve_home(model.app_home) != home
             or tuple(root.expanduser().resolve() for root in model.plugin_source_roots) != roots
         ):
             raise ValueError

@@ -24,6 +24,7 @@ from branespace.app.services.governance.remote_channels.setup import (
     inspect_channel_destinations,
     pair_channel,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.channel_contracts import (
     channel_settings,
@@ -122,7 +123,8 @@ class ChannelSetupService:
         shell_origin,
         storage_provider,
     ):
-        self.home, self.roots = Path(home).resolve(), tuple(Path(root).resolve() for root in roots)
+        self.home = resolve_home(Path(home))
+        self.roots = tuple(Path(root).resolve() for root in roots)
         self.mounted, self.supervisor = mounted, supervisor
         self.storage_provider = storage_provider
         self.presenters, self.origin = presenter_registry, shell_origin

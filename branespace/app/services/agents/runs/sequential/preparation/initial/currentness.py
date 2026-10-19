@@ -711,7 +711,7 @@ def _capture_sequential_run_initial_currentness_custody(
             != prepare_result.challenge_packet.challenge_token.to_transport_value()
             or authority_scope.payload["binding_digest"] != binding.digest
             or authority_scope.payload["plan_commitment"] != prepare_result.plan_commitment
-            or model.app_home.expanduser().resolve() != home
+            or resolve_home(model.app_home) != home
             or tuple(root.expanduser().resolve() for root in model.plugin_source_roots) != roots
             or not _prepared_native_tool_matches_binding(
                 prepared=image_generation,

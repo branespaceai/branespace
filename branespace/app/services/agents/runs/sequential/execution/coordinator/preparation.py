@@ -376,7 +376,7 @@ def _mint_sequential_agent_run_execution_from_validated_composition(
             or type(computer) is not SequentialRunComputerResourcePreparation
             or type(computer_process_gates) is not ComputerExecutionProcessGates
             or type(model) is not SequentialBoundModelEffectCustody
-            or model.app_home.expanduser().resolve() != home
+            or resolve_home(model.app_home) != home
             or _canonical_source_roots(model.plugin_source_roots) != roots
             or not _prepared_native_tool_matches(
                 prepared=image_generation,

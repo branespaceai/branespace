@@ -40,7 +40,7 @@ from branespace.app.runtime.web_shell.supervisor import (
 )
 from branespace.app.server.application.shell_launch import shell_origin_from_launch_url
 from branespace.app.server.application.storage_setup import run_storage_setup_server
-from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.home.paths import ensure_home, resolve_home
 from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
 
@@ -100,7 +100,7 @@ def _run_development_server(
 
     shell_origin = shell_origin_from_launch_url(shell_launch_url)
     spec = DevelopmentCoreLaunchSpec(
-        app_home=app_home.resolve(),
+        app_home=resolve_home(app_home),
         plugin_source_roots=tuple(root.resolve() for root in plugin_source_roots),
     )
     runtime_lock = _acquire_installed_runtime_lock(spec.app_home)

@@ -16,6 +16,7 @@ from branespace.app.runtime.web_shell.control import (
     WebShellUpdateRequest,
     WebShellUpdateResult,
 )
+from branespace.bootstrap.home.paths import ensure_home
 from tests.unit.app.server import test_update_preparation as fixture
 
 
@@ -371,7 +372,7 @@ class InstanceUpdateCoordinationTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.homes = (root / "first", root / "second")
         for home in self.homes:
-            home.mkdir()
+            ensure_home(home)
         self.generations = {home: str(uuid4()) for home in self.homes}
         self.states = dict.fromkeys(self.homes, "idle")
         self.attempts = {}

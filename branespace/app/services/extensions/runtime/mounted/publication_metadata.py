@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
@@ -110,7 +111,7 @@ def capture_runtime_publication_metadata(
         raise ValueError("runtime_publication_metadata_invalid")
     return RuntimePublicationMetadata(
         cursor=cursor,
-        home=home.expanduser().resolve(),
+        home=resolve_home(home),
         storage_provider=storage_provider,
         native_stats_repository=native_stats_repository,
         memory_native_vector_layouts=memory_native_vector_layouts,

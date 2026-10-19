@@ -24,6 +24,7 @@ from branespace.app.services.relevance.spatial_neighborhoods.pagination import (
     SpatialSemanticPageSnapshot,
     SpatialSemanticProviderCoordinate,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
 from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
@@ -53,7 +54,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
 
 class AppRelevanceMessageNeighborhoodEndpoint:
     def __init__(self, *, app_home: Path, query_service) -> None:
-        self._home = app_home.resolve()
+        self._home = resolve_home(app_home)
         self._query = query_service
         self._storage = None if query_service is None else query_service._projection_storage
         if self._storage is not None and self._storage._home != self._home:

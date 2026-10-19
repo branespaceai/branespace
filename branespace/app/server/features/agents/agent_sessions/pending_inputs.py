@@ -10,6 +10,7 @@ from branespace.app.services.agents.sessions.inputs.admission import (
     PersonalPendingInputAdmission,
 )
 from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
@@ -19,7 +20,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 
 class AppPendingInputEndpoint:
     def __init__(self, *, home, session, function_tools, routing, execution=None):
-        if Path(home).resolve() != session._service.app_home:
+        if resolve_home(Path(home)) != session._service.app_home:
             raise ValueError("Pending inputs and their turn owner must share one object home.")
         selected = session._service._execution
         if execution is not None and execution is not selected:

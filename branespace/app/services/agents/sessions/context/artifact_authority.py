@@ -7,6 +7,7 @@ from branespace.app.services.agents.runs.core.model_authority import (
 )
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
 from branespace.app.services.extensions.runtime import current_runtime_loading_result
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
 )
@@ -39,7 +40,7 @@ def contextual_materialization_authority(*, home, runtime_snapshot, claimed):
         ):
             raise ValueError("The retained provider binding differs from the accepted selection.")
         publication = runtime._publication_metadata
-        if publication is None or publication.home != home.expanduser().resolve():
+        if publication is None or publication.home != resolve_home(home):
             raise ValueError("The retained authority runtime is unavailable.")
     except ValueError, AgentRunModelAuthorityError:
         raise AgentSessionUnavailable("Contextual input authority is unavailable.") from None

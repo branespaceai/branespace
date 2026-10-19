@@ -11,8 +11,10 @@ responses are reconciled by inspection, never by replaying a mutation.
 from __future__ import annotations
 
 import math
+import os
 import threading
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
@@ -46,9 +48,23 @@ class InstanceUpdateGroup:
             raise ValueError("An update requires a bounded running-instance inventory.")
         if any(not isinstance(home, Path) or not home.is_absolute() for home in homes):
             raise ValueError("Update homes must be absolute paths.")
-        canonical = tuple(home.resolve(strict=True) for home in homes)
-        if canonical != homes or len(set(homes)) != len(homes):
-            raise ValueError("Update homes must be distinct canonical paths.")
+        if os.name == "nt":
+            from branespace.bootstrap.windows.custody import private_directory
+
+            # Keep the admitted spelling used by native controls. Windows short
+            # names can address the same directory; compare retained file IDs
+            # after no-reparse inspection, not independently rewritten paths.
+            with ExitStack() as custody:
+                identities = tuple(
+                    custody.enter_context(private_directory(home)).require().identity
+                    for home in homes
+                )
+        else:
+            identities = tuple(home.resolve(strict=True) for home in homes)
+            if identities != homes:
+                raise ValueError("Update homes must be canonical paths.")
+        if len(set(identities)) != len(identities):
+            raise ValueError("Update homes must identify distinct directories.")
         # Use the native protocol's exact identity validation, without dispatch.
         WebShellUpdateRequest(
             str(uuid4()), "prepare_update", str(uuid4()), update_id, selection_digest

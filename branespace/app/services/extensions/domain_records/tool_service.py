@@ -20,6 +20,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
     _borrow_published_runtime_sources,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.external_authority import (
     DomainRecordExternalAuthorityRequest,
@@ -173,7 +174,7 @@ class PreparedDomainRecordService:
                 app_home=self._home, source_roots=self._roots
             )._publication_metadata
             if publication is not None:
-                if publication.home != self._home.resolve():
+                if publication.home != resolve_home(self._home):
                     raise DomainRecordServiceUnavailable("domain_record_service_source_unavailable")
                 history = publication.history
         self._storage = CoreLocalRecordStorage(

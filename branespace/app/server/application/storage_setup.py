@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from branespace.app.runtime.storage_setup.authority import StorageSetupAuthority
 from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.surfaces.http.features.governance.storage_setup.contracts import (
     StorageSetupServices,
 )
@@ -85,7 +86,7 @@ def create_storage_setup_app(
     authority: StorageSetupAuthority,
     on_continue: Callable[[], None] | None = None,
 ) -> FastAPI:
-    if owner.home.resolve() != authority.home or owner.generation_id != authority.generation_id:
+    if resolve_home(owner.home) != authority.home or owner.generation_id != authority.generation_id:
         raise ValueError("Storage setup composition does not match its native authority.")
 
     @asynccontextmanager

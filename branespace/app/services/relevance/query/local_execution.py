@@ -17,6 +17,7 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -259,7 +260,9 @@ def prepare_relevance_host_local_query_execution_binding(
     """Prepare one query binding without exposing paths, DB handles, or model routes."""
 
     try:
-        home = Path(app_home).expanduser().resolve(strict=True)
+        home = resolve_home(Path(app_home))
+        if not home.is_dir():
+            raise ValueError("The relevance instance home is unavailable.")
         roots = tuple(Path(root).expanduser().resolve(strict=True) for root in plugin_source_roots)
         _require_query_execution_coordinates(
             activated_provider=activated_provider,

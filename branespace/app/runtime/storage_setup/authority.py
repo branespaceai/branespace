@@ -16,6 +16,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from branespace.bootstrap.home.paths import resolve_home
+
 GRANT_LIFETIME_SECONDS = 60
 BEARER_LIFETIME_SECONDS = 900
 SETUP_PURPOSE = "branespace.storage_setup.v1"
@@ -67,7 +69,7 @@ class StorageSetupAuthority:
         if not valid:
             raise ValueError("Storage setup requires an exact local Shell origin.")
         self.generation_id = str(uuid4())
-        self._home = home.resolve()
+        self._home = resolve_home(home)
         self._purpose = SETUP_PURPOSE
         self._origin = shell_origin
         self._host = expected_host

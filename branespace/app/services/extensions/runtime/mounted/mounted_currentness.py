@@ -24,6 +24,7 @@ from branespace.app.runtime.plugins.sources import (
 from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -145,7 +146,7 @@ class _PublishedRuntimeParticipant:
             raise ValueError("mounted_runtime_currentness_unavailable")
         if (
             runtime_snapshot is not self._state.runtime
-            or Path(home).expanduser().resolve() != self._home
+            or resolve_home(Path(home)) != self._home
             or tuple(Path(root).expanduser().resolve() for root in plugin_source_roots)
             != self._roots
             or not runtime_snapshot.active_capabilities.sealed
@@ -208,7 +209,7 @@ def _capture_published_runtime_participant(
         or type(selected_plugin_ids) is not tuple
         or not selected_plugin_ids
         or any(type(value) is not str or not value for value in selected_plugin_ids)
-        or publication.home != Path(home).expanduser().resolve()
+        or publication.home != resolve_home(Path(home))
     ):
         raise ValueError("mounted_runtime_currentness_unavailable")
     reader_owner = None
@@ -236,7 +237,7 @@ def _capture_published_runtime_participant(
             reader=None if reader_owner is None else reader_owner.reader,
             owns_reader=reader_owner is None,
         ),
-        Path(home).expanduser().resolve(),
+        resolve_home(Path(home)),
         tuple(Path(root).expanduser().resolve() for root in plugin_source_roots),
         tuple(dict.fromkeys(selected_plugin_ids)),
         mounted_runtime,

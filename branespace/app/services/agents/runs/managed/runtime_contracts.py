@@ -20,6 +20,7 @@ from branespace.app.services.extensions.runtime.loading.runtime_loading import (
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
 )
@@ -63,7 +64,7 @@ def load_managed_runtime_contracts(
     publication = runtime._publication_metadata
     if (
         type(publication) is not RuntimePublicationMetadata
-        or publication.home != home.expanduser().resolve()
+        or publication.home != resolve_home(home)
         or publication.storage_provider is not storage_provider
     ):
         raise ManagedRuntimeContractsUnavailable("Registered runtime publication is unavailable.")

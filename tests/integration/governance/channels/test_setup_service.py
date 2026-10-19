@@ -15,6 +15,7 @@ from unittest.mock import Mock, call, patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.governance.channel_setup.composition import (
     AppChannelSetupEndpoint,
 )
@@ -32,12 +33,8 @@ from branespace.app.services.governance.channel_setup.reviews import (
 )
 from branespace.app.services.governance.channel_setup.service import ChannelSetupService
 from branespace.app.services.governance.remote_channels.queries import _channel_records
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-    load_migrations,
-    run_migrations,
-)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
@@ -134,12 +131,9 @@ class SetupServiceTests(unittest.TestCase):
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
-        cls.baseline = Path(folder.name) / "baseline.sqlite3"
-        connection = connect_database(cls.baseline)
-        try:
-            run_migrations(connection, load_migrations())
-        finally:
-            connection.close()
+        home = ensure_home(Path(folder.name) / "baseline")
+        initialize_selected_core(home)
+        cls.baseline = database_path(home)
 
     def prepare_storage(self):
         folder = tempfile.TemporaryDirectory()

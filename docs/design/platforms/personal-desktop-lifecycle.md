@@ -10467,3 +10467,69 @@ The unchanged macOS guard suite also passed: **34 checks in 24.228 seconds** via
 Log: `/private/tmp/brane-guard-macos-regression.log`. These are focused conformance
 checks, not power-loss or release qualification. Shared package coordination,
 authenticated candidate acquisition and full update/recovery integration remain.
+
+## Consistent instance-home spelling — R&D 2026-10-19
+
+The native Windows rehearsal exposed inconsistent use of the existing home
+resolver. Windows startup preserves the selected path components for native
+no-reparse inspection, while runtime publication and some consumers independently
+called `Path.resolve()`. A long directory name and its DOS short-name alias name
+the same directory, but those two normalization rules produced unequal paths.
+The comparison stopped startup; the observed failure did not select another
+database or create another home. POSIX startup already resolves the home, so
+repeating that resolution did not expose this mismatch there.
+
+Runtime publication, pending inputs, Agent preparation, plugin record/tool-result
+services, embeddings, Memory, relevance, channels, setup authority and background
+work now use the existing `resolve_home` rule consistently. Exact storage,
+history, runtime and permission checks remain. Plugin source-root normalization
+is separate and unchanged. The native acquisition implementation's deliberate
+normalization after retained-handle verification is also unchanged.
+
+Update coordination had the same assumption. Its Windows inventory now uses
+existing private-directory custody to compare native directory identities while
+retaining each supplied spelling for control requests. Two aliases cannot count
+the same instance twice. Storage-update inspection uses the same existing native
+directory validation. POSIX retains its canonical-path requirement. These are
+corrections within the accepted native custody boundary, not new update authority.
+
+The Windows Server 2025 run used the non-administrator CodexBuddy PowerShell and
+the disposable `recovery-native-20261019/source` fixture. Before correction,
+`attempt21.stderr` records tool-result home mismatch; `attempt22.stderr` records
+Semantic Space's storage-binding mismatch. After correction, `attempt23.stderr`
+records **three passing startup cases**, including a real `GetShortPathNameW`
+alias. Its fourth case exposed the update-inventory assumption, now corrected
+locally. The Mac locked before the next native check could start; the final
+update/control and duplicate-alias regression remain pending. This fixture is
+the earlier disposable source archive with verified selective patches, not a
+qualification of the current complete checkout.
+
+Focused local checks used Python 3.14 with `-B -m unittest -v`, disposable state,
+synthetic effects, and explicitly supplied local official plugin sources:
+
+- Runtime consumers: **30 passed, 1 Windows-only skip**, after rerunning five
+  cases with the required Engine source. Logs:
+  `/private/tmp/brane-runtime-home-consumers.log` and
+  `/private/tmp/brane-runtime-home-external-consumers.log`.
+- Extended consumers: **36 passed, 1 Windows-only skip**, combining the original
+  run, four explicit Memory/relevance source runs and the corrected channel
+  fixture. Targets: `/private/tmp/brane-home-extended-tests.txt`; logs:
+  `/private/tmp/brane-home-extended.log` and
+  `/private/tmp/brane-home-extended-plugins.log`. The channel fixture previously
+  ran DDL without initializing the required Core storage identity; it now uses
+  normal selected-store initialization.
+- `tests.integration.governance.channels.test_setup_service.SetupServiceTests`,
+  `tests.unit.app.server.test_native_update_control.InstanceUpdateCoordinationTests`,
+  and `tests.integration.substrate.restore.custody.test_update_inspection.SQLiteUpdateInspectionTests.test_candidate_inspects_forward_scope_without_mutating_live_store`:
+  **35 passed in 6.782 seconds**. Log:
+  `/private/tmp/brane-home-coordination-regression.log`.
+- `tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests`
+  methods `test_spatial_candidates_require_supplied_storage_without_engine_imports`,
+  `test_runtime_observation_requires_storage_and_history_without_engine_imports`
+  and `test_core_consumers_receive_ports_instead_of_native_storage`:
+  **3 passed in 2.696 seconds**. Log: `/private/tmp/brane-home-boundaries.log`.
+
+Across these overlapping selections, **99 distinct local cases passed** and the
+one native-Windows case skipped locally. Scoped Ruff/format checks, diff checks
+and all 25 affected-directory structure checks passed. No full qualification,
+release rebuild, repin, performance benchmark or user-development-home change ran.
