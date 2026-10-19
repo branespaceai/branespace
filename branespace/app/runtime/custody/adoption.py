@@ -8,6 +8,7 @@ It consumes the receiver's handles once; launch failures remain update failures.
 import os
 import socket
 import stat
+import threading
 from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,40 @@ from branespace.bootstrap.storage.runtime import (
 from .receiver import NativeUpdateCustody
 
 
+class InheritedServiceCustody:
+    """Handles kept by same-PID native exec, never received by an installer."""
+
+    def __init__(self, home: Path, descriptors: tuple[int, ...]):
+        self.home = home
+        self._descriptors = descriptors
+        self._owner = (os.getpid(), threading.get_ident())
+
+    def close(self):
+        descriptors, self._descriptors = self._descriptors, ()
+        for descriptor in descriptors:
+            with suppress(OSError):
+                os.close(descriptor)
+
+    def _detach_for_runtime(self, home: Path) -> tuple[int, ...]:
+        from branespace.bootstrap.storage.runtime import borrow_native_storage_maintenance
+
+        if (
+            home != self.home
+            or self._owner != (os.getpid(), threading.get_ident())
+            or threading.current_thread() is not threading.main_thread()
+            or len(self._descriptors) != 6
+        ):
+            raise WebShellLaunchError("Inherited service custody is unavailable.")
+        directory, _, storage, _, _, _ = self._descriptors
+        with borrow_native_storage_maintenance(home, directory=directory, descriptor=storage):
+            pass
+        descriptors, self._descriptors = self._descriptors, ()
+        return descriptors
+
+
+NativeRuntimeCustody = NativeUpdateCustody | InheritedServiceCustody
+
+
 @dataclass(frozen=True, slots=True)
 class AdoptedRuntime:
     storage_gate: AbstractContextManager
@@ -49,9 +84,9 @@ class AdoptedRuntime:
     metadata: InstalledRuntimeMetadata
 
 
-def adopt_native_runtime(home: Path, custody: NativeUpdateCustody) -> AdoptedRuntime:
+def adopt_native_runtime(home: Path, custody: NativeRuntimeCustody) -> AdoptedRuntime:
     """Consume completed takeover, retaining the exact home and bound listeners."""
-    if type(custody) is not NativeUpdateCustody:
+    if type(custody) not in (NativeUpdateCustody, InheritedServiceCustody):
         raise WebShellLaunchError("Native runtime custody is invalid.")
     metadata = load_installed_runtime_metadata(home)
     if metadata is None or not metadata.initial_pairing_issued:

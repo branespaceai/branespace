@@ -3,13 +3,16 @@
 This private macOS transport grants no candidate trust, file replacement, storage
 admission or restart by itself. The owning updater authenticates the candidate
 and binds its plan before preparing the exact instance update. The native holder
-keeps its originals on receipt, failure and controller loss until the exact
-receiver requests takeover. A private completion pipe proves that the holder
-has stopped accepting requests and closed its originals. Lost mutations are
-inspectable but never repeated; inspection cannot recover missing handles.
+keeps its originals on receipt, failure and controller loss. The exact receiver
+may request takeover or same-PID service resume. Distinct private completion
+bytes prove retired-holder custody or a ready resumed service; service readiness
+never permits installer adoption. Lost mutations are inspectable but never
+repeated; inspection cannot recover missing handles.
 """
 
 import array
+import hashlib
+import json
 import os
 import select
 import socket
@@ -77,9 +80,11 @@ class NativeUpdateCustody:
             return self._takeover_state
         try:
             if select.select([self._completion], [], [], timeout_seconds)[0]:
-                self._takeover_state = (
-                    "taken_over" if os.read(self._completion, 2) == b"\x01" else "unconfirmed"
-                )
+                self._takeover_state = {
+                    b"\x01": "taken_over",
+                    b"\x02": "service_running",
+                    b"\x03": "resume_failed",
+                }.get(os.read(self._completion, 2), "unconfirmed")
         except OSError as error:
             raise WebShellControlError("Native takeover inspection is unavailable.") from error
         return self._takeover_state
@@ -116,6 +121,60 @@ class NativeUpdateCustody:
             raise
         if self.inspect_takeover(timeout_seconds=2) != "taken_over":
             raise WebShellControlError("Native takeover is unconfirmed; inspect without retry.")
+
+    def resume_service(
+        self, observation: InstanceUpdateObservation, application_intent: dict
+    ) -> None:
+        """Request same-PID service exec once; inspect the independent completion.
+
+        The native holder checks the exact completed application intent and
+        replacement bytes. Only the resumed service reports readiness (byte 2).
+        Neither a lost socket reply nor service completion permits installer
+        adoption of these duplicate descriptors.
+        """
+        request = _request(observation, "resume_service")
+        if (
+            self._takeover_sent
+            or not self._token
+            or self.inspect_takeover() != "pending"
+            or self._binding
+            != tuple(request[key] for key in ("generation_id", "update_id", "selection_digest"))
+        ):
+            raise WebShellControlError(
+                "Native service resume is unavailable; inspect without retry."
+            )
+        intent = json.dumps(
+            application_intent,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+        if hashlib.sha256(intent).hexdigest() != observation.selection_digest:
+            raise WebShellControlError("Native service resume differs from the prepared update.")
+        request |= {"receiver_token": self._token, "application_intent": application_intent}
+        body = json.dumps(
+            request, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")
+        if not 0 < len(body) <= 4092:
+            raise WebShellControlError("Native service resume request is too large.")
+        directory, _, storage, _, _, _ = self.descriptors
+        with borrow_native_storage_maintenance(
+            observation.home, directory=directory, descriptor=storage
+        ) as custody:
+            custody.require(observation.home)
+        self._takeover_sent = True
+        try:
+            with _connect_control(observation.home, 2.0) as channel:
+                channel.sendall(len(body).to_bytes(4, "big") + body)
+                # Keep the peer connected while the holder authenticates it.
+                # Exec closes this socket; only the separate completion pipe
+                # reports a ready service. EOF is not completion evidence.
+                channel.recv(1)
+        except OSError as error:
+            raise WebShellControlError(
+                "Native service resume is unconfirmed; inspect without retry."
+            ) from error
 
     def __enter__(self):
         _ = self.descriptors
@@ -218,7 +277,8 @@ def _receive(channel, request, *, transfer):
             or any(value[key] != item for key, item in expected.items())
             or type(value["version"]) is not int
             or type(value["state"]) is not str
-            or value["state"] not in {"retained", "dispatched", "unavailable", "taken_over"}
+            or value["state"]
+            not in {"retained", "dispatched", "unavailable", "taken_over", "resume_failed"}
             or type(value["descriptor_count"]) is not int
             or value["descriptor_count"] != len(descriptors)
             or (transfer and (value["state"] != "dispatched" or len(descriptors) != 7))

@@ -13,8 +13,9 @@ func fail(_ message: String) -> Never {
 
 // The update holder is a private copy of this native image, outside the app.
 // It retains already-owned gates/listeners and may pass duplicates once to the
-// exact same-user updater. It cannot install files, admit storage, start Python
-// or clear an update hold. A dispatched transfer is never repeated.
+// exact same-user updater. It cannot install files or admit storage. Once the
+// exact application update is complete it may exec the replacement native CLI
+// in this same OS-managed process. A dispatched transfer is never repeated.
 func nativeUUID(_ value: Any?) -> String? {
     guard let text = value as? String, let parsed = UUID(uuidString: text),
           parsed.uuidString.lowercased() == text else { return nil }
@@ -114,10 +115,11 @@ func nativeUpdateResponse(_ payload: [String: Any], _ held: [String: Any]) -> [S
 
 func nativeCustodyRequest(_ payload: [String: Any], _ held: [String: Any]) -> String? {
     guard let operation = payload["operation"] as? String,
-          ["receive_custody", "inspect_custody", "take_over_custody"].contains(operation) else { return nil }
+          ["receive_custody", "inspect_custody", "take_over_custody", "resume_service"].contains(operation) else { return nil }
     var fields = Set(["schema", "version", "request_id", "operation",
                       "generation_id", "update_id", "selection_digest"])
     if operation == "take_over_custody" { fields.insert("receiver_token") }
+    if operation == "resume_service" { fields.formUnion(["receiver_token", "application_intent"]) }
     guard Set(payload.keys) == fields,
           payload["schema"] as? String == "branespace.native_custody_request.v1",
           nativeInteger(payload["version"]) == 1, nativeUUID(payload["request_id"]) != nil,
@@ -199,6 +201,16 @@ func nativeUpdateHold() -> Never {
                 }
             }
             let sendRights = dispatch && transferState == "dispatched"
+            if operation == "resume_service" {
+                guard transferState == "dispatched", !receiverToken.isEmpty,
+                      nativeUUID(payload["receiver_token"]) == receiverToken else { continue }
+                // Exec preserves launchd's process ownership. It never spawns
+                // a service under the installer, or signals takeover byte 1.
+                transferState = "resume_failed"
+                nativeResumeService(payload["application_intent"], held, descriptors, completion[1])
+                var failed: UInt8 = 3
+                _ = Darwin.write(completion[1], &failed, 1)
+            }
             let takeOver = operation == "take_over_custody" && transferState == "dispatched" &&
                 nativeUUID(payload["receiver_token"]) == receiverToken && !receiverToken.isEmpty
             var state = transferState
@@ -239,6 +251,109 @@ func nativeUpdateHold() -> Never {
         guard let response = nativeUpdateResponse(payload, held), let frame = nativeFrame(response) else { continue }
         nativeWrite(client, frame)
     }
+}
+
+func nativeResumeIntent(_ value: Any?, _ held: [String: Any]) -> (String, String, Data)? {
+    guard let intent = value as? [String: Any],
+          Set(intent.keys) == Set(["schema", "application", "owner", "update_id", "previous_sha256",
+                                   "candidate_sha256", "registrations_sha256"]),
+          intent["schema"] as? String == "branespace.application_update_intent.v1",
+          let application = intent["application"] as? String, application.hasSuffix(".app"),
+          application.utf8.count < 4096, !application.unicodeScalars.contains(where: { $0.value < 32 }),
+          let owner = intent["owner"] as? String, ["direct", "homebrew"].contains(owner),
+          intent["update_id"] as? String == held["update_id"] as? String,
+          let previous = nativeDigest(intent["previous_sha256"]),
+          let candidate = nativeDigest(intent["candidate_sha256"]), previous != candidate,
+          nativeDigest(intent["registrations_sha256"]) != nil,
+          let raw = nativeJSON(intent), raw.count <= 4096,
+          bundleHex(SHA256.hash(data: raw)) == held["selection_digest"] as? String else { return nil }
+    return (application, candidate, raw)
+}
+
+func nativeResumeCompleted(_ application: String, _ held: [String: Any], _ intent: Data) -> Bool {
+    guard let update = nativeUUID(held["update_id"]) else { return false }
+    return application.withCString { path in update.withCString { identifier in intent.withUnsafeBytes {
+        branespace_application_update_completed(path, identifier, $0.baseAddress, $0.count) == 1
+    }}}
+}
+
+// Return only on failure. No arbitrary executable, command or environment is
+// accepted from the controller; the target and Python module are fixed here.
+func nativeResumeService(_ value: Any?, _ held: [String: Any], _ descriptors: [Int32], _ completion: Int32) {
+    guard getuid() != 0, getuid() == geteuid(), getgid() == getegid(),
+          let (application, candidate, intent) = nativeResumeIntent(value, held),
+          nativeResumeCompleted(application, held, intent),
+          branespace_validate_update_custody(descriptors[0], descriptors[1], descriptors[2],
+                                            descriptors[3], descriptors[4], descriptors[5]) == 1,
+          branespace_update_completion_writer(completion) == 1 else { return }
+    let target = application + "/Contents/MacOS/BranespaceCLI"
+    let lease = branespace_candidate_application_lease(target, application)
+    guard lease >= 3 else { return }
+    defer { close(lease) }
+    guard (try? nativeBundleFingerprint(application)) == candidate,
+          nativeResumeCompleted(application, held, intent) else { return }
+    var home = [CChar](repeating: 0, count: 4096)
+    guard branespace_update_home(descriptors[0], &home, home.count) == 1 else { return }
+    var bootstrap = held
+    bootstrap["schema"] = "branespace.native_service_resume.v1"
+    bootstrap["application_intent"] = value
+    bootstrap["completion_fd"] = completion
+    bootstrap["home"] = String(cString: home)
+    guard let raw = nativeJSON(bootstrap), raw.count <= 4096 else { return }
+    nativeResumeExec(target, ["--branespace-service-resume"], raw,
+                     descriptors + [completion, lease])
+}
+
+func nativeResumeExec(_ executable: String, _ prefix: [String], _ raw: Data, _ retained: [Int32]) {
+    var channel = [Int32](repeating: -1, count: 2)
+    guard pipe(&channel) == 0 else { return }
+    defer { for descriptor in channel where descriptor >= 0 { close(descriptor) } }
+    guard channel.allSatisfy({ $0 >= 3 }),
+          raw.withUnsafeBytes({ Darwin.write(channel[1], $0.baseAddress, $0.count) }) == raw.count else { return }
+    close(channel[1]); channel[1] = -1
+    let keep = retained + [channel[0]]
+    guard keep.withUnsafeBufferPointer({ branespace_close_other_descriptors($0.baseAddress, Int32($0.count)) }) == 1,
+          keep.allSatisfy({ fcntl($0, F_SETFD, 0) == 0 }) else { return }
+    let arguments = [executable] + prefix + [String(channel[0]), String(raw.count)]
+    var pointers = arguments.map { strdup($0) }
+    defer { pointers.forEach { free($0) } }
+    guard pointers.allSatisfy({ $0 != nil }) else { return }
+    pointers.append(nil)
+    _ = execv(executable, &pointers)
+}
+
+func nativeServiceResume(_ application: String, _ python: String, _ lease: Int32) -> Never {
+    guard getuid() != 0, getuid() == geteuid(), getgid() == getegid(),
+          CommandLine.arguments.count == 4,
+          let input = Int32(CommandLine.arguments[2]), input >= 3,
+          let length = Int(CommandLine.arguments[3]), let raw = nativeRead(input, length),
+          let held = nativeObject(raw),
+          Set(held.keys) == Set(["schema", "directory_fd", "runtime_fd", "storage_fd", "control_fd",
+                                "core_fd", "shell_fd", "completion_fd", "home", "generation_id",
+                                "update_id", "selection_digest", "application_intent"]),
+          held["schema"] as? String == "branespace.native_service_resume.v1",
+          nativeUUID(held["generation_id"]) != nil, nativeUUID(held["update_id"]) != nil,
+          let (selected, candidate, intent) = nativeResumeIntent(held["application_intent"], held),
+          selected == application, nativeResumeCompleted(application, held, intent),
+          (try? nativeBundleFingerprint(application)) == candidate else {
+        fail("The exact application update could not resume its service.")
+    }
+    let names = ["directory_fd", "runtime_fd", "storage_fd", "control_fd", "core_fd", "shell_fd", "completion_fd"]
+    let descriptors = names.compactMap { nativeInteger(held[$0]) }
+    var home = [CChar](repeating: 0, count: 4096)
+    guard descriptors.count == names.count, Set(descriptors).count == names.count,
+          !descriptors.contains(input), !descriptors.contains(lease),
+          branespace_validate_update_custody(descriptors[0], descriptors[1], descriptors[2],
+                                            descriptors[3], descriptors[4], descriptors[5]) == 1,
+          branespace_update_completion_writer(descriptors[6]) == 1,
+          branespace_update_home(descriptors[0], &home, home.count) == 1,
+          String(cString: home) == held["home"] as? String,
+          nativeResumeCompleted(application, held, intent) else {
+        fail("Native service resume custody is unavailable.")
+    }
+    nativeResumeExec(python, ["-I", "-B", "-m", "branespace.app.runtime.custody.native_resume"],
+                     raw, descriptors + [lease])
+    fail("The updated service runtime could not start. Inspect the unfinished update.")
 }
 
 // Same canonical tree fingerprint as desktop.bundles: bytes, modes and
@@ -526,19 +641,24 @@ guard _NSGetExecutablePath(&executable, &capacity) == 0,
       let canonical = realpath(executable, nil) else {
     fail("Branespace could not locate its command launcher.")
 }
-let location = URL(fileURLWithPath: String(cString: canonical))
+let location = String(cString: canonical)
 free(canonical)
-let binaries = location.deletingLastPathComponent()
-let contents = binaries.deletingLastPathComponent()
-guard binaries.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents" else {
+// URL.path normalizes non-ASCII filenames on macOS. Keep realpath's exact
+// filesystem spelling for native byte/path checks and inherited lease identity.
+let components = location.split(separator: "/", omittingEmptySubsequences: false)
+guard components.count > 3, components[components.count - 2] == "MacOS",
+      components[components.count - 3] == "Contents" else {
     fail("Keep the branespace command inside its complete Branespace app; link to it instead of copying it.")
 }
-let application = contents.deletingLastPathComponent().path
-let applicationLease = branespace_application_lease(location.path, application, 1)
+let application = components.dropLast(3).joined(separator: "/")
+let applicationLease = branespace_application_lease(location, application, 1)
 guard applicationLease >= 0 else {
     fail(String(cString: branespace_application_lease_error(applicationLease)))
 }
-let python = contents.appendingPathComponent("Resources/runtime/bin/python3.14").path
+let python = application + "/Contents/Resources/runtime/bin/python3.14"
+if CommandLine.arguments.dropFirst().first == "--branespace-service-resume" {
+    nativeServiceResume(application, python, applicationLease)
+}
 let arguments = [python, "-I", "-B", "-m", "branespace"] + CommandLine.arguments.dropFirst()
 var pointers = arguments.map { strdup($0) }
 guard pointers.allSatisfy({ $0 != nil }) else {

@@ -7,6 +7,8 @@ int branespace_validate_update_custody(int directory, int runtime, int storage,
                                      int control, int core, int shell);
 int branespace_update_control_client(int client);
 int branespace_close_other_descriptors(const int *retained, int count);
+int branespace_update_home(int directory, char *home, size_t capacity);
+int branespace_update_completion_writer(int descriptor);
 int branespace_send_update_custody(int client, const void *payload, size_t length,
                                  const int *descriptors, int count);
 #endif

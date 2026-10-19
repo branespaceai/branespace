@@ -6,6 +6,9 @@
 /* Operational file custody only; this does not authenticate a release. */
 int branespace_application_lease(const char *executable, const char *application,
                                 int inherit_through_exec);
+/* The old native holder pins the verified replacement before same-PID exec.
+ * The mapped replacement independently takes its own ordinary lease on entry. */
+int branespace_candidate_application_lease(const char *executable, const char *application);
 const char *branespace_application_lease_error(int result);
 
 #endif

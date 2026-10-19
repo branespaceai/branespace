@@ -569,6 +569,35 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
     def journal(self):
         return read_json(self.paths.directory / "registration-update.json")
 
+    def test_completed_update_is_not_replayed_and_next_exact_update_gets_a_new_hold(self):
+        from branespace.app.runtime.desktop.files import json_bytes
+
+        path = self.paths.directory / "registration-update.json"
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            self.publish(snapshot, custody)
+            completed = {**self.journal(), "phase": "completed"}
+            write_bytes(path, json_bytes(completed), replace=True)
+            self.assertFalse(registration_update.registration_update_pending(self.paths))
+            with self.assertRaisesRegex(DesktopServiceError, "update_registration_changed"):
+                self.publish(snapshot, custody)
+            self.assertEqual(self.journal(), completed)
+        next_plan = replace(
+            self.plan,
+            update_id=str(uuid4()),
+            before=self.plan.after,
+            after=replace(
+                self.plan.after,
+                spec=replace(
+                    self.plan.after.spec, expected_compatibility_record_sha256="sha256:" + "c" * 64
+                ),
+            ),
+            storage_before=self.plan.storage_after,
+        )
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            self.assertEqual(self.publish(snapshot, custody, next_plan), "selected")
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+        self.assertEqual(self.journal()["update_id"], next_plan.update_id)
+
     def test_selection_publication_preserves_identity_state_and_startup_definition(self):
         from branespace.app.runtime.desktop import runner
 

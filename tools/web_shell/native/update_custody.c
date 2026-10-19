@@ -133,6 +133,23 @@ int branespace_update_control_client(int client) {
         !setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 }
 
+int branespace_update_home(int directory, char *home, size_t capacity) {
+    char path[PATH_MAX];
+    if (!home || fcntl(directory, F_GETPATH, path)) return 0;
+    size_t length = strlen(path);
+    if (length <= 7 || strcmp(path + length - 7, "/config") || length - 6 > capacity) return 0;
+    memcpy(home, path, length - 7);
+    home[length - 7] = '\0';
+    return 1;
+}
+
+int branespace_update_completion_writer(int descriptor) {
+    struct stat info;
+    int flags = fcntl(descriptor, F_GETFL);
+    return descriptor >= 3 && flags >= 0 && (flags & O_ACCMODE) == O_WRONLY &&
+        !fstat(descriptor, &info) && S_ISFIFO(info.st_mode) && info.st_uid == getuid();
+}
+
 int branespace_send_update_custody(int client, const void *payload, size_t length,
                                  const int *descriptors, int count) {
     if (!payload || !length || length > 4096 || !descriptors || count != 7) return 0;

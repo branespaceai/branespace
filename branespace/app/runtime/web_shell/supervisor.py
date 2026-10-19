@@ -14,9 +14,8 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from branespace.app.runtime.custody.adoption import adopt_native_runtime
+from branespace.app.runtime.custody.adoption import NativeRuntimeCustody, adopt_native_runtime
 from branespace.app.runtime.custody.handoff import prepare_update_handoff
-from branespace.app.runtime.custody.receiver import NativeUpdateCustody
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
     RuntimeControlListener,
@@ -613,7 +612,7 @@ def start_web_shell(
     *,
     trusted_launch_sink: Callable[[TrustedWebShellLaunch], None],
     setup_launch_sink: Callable[[str], None] | None = None,
-    native_custody: NativeUpdateCustody | None = None,
+    native_custody: NativeRuntimeCustody | None = None,
 ) -> WebShellSession | None:
     """Start one verified pair and return explicit, idempotent stop custody."""
 

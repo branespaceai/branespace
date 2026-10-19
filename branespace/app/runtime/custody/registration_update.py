@@ -120,7 +120,7 @@ def _read(paths: ServicePaths):
         or not _uuid(value["update_id"])
         or not _uuid(value["installation_id"])
         or type(value["was_running"]) is not bool
-        or value["phase"] not in ("pending", "selected")
+        or value["phase"] not in ("pending", "selected", "completed")
         or any(
             type(value[key]) is not str or re.fullmatch(r"[0-9a-f]{64}", value[key]) is None
             for key in _DIGESTS
@@ -132,7 +132,8 @@ def _read(paths: ServicePaths):
 
 def registration_update_pending(paths: ServicePaths) -> bool:
     """Read-only startup fence, including a lost selection-write acknowledgement."""
-    return _read(paths) is not None
+    value = _read(paths)
+    return value is not None and value["phase"] != "completed"
 
 
 def require_no_registration_update(paths: ServicePaths) -> None:
@@ -165,6 +166,15 @@ def publish_registration_update(
         raise DesktopServiceError("registration_changed")
     paths = consumer.paths
     current = _read(paths)
+    replacing_completed = current is not None and current["phase"] == "completed"
+    if replacing_completed:
+        if (
+            current["after_sha256"] != _sha256(json_bytes(plan.before.payload()))
+            or current["installation_id"] != plan.before.installation_id
+            or current["update_id"] == plan.update_id
+        ):
+            raise DesktopServiceError("update_registration_changed")
+        current = None
     evidence = plan.evidence()
     if current is not None and {key: current[key] for key in evidence} != evidence:
         raise DesktopServiceError("update_registration_changed")
@@ -194,7 +204,11 @@ def publish_registration_update(
     if current is not None and current["phase"] == "selected":
         return "selected"
     if current is None:
-        write_bytes(paths.directory / _FILENAME, json_bytes({**evidence, "phase": "pending"}))
+        write_bytes(
+            paths.directory / _FILENAME,
+            json_bytes({**evidence, "phase": "pending"}),
+            replace=replacing_completed,
+        )
     if consumer.selection != plan.after:
         snapshot._publish_selection(consumer, plan.after)
     snapshot.require_current()

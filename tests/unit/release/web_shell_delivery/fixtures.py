@@ -99,3 +99,77 @@ elif name == 'open':
     if state.get('open_error'): sys.exit(1)
 else: raise AssertionError(name)
 """
+
+
+def native_resume_fixture(root_path, real_python):
+    """Synthetic release authentication around real native exec/Core/Shell.
+
+    This substitutes only installed-package coordinates and the user-home lookup.
+    It is never included in an application or called by an installer.
+    """
+    import base64
+    import os
+    import sys
+    from pathlib import Path
+    from unittest.mock import Mock, patch
+
+    from branespace.app.runtime.custody import native_resume
+    from branespace.app.runtime.desktop.selection import ServicePaths
+    from branespace.app.runtime.web_shell import processes, supervisor
+    from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
+
+    args = sys.argv[1:]
+    prefix = ["-I", "-B", "-m", "branespace.app.runtime.custody.native_resume"]
+    if args[:4] != prefix:
+        os.execv(real_python, [real_python, *args])  # The packaged Shell bootstrap.
+    root = Path(root_path)
+    settings = json.loads((root / "fixture-release.json").read_text())
+    release = VerifiedWebShellRelease(
+        Mock(),
+        Mock(),
+        Mock(),
+        Mock(),
+        Mock(),
+        {key: base64.b64decode(value) for key, value in settings["payloads"].items()},
+        settings["manifest"],
+        "0.1.0rc1",
+    )
+    source = Path(__file__).resolve().parents[4]
+    spawn = processes._popen
+    resume = native_resume.resume
+
+    def observed_resume(raw):
+        try:
+            return resume(raw)
+        except Exception:
+            import traceback
+
+            traceback.print_exc(limit=6)
+            raise
+
+    def from_source(command, **kwargs):
+        if "--core-child" in command:
+            command = [
+                real_python,
+                "-I",
+                "-B",
+                "-c",
+                f"import sys;sys.path.insert(0,{str(source)!r});"
+                "from branespace.app.runtime.web_shell.core_child import _core_child_main;"
+                "sys.exit(_core_child_main(sys.argv[1:]))",
+                *command[command.index("--core-child") + 1 :],
+            ]
+        return spawn(command, **kwargs)
+
+    (root / "resume-process.json").write_text(json.dumps({"pid": os.getpid(), "args": args[:4]}))
+    sys.executable = settings["interpreter"]
+    sys.argv = [prefix[-1], *args[4:]]
+    with (
+        patch.object(
+            native_resume, "paths_for", return_value=ServicePaths(root / "home", root / "user")
+        ),
+        patch.object(supervisor, "verify_web_shell_release", return_value=release),
+        patch.object(processes, "_popen", side_effect=from_source),
+        patch.object(native_resume, "resume", side_effect=observed_resume),
+    ):
+        raise SystemExit(native_resume.main())

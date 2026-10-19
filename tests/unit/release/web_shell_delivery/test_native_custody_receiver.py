@@ -65,9 +65,7 @@ class NativeHolderFixture:
                 listener.bind(("127.0.0.1", 0))
                 listener.listen(4)
             self.addresses = tuple(listener.getsockname() for listener in listeners)
-            self.observation = InstanceUpdateObservation(
-                self.home, str(uuid4()), str(uuid4()), "d" * 64, "stopped"
-            )
+            self.observation = self.update_observation()
             descriptors = (directory, runtime_fd, database, control.socket.fileno()) + tuple(
                 listener.fileno() for listener in listeners
             )
@@ -105,6 +103,9 @@ class NativeHolderFixture:
             )
             self.addCleanup(self.settle)
         self.wait_state("retained")
+
+    def update_observation(self):
+        return InstanceUpdateObservation(self.home, str(uuid4()), str(uuid4()), "d" * 64, "stopped")
 
     def settle(self):
         if self.holder.poll() is None:

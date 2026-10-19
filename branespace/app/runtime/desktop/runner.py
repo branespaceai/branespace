@@ -96,10 +96,14 @@ def run(paths: ServicePaths) -> int:
         signal.signal(signal.SIGTERM, previous)
 
 
-def _run_owned(paths: ServicePaths) -> int:
+def _run_owned(
+    paths: ServicePaths, *, native_custody=None, expected_selection=None, on_running=None
+) -> int:
     attempts: list[float] = []
     try:
         selection = load(paths)
+        if expected_selection is not None and selection != expected_selection:
+            raise DesktopServiceError("registration_changed")
         selection.require_runtime()
         state = read_state(paths)
         if state["state"] == "needs_attention":
@@ -119,11 +123,14 @@ def _run_owned(paths: ServicePaths) -> int:
         record(paths, "starting", attempts=attempts)
         # start_web_shell verifies the exact selected release again. The marker
         # check above prohibits initial pairing and pre-Core setup on login.
-        session = start_web_shell(selection.spec, trusted_launch_sink=_deny_launch)
+        options = {} if native_custody is None else {"native_custody": native_custody}
+        session = start_web_shell(selection.spec, trusted_launch_sink=_deny_launch, **options)
         if session is None:
             raise DesktopServiceError("interactive_setup_required")
         with session:
             record(paths, "running", attempts=attempts)
+            if on_running is not None:
+                on_running()
             result = session.wait()
         record(
             paths,

@@ -2091,3 +2091,80 @@ Desktop was checked again and returned `cgWindowNotFound`; no Windows execution
 is claimed. No dev home, package artifact, compatibility pin, release gate or
 performance benchmark changed. The full normal-update coordinator and package
 integration remain unfinished.
+
+### Same-process native service continuation — 2026-10-19
+
+The native update holder can now exec the exact replacement command launcher
+without changing its PID. A service already owned by launchd therefore keeps
+that process relationship instead of handing its replacement supervisor to the
+installer. The existing takeover path remains distinct: its completion byte
+permits receiver adoption; the service-resume completion byte never does.
+
+Resume binds the original update identifier and selection digest to the exact
+completed application intent, current candidate fingerprint and retained six
+runtime/storage/listener handles. The native holder pins the candidate image,
+and the mapped replacement independently takes its normal application lease
+before entering the fixed private Python continuation. Root/set-ID entry is
+refused before loading that continuation. No controller-selected executable,
+command or Python module is accepted. The control peer stays connected through
+native authentication; its EOF is not restart evidence.
+
+The Python continuation checks the same paired home, prepared selection,
+startup definition and admitted selected-database binding while retaining
+exclusive custody. It starts only a registration recorded as previously running.
+The existing supervisor verifies the release, adopts the held ports and starts
+Core/Shell without initial pairing. Only after its readiness checks does the
+private registration become completed. An interrupted controller can inspect
+that durable result; its lost observation pipe does not stop a successfully
+restored service. An incomplete/changed registration remains held. Completed
+records cannot replay their update and permit a subsequent distinct exact
+update. Previously stopped-consumer completion and the full owning coordinator
+remain separate unfinished work.
+
+The real native-entry rehearsal also exposed a filename bug: Foundation's
+`URL.path` changed composed Unicode path bytes before native canonical-path
+validation. The non-ASCII candidate failed even on direct entry, while the
+ASCII control passed. Both macOS launchers now pass `realpath`'s filesystem
+spelling to custody validation; the validation itself remains intact. Original
+failures/control: `/private/tmp/brane-service-resume-entry-only.log` and
+`/private/tmp/brane-service-resume-ascii-control.log`. The initial integrated
+failure is retained in `/private/tmp/brane-service-resume-first.log`.
+
+Focused verification used the existing Python 3.14 environment with
+`-B -m unittest -v`:
+
+- `tests.unit.release.web_shell_delivery.test_native_custody_restart`,
+  `test_native_custody_receiver` and `test_native_application_guard`;
+  `tests.unit.app.desktop.test_runner`, `test_selection` and `test_tls`; and
+  `tests.architecture.application.test_desktop_service_boundary`: **120 checks,
+  119 passed and one new test failed from its missing `json_bytes` import**,
+  now corrected. Log: `/private/tmp/brane-service-resume-regression.log`.
+- The final `NativeServiceResumeTests` class, the corrected
+  `NormalUpdateRegistrationTests.test_completed_update_is_not_replayed_and_next_exact_update_gets_a_new_hold`,
+  and the desktop architecture module passed **19 checks** in
+  `/private/tmp/brane-service-resume-final.log`. These include real native exec,
+  real Core/Shell HTTP and control responses on retained ports, unchanged PID
+  and paired installation, maintenance exclusion, lost-controller survival,
+  and rejection of changed/incomplete application, registration and storage
+  evidence or previously stopped consumers.
+- `tests.integration.substrate.restore.sqlite.test_registration_update` passed
+  its real code-only selected-database admission/registration scenario in
+  `/private/tmp/brane-service-resume-storage-regression.log`.
+- After removing the temporary native diagnostic, the real service-resume and
+  changed-candidate rejection cases passed again (**2 checks**), recorded in
+  `/private/tmp/brane-service-resume-final-native.log`. Scoped Ruff and format
+  checks, whitespace checks and all eight affected parent-directory structure
+  checks passed. `xcrun swiftc -typecheck -swift-version 5
+  -module-cache-path /private/tmp/brane-swift-native-typecheck
+  -import-objc-header tools/web_shell/native/application_lease.h
+  tools/web_shell/distribution/DesktopApp.swift` passed outside the sandbox;
+  Swift's helper had reported a sandbox restriction on the earlier attempt.
+
+The native restart fixture substitutes release authentication and installed
+package coordinates; it does not qualify a signed release or perform a live
+launchd job update. No package-manager hook, cross-user coordinator, automatic
+schema-changing update, Windows service restart or performance benchmark is
+claimed. The earlier forward-recovery proposal remains Proposed. Jump Desktop
+was checked after the owner reported it ready, but its native controls still
+returned `cgWindowNotFound`; the pending Windows test changes remain separate.
+No dev home, compatibility pin or release artifact was changed.

@@ -560,9 +560,16 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 // Each native entry retains its own image. Foundation's child creation does
 // not inherit unrelated descriptors; BranespaceCLI acquires its own lease.
-let applicationPath = Bundle.main.bundleURL.resolvingSymlinksInPath().path
-let executablePath = Bundle.main.executableURL!.resolvingSymlinksInPath().path
-let applicationLease = branespace_application_lease(executablePath, applicationPath, 0)
+let applicationLease: Int32 = {
+    // URL.path may normalize Unicode filenames. Feed native custody the exact
+    // filesystem spelling from realpath, just as the command launcher does.
+    guard let application = realpath(Bundle.main.bundleURL.path, nil) else { return -1 }
+    defer { free(application) }
+    guard let location = Bundle.main.executableURL,
+          let executable = realpath(location.path, nil) else { return -1 }
+    defer { free(executable) }
+    return branespace_application_lease(executable, application, 0)
+}()
 guard applicationLease >= 0 else {
     let alert = NSAlert()
     alert.messageText = "Branespace could not start"

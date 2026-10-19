@@ -4,14 +4,20 @@ Release authentication is substituted with a synthetic fixture here; this tests
 runtime adoption, not an authenticated candidate or an OS service-manager update.
 """
 
+import base64
+import hashlib
 import http.client
 import json
 import os
 import platform
+import shlex
+import shutil
 import socket
+import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from contextlib import suppress
 from dataclasses import replace
@@ -19,10 +25,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.app.runtime.custody import adoption
+from branespace.app.runtime.custody import adoption, registration_update
 from branespace.app.runtime.custody.receiver import receive_native_update_custody
 from branespace.app.runtime.web_shell import processes, supervisor
 from branespace.app.runtime.web_shell.control import (
+    WebShellControlError,
     WebShellControlRequest,
     request_installed_runtime_control,
 )
@@ -38,8 +45,301 @@ from branespace.bootstrap.home.installed_runtime import (
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.app.runtime.web_shell_supervisor_fixtures import _spec
+from tests.unit.release.web_shell_delivery import test_native_application_guard as guard_fixture
 from tests.unit.release.web_shell_delivery.test_native_custody_receiver import NativeHolderFixture
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
+
+
+class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
+    """Real native same-PID exec and children, with synthetic release trust."""
+
+    application_name = "Branespace č.app"
+
+    request_bytes = guard_fixture.NativeApplicationGuardTests.request_bytes
+    start_guard = guard_fixture.NativeApplicationGuardTests.start_guard
+    inspect_candidate = guard_fixture.NativeApplicationGuardTests.inspect_candidate
+    finish_guard = guard_fixture.NativeApplicationGuardTests.finish_guard
+    replace_candidate = guard_fixture.NativeApplicationGuardTests.replace_candidate
+
+    def settle(self, process=None):
+        if process is None:
+            super().settle()
+        else:
+            guard_fixture.NativeApplicationGuardTests.settle(self, process)
+
+    def update_observation(self):
+        from branespace.app.runtime.desktop import bundles
+
+        observation = super().update_observation()
+        self.app = self.root / self.application_name
+        binaries = self.app / "Contents/MacOS"
+        binaries.mkdir(parents=True)
+        for name in ("Branespace", "BranespaceCLI"):
+            shutil.copyfile(self.binary, binaries / name)
+            (binaries / name).chmod(0o700)
+        self.interpreter = self.app / "Contents/Resources/runtime/bin/python3.14"
+        self.interpreter.parent.mkdir(parents=True)
+        self.release_root = self.app / "Contents/Resources/release"
+        self.release_root.mkdir()
+        source = Path(__file__).resolve().parents[4]
+        driver = (
+            f"import sys;sys.path.insert(0,{str(source)!r});"
+            "from tests.unit.release.web_shell_delivery.fixtures import native_resume_fixture;"
+            f"native_resume_fixture({str(self.root)!r},{sys.executable!r})"
+        )
+        self.interpreter.write_text(
+            "#!/bin/sh\nexec " + shlex.join([sys.executable, "-I", "-B", "-c", driver]) + ' "$@"\n'
+        )
+        self.interpreter.chmod(0o700)
+        self.candidate = self.root / "Candidate.app"
+        shutil.copytree(self.app, self.candidate)
+        (self.candidate / "Contents/Resources/version.txt").write_text("next")
+        self.guard = self.root / "BranespacePackageGuard"
+        shutil.copyfile(self.binary, self.guard)
+        self.guard.chmod(0o500)
+        self.request = {
+            "schema": "branespace.application_guard_request.v1",
+            "mode": "begin",
+            "application": str(self.app),
+            "owner": "direct",
+            "update_id": observation.update_id,
+            "previous_sha256": bundles.fingerprint(self.app),
+            "candidate_sha256": bundles.fingerprint(self.candidate),
+            "registrations_sha256": "c" * 64,
+        }
+        self.intent = {key: value for key, value in self.request.items() if key != "mode"}
+        self.intent["schema"] = "branespace.application_update_intent.v1"
+        raw = json.dumps(
+            self.intent, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+        return replace(observation, selection_digest=hashlib.sha256(raw).hexdigest())
+
+    def setUp(self):
+        from branespace.app.runtime.desktop import launchd, runner
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+        from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+
+        super().setUp()
+        self.metadata = persist_installed_runtime_metadata(
+            self.home,
+            InstalledRuntimeMetadata.create(
+                shell_port=self.addresses[1][1]
+            ).mark_initial_pairing_issued(),
+        )
+        self.spec = replace(
+            _spec(self.root),
+            **{
+                name: self.release_root / (name + ".fixture")
+                for name in (
+                    "compatibility_record_path",
+                    "compatibility_lock_path",
+                    "shell_archive_path",
+                    "core_wheel_path",
+                    "integration_contract_path",
+                )
+            },
+            plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
+        )
+        (self.root / "user").mkdir(mode=0o700)
+        self.paths = ServicePaths(self.home, self.root / "user")
+        self.paths.prepare()
+        self.selected = DesktopSelection(self.spec, self.metadata.installation_id, self.interpreter)
+        save(self.paths, self.selected)
+        launchd.LaunchAgent(self.paths).publish(self.selected)
+        runner.record(self.paths, "running", attempts=[])
+        storage = capture_settled_binding(self.home)
+        evidence = {
+            "schema": "branespace.desktop_registration_update.v1",
+            "update_id": self.observation.update_id,
+            "installation_id": self.metadata.installation_id,
+            "before_sha256": "a" * 64,
+            "after_sha256": hashlib.sha256(json_bytes(self.selected.payload())).hexdigest(),
+            "storage_before_sha256": hashlib.sha256(storage.to_bytes()).hexdigest(),
+            "storage_after_sha256": hashlib.sha256(storage.to_bytes()).hexdigest(),
+            "was_running": True,
+            "phase": "selected",
+        }
+        write_bytes(self.paths.directory / "registration-update.json", json_bytes(evidence))
+        release = NativeCustodyRestartTests.prepare_release(self)
+        (self.root / "fixture-release.json").write_text(
+            json.dumps(
+                {
+                    "manifest": release.manifest,
+                    "payloads": {
+                        key: base64.b64encode(value).decode()
+                        for key, value in release.archive_payloads.items()
+                    },
+                    "interpreter": str(self.interpreter),
+                }
+            )
+        )
+
+    def complete_application(self):
+        guard = self.start_guard()
+        self.replace_candidate()
+        self.finish_guard(guard)
+
+    def test_completed_candidate_native_entry_retains_its_application_files(self):
+        self.complete_application()
+        result = subprocess.run(
+            [str(self.app / "Contents/MacOS/BranespaceCLI"), "--help"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+
+    def completion(self, custody):
+        deadline = time.monotonic() + 15
+        while True:
+            state = custody.inspect_takeover(timeout_seconds=0.2)
+            if state != "pending":
+                if state == "unconfirmed":
+                    _, error = self.holder.communicate(timeout=5)
+                    self.resume_error = error.decode(errors="replace")
+                return state
+            proof = self.root / "resume-process.json"
+            self.assertLess(
+                time.monotonic(),
+                deadline,
+                {
+                    "state": self.paths.state.read_text(),
+                    "exit": self.holder.poll(),
+                    "entered_runtime": proof.read_text() if proof.exists() else None,
+                },
+            )
+
+    def test_same_pid_resumes_real_core_shell_and_completes_exact_registration(self):
+        before = (self.home / "config/installed-runtime.sock").stat()
+        self.complete_application()
+        with receive_native_update_custody(self.observation) as custody:
+            custody.resume_service(self.observation, self.intent)
+            state = self.completion(custody)
+            self.assertEqual(
+                state,
+                "service_running",
+                {
+                    "state": self.paths.state.read_text(),
+                    "error": getattr(self, "resume_error", ""),
+                    "exit": self.holder.poll(),
+                },
+            )
+            self.assertEqual(
+                json.loads((self.root / "resume-process.json").read_text())["pid"], self.holder.pid
+            )
+            self.assertIsNone(self.holder.poll())
+            self.assertFalse(registration_update.registration_update_pending(self.paths))
+            self.assertEqual(registration_update._read(self.paths)["phase"], "completed")
+            self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
+            after = (self.home / "config/installed-runtime.sock").stat()
+            self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
+            response = request_installed_runtime_control(
+                self.home, WebShellControlRequest(str(uuid4()), "status")
+            )
+            self.assertEqual(
+                (response.state, response.shell_origin), ("ok", self.metadata.shell_origin)
+            )
+            connection = http.client.HTTPConnection(*self.addresses[1], timeout=5)
+            try:
+                connection.request("GET", "/api/v1/status")
+                response = connection.getresponse()
+                response.read()
+                self.assertEqual(response.status, 200)
+            finally:
+                connection.close()
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(self.home):
+                self.fail("maintenance overlapped the OS-owned resumed runtime")
+            for address in self.addresses:
+                with socket.socket() as probe, self.assertRaises(OSError):
+                    probe.bind(address)
+            for operation in (
+                lambda: custody._detach_for_runtime(self.home),
+                lambda: custody.resume_service(self.observation, self.intent),
+                lambda: custody.take_over(self.observation),
+            ):
+                with self.assertRaises(WebShellControlError):
+                    operation()
+        # The restored service outlives the updater and its received duplicates.
+        self.assertIsNone(self.holder.poll())
+        self.settle()
+        self.assertEqual(self.holder.returncode, 0)
+
+    def test_unfinished_application_cannot_resume_or_release_custody(self):
+        self.start_guard()
+        with receive_native_update_custody(self.observation) as custody:
+            custody.resume_service(self.observation, self.intent)
+            self.assertEqual(self.completion(custody), "resume_failed")
+            self.assert_excluded()
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+        self.assertFalse((self.root / "resume-process.json").exists())
+
+    def test_changed_candidate_cannot_resume_even_with_a_completion_receipt(self):
+        self.complete_application()
+        (self.app / "Contents/Resources/version.txt").write_text("different")
+        with receive_native_update_custody(self.observation) as custody:
+            custody.resume_service(self.observation, self.intent)
+            self.assertEqual(self.completion(custody), "resume_failed")
+            self.assert_excluded()
+        self.assertFalse((self.root / "resume-process.json").exists())
+
+    def test_changed_registration_fails_closed_without_completion_or_pairing(self):
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+        self.complete_application()
+        evidence = registration_update._read(self.paths)
+        write_bytes(
+            self.paths.directory / "registration-update.json",
+            json_bytes({**evidence, "after_sha256": "b" * 64}),
+            replace=True,
+        )
+        with receive_native_update_custody(self.observation) as custody:
+            custody.resume_service(self.observation, self.intent)
+            self.assertEqual(self.completion(custody), "unconfirmed")
+            self.assertEqual(self.holder.wait(timeout=5), 0)
+            self.assertTrue(registration_update.registration_update_pending(self.paths))
+            self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
+
+    def test_previously_stopped_registration_is_not_started_by_native_resume(self):
+        self.refuse_changed_journal(was_running=False)
+
+    def test_changed_selected_database_is_not_started_by_native_resume(self):
+        self.refuse_changed_journal(storage_after_sha256="f" * 64)
+
+    def refuse_changed_journal(self, **changes):
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+        self.complete_application()
+        evidence = registration_update._read(self.paths)
+        write_bytes(
+            self.paths.directory / "registration-update.json",
+            json_bytes(evidence | changes),
+            replace=True,
+        )
+        with receive_native_update_custody(self.observation) as custody:
+            custody.resume_service(self.observation, self.intent)
+            self.assertEqual(self.completion(custody), "unconfirmed")
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+        self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
+
+    def test_lost_updater_does_not_stop_a_durably_completed_service(self):
+        self.complete_application()
+        with receive_native_update_custody(self.observation) as custody:
+            custody.resume_service(self.observation, self.intent)
+        deadline = time.monotonic() + 15
+        while registration_update.registration_update_pending(self.paths):
+            self.assertIsNone(self.holder.poll())
+            self.assertLess(time.monotonic(), deadline, self.paths.state.read_text())
+            time.sleep(0.05)
+        result = request_installed_runtime_control(
+            self.home, WebShellControlRequest(str(uuid4()), "status")
+        )
+        self.assertEqual(result.state, "ok")
+        self.assertEqual(
+            json.loads((self.root / "resume-process.json").read_text())["pid"], self.holder.pid
+        )
+        self.settle()
+        self.assertEqual(self.holder.returncode, 0)
 
 
 class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
@@ -117,6 +417,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
             return spawn(command, **kwargs)
 
         self.enterContext(patch.object(processes, "_popen", side_effect=from_source))
+        return release
 
     def start(self, custody, **changes):
         return supervisor.start_web_shell(

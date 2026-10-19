@@ -39,8 +39,8 @@ static int no_pending_update(int parent, const char *marker) {
     return errno == ENOENT ? 0 : UNAVAILABLE;
 }
 
-int branespace_application_lease(const char *executable, const char *application,
-                                int inherit_through_exec) {
+static int application_lease(const char *executable, const char *application,
+                             int inherit_through_exec, int require_mapped) {
     char canonical_executable[PATH_MAX], canonical_application[PATH_MAX];
     char parent_path[PATH_MAX], marker[NAME_MAX + 1];
     struct proc_regionwithpathinfo mapped = {0};
@@ -77,10 +77,10 @@ int branespace_application_lease(const char *executable, const char *application
     if (descriptor < 0 || fstat(descriptor, &owned) || !safe_executable(&owned)) goto done;
     /* Compare with the image actually mapped into this process. An old launcher
      * paused before acquiring custody must not adopt a replacement's inode. */
-    if (proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO,
+    if (require_mapped && (proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO,
                     (uint64_t)_dyld_get_image_header(0), &mapped, sizeof(mapped)) != sizeof(mapped) ||
         mapped.prp_vip.vip_vi.vi_stat.vst_ino != owned.st_ino ||
-        mapped.prp_vip.vip_vi.vi_stat.vst_dev != (uint32_t)owned.st_dev) goto done;
+        mapped.prp_vip.vip_vi.vi_stat.vst_dev != (uint32_t)owned.st_dev)) goto done;
     result = BUSY;
     if (flock(descriptor, LOCK_SH | LOCK_NB)) goto done;
     result = no_pending_update(parent, marker);
@@ -104,6 +104,15 @@ done:
     if (descriptor >= 0) close(descriptor);
     close(parent);
     return result;
+}
+
+int branespace_application_lease(const char *executable, const char *application,
+                                int inherit_through_exec) {
+    return application_lease(executable, application, inherit_through_exec, 1);
+}
+
+int branespace_candidate_application_lease(const char *executable, const char *application) {
+    return application_lease(executable, application, 0, 0);
 }
 
 const char *branespace_application_lease_error(int result) {

@@ -10,6 +10,48 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopRunnerTests(unittest.TestCase):
+    def test_resumed_service_reports_readiness_only_after_supervisor_start(self):
+        paths, selected = prepared(self)
+        session = MagicMock()
+        session.wait.return_value = 0
+        observed = []
+        custody = object()
+
+        def ready():
+            observed.append(runner.read_state(paths)["state"])
+            session.__enter__.assert_called_once()
+            session.wait.assert_not_called()
+
+        with patch.object(runner, "start_web_shell", return_value=session) as start:
+            runner._run_owned(
+                paths, native_custody=custody, expected_selection=selected, on_running=ready
+            )
+        self.assertEqual(observed, ["running"])
+        self.assertIs(start.call_args.kwargs["native_custody"], custody)
+        session.__exit__.assert_called_once()
+
+    def test_failed_resume_does_not_report_completion_and_settles_children(self):
+        paths, selected = prepared(self)
+        session = MagicMock()
+        ready = MagicMock(side_effect=DesktopServiceError("update_registration_changed"))
+        with patch.object(runner, "start_web_shell", return_value=session):
+            runner._run_owned(
+                paths, native_custody=object(), expected_selection=selected, on_running=ready
+            )
+        ready.assert_called_once()
+        session.__exit__.assert_called_once()
+        session.wait.assert_not_called()
+        self.assertEqual(runner.read_state(paths)["reason"], "startup_failed")
+
+    def test_resume_cannot_launch_a_different_saved_selection(self):
+        paths, selected = prepared(self)
+        with patch.object(runner, "start_web_shell") as start:
+            runner._run_owned(
+                paths, expected_selection=replace(selected, installation_id="different")
+            )
+        start.assert_not_called()
+        self.assertEqual(runner.read_state(paths)["reason"], "startup_failed")
+
     def test_automatic_start_rejects_a_different_python_environment(self):
         paths, selected = prepared(self)
         changed = replace(selected, interpreter=paths.directory / "different-python")
