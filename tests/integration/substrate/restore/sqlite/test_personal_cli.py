@@ -498,6 +498,69 @@ class InstalledBackupCLITests(unittest.TestCase):
         self.assertEqual(capture.call_count, 1)
         self.assertEqual(read_state(self.paths)["reason"], "backup_failed")
 
+    def test_native_capture_interruption_records_attention_without_claiming_shutdown(self):
+        import signal
+
+        from branespace.app.cli.commands.desktop import application as command
+        from branespace.app.runtime.desktop.runner import read_state
+
+        previous = signal.getsignal(signal.SIGTERM)
+        output = io.StringIO()
+
+        def interrupt(**_arguments):
+            signal.raise_signal(signal.SIGTERM)
+
+        with (
+            self.installed(),
+            patch.object(command, "paths_for", return_value=self.paths),
+            patch.object(command.application, "app_spec", return_value=self.selection.spec),
+            patch.object(
+                personal, "create_personal_backup_under_maintenance", side_effect=interrupt
+            ) as capture,
+            redirect_stdout(output),
+        ):
+            code = main(
+                [
+                    "shell",
+                    "desktop",
+                    "backup",
+                    "--resources",
+                    str(self.root),
+                    "--home",
+                    str(self.home),
+                    "--destination",
+                    str(self.directory),
+                ]
+            )
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            json.loads(output.getvalue()), {"state": "needs_attention", "reason": "backup_failed"}
+        )
+        self.assertEqual((self.stops, self.starts, capture.call_count), (1, 0, 1))
+        self.assertEqual(read_state(self.paths)["reason"], "backup_failed")
+        self.assertFalse(self.directory.exists())
+
+    def test_interrupted_restart_preserves_the_confirmed_backup(self):
+        from branespace.app.runtime.desktop.runner import read_state
+
+        def interrupt():
+            raise KeyboardInterrupt
+
+        self.after_start = interrupt
+        with self.installed():
+            code, result, errors = self.cli()
+        self.assertEqual(code, 1)
+        self.assertEqual(result["status"], "retained")
+        self.assertEqual(result["service_state"], "needs_attention")
+        self.assertIn("Backup completed", errors)
+        self.assertEqual((self.stops, self.starts), (1, 1))
+        self.assertEqual(read_state(self.paths)["reason"], "backup_restart_required")
+        manifest = personal_restore.verify_personal_backup(
+            home=self.home, backup_directory=self.directory
+        )
+        self.assertEqual(result["backup_id"], manifest.backup_id)
+
     def test_native_app_requires_its_exact_registered_release(self):
         from dataclasses import replace
 

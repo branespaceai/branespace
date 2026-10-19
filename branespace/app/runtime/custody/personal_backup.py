@@ -128,7 +128,7 @@ def create_backup(
                 if load(paths) != selection:
                     raise DesktopServiceError("registration_changed")
                 management._start(paths, manager)
-            except Exception:
+            except Exception, KeyboardInterrupt:
                 _needs_attention(paths, "backup_restart_required")
                 # Capture is confirmed even when restart is not. Returning its
                 # receipt prevents a caller mistaking this for a failed backup.

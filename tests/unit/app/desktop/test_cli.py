@@ -68,6 +68,7 @@ class DesktopCliTests(unittest.TestCase):
         cases = (
             (command.personal_backup.BackupPostponed("private-detail"), "backup_postponed"),
             (RuntimeError("private-detail"), "backup_failed"),
+            (KeyboardInterrupt("private-detail"), "backup_failed"),
         )
         for error, reason in cases:
             with self.subTest(reason=reason):

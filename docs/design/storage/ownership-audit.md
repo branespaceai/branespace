@@ -1681,3 +1681,32 @@ whitespace and unchanged structure checks passed for the three affected code
 parents. No signed application, compatibility pin, exhaustive suite, benchmark or
 release-qualification artifact was built. Native Jump Desktop controls remain
 unavailable (`cgWindowNotFound`), so no new Windows result is claimed here.
+
+### Backup interruption reporting — 2026-10-19
+
+A focused regression reproduced a native backup interruption returning exit zero
+with `state=stopped` through the desktop command's general foreground-shutdown
+handler. Backup now returns its closed attention result on interruption. The
+installed coordinator already retains its failure state and does not replay
+capture. If interruption occurs during restart after confirmed capture, it now
+preserves the manifest result and records `backup_restart_required`, just as for
+other unconfirmed restart outcomes. No interrupted capture is promoted to a
+retained backup, and no restart interruption repeats database/file publication.
+
+Before correction, the focused native CLI regression failed (`0 != 1`), retained
+in `/private/tmp/brane-backup-interruption-before.log`. After correction,
+Python 3.14 `-B -m unittest -v tests.unit.app.desktop.test_cli
+tests.integration.substrate.restore.sqlite.test_personal_cli.InstalledBackupCLITests`
+passed **23 tests in 20.796 seconds**, recorded in
+`/private/tmp/brane-backup-interruption-regression.log`. New coverage sends actual
+SIGTERM through the native command during the disposable installed capture and
+checks attention state, one capture attempt, no restart and restored signal
+handling. The restart-interruption case verifies the retained archive through the
+normal selected-storage backup verifier. Core/native control and SQLite/files are
+real; OS manager and release validation remain fixture seams.
+
+The final diff review checked pre-capture interruption, post-capture uncertainty,
+closed presentation, non-replay and unchanged provider boundaries. Scoped Ruff,
+formatting, whitespace and unchanged structural checks pass for all four affected
+code parents. No performance, native Windows, exhaustive or qualification gate was
+run for this correction.

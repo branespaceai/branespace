@@ -165,6 +165,9 @@ def run_app_command(args) -> int:
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except KeyboardInterrupt:
+        if args.action == "backup":
+            print('{"state":"needs_attention","reason":"backup_failed"}')
+            return 1
         print('{"state":"stopped"}')
         return 0
     except Exception as error:
