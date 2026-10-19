@@ -149,10 +149,10 @@ class NativeApplicationGuardTests(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         return result
 
-    def inspect_candidate(self, process):
+    def inspect_candidate(self, process, operation="verify_candidate"):
         request = {
             "schema": "branespace.application_guard_command.v1",
-            "operation": "verify_candidate",
+            "operation": operation,
             "update_id": self.request["update_id"],
         }
         payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
@@ -164,6 +164,39 @@ class NativeApplicationGuardTests(unittest.TestCase):
         self.assertEqual(response["update_id"], self.request["update_id"])
         self.assertEqual(response["schema"], "branespace.application_guard_result.v1")
         return response["state"]
+
+    def completion_receipt(self):
+        return self.root / (
+            f".{self.app.name}.branespace-update-completed-{self.request['update_id']}"
+        )
+
+    def replace_candidate(self):
+        self.app.rename(self.root / "Retained.app")
+        shutil.copytree(self.candidate, self.app, symlinks=True)
+
+    def assert_completed_readback(self):
+        payload = self.request_bytes(mode="resume")
+        result = subprocess.run(
+            [str(self.guard), "--branespace-application-guard", str(len(payload))],
+            input=payload,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertEqual(
+            json.loads(result.stdout),
+            {
+                "schema": "branespace.application_guard_result.v1",
+                "update_id": self.request["update_id"],
+                "state": "completed",
+                "resumed": True,
+            },
+        )
+
+    def finish_guard(self, process):
+        self.assertEqual(self.inspect_candidate(process, "complete_update"), "completed")
+        output, error = process.communicate(timeout=5)
+        self.assertEqual((process.returncode, output, error), (0, b"", b""))
 
     def close_guard(self, process):
         process.stdin.close()
@@ -290,7 +323,7 @@ class NativeApplicationGuardTests(unittest.TestCase):
         self.close_guard(guard)
         self.assertTrue(self.marker.is_file())
 
-    def test_candidate_inspection_rejects_unbound_and_completion_commands(self):
+    def test_candidate_inspection_rejects_unbound_and_unknown_commands(self):
         for index, change in enumerate(
             (
                 {"update_id": str(uuid4())},
@@ -312,6 +345,208 @@ class NativeApplicationGuardTests(unittest.TestCase):
                 self.close_guard(guard)
                 self.assertEqual(self.marker.read_bytes(), before)
                 self.assert_entry_held()
+
+    def test_verified_completion_releases_entry_and_has_exact_readback(self):
+        guard = self.start_guard()
+        intent = self.marker.read_bytes()
+        self.replace_candidate()
+        self.finish_guard(guard)
+        self.assertFalse(self.marker.exists())
+        receipt = self.completion_receipt()
+        self.assertEqual(receipt.read_bytes(), intent)
+        self.assertEqual(receipt.stat().st_mode & 0o7777, 0o600)
+        result = subprocess.run(
+            [str(self.binaries / "BranespaceCLI")], input=b"", capture_output=True, timeout=10
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr), (0, b"RUNTIME_READY\n", b"")
+        )
+        before = receipt.stat()
+        self.assert_completed_readback()
+        self.assertEqual(receipt.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual(receipt.stat().st_ino, before.st_ino)
+        self.assertEqual(bundles.fingerprint(self.app), self.request["candidate_sha256"])
+
+    def test_completion_rechecks_candidate_after_a_successful_inspection(self):
+        guard = self.start_guard()
+        self.assertEqual(self.inspect_candidate(guard, "complete_update"), "candidate_mismatch")
+        self.replace_candidate()
+        self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
+        (self.app / "Contents/Resources/candidate-version.txt").write_text("changed")
+        self.assertEqual(self.inspect_candidate(guard, "complete_update"), "candidate_mismatch")
+        self.assertFalse(self.completion_receipt().exists())
+        self.assert_entry_held()
+        self.close_guard(guard)
+
+    def test_exact_resume_can_finish_after_guard_loss(self):
+        guard = self.start_guard()
+        self.replace_candidate()
+        self.close_guard(guard)
+        self.assert_entry_held()
+        resumed = self.start_guard(mode="resume")
+        self.finish_guard(resumed)
+        self.assert_completed_readback()
+
+    def test_lost_completion_acknowledgement_is_read_back_without_replacement(self):
+        guard = self.start_guard()
+        self.replace_candidate()
+        command = {
+            "schema": "branespace.application_guard_command.v1",
+            "operation": "complete_update",
+            "update_id": self.request["update_id"],
+        }
+        payload = json.dumps(command, sort_keys=True, separators=(",", ":")).encode()
+        # Discard the acknowledgement, as when the installer loses its result.
+        guard.communicate(len(payload).to_bytes(4, "big") + payload, timeout=10)
+        self.assertEqual(guard.returncode, 0)
+        self.assertFalse(self.marker.exists())
+        before = self.app.stat()
+        self.assert_completed_readback()
+        self.assertEqual(self.app.stat().st_ino, before.st_ino)
+
+    def test_incomplete_or_unsafe_receipts_do_not_clear_or_overwrite_the_hold(self):
+        guard = self.start_guard()
+        self.replace_candidate()
+        intent = self.marker.read_bytes()
+        receipt = self.completion_receipt()
+        outside = self.root / "outside-receipt"
+        outside.write_bytes(intent)
+        outside.chmod(0o600)
+        for index, variant in enumerate(("empty", "changed", "writable", "symlink", "hardlink")):
+            with self.subTest(variant=variant):
+                if index:
+                    guard = self.start_guard(mode="resume")
+                if variant == "symlink":
+                    receipt.symlink_to(outside)
+                elif variant == "hardlink":
+                    os.link(outside, receipt)
+                else:
+                    receipt.write_bytes(
+                        b"" if variant == "empty" else b"other" if variant == "changed" else intent
+                    )
+                    receipt.chmod(0o666 if variant == "writable" else 0o600)
+                before = receipt.lstat()
+                content = receipt.read_bytes()
+                self.assertEqual(
+                    self.inspect_candidate(guard, "complete_update"), "completion_unverified"
+                )
+                _, error = guard.communicate(timeout=5)
+                self.assertEqual(guard.returncode, 75, error)
+                self.assertEqual(receipt.lstat().st_ino, before.st_ino)
+                self.assertEqual(receipt.read_bytes(), content)
+                self.assertEqual(self.marker.read_bytes(), intent)
+                self.assert_entry_held()
+                receipt.unlink()  # Exact owned disposable fixture only.
+        self.assertEqual(outside.read_bytes(), intent)
+
+    def test_published_receipt_with_pending_intent_is_still_held_until_completion(self):
+        guard = self.start_guard()
+        self.replace_candidate()
+        self.completion_receipt().write_bytes(self.marker.read_bytes())
+        self.completion_receipt().chmod(0o600)
+        self.close_guard(guard)
+        self.assert_entry_held()
+        resumed = self.start_guard(mode="resume")
+        self.finish_guard(resumed)
+        self.assert_completed_readback()
+
+    def test_completed_receipt_does_not_admit_changed_intent_or_candidate(self):
+        guard = self.start_guard()
+        self.replace_candidate()
+        self.finish_guard(guard)
+        for change in (
+            {"update_id": str(uuid4())},
+            {"candidate_sha256": "d" * 64},
+            {"previous_sha256": "e" * 64},
+            {"registrations_sha256": "f" * 64},
+            {"owner": "homebrew"},
+        ):
+            with self.subTest(change=change):
+                self.reject_guard(mode="resume", **change)
+                self.assertFalse(self.marker.exists())
+        (self.app / "Contents/Resources/candidate-version.txt").write_text(
+            "changed after completion"
+        )
+        self.reject_guard(mode="resume")
+        self.assertFalse(self.marker.exists())
+
+    def test_completed_receipt_cannot_hide_a_later_pending_update(self):
+        guard = self.start_guard()
+        self.replace_candidate()
+        self.finish_guard(guard)
+        original = self.request.copy()
+        self.request |= {
+            "update_id": str(uuid4()),
+            "previous_sha256": original["candidate_sha256"],
+            "candidate_sha256": "d" * 64,
+        }
+        later = self.start_guard()
+        self.close_guard(later)
+        intent = self.marker.read_bytes()
+        self.request = original
+        self.reject_guard(mode="resume")
+        self.assertEqual(self.marker.read_bytes(), intent)
+        self.assert_entry_held()
+
+    def test_failed_completion_flush_distinguishes_retained_hold_from_unacknowledged_release(self):
+        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+        harness = self.root / "completion-flush.c"
+        harness.write_text(
+            '#include "application_guard.h"\n#include <errno.h>\n#include <string.h>\n'
+            "#include <stdlib.h>\n#include <unistd.h>\n#undef fsync\n"
+            "extern int fsync(int);\nstatic int calls, fail_at;\n"
+            "int fixture_fsync(int fd) { if(++calls == fail_at) { errno=EIO; return -1; } "
+            "return fsync(fd); }\n"
+            "int main(int argc,char **argv) { if(argc!=5) return 2; int held[4]; "
+            "fail_at=atoi(argv[4]); size_t size=strlen(argv[3]); "
+            "if(branespace_application_update_guard(argv[1],argv[3],size,1,held)!=1) return 3; "
+            "if(branespace_application_update_complete(argv[1],argv[2],argv[3],size,held)!=0) return 4; "
+            "int observed=branespace_application_update_completed(argv[1],argv[2],argv[3],size); "
+            "return observed == (fail_at == 5) ? 0 : 5; }\n"
+        )
+        executable = self.root / "completion-flush"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Dfsync=fixture_fsync",
+                "-I",
+                str(native),
+                str(native / "application_guard.c"),
+                str(harness),
+                "-o",
+                str(executable),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        guard = self.start_guard()
+        intent = self.marker.read_text()
+        self.replace_candidate()
+        self.close_guard(guard)
+        for fail_at in (3, 4, 5):
+            with self.subTest(fsync_call=fail_at):
+                result = subprocess.run(
+                    [
+                        str(executable),
+                        str(self.app),
+                        self.request["update_id"],
+                        intent,
+                        str(fail_at),
+                    ],
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.completion_receipt().read_text(), intent)
+                self.assertEqual(self.marker.exists(), fail_at < 5)
+                if fail_at < 5:
+                    self.assert_entry_held()
+        self.assert_completed_readback()
 
     def test_replacement_and_guard_loss_do_not_clear_the_hold(self):
         guard = self.start_guard()

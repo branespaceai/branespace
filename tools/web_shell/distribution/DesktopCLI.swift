@@ -335,6 +335,28 @@ func nativeApplicationGuard() -> Never {
     guard let payload = nativeJSON(intent), payload.count <= 4096 else {
         fail("Application update intent is invalid.")
     }
+    let respond = { (state: String) in
+        let response: [String: Any] = ["schema": "branespace.application_guard_result.v1",
+                                      "update_id": update, "state": state, "resumed": mode == "resume"]
+        guard let body = nativeJSON(response) else { exit(75) }
+        nativeWrite(STDOUT_FILENO, body + Data([10]))
+    }
+    let completed = { () -> Bool in
+        application.withCString { path in
+            update.withCString { identifier in
+                payload.withUnsafeBytes { bytes in
+                    branespace_application_update_completed(path, identifier, bytes.baseAddress, bytes.count) == 1
+                }
+            }
+        }
+    }
+    // Read back a lost completion acknowledgement. This neither repeats a
+    // replacement nor clears a pending update, including a later update.
+    if mode == "resume", completed(),
+       let observed = try? nativeBundleFingerprint(application), observed == candidate, completed() {
+        respond("completed")
+        exit(0)
+    }
     var retained = [Int32](repeating: -1, count: 4)
     let result = application.withCString { path in
         payload.withUnsafeBytes { bytes in
@@ -364,10 +386,7 @@ func nativeApplicationGuard() -> Never {
             fail("The installed application or its update guard changed. Reconcile this update before starting it.")
         }
     }
-    let response: [String: Any] = ["schema": "branespace.application_guard_result.v1",
-                                    "update_id": update, "state": "held", "resumed": mode == "resume"]
-    guard let body = nativeJSON(response) else { fail("Application update status is unavailable.") }
-    nativeWrite(STDOUT_FILENO, body + Data([10]))
+    respond("held")
     // EOF, malformed commands or a lost controller close process custody while
     // preserving the intent. Byte verification alone never clears the hold.
     while true {
@@ -382,17 +401,32 @@ func nativeApplicationGuard() -> Never {
         guard let bytes = nativeRead(STDIN_FILENO, length), let command = nativeObject(bytes),
               Set(command.keys) == Set(["schema", "operation", "update_id"]),
               command["schema"] as? String == "branespace.application_guard_command.v1",
-              command["operation"] as? String == "verify_candidate",
+              let operation = command["operation"] as? String,
+              ["verify_candidate", "complete_update"].contains(operation),
               command["update_id"] as? String == update else { exit(75) }
         var state = "guard_changed"
         if guardCurrent() {
             let observed = try? nativeBundleFingerprint(application)
             if guardCurrent() { state = observed == candidate ? "candidate_bytes_verified" : "candidate_mismatch" }
         }
-        let response: [String: Any] = ["schema": "branespace.application_guard_result.v1",
-                                        "update_id": update, "state": state, "resumed": mode == "resume"]
-        guard let body = nativeJSON(response) else { exit(75) }
-        nativeWrite(STDOUT_FILENO, body + Data([10]))
+        if operation == "complete_update", state == "candidate_bytes_verified" {
+            // The trusted installer has settled its private consumers and
+            // storage before sending this command. Only application custody is
+            // released here, after another complete candidate-byte inspection.
+            let result = application.withCString { path in
+                update.withCString { identifier in
+                    payload.withUnsafeBytes { bytes in
+                        retained.withUnsafeBufferPointer {
+                            branespace_application_update_complete(path, identifier, bytes.baseAddress,
+                                                                  bytes.count, $0.baseAddress)
+                        }
+                    }
+                }
+            }
+            respond(result == 1 ? "completed" : "completion_unverified")
+            exit(result == 1 ? 0 : 75)
+        }
+        respond(state)
     }
 }
 

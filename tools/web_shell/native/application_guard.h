@@ -7,4 +7,12 @@ int branespace_application_update_guard(const char *application, const void *int
                                        size_t length, int resume, int retained[4]);
 int branespace_application_update_guard_current(const char *application, const void *intent,
                                                size_t length, const int retained[4]);
+/* The installer calls complete only after its private consumers/storage are
+ * admitted and the candidate bytes have been reverified under this guard.
+ * The receipt describes application custody, not database/release qualification. */
+int branespace_application_update_complete(const char *application, const char *update,
+                                           const void *intent, size_t length,
+                                           const int retained[4]);
+int branespace_application_update_completed(const char *application, const char *update,
+                                            const void *intent, size_t length);
 #endif

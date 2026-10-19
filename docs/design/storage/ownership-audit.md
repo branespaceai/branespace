@@ -1645,3 +1645,39 @@ parents. The challenge pass checked exact scope/intent consistency, private nati
 ownership, canonical admission readback and refusal of unsettled work. Other
 native database engines and installed package replacement were not exercised by
 this slice. These are focused R&D results, with no release or performance gate.
+
+### Native application-update completion — 2026-10-19
+
+The macOS application guard now accepts an explicit completion command after
+rechecking the entire replacement bundle against its exact candidate fingerprint.
+It durably records the exact update intent before removing the startup hold.
+An interrupted acknowledgement can be inspected through the same exact resume
+request without repeating replacement or modifying the receipt. A receipt alone
+does not override a pending update, altered candidate, changed registration digest
+or installation owner. Partial, indirect, writable or conflicting receipts remain
+repair-required. Failed persistence reports an unverified result; subsequent
+inspection distinguishes a retained hold from an observed completed release.
+
+This is application-file custody only. The trusted owning installer must still
+verify publisher/compatibility and settle private consumers and selected storage
+before requesting completion. No public Update action or complete package-manager
+workflow is connected by this slice. Private runtime/storage handoff, full update
+orchestration and restart remain outstanding.
+
+Python 3.14 `-B -m unittest -v
+tests.unit.release.web_shell_delivery.test_native_application_guard` passed
+**25 tests in 20.021 seconds**, recorded in
+`/private/tmp/brane-native-completion-regression-authorized.log`. The test compiles
+and executes the actual C/Swift helper with disposable bundles, and exercises
+live Core custody, interrupted guards, lost completion acknowledgements, changed
+bytes/intent, invalid receipts, later pending updates and injected flush failures.
+The first sandboxed run passed 23 cases and could not start the integrated Core
+fixture because localhost binding was denied; the rerun used authorized loopback
+access. The initial two-scenario smoke passed separately in 2.746 seconds.
+
+The challenge pass added a receipt recheck after its persistence barrier and
+tested failures both before and after hold removal. Scoped Ruff, formatting,
+whitespace and unchanged structure checks passed for the three affected code
+parents. No signed application, compatibility pin, exhaustive suite, benchmark or
+release-qualification artifact was built. Native Jump Desktop controls remain
+unavailable (`cgWindowNotFound`), so no new Windows result is claimed here.

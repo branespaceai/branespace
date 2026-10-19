@@ -166,3 +166,85 @@ int branespace_application_update_guard_current(const char *application, const v
         !safe_parent(retained[0]) || flock(retained[1], LOCK_EX | LOCK_NB)) return 0;
     return exact_intent(retained[0], retained[1], marker, intent, length);
 }
+
+static int completion_names(const char *application, const char *update, char parent[PATH_MAX],
+                            char marker[NAME_MAX + 1], char receipt[NAME_MAX + 1]) {
+    if (!application || !update || application[0] != '/' ||
+        strlen(application) >= PATH_MAX || strlen(update) != 36) return 0;
+    for (size_t i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (update[i] != '-') return 0;
+        } else if (!((update[i] >= '0' && update[i] <= '9') ||
+                     (update[i] >= 'a' && update[i] <= 'f'))) return 0;
+    }
+    strcpy(parent, application);
+    char *name = strrchr(parent, '/');
+    if (!name || name == parent || strlen(name + 1) < 5 ||
+        strcmp(name + strlen(name) - 4, ".app")) return 0;
+    int a = snprintf(marker, NAME_MAX + 1, ".%s.branespace-update-pending", name + 1);
+    int b = snprintf(receipt, NAME_MAX + 1, ".%s.branespace-update-completed-%s", name + 1, update);
+    *name = '\0';
+    return a > 0 && a <= NAME_MAX && b > 0 && b <= NAME_MAX;
+}
+
+int branespace_application_update_complete(const char *application, const char *update,
+                                           const void *intent, size_t length,
+                                           const int retained[4]) {
+    char parent[PATH_MAX], marker[NAME_MAX + 1], receipt[NAME_MAX + 1];
+    if (!completion_names(application, update, parent, marker, receipt) ||
+        !branespace_application_update_guard_current(application, intent, length, retained)) return 0;
+    int descriptor = openat(retained[0], receipt,
+        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    int created = descriptor >= 0, result = 0;
+    if (descriptor < 0 && errno == EEXIST)
+        descriptor = openat(retained[0], receipt, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (descriptor < 3) { if (descriptor >= 0) close(descriptor); return 0; }
+    if (flock(descriptor, LOCK_EX | LOCK_NB)) goto done;
+    if (created) {
+        if (fchmod(descriptor, 0600)) goto done;
+        size_t offset = 0;
+        while (offset < length) {
+            ssize_t written = write(descriptor, (const char *)intent + offset, length - offset);
+            if (written < 0 && errno == EINTR) continue;
+            if (written <= 0) goto done;
+            offset += (size_t)written;
+        }
+    }
+    /* A receipt is published before releasing startup exclusion. An interrupted
+     * receipt is retained for repair; it is never overwritten or called success. */
+    if (!exact_intent(retained[0], descriptor, receipt, intent, length) ||
+        fsync(descriptor) || fsync(retained[0]) || fcntl(descriptor, F_FULLFSYNC) ||
+        !exact_intent(retained[0], descriptor, receipt, intent, length) ||
+        !branespace_application_update_guard_current(application, intent, length, retained)) goto done;
+    if (unlinkat(retained[0], marker, 0) || fsync(retained[0]) ||
+        fcntl(descriptor, F_FULLFSYNC)) goto done;
+    result = 1;
+done:
+    close(descriptor);
+    return result;
+}
+
+int branespace_application_update_completed(const char *application, const char *update,
+                                            const void *intent, size_t length) {
+    char parent[PATH_MAX], canonical[PATH_MAX], marker[NAME_MAX + 1], receipt[NAME_MAX + 1];
+    struct stat named;
+    if (getuid() != geteuid() || getgid() != getegid() || !intent || !length || length > 4096 ||
+        !completion_names(application, update, parent, marker, receipt) ||
+        !realpath(parent, canonical) || strcmp(parent, canonical)) return 0;
+    int directory = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 3) { if (directory >= 0) close(directory); return 0; }
+    int descriptor = -1, result = 0;
+    if (!safe_parent(directory) ||
+        !fstatat(directory, marker, &named, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
+    descriptor = openat(directory, receipt, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (descriptor < 3 || !exact_intent(directory, descriptor, receipt, intent, length)) goto done;
+    /* A later in-progress update is never mistaken for this completed one. */
+    if (!fstatat(directory, marker, &named, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
+    struct stat opened;
+    if (fstat(directory, &opened) || lstat(parent, &named) || !same_file(&opened, &named)) goto done;
+    result = 1;
+done:
+    if (descriptor >= 0) close(descriptor);
+    close(directory);
+    return result;
+}
