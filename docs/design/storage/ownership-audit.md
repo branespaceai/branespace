@@ -2271,11 +2271,22 @@ Focused verification used the existing Python 3.14 environment with
 - Scoped Ruff and formatting, whitespace, all five affected code-directory
   structure checks and Swift GUI typechecking passed. No exhaustive suite,
   benchmark, repin or release-artifact build was run.
+- Follow-up: `BRANESPACE_TEST_LAUNCHD=1` with the same unittest command and
+  `tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_launchd_keeps_its_job_and_pid_through_the_normal_update`
+  plus `test_running_core_and_shell_update_at_the_same_origin_and_pid` passed
+  **2 checks** in 44.816 seconds, `/private/tmp/brane-direct-update-launchd-first.log`.
+  The opt-in case bootstraps the actual generated plist in this user's GUI
+  launchd domain, verifies the same job/PID after the composed update, confirms
+  the original control socket and paired origin with a live HTTP response, then
+  removes the disposable job and confirms runner exclusion is released. Its
+  label and home are unique temporary fixture coordinates; no owner startup
+  job is adopted or changed. Scoped lint, formatting, whitespace and the affected
+  test-directory structure check passed after extracting shared fixture setup.
 
 This is R&D evidence. Native fixtures substitute packaged runtime coordinates
-and release authentication and start their service directly; a live launchd
-job, signed installer UI and full interrupted-update repair are not yet
-rehearsed. The entry requires an already authenticated explicit local candidate;
+and release authentication. A live launchd update is now exercised, but the
+signed installer UI and full interrupted-update repair are not yet rehearsed.
+The entry requires an already authenticated explicit local candidate;
 it does not discover or download a trusted update. Shared/package-manager and
 cross-user coordination remain separate unfinished work. Windows reconnection
 remains pending. The owner's dev home and release artifacts remain untouched.

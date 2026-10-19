@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import plistlib
 import shutil
 import sys
@@ -170,12 +171,10 @@ class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
         self.assertEqual(load(self.paths), self.selected)
         self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
 
-    def start_real_service(self):
+    def prepare_real_service(self, *, capture_logs=False):
         import base64
         import shlex
         import socket
-        import subprocess
-        import time
         from pathlib import Path
 
         from branespace.bootstrap.home.installed_runtime import replace_installed_runtime_metadata
@@ -202,7 +201,13 @@ class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
             runtime.write_text(
                 "#!/bin/sh\nexec "
                 + shlex.join([sys.executable, "-I", "-B", "-c", driver])
-                + ' "$@"\n'
+                + ' "$@"'
+                + (
+                    " >> " + shlex.quote(str(self.root / "service.log")) + " 2>&1"
+                    if capture_logs
+                    else ""
+                )
+                + "\n"
             )
         release = NativeCustodyRestartTests.prepare_release(self)
         (self.root / "fixture-release.json").write_text(
@@ -219,6 +224,12 @@ class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
         )
         self.service_log = (self.root / "service.log").open("w+b")
         self.addCleanup(self.service_log.close)
+
+    def start_real_service(self):
+        import subprocess
+        import time
+
+        self.prepare_real_service()
         self.service = subprocess.Popen(
             [
                 str(self.app / "Contents/MacOS/BranespaceCLI"),
@@ -282,6 +293,69 @@ class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
             self.assertEqual(response.status, 200)
         finally:
             connection.close()
+
+    @unittest.skipUnless(
+        os.environ.get("BRANESPACE_TEST_LAUNCHD") == "1",
+        "Opt-in disposable job in the current GUI launchd domain",
+    )
+    def test_launchd_keeps_its_job_and_pid_through_the_normal_update(self):
+        import http.client
+        import re
+        import subprocess
+        import time
+
+        from branespace.app.runtime.custody.registration_update import registration_update_pending
+        from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+
+        self.prepare_real_service(capture_logs=True)
+        agent = LaunchAgent(self.paths)
+        self.assertFalse(agent.registered())
+        # A unique temporary-home label; never unload an existing owner job.
+        # Install cleanup before bootstrap, including lost bootstrap responses.
+        self.addCleanup(agent.stop)
+        agent.start()
+        deadline = time.monotonic() + 20
+        while not management._origin(self.paths):
+            if time.monotonic() >= deadline:
+                self.service_log.seek(0)
+                self.fail(self.service_log.read().decode(errors="replace")[-3000:])
+            time.sleep(0.05)
+
+        def job_pid():
+            result = subprocess.run(
+                ["/bin/launchctl", "print", agent.target],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            found = re.findall(r"^\s*pid = ([0-9]+)$", result.stdout, re.MULTILINE)
+            self.assertEqual(len(found), 1)
+            return int(found[0])
+
+        pid = job_pid()
+        self.assertGreater(pid, 1)
+        before = (self.home / "config/installed-runtime.sock").stat()
+        result = self.apply()
+        self.assertEqual((result["state"], result["restarted_instances"]), ("updated", 1))
+        self.assertEqual(job_pid(), pid)
+        self.assertEqual(json.loads((self.root / "resume-process.json").read_text())["pid"], pid)
+        self.assertFalse(registration_update_pending(self.paths))
+        self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
+        after = (self.home / "config/installed-runtime.sock").stat()
+        self.assertEqual((after.st_dev, after.st_ino), (before.st_dev, before.st_ino))
+        self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
+        connection = http.client.HTTPConnection("127.0.0.1", self.metadata.shell_port, timeout=5)
+        try:
+            connection.request("GET", "/api/v1/status")
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.status, 200)
+        finally:
+            connection.close()
+        agent.stop()
+        self.assertFalse(agent.registered())
+        self.assertFalse(management._runner_active(self.paths))
 
     def test_changed_staging_after_preparation_cancels_the_real_hold(self):
         from uuid import uuid4
