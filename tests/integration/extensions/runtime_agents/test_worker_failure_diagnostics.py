@@ -13,9 +13,6 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )
-from branespace.app.services.agents.runs.sequential.preparation.session import (
-    diagnostics as host_diagnostics,
-)
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import (
     RecordingHostCallbacks,
@@ -25,6 +22,25 @@ from tests.support.agents.sequential.worker import stage_sequential_worker_recip
 
 
 class WorkerFailureDiagnosticsTests(unittest.TestCase):
+    def test_windows_host_sites_keep_only_relative_module_coordinates(self):
+        prefix = "C:\\private-host\\branespace\\"
+        namespace = {}
+        exec(
+            compile(
+                "def fail():\n    raise RuntimeError('PRIVATE_PROMPT_CANARY')\n",
+                prefix + "app\\runtime\\agent_worker\\session.py",
+                "exec",
+            ),
+            namespace,
+        )
+        try:
+            namespace["fail"]()
+        except RuntimeError as error:
+            with patch.object(diagnostics, "_CORE_PREFIX", prefix):
+                sites, database_errors = diagnostics.capture_host_failure(error)
+        self.assertEqual(sites, "app.runtime.agent_worker.session:2")
+        self.assertEqual(database_errors, "unavailable")
+
     def test_host_callback_exception_keeps_closed_diagnostics_before_failure_translation(self):
         class FailingHost(RecordingHostCallbacks):
             def seal_base_blocks(self, **kwargs):
@@ -40,7 +56,7 @@ class WorkerFailureDiagnosticsTests(unittest.TestCase):
             session = launch_agent_run_sequential_worker(app_home=home, recipe=recipe)
             self.addCleanup(session.terminate)
             with (
-                self.assertLogs(host_diagnostics._LOGGER, level="WARNING") as logs,
+                self.assertLogs(diagnostics._LOGGER, level="WARNING") as logs,
                 self.assertRaises(AgentRunSequentialWorkerCallbackFailedError),
             ):
                 session.execute(semantic_input=_semantic_input(), host_callbacks=FailingHost())
@@ -76,7 +92,7 @@ class WorkerFailureDiagnosticsTests(unittest.TestCase):
                         side_effect=OSError("PRIVATE_SOCKET_CANARY"),
                     ),
                     patch.object(
-                        host_diagnostics._LOGGER, "warning", side_effect=logger_failure
+                        diagnostics._LOGGER, "warning", side_effect=logger_failure
                     ) as logger,
                     self.assertRaises(AgentRunSequentialWorkerUnavailableError),
                 ):

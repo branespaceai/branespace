@@ -6,11 +6,15 @@ never lifecycle, settlement or permission evidence.
 """
 
 import logging
+import os
 from contextlib import suppress
 from pathlib import Path
 
+from branespace.kernel.ports.substrate.storage import storage_error_identity
+
 _LOGGER = logging.getLogger(__name__)
 _CORE_ROOT = Path(__file__).resolve().parents[3]
+_CORE_PREFIX = str(_CORE_ROOT) + os.sep
 _CORE_PATHS = (
     "app/runtime/agent_worker/context.py",
     "app/runtime/agent_worker/_context_values.py",
@@ -32,6 +36,67 @@ _EXCEPTION_TYPES = (
     BaseException,
 )
 _EXCEPTION_NAMES = frozenset(item.__name__ for item in _EXCEPTION_TYPES)
+
+
+def capture_host_failure(error):
+    """Collect closed database codes and host locations, never exception content."""
+    sites, database_errors, seen = [], [], set()
+    current = error
+    for _ in range(8):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        identity = storage_error_identity(current)
+        if identity is not None:
+            name, code = identity
+            diagnostic = name if code is None else f"{name}:{code}"
+            if diagnostic not in database_errors:
+                database_errors.append(diagnostic)
+        trace = current.__traceback__
+        for _ in range(64):
+            if trace is None:
+                break
+            filename = trace.tb_frame.f_code.co_filename
+            if filename.startswith(_CORE_PREFIX):
+                module = filename[len(_CORE_PREFIX) :].removesuffix(".py")
+                module = module.replace("/", ".").replace("\\", ".")
+                site = f"{module}:{trace.tb_lineno}"
+                if site not in sites:
+                    sites.append(site)
+            trace = trace.tb_next
+        current = current.__cause__ or current.__context__
+    return ",".join(sites[-16:]) or "unavailable", ",".join(database_errors) or "unavailable"
+
+
+def report_host_failure(*, run_id, error, worker_operation=None):
+    """Parent-side diagnostics never import services or alter worker settlement."""
+    with suppress(BaseException):
+        sites, database_errors = capture_host_failure(error)
+        operation = (
+            worker_operation
+            if type(worker_operation) is str
+            and worker_operation
+            in {
+                "seal_base",
+                "seal_transient",
+                "skill_catalog",
+                "skill_read",
+                "memory_recall",
+                "model_inference",
+                "computer_execution",
+                "image_generation",
+                "web_search",
+            }
+            else "unavailable"
+        )
+        _LOGGER.warning(
+            "agent_worker_host_failure stage=execution run=%s "
+            "host_sites=%s database_errors=%s worker_operation=%s",
+            run_id,
+            sites,
+            database_errors,
+            operation,
+        )
 
 
 def capture_worker_failure(error, *, artifact_paths, code_artifact_paths):

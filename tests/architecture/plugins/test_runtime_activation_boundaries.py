@@ -75,6 +75,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         protocol_path = runtime_root / "agent_worker/protocol.py"
         process_path = runtime_root / "agent_worker/process.py"
         parent_path = runtime_root / "agent_worker/session.py"
+        diagnostics_path = runtime_root / "agent_worker/diagnostics.py"
 
         recipe_imports = imported_module_names(recipe_path)
         self.assertTrue(recipe_imports)
@@ -89,7 +90,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             path.read_text(encoding="utf-8")
             for path in (recipe_path, protocol_path, process_path, parent_path)
         )
-        for path in (recipe_path, protocol_path, process_path, parent_path):
+        for path in (
+            recipe_path,
+            protocol_path,
+            process_path,
+            parent_path,
+            diagnostics_path,
+        ):
             self.assertFalse(
                 _worker_has_unadmitted_service_access(
                     path.read_text(encoding="utf-8"), allow_context_builder=path == process_path
@@ -301,12 +308,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # archive processes under the independent maintenance authority.
             # This admits subprocess custody only, never dynamic plugin loading.
             Path("data_layer/postgresql/database/native_tools.py"),
+            Path("data_layer/mysql/runtime/archive.py"),
+            Path("data_layer/sqlserver/runtime/archive.py"),
             # ADR-174: issuer and managed-service HTTPS share this exact bounded
             # request worker owner for DNS/TLS/cancellation custody.
             Path("app/runtime/managed/issuer_transport.py"),
             # ADR-162/164: exact Core/Shell bootstrap and child-process custody.
             Path("app/runtime/web_shell/supervisor.py"),
             Path("app/runtime/web_shell/processes.py"),
+            # ADR-162: signed app checks, native startup managers and admitted
+            # OS/ABI observations. These are not plugin import entry points.
+            Path("app/runtime/desktop/bundles.py"),
+            Path("app/runtime/desktop/launchd.py"),
+            Path("app/runtime/desktop/systemd.py"),
+            Path("app/runtime/desktop/windows.py"),
+            Path("app/runtime/web_shell/runtime_support.py"),
+            # Windows computer-worker native custody uses list2cmdline only.
+            Path("app/runtime/computer_windows/native.py"),
             # ADR-160: bounded old-owner liveness evidence before credential closure.
             Path("app/runtime/oauth/writer_owner.py"),
         }

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.app.runtime.agent_worker.diagnostics import _CORE_PREFIX
 from branespace.app.services.agents.runs.function_tools.execution import callbacks, coordinator
 from branespace.app.services.agents.runs.function_tools.preparation.launch_custody import (
     FunctionToolInitialLaunchCustody,
@@ -47,7 +48,7 @@ class FunctionToolStartDiagnosticsTests(unittest.TestCase):
         exec(
             compile(
                 "def fail():\n    raise RuntimeError('private model input and credential')\n",
-                subject._CORE_PREFIX + "app/services/agents/example.py",
+                _CORE_PREFIX + "app/services/agents/example.py",
                 "exec",
             ),
             namespace,
@@ -65,7 +66,7 @@ class FunctionToolStartDiagnosticsTests(unittest.TestCase):
         self.assertIn("app.services.agents.example:2", message)
         self.assertNotIn("private", message)
         self.assertNotIn("ValueError", message)
-        self.assertNotIn(subject._CORE_PREFIX, message)
+        self.assertNotIn(_CORE_PREFIX, message)
         self.assertNotIn("test_function_tool_start_diagnostics", message)
 
     def test_external_code_paths_and_unknown_stage_are_not_logged(self):

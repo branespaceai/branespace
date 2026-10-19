@@ -7,6 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.agent_worker import diagnostics
 from branespace.app.runtime.agent_worker.host_protocol import _dispatch_host_operation
 from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerOperationRequest,
@@ -24,7 +25,6 @@ from branespace.app.services.agents.runs.sequential.execution.host.session_contr
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.app.services.agents.runs.sequential.preparation.session import diagnostics
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from tests.unit.agents.runs import _sequential_agent_worker_host_fixtures as fixtures
 

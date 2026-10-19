@@ -1542,3 +1542,32 @@ Standalone integration receipt conversion still awaits its separate architecture
 approval. Browser-coordinated schema preparation and the full installed update/
 recovery workflow remain unfinished. Native Windows continuation remains blocked
 by locked Mac controls. These results are focused R&D, not release qualification.
+
+### Runtime boundary closeout — 2026-10-19
+
+The two architecture failures above are corrected. The subprocess-only allowlist
+now names the existing MySQL/SQL Server native archive owners, desktop OS-manager
+and bundle helpers, Linux ABI observation and Windows command-line quoting.
+Dynamic plugin loading remains forbidden there; no general subtree exemption was
+added. These owners implement the already accepted storage and desktop boundaries.
+
+Worker failure diagnostics now belong to `app/runtime/agent_worker/diagnostics.py`.
+The parent worker no longer imports the higher-level sequential application
+service to log a failure. The service and worker share bounded host-location and
+closed database-error capture; application-only stage and Memory interpretation
+remain in the service. Diagnostic failure cannot prevent worker termination or
+change effect classification. Windows-style paths normalize to relative module
+coordinates without disclosing absolute host paths or exception contents.
+
+Python 3.14 `-B -m unittest -v` ran
+`tests.architecture.plugins.test_runtime_activation_boundaries`,
+`tests.integration.extensions.runtime_agents.test_worker_failure_diagnostics`,
+`tests.unit.agents.runs.test_sequential_agent_worker_host_session`, and
+`tests.unit.app.services.agent_sessions.test_function_tool_start_diagnostics`:
+**61 passed in 7.525 seconds**, recorded in
+`/private/tmp/brane-runtime-boundaries-complete.log`. The real worker scenarios
+cover callback failure, transport failure, diagnostic failure, terminal evidence
+and closed diagnostic content. Windows path syntax is a synthetic check, not a
+new native-Windows execution claim. Scoped Ruff, formatting, whitespace and the
+unchanged structure checker pass for all six affected parents. No product suite,
+benchmark or release-qualification gate was run.

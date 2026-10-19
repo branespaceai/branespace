@@ -4,15 +4,13 @@ import logging
 import math
 import time
 from contextlib import suppress
-from pathlib import Path
 
+from branespace.app.runtime.agent_worker.diagnostics import capture_host_failure
 from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
     _CALLBACK_FAILURE_REASONS,
 )
-from branespace.kernel.ports.substrate.storage import storage_error_identity
 
 _LOGGER = logging.getLogger(__name__)
-_CORE_PREFIX = str(Path(__file__).resolve().parents[7]) + "/"
 
 
 def diagnostic_monotonic():
@@ -64,28 +62,7 @@ def report_run_failure(
             "memory_recall",
         }:
             return
-        sites, database_errors, seen = [], [], set()
-        current = error
-        for _ in range(8):
-            if current is None or id(current) in seen:
-                break
-            seen.add(id(current))
-            identity = storage_error_identity(current)
-            if identity is not None:
-                name, code = identity
-                diagnostic = name if code is None else f"{name}:{code}"
-                if diagnostic not in database_errors:
-                    database_errors.append(diagnostic)
-            trace = current.__traceback__
-            while trace is not None:
-                filename = trace.tb_frame.f_code.co_filename
-                if filename.startswith(_CORE_PREFIX):
-                    module = filename[len(_CORE_PREFIX) :].removesuffix(".py").replace("/", ".")
-                    site = f"{module}:{trace.tb_lineno}"
-                    if site not in sites:
-                        sites.append(site)
-                trace = trace.tb_next
-            current = current.__cause__ or current.__context__
+        sites, database_errors = capture_host_failure(error)
         timing = ""
         if stage == "execution" and worker_operation in {
             "seal_base",
@@ -135,7 +112,7 @@ def report_run_failure(
             challenge_id,
             stage,
             run_id,
-            ",".join(sites[-16:]) or "unavailable",
-            ",".join(database_errors) or "unavailable",
+            sites,
+            database_errors,
             timing,
         )

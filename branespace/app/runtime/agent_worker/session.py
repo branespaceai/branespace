@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, NoReturn, final
 from uuid import uuid4
 
+from branespace.app.runtime.agent_worker.diagnostics import report_host_failure
 from branespace.app.runtime.agent_worker.evidence import (
     _EVIDENCE_CREATION_GUARD,
     _AgentRunSequentialWorkerCleanTerminationEvidence,
@@ -354,11 +355,7 @@ class AgentRunSequentialWorkerBootstrapSession:
             raise
         except BaseException as exc:
             with suppress(BaseException):
-                from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
-                    report_run_failure,
-                )
-
-                report_run_failure(stage="execution", run_id=semantic_input.run_id, error=exc)
+                report_host_failure(run_id=semantic_input.run_id, error=exc)
             self.terminate()
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
