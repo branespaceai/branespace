@@ -67,8 +67,8 @@ def candidate_fixture(resources, operation):
         shared.prepare()
         shared.activate()
         return 0
-    if operation == "starting":
-        runner.record(ServicePaths(home, user, "linux"), "starting", attempts=[])
+    if operation in {"starting", "stopped"}:
+        runner.record(ServicePaths(home, user, "linux"), operation, attempts=[])
         return 0
     if operation.startswith("verify:"):
         _, update_id, expected = operation.split(":")

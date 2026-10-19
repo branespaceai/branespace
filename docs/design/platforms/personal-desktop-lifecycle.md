@@ -12105,3 +12105,71 @@ processes, explicit interrupted-transaction recovery, partial public-publication
 repair, dormant registration reconciliation, backup-required updates and a real
 running-service rehearsal remain open. No release artifact, compatibility pin,
 public repository/feed or qualification claim changed.
+
+## R&D checkpoint: DNF drives the native transaction (2026-10-19)
+
+The disposable libdnf5 plugin now drives the real native coordinator through its
+held command connection across DNF's pre/post transaction callbacks. DNF/RPM alone
+replace the package files; two actual ordinary accounts retain their private
+SQLite stores, registrations and update participants. The successful scenario
+first proves a busy second account prevents the RPM pre-install script from
+running. A fresh attempt after settlement completes both accounts and confirms
+version 2 in the RPM database, the installed application and the native journal.
+
+A second scenario fails the RPM pre-install script after native preparation.
+The application and RPM database remain at version 1, both private participants
+remain stopped, the protected application hold remains, and an ordinary launch
+fails before loading Python. DNF still calls its post-transaction callback on
+this failure; the native coordinator refuses publication against the old bytes.
+It does not claim completion or automatically retry/undo the update.
+
+This exercises the placement described by the upstream
+[DNF5 workflow](https://dnf5.readthedocs.io/en/latest/dnf5_workflow.html): its
+pre-transaction callback precedes RPM mutation, and its post callback follows
+the RPM transaction. The fixture retains bounded native communication and checks
+the coordinator's exit after completion. No Branespace private data is loaded by
+the privileged DNF plugin; same-user participants retain that authority.
+
+The integration runs inside the existing disposable Fedora container. The
+locally built RPMs are unsigned and use explicit test-only verification settings.
+Candidate staging is supplied by the fixture; release authentication and loaded
+systemd readback remain substituted. This is not an installed distribution hook,
+authenticated acquisition, running-service update or release qualification.
+
+Focused commands:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_lifecycle.test_dnf_candidate.DnfTransactionTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_lifecycle.test_dnf_candidate.DnfCandidateTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_one_transaction_completes_two_ordinary_accounts \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_cancellation_closes_every_prepared_participant
+```
+
+The two integration methods were run individually; both passed. The two existing
+DNF candidate/removal checks and two native coordinator regressions also passed,
+the latter with ASan/UBSan: **6 distinct focused checks**. The shared test fixture
+was extracted without exposing inherited test cases to duplicate discovery.
+Scoped Ruff, formatting, diff and affected directory structure checks passed.
+
+Logs remain under `/private/tmp/branespace-linux-consumers-20261019/` as
+`dnf-transaction-two-accounts.log`, `dnf-transaction-rpm-failure-hold.log`,
+`dnf-transaction-interface-regressions.log` and
+`dnf-transaction-native-regressions-sanitized.log`. Initial fixture failures are
+retained separately: the minimal Fedora image lacked `ps`, a macOS tar export
+introduced metadata sidecars, and the first RPM spec incorrectly used `noarch`
+for native binaries. These were corrected in the disposable test setup/spec,
+without changing application admission or database semantics.
+
+Next implementation remains authenticated package staging and installation of
+the fixed DNF/APT hooks, followed by explicit interrupted-update recovery and
+the previously listed dormant-consumer, uninstall, backup and running-service
+work. This checkpoint changes test integration evidence, not release artifacts
+or public distribution eligibility.

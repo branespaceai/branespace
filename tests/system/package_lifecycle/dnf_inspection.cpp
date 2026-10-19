@@ -1,4 +1,5 @@
-// Inert libdnf5 interface experiment, never an application update coordinator.
+// Disposable libdnf5 interface and native-coordinator integration fixture.
+// This plugin is never installed or enabled by a Branespace package.
 #include <libdnf5/base/transaction.hpp>
 #include <libdnf5/base/transaction_package.hpp>
 #include <libdnf5/plugin/iplugin.hpp>
@@ -6,7 +7,17 @@
 #include <libdnf5/transaction/transaction_item_action.hpp>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
+#include <vector>
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 namespace {
 const std::filesystem::path root{FIXTURE_ROOT};
@@ -17,7 +28,128 @@ struct Rejected : std::runtime_error, libdnf5::plugin::StopRequest {
     explicit Rejected(const char *message) : std::runtime_error(message) {}
 };
 
+long long milliseconds() {
+    timespec value{};
+    if (clock_gettime(CLOCK_MONOTONIC, &value)) return -1;
+    return static_cast<long long>(value.tv_sec) * 1000 + value.tv_nsec / 1000000;
+}
+
+// The test prepares these exact public arguments and a private native helper.
+// DNF retains this connection across pre/post; no private instance is opened here.
+class NativeUpdate final {
+    pid_t process{-1};
+    int input{-1}, output{-1};
+
+    void bytes(int descriptor, char *data, size_t size, bool writing) {
+        const auto start = milliseconds();
+        if (start < 0) throw Rejected("Fixture clock unavailable");
+        const auto deadline = start + 130000;
+        while (size) {
+            const auto now = milliseconds();
+            if (now < 0 || now >= deadline) throw Rejected("Native coordinator timed out");
+            pollfd stream{descriptor, static_cast<short>(writing ? POLLOUT : POLLIN), 0};
+            int ready = poll(&stream, 1, static_cast<int>(deadline - now));
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0) throw Rejected("Native coordinator stream unavailable");
+            ssize_t count = writing ? send(descriptor, data, size, MSG_NOSIGNAL) : read(descriptor, data, size);
+            if (count < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (count <= 0) throw Rejected("Native coordinator disconnected");
+            data += count; size -= static_cast<size_t>(count);
+        }
+    }
+
+    void reply(const std::string &expected) {
+        std::string line;
+        char value;
+        while (line.size() < 32) {
+            bytes(output, &value, 1, false);
+            if (value == '\n') break;
+            line += value;
+        }
+        std::ofstream report(root / "native-phases", std::ios::app);
+        report << line << '\n'; report.close();
+        if (!report || line != expected) throw Rejected("Native coordinator postponed the fixture update");
+    }
+
+public:
+    NativeUpdate() = default;
+    NativeUpdate(const NativeUpdate &) = delete;
+    NativeUpdate &operator=(const NativeUpdate &) = delete;
+    ~NativeUpdate() { close(); }
+
+    void begin() {
+        std::ifstream request(root / "transaction-arguments");
+        std::vector<std::string> arguments;
+        std::string value;
+        while (std::getline(request, value)) arguments.push_back(value);
+        if (arguments.size() != 8 || arguments[1] != "--branespace-package-transaction")
+            throw Rejected("Unexpected native fixture request");
+        std::vector<char *> argv;
+        for (auto &argument : arguments) argv.push_back(argument.data());
+        argv.push_back(nullptr);
+        int channel[2]{-1, -1};
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, channel))
+            throw Rejected("Native fixture socket unavailable");
+        process = fork();
+        if (process == 0) {
+            if (setpgid(0, 0) || dup2(channel[1], 0) != 0 || dup2(channel[1], 1) != 1) _exit(75);
+            ::close(channel[0]); ::close(channel[1]);
+            execv(argv[0], argv.data());
+            _exit(75);
+        }
+        ::close(channel[1]);
+        input = channel[0]; output = fcntl(input, F_DUPFD_CLOEXEC, 3);
+        if (process < 0) throw Rejected("Native fixture process unavailable");
+        if (output < 0) throw Rejected("Native fixture output unavailable");
+        for (int fd : {input, output}) {
+            int flags = fcntl(fd, F_GETFL);
+            if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK))
+                throw Rejected("Native fixture stream setup failed");
+        }
+        reply("1 1");
+        step("prepare", "1 2");
+        step("stop", "1 3");
+    }
+
+    void step(const std::string &operation, const std::string &expected) {
+        auto command = operation + '\n';
+        bytes(input, command.data(), command.size(), true);
+        reply(expected);
+    }
+
+    void complete() {
+        step("publish", "1 4");
+        step("finish", "1 5");
+        auto command = std::string("close\n");
+        bytes(input, command.data(), command.size(), true);
+        if (!close()) throw Rejected("Native fixture completion was not confirmed");
+    }
+
+    bool close() noexcept {
+        for (int fd : {input, output}) if (fd >= 0) ::close(fd);
+        input = output = -1;
+        if (process <= 0) return true;
+        const auto deadline = milliseconds() + 40000;
+        int status = 0;
+        while (true) {
+            pid_t result = waitpid(process, &status, WNOHANG);
+            if (result == process) { process = -1; return WIFEXITED(status) && WEXITSTATUS(status) == 0; }
+            if (result < 0 && errno != EINTR) { process = -1; return false; }
+            if (milliseconds() < 0 || milliseconds() >= deadline) break;
+            timespec delay{0, 10000000}; nanosleep(&delay, nullptr);
+        }
+        // This is only our temporary root coordinator. Its existing native
+        // participant shutdown rules retain interrupted private/file progress.
+        kill(-process, SIGKILL); kill(process, SIGKILL);
+        while (waitpid(process, &status, 0) < 0 && errno == EINTR) {}
+        process = -1;
+        return false;
+    }
+};
+
 class Inspection final : public libdnf5::plugin::IPlugin {
+    std::unique_ptr<NativeUpdate> update;
+    std::filesystem::path application{"/opt/branespace-hook-test"};
 public:
     using IPlugin::IPlugin;
     libdnf5::PluginAPIVersion get_api_version() const noexcept override { return {2, 0}; }
@@ -28,7 +160,15 @@ public:
 
     void pre_transaction(const libdnf5::base::Transaction &transaction) override {
         bool inbound = false, found = false;
-        std::ifstream installed("/opt/branespace-hook-test/version");
+        const bool coordinated = std::filesystem::exists(root / "transaction-arguments");
+        if (coordinated) {
+            std::ifstream selected(root / "installed-application");
+            std::string path;
+            std::getline(selected, path);
+            if (!selected || path.empty()) throw Rejected("Missing fixture application");
+            application = path;
+        }
+        std::ifstream installed(application / "version");
         std::string before;
         installed >> before;
         std::ofstream observed(root / "observed");
@@ -54,18 +194,26 @@ public:
         observed.close();
         if (!found || (!inbound && before != "2")) throw Rejected("Unexpected fixture removal");
         if (std::filesystem::exists(root / "reject")) throw Rejected("Fixture rejects before mutation");
+        if (coordinated) {
+            if (!inbound) throw Rejected("Coordinated fixture does not implement removal");
+            update = std::make_unique<NativeUpdate>();
+            update->begin();
+        }
         std::ofstream ready(root / (inbound ? "prepared" : "removal-prepared"));
         ready << "ready\n";
         if (!ready) throw Rejected("Cannot record fixture preparation");
     }
 
     void post_transaction(const libdnf5::base::Transaction &) override {
+        if (update) update->complete();
         std::ofstream report(root / "after");
-        std::ifstream installed("/opt/branespace-hook-test/version");
+        std::ifstream installed(application / "version");
         std::string value;
         if (installed >> value) report << value;
         else report << "absent";
     }
+
+    void finish() noexcept override { update.reset(); }
 };
 }  // namespace
 

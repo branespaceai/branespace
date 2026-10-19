@@ -338,7 +338,7 @@ class PackageOwnerUpdateTests(PackageCompletionFixture):
         self.assertFalse(self.pending.exists())
 
 
-class PackageTransactionTests(native_candidate.PackageCandidateFixture):
+class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
     """Two OS accounts, two real SQLite stores, one native file transaction."""
 
     phase = native_candidate.PackageOwnerTransportTests.phase
@@ -374,7 +374,7 @@ class PackageTransactionTests(native_candidate.PackageCandidateFixture):
         self.original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
         self.assertEqual(len(self.original), 2)
 
-    def begin(self, *, mode="accept", owner="apt", update_id=None):
+    def intent_for(self, *, mode="accept", owner="apt", update_id=None):
         from branespace.app.runtime.custody.application_guard import ApplicationUpdateIntent
         from branespace.app.runtime.desktop import bundles
 
@@ -390,6 +390,10 @@ class PackageTransactionTests(native_candidate.PackageCandidateFixture):
             bundles.fingerprint(self.candidate),
             hashlib.sha256(b"branespace.package_consumers.v1\n" + b"".join(records)).hexdigest(),
         )
+        return self.intent
+
+    def begin(self, *, mode="accept", owner="apt", update_id=None):
+        self.intent_for(mode=mode, owner=owner, update_id=update_id)
         process = subprocess.Popen(
             [
                 str(self.driver),
@@ -437,6 +441,8 @@ class PackageTransactionTests(native_candidate.PackageCandidateFixture):
         self.application.rename(self.root / "previous")
         shutil.copytree(self.candidate, self.application)
 
+
+class PackageTransactionTests(PackageTransactionFixture):
     def test_one_transaction_completes_two_ordinary_accounts(self):
         process = self.ready()
         request = (self.journal / "request").read_bytes()
