@@ -2,8 +2,17 @@
 
 import hashlib
 import json
+import os
+import select
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from uuid import uuid4
 
+from branespace.app.runtime.desktop import bundles
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import support_profile
+from tools.web_shell.distribution import desktop_app
 
 
 def coordinates(version="0.1.0rc1", architecture="arm64", os_version="27.0.1", *, bounded=False):
@@ -108,7 +117,6 @@ def native_resume_fixture(root_path, real_python):
     It is never included in an application or called by an installer.
     """
     import base64
-    import os
     import sys
     from pathlib import Path
     from unittest.mock import Mock, patch
@@ -173,3 +181,205 @@ def native_resume_fixture(root_path, real_python):
         patch.object(native_resume, "resume", side_effect=observed_resume),
     ):
         raise SystemExit(native_resume.main())
+
+
+class NativeApplicationGuardFixture:
+    """Disposable compiled native helper and application bytes, without test cases."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory(prefix="brane-guard-build-")
+        cls.addClassCleanup(cls.build.cleanup)
+        root = Path(cls.build.name)
+        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+        objects = []
+        for stem in ("application_lease", "update_custody", "application_guard"):
+            output = root / (stem + ".o")
+            subprocess.run(
+                [
+                    "/usr/bin/xcrun",
+                    "clang",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-O2",
+                    "-c",
+                    str(native / (stem + ".c")),
+                    "-o",
+                    str(output),
+                ],
+                capture_output=True,
+                check=True,
+                timeout=30,
+            )
+            objects.append(str(output))
+        cls.binary = root / "native-cli"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "swiftc",
+                "-swift-version",
+                "5",
+                "-module-cache-path",
+                str(root / "module-cache"),
+                "-import-objc-header",
+                str(native / "application_lease.h"),
+                *objects,
+                str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
+                "-o",
+                str(cls.binary),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
+
+    def setUp(self):
+        self.root = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="brane-guard-"))
+        ).resolve()
+        self.app = self.root / "Branespace with spaces.app"
+        self.binaries = self.app / "Contents/MacOS"
+        self.binaries.mkdir(parents=True)
+        for name in ("Branespace", "BranespaceCLI"):
+            target = self.binaries / name
+            shutil.copyfile(self.binary, target)
+            target.chmod(0o700)
+        runtime = self.app / "Contents/Resources/runtime/bin/python3.14"
+        runtime.parent.mkdir(parents=True)
+        runtime.write_text('#!/bin/sh\nprintf "RUNTIME_READY\\n"\nexec /bin/cat\n')
+        runtime.chmod(0o700)
+        self.guard = self.root / "BranespacePackageGuard"
+        shutil.copyfile(self.binary, self.guard)
+        self.guard.chmod(0o500)
+        self.marker = self.root / f".{self.app.name}.branespace-update-pending"
+        self.candidate = self.root / "Candidate.app"
+        shutil.copytree(self.app, self.candidate)
+        (self.candidate / "Contents/Resources/candidate-version.txt").write_text("next-version")
+        self.request = {
+            "schema": "branespace.application_guard_request.v1",
+            "mode": "begin",
+            "application": str(self.app),
+            "owner": "direct",
+            "update_id": str(uuid4()),
+            "previous_sha256": bundles.fingerprint(self.app),
+            "candidate_sha256": bundles.fingerprint(self.candidate),
+            "registrations_sha256": "c" * 64,
+        }
+
+    def request_bytes(self, **changes):
+        return json.dumps(
+            self.request | changes, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+
+    def settle(self, process):
+        if process.poll() is None:
+            process.terminate()
+        process.communicate(timeout=5)
+
+    def start_guard(self, **changes):
+        payload = self.request_bytes(**changes)
+        process = subprocess.Popen(
+            [str(self.guard), "--branespace-application-guard", str(len(payload))],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(self.settle, process)
+        process.stdin.write(payload)
+        process.stdin.flush()
+        ready, _, _ = select.select([process.stdout], [], [], 10)
+        self.assertTrue(ready, "native guard must return a bounded result")
+        response = process.stdout.readline(4096)
+        if not response:
+            _, error = process.communicate(timeout=5)
+            self.fail("guard could not retain custody: " + error.decode(errors="replace"))
+        self.assertEqual(
+            json.loads(response),
+            {
+                "schema": "branespace.application_guard_result.v1",
+                "update_id": self.request["update_id"],
+                "state": "held",
+                "resumed": changes.get("mode") == "resume",
+            },
+        )
+        self.assertIsNone(process.poll())
+        return process
+
+    def reject_guard(self, **changes):
+        payload = self.request_bytes(**changes)
+        result = subprocess.run(
+            [str(self.guard), "--branespace-application-guard", str(len(payload))],
+            input=payload,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 126, result.stderr.decode(errors="replace"))
+        self.assertEqual(result.stdout, b"")
+        return result
+
+    def inspect_candidate(self, process, operation="verify_candidate"):
+        request = {
+            "schema": "branespace.application_guard_command.v1",
+            "operation": operation,
+            "update_id": self.request["update_id"],
+        }
+        payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
+        process.stdin.write(len(payload).to_bytes(4, "big") + payload)
+        process.stdin.flush()
+        ready, _, _ = select.select([process.stdout], [], [], 10)
+        self.assertTrue(ready, "native candidate inspection must return a bounded result")
+        response = json.loads(process.stdout.readline(4096))
+        self.assertEqual(response["update_id"], self.request["update_id"])
+        self.assertEqual(response["schema"], "branespace.application_guard_result.v1")
+        return response["state"]
+
+    def completion_receipt(self):
+        return self.root / (
+            f".{self.app.name}.branespace-update-completed-{self.request['update_id']}"
+        )
+
+    def replace_candidate(self):
+        self.app.rename(self.root / "Retained.app")
+        shutil.copytree(self.candidate, self.app, symlinks=True)
+
+    def assert_completed_readback(self):
+        payload = self.request_bytes(mode="resume")
+        result = subprocess.run(
+            [str(self.guard), "--branespace-application-guard", str(len(payload))],
+            input=payload,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertEqual(
+            json.loads(result.stdout),
+            {
+                "schema": "branespace.application_guard_result.v1",
+                "update_id": self.request["update_id"],
+                "state": "completed",
+                "resumed": True,
+            },
+        )
+
+    def finish_guard(self, process):
+        self.assertEqual(self.inspect_candidate(process, "complete_update"), "completed")
+        output, error = process.communicate(timeout=5)
+        self.assertEqual((process.returncode, output, error), (0, b"", b""))
+
+    def close_guard(self, process):
+        process.stdin.close()
+        process.stdin = None
+        _, error = process.communicate(timeout=5)
+        self.assertEqual(process.returncode, 75, error.decode(errors="replace"))
+
+    def assert_entry_held(self):
+        result = subprocess.run(
+            [str(self.binaries / "BranespaceCLI")],
+            input=b"",
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 126)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"update is unfinished", result.stderr)

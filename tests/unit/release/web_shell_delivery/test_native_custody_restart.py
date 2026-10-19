@@ -46,8 +46,225 @@ from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.app.runtime.web_shell_supervisor_fixtures import _spec
 from tests.unit.release.web_shell_delivery import test_native_application_guard as guard_fixture
+from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
 from tests.unit.release.web_shell_delivery.test_native_custody_receiver import NativeHolderFixture
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Native macOS registration completion")
+class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.TestCase):
+    def setUp(self):
+        from branespace.app.runtime.desktop import launchd
+        from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+
+        super().setUp()
+        self.home = self.root / "home"
+        initialize_selected_core(self.home)
+        user = self.root / "user"
+        user.mkdir(mode=0o700)
+        self.paths = ServicePaths(self.home, user)
+        self.paths.prepare()
+        metadata = persist_installed_runtime_metadata(
+            self.home,
+            InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
+        )
+        spec = replace(
+            _spec(self.root),
+            **{
+                field: self.app / "Contents/Resources/release" / field
+                for field in (
+                    "compatibility_record_path",
+                    "compatibility_lock_path",
+                    "shell_archive_path",
+                    "core_wheel_path",
+                    "integration_contract_path",
+                )
+            },
+        )
+        selected = DesktopSelection(
+            spec,
+            metadata.installation_id,
+            self.app / "Contents/Resources/runtime/bin/python3.14",
+        )
+        save(self.paths, selected)
+        launchd.LaunchAgent(self.paths).publish(selected)
+        binding = capture_settled_binding(self.home)
+        self.plan = registration_update.RegistrationUpdatePlan(
+            self.request["update_id"],
+            selected,
+            replace(
+                selected,
+                spec=replace(spec, expected_compatibility_record_sha256="sha256:" + "b" * 64),
+            ),
+            binding,
+            binding,
+            False,
+        )
+        # Only release authentication uses synthetic coordinates. Native file
+        # custody, selected SQLite, saved registration and its locks are real.
+        self.enterContext(patch.object(registration_update, "verify_web_shell_release"))
+
+    def updating(self, *, complete_application=True):
+        from contextlib import ExitStack
+
+        from branespace.app.runtime.custody.application_guard import (
+            ApplicationUpdateIntent,
+            NativeApplicationGuard,
+        )
+        from branespace.app.runtime.custody.registrations import registered_consumers
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+
+        stack = self.enterContext(ExitStack())
+        self.snapshot = stack.enter_context(registered_consumers(self.paths, self.app))
+        self.runtime = stack.enter_context(_acquire_installed_runtime_lock(self.home))
+        self.storage_scope = stack.enter_context(ExitStack())
+        self.storage = self.storage_scope.enter_context(personal_storage_maintenance(self.home))
+        intent = ApplicationUpdateIntent(
+            self.app,
+            "direct",
+            self.plan.update_id,
+            self.request["previous_sha256"],
+            self.request["candidate_sha256"],
+            self.snapshot.sha256,
+        )
+        self.application_guard = stack.enter_context(
+            NativeApplicationGuard(self.guard, intent, timeout=10)
+        )
+        self.replace_candidate()
+        registration_update.publish_registration_update(
+            self.snapshot, self.plan, custody=self.storage
+        )
+        self.application_guard.verify_candidate()
+        if complete_application:
+            self.application_guard.complete()
+
+    def complete(self, **overrides):
+        return registration_update.complete_stopped_registration_update(
+            self.snapshot,
+            self.plan,
+            **{
+                "custody": self.storage,
+                "runtime_custody": self.runtime,
+                "application_guard": self.application_guard,
+            }
+            | overrides,
+        )
+
+    def test_stopped_consumer_completes_without_starting_or_changing_attention(self):
+        from branespace.app.runtime.desktop import runner
+
+        runner.record(self.paths, "needs_attention", attempts=[1.0], reason="recovery_limit")
+        before = self.paths.state.read_bytes()
+        metadata = load_installed_runtime_metadata(self.home)
+        self.updating()
+        with patch.object(runner, "start_web_shell") as start:
+            self.assertEqual(self.complete(), "completed")
+            self.assertEqual(self.complete(), "completed")
+            start.assert_not_called()
+        self.assertEqual(self.paths.state.read_bytes(), before)
+        self.assertEqual(load_installed_runtime_metadata(self.home), metadata)
+        self.assertFalse(registration_update.registration_update_pending(self.paths))
+
+    def test_pending_application_cannot_complete_private_registration(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+
+        self.updating(complete_application=False)
+        with self.assertRaises(DesktopServiceError):
+            self.complete()
+        self.assertEqual(registration_update._read(self.paths)["phase"], "selected")
+        self.assertTrue(self.marker.exists())
+
+    def test_changed_candidate_cannot_complete_private_registration(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+
+        self.updating()
+        (self.app / "Contents/Resources/candidate-version.txt").write_text("changed")
+        with self.assertRaises(DesktopServiceError):
+            self.complete()
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+
+    def test_running_consumer_must_complete_through_its_native_service(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+
+        self.plan = replace(self.plan, was_running=True)
+        self.updating()
+        with self.assertRaises(DesktopServiceError):
+            self.complete()
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+
+    def test_runner_custody_blocks_completion(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError, locked
+
+        self.updating()
+        with locked(self.paths.directory / "runner.lock"), self.assertRaises(DesktopServiceError):
+            self.complete()
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+
+    def test_released_runtime_custody_cannot_complete(self):
+        self.updating()
+        self.runtime.close()
+        with self.assertRaises(processes.WebShellLaunchError):
+            self.complete()
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+
+    def test_released_storage_custody_cannot_complete(self):
+        self.updating()
+        self.storage_scope.close()
+        with self.assertRaises(CoreStorageUnavailable):
+            self.complete()
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+
+    def test_changed_selected_database_cannot_complete(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+
+        self.updating()
+        with (
+            patch.object(
+                registration_update,
+                "select_core_storage",
+                return_value=Mock(
+                    binding=replace(self.plan.storage_after, history_id=str(uuid4()))
+                ),
+            ),
+            self.assertRaises(DesktopServiceError),
+        ):
+            self.complete()
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+
+    def test_another_homes_exclusive_runtime_handle_is_not_authority(self):
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+
+        self.updating()
+        with (
+            _acquire_installed_runtime_lock(self.root / "other-home") as other,
+            self.assertRaises(processes.WebShellLaunchError),
+        ):
+            self.complete(runtime_custody=other)
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+
+    def test_lost_journal_acknowledgement_is_only_read_back(self):
+        from branespace.app.runtime.desktop.files import write_bytes
+
+        self.updating()
+
+        def lose_acknowledgement(*args, **kwargs):
+            write_bytes(*args, **kwargs)
+            raise OSError("disposable flush acknowledgement loss")
+
+        with (
+            patch.object(registration_update, "write_bytes", side_effect=lose_acknowledgement),
+            self.assertRaises(OSError),
+        ):
+            self.complete()
+        with patch.object(registration_update, "write_bytes") as write:
+            self.assertEqual(self.complete(), "completed")
+            write.assert_not_called()
 
 
 class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
@@ -176,9 +393,23 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         )
 
     def complete_application(self):
-        guard = self.start_guard()
-        self.replace_candidate()
-        self.finish_guard(guard)
+        from branespace.app.runtime.custody.application_guard import (
+            ApplicationUpdateIntent,
+            NativeApplicationGuard,
+        )
+
+        intent = ApplicationUpdateIntent(
+            **{
+                key: Path(value) if key == "application" else value
+                for key, value in self.intent.items()
+                if key != "schema"
+            }
+        )
+        self.assertEqual(intent.selection_digest, self.observation.selection_digest)
+        with NativeApplicationGuard(self.guard, intent, timeout=10) as guard:
+            self.replace_candidate()
+            guard.verify_candidate()
+            guard.complete()
 
     def test_completed_candidate_native_entry_retains_its_application_files(self):
         self.complete_application()

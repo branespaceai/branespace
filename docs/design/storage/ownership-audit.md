@@ -2168,3 +2168,56 @@ claimed. The earlier forward-recovery proposal remains Proposed. Jump Desktop
 was checked after the owner reported it ready, but its native controls still
 returned `cgWindowNotFound`; the pending Windows test changes remain separate.
 No dev home, compatibility pin or release artifact was changed.
+
+### Installer guard client and stopped-consumer completion — 2026-10-19
+
+The updater now has a bounded Python client for the existing native
+`BranespacePackageGuard` protocol. The typed intent supplies the same canonical
+digest used by instance preparation and native service resume. Its helper runs
+outside replaced application files with a closed environment. Candidate checks,
+completion and exact readback remain distinct. A lost reply or helper exit does
+not authorize completion or retry; interrupted updates retain their native hold.
+Reconstruction of an exact pending intent also works while application files are
+absent between removal and replacement. Helper custody does not authenticate a
+release or establish a complete consumer inventory.
+
+Previously stopped registrations can now complete after application completion
+without starting a service. The operation requires the live private registration
+inventory, exclusive installed-runtime and selected-database custody, runner
+exclusion, exact published selection/storage evidence, and a fresh native
+completion readback. An existing attention state and pairing remain unchanged.
+Originally running registrations still complete only through the native service
+continuation after readiness. An already completed stopped journal is inspected
+without rewriting it or repeating storage work.
+
+Focused verification with the existing Python 3.14 environment (`-B -m unittest -v`):
+
+- The first real native client replacement/readback and Core/Shell continuation
+  passed **2 checks**, `/private/tmp/brane-guard-client-first.log`.
+- `tests.unit.release.web_shell_delivery.test_native_application_guard` and
+  `test_native_custody_restart.NativeServiceResumeTests` passed **41 checks**,
+  `/private/tmp/brane-guard-client-regression.log`. These cover native holds,
+  changed candidates, lost replies, strict response parsing and actual service
+  continuation. The extracted fixture preserves the existing native tests.
+- `NativeStoppedRegistrationTests` initially passed six checks and exposed one
+  test cleanup mistake (`StorageMaintenanceCustody` is not an `ExitStack`),
+  preserved in `/private/tmp/brane-stopped-update-first.log`. Corrected cleanup
+  and separate released-runtime/storage checks, together with
+  `tests.unit.app.desktop.test_selection.NormalUpdateRegistrationTests`, passed
+  **24 checks**, `/private/tmp/brane-stopped-update-regression.log`.
+- The missing-application reconstruction case passed in
+  `/private/tmp/brane-guard-client-resume-missing.log` (**1 check**).
+- Changed-database and wrong-home runtime-custody rejection, the real SQLite
+  code-only admission/registration scenario in
+  `tests.integration.substrate.restore.sqlite.test_registration_update`, and
+  `tests.architecture.application.test_desktop_service_boundary` passed
+  **13 checks**, `/private/tmp/brane-update-completion-final.log`.
+- Scoped Ruff, formatting, whitespace and both affected code-directory structure
+  checks passed. No exhaustive, performance or qualification gate was run.
+
+The native fixtures still substitute release authentication. The complete
+external updater, acquisition/UI integration, package-manager coordination and
+schema-changing forward-recovery route remain unfinished. Windows controls
+became reachable, but the server closed the CodexBuddy connection during sign-in;
+reconnection is requested, and the pending Windows test edit remains separate.
+The dev environment, release pins and artifacts remain untouched.

@@ -9,6 +9,7 @@ must not interpret a selected registration as completion of the whole update.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import dataclass, replace
 from uuid import UUID
@@ -16,6 +17,7 @@ from uuid import UUID
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     json_bytes,
+    locked,
     read_json,
     write_bytes,
 )
@@ -219,3 +221,78 @@ def publish_registration_update(
         replace=True,
     )
     return "selected"
+
+
+def complete_stopped_registration_update(
+    snapshot: RegistrationSnapshot,
+    plan: RegistrationUpdatePlan,
+    *,
+    custody: StorageMaintenanceCustody,
+    runtime_custody,
+    application_guard,
+    vault=None,
+) -> str:
+    """Complete an originally stopped consumer without starting or clearing it.
+
+    The owning updater has published every selection and completed the native
+    application guard. Its live private inventory and exclusive runtime/database
+    custody exclude starts through this final journal transition. A completed
+    journal is readback only; no storage admission or restart is repeated.
+    """
+    from branespace.app.runtime.desktop.launchd import _native_launcher
+    from branespace.app.runtime.desktop.runner import read_state
+    from branespace.app.runtime.web_shell.installed_endpoints import (
+        InstalledRuntimeCustody,
+        _borrow_native_installed_runtime_lock,
+    )
+
+    from .application_guard import NativeApplicationGuard
+
+    if (
+        type(snapshot) is not RegistrationSnapshot
+        or type(plan) is not RegistrationUpdatePlan
+        or plan.was_running
+        or type(runtime_custody) is not InstalledRuntimeCustody
+        or type(application_guard) is not NativeApplicationGuard
+        or application_guard.intent.update_id != plan.update_id
+        or application_guard.intent.registrations_sha256 != snapshot.sha256
+        or _native_launcher(plan.after)
+        != application_guard.intent.application / "Contents/MacOS/BranespaceCLI"
+    ):
+        raise DesktopServiceError("invalid_update_registration")
+    snapshot.require_current()
+    home = plan.after.spec.app_home
+    consumer = next((item for item in snapshot._current_consumers if item.paths.home == home), None)
+    if consumer is None or consumer.selection != plan.after:
+        raise DesktopServiceError("registration_changed")
+    paths, evidence = consumer.paths, plan.evidence()
+    descriptor = runtime_custody.duplicate_native_handle()
+    try:
+        with (
+            _borrow_native_installed_runtime_lock(home, descriptor),
+            locked(paths.directory / "runner.lock"),
+        ):
+            require_storage_maintenance(custody, home)
+            current = _read(paths)
+            if (
+                current is None
+                or current["phase"] not in ("selected", "completed")
+                or {key: current[key] for key in evidence} != evidence
+                or read_state(paths)["state"] not in ("stopped", "needs_attention")
+                or capture_settled_binding(home) != plan.storage_after
+                or select_core_storage(home, vault=vault).binding != plan.storage_after
+            ):
+                raise DesktopServiceError("update_registration_changed")
+            application_guard.require_completed()
+            snapshot.require_current()
+            require_storage_maintenance(custody, home)
+            if _read(paths) != current or capture_settled_binding(home) != plan.storage_after:
+                raise DesktopServiceError("update_registration_changed")
+            completed = {**evidence, "phase": "completed"}
+            if current != completed:
+                write_bytes(paths.directory / _FILENAME, json_bytes(completed), replace=True)
+            if _read(paths) != completed:
+                raise DesktopServiceError("update_registration_changed")
+            return "completed"
+    finally:
+        os.close(descriptor)
