@@ -1,17 +1,9 @@
 from __future__ import annotations
 
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
-)
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
@@ -20,8 +12,15 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 from tests.support.memory.profiles.profile_coordination import _build_join_fixture
+from tests.support.memory.profiles.selected_corpus import (
+    configure_generation_providers,
+    initialize_generations,
+    read_items,
+    seed_item,
+)
 from tests.support.memory.providers.provider_database import _grant_exact_authority
 
+_ORIGINAL_PLAN_FIXTURE = profile_fixtures._build_memory_plan_fixture
 _ORIGINAL_RUNTIME_SOURCE = plan_fixtures._runtime_source
 _ORIGINAL_OUTER_PLUGIN_WRITER = profile_fixtures._write_outer_plugins
 
@@ -63,7 +62,15 @@ def _build_profile_fixture(
                 encoding="utf-8",
             )
 
+    def build_memory(root, **kwargs):
+        fixture = _ORIGINAL_PLAN_FIXTURE(
+            root, configure_fixture_before_activation=configure_generation_providers, **kwargs
+        )
+        initialize_generations(fixture)
+        return fixture
+
     with (
+        patch.object(profile_fixtures, "_build_memory_plan_fixture", side_effect=build_memory),
         patch.object(plan_fixtures, "_runtime_source", side_effect=runtime_source),
         patch.object(
             profile_fixtures,
@@ -102,15 +109,26 @@ def _profile_runtime_source(
     source = updated
 
     marker = _marker(provider_number)
-    observe_effect = f"""    context.provider_database.with_transaction(
-        lambda database: database.execute(
-            "INSERT INTO memory_items(item_key) VALUES (?)",
-            ({marker!r},),
+    observe_effect = f"""    from branespace.plugin_api.memory.corpus_v1 import MemoryRetainedItem
+    import struct
+
+    context.provider_database.with_transaction(lambda database: confirm_generation(context, database))
+    embedded = context.embed_documents(text_inputs=({marker!r},))
+
+    def retain(database):
+        generation = confirm_generation(context, database)
+        receipt = database.reserve()
+        return database.retain(
+            generation=generation,
+            items=(MemoryRetainedItem(
+                receipt.identity.observation_id, 1, {marker!r},
+                struct.pack("<ffff", *embedded.float_vectors[0]),
+            ),),
         )
-    )"""
+    context.provider_database.with_transaction(retain)"""
     if observe_behavior == "success":
         observe_body = (
-            observe_effect + '\n    return {"schema_version": 1, "disposition": "declined"}'
+            observe_effect + '\n    return {"schema_version": 1, "disposition": "retained"}'
         )
     elif observe_behavior == "commit_then_raise":
         observe_body = observe_effect + '\n    raise RuntimeError("observe failure")'
@@ -128,11 +146,15 @@ def _profile_runtime_source(
     source = updated
 
     if recall_behavior in {"success", "signal_after_read"}:
-        recall_body = """    rows = context.provider_database.with_transaction(
-        lambda database: database.fetch_all(
-            "SELECT item_key FROM memory_items ORDER BY item_key"
-        )
-    )"""
+        recall_body = """    context.provider_database.with_transaction(
+        lambda database: confirm_generation(context, database)
+    )
+    context.embed_query()
+
+    def read(database):
+        confirm_generation(context, database)
+        return database.read_page()
+    rows = context.provider_database.with_transaction(read)"""
         if recall_behavior == "signal_after_read":
             signal_path = log_path.with_name("reveal.signal")
             recall_body += f"""\n    with open({str(signal_path)!r}, "w", encoding="utf-8") as stream:
@@ -140,7 +162,7 @@ def _profile_runtime_source(
         recall_body += """
     return {
         "schema_version": 1,
-        "items": [{"text": str(row[0])} for row in rows],
+        "items": [{"text": row.item.proposition} for row in rows],
     }"""
     elif recall_behavior == "raise":
         recall_body = '    raise RuntimeError("recall failure")'
@@ -161,31 +183,12 @@ def _grant_plan_authorities(joined: object) -> None:
         _grant_exact_authority(joined, participant)
 
 
-def _seed_private_item(joined: object, plugin_id: str, item: str) -> None:
-    path = plugin_database_path(
-        joined.fixture.memory.app_home,  # type: ignore[attr-defined]
-        plugin_id=plugin_id,
-    )
-    with closing(connect_plugin_database(path)) as connection:
-        connection.execute(
-            "INSERT INTO memory_items(item_key) VALUES (?)",
-            (item,),
-        )
-        connection.commit()
+def _seed_corpus_item(joined: object, plugin_id: str, item: str) -> None:
+    seed_item(joined.fixture.memory.app_home, plugin_id, item)
 
 
-def _read_private_items(joined: object, plugin_id: str) -> tuple[str, ...]:
-    path = plugin_database_path(
-        joined.fixture.memory.app_home,  # type: ignore[attr-defined]
-        plugin_id=plugin_id,
-    )
-    with closing(connect_readonly_database(path)) as connection:
-        return tuple(
-            str(row[0])
-            for row in connection.execute(
-                "SELECT item_key FROM memory_items ORDER BY item_key"
-            ).fetchall()
-        )
+def _read_corpus_items(joined: object, plugin_id: str) -> tuple[str, ...]:
+    return read_items(joined.fixture.memory.app_home, plugin_id)
 
 
 def _memory_events(joined: object):

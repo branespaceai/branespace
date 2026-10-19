@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
-from branespace.app.services.governance.permissions.storage import runtime_authority_snapshot
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
@@ -47,10 +46,12 @@ def embedding_fact_storage(home, runtime_snapshot, *, wait_for_locks=True):
 
 
 def read_exact_embedding_grant(*, app_home, caller_plugin_id, scope, runtime_snapshot):
-    provider, _history = embedding_storage_binding(app_home, runtime_snapshot)
-    with runtime_authority_snapshot(
-        home=app_home, storage_provider=provider, runtime_loading_result=runtime_snapshot
-    ) as session:
+    provider, history = embedding_storage_binding(app_home, runtime_snapshot)
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        # The bound executor validates its exact route before/after this read.
+        # Pin fresh grants to its history, independently of other plugin lanes.
+        session.require_coherent_read()
+        session.history.require_current(history)
         record, _revision = session.scoped_permissions.get_current_with_event_revision(
             caller_plugin_id=caller_plugin_id,
             capability_name=MODEL_EMBED_CAPABILITY_NAME,

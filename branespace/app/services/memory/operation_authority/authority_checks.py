@@ -31,6 +31,7 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallPlan as _PreparedMemoryRecallPlan,
 )
+from branespace.bootstrap.home.paths import resolve_home as _resolve_home
 from branespace.kernel.domain.governance.permissions import RiskClass as _RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant as _ScopedPermissionGrant,
@@ -484,11 +485,20 @@ def _inspect_exact_memory_authority(
 
 def _read_scoped_permission_grant_snapshot(app_home, *, grants, runtime_snapshot=None):
     publication = None if runtime_snapshot is None else runtime_snapshot._publication_metadata
+    if publication is not None and (
+        publication.home != _resolve_home(app_home) or publication.history is None
+    ):
+        raise _memory_authority_unavailable()
     with _permission_read_session(
         app_home,
         None if publication is None else publication.storage_provider,
-        runtime_loading_result=runtime_snapshot if publication is not None else None,
     ) as session:
+        # Each lane already owns exact caller/provider/dependency currentness.
+        # Pin this fresh grant read to that publication's database and history;
+        # invalidating the whole plugin namespace here couples unrelated lanes.
+        if publication is not None:
+            session.require_coherent_read()
+            session.history.require_current(publication.history)
         return tuple(
             session.scoped_permissions.get(
                 caller_plugin_id=grant.caller_plugin_id,

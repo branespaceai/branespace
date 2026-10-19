@@ -477,7 +477,7 @@ def _record_memory_observe_persistence_denied_outcome(
 
 def _capture_event_storage(app_home, runtime_snapshot):
     publication = None if runtime_snapshot is None else runtime_snapshot._publication_metadata
-    if publication is not None and publication.home != app_home:
+    if publication is not None and (publication.home != app_home or publication.history is None):
         raise _unavailable()
     provider = (
         select_core_storage(app_home).conversation_storage()
@@ -486,9 +486,10 @@ def _capture_event_storage(app_home, runtime_snapshot):
     )
     with provider.session(readonly=True) as session, session.read_snapshot():
         if publication is not None:
-            changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
-            if changes.invalidate_all or changes.changed_keys:
-                raise _unavailable()
+            # Runtime/authority checks belong to the exact operation lane.
+            # A different plugin's lifecycle must not prevent its audit write.
+            session.require_coherent_read()
+            session.history.require_current(publication.history)
         return provider, session.history.current()
 
 

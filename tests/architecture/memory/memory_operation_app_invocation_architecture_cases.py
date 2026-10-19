@@ -428,6 +428,7 @@ class _MemoryOperationAppInvocationArchitectureCases:
                     "state",
                     "desired_embedding_settings_revision",
                     "confirm_current",
+                    "prepare_initial",
                     "confirm_established",
                 ),
             ),
@@ -466,6 +467,15 @@ class _MemoryOperationAppInvocationArchitectureCases:
                 self.assertIsNone(confirm_current.args.vararg)
                 self.assertIsNone(confirm_current.args.kwarg)
                 if class_name == "_MemoryObserveEmbeddingGeneration":
+                    prepare_initial = next(
+                        node for node in public if node.name == "prepare_initial"
+                    )
+                    self.assertEqual(
+                        tuple(argument.arg for argument in prepare_initial.args.kwonlyargs),
+                        ("generation",),
+                    )
+                    self.assertIsNone(prepare_initial.args.vararg)
+                    self.assertIsNone(prepare_initial.args.kwarg)
                     confirm_established = next(
                         node for node in public if node.name == "confirm_established"
                     )

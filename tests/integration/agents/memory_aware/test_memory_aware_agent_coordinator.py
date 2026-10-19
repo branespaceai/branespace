@@ -37,8 +37,8 @@ from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _marker,
     _memory_events,
-    _read_private_items,
-    _seed_private_item,
+    _read_corpus_items,
+    _seed_corpus_item,
 )
 
 _MEMORY_ONE_SENTINEL = "Memory-aware coordinator recalled item one 8cb7f"
@@ -278,12 +278,12 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
                 ),
             )
             invocation_id = str(uuid4())
-            _seed_private_item(
+            _seed_corpus_item(
                 joined,
                 plan_fixtures.PROVIDER_ONE_PLUGIN_ID,
                 _MEMORY_ONE_SENTINEL,
             )
-            _seed_private_item(
+            _seed_corpus_item(
                 joined,
                 plan_fixtures.PROVIDER_TWO_PLUGIN_ID,
                 _MEMORY_TWO_SENTINEL,
@@ -335,7 +335,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
                 )
             self.assertEqual(
                 set(
-                    _read_private_items(
+                    _read_corpus_items(
                         joined,
                         plan_fixtures.PROVIDER_ONE_PLUGIN_ID,
                     )
@@ -344,7 +344,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
             )
             self.assertEqual(
                 set(
-                    _read_private_items(
+                    _read_corpus_items(
                         joined,
                         plan_fixtures.PROVIDER_TWO_PLUGIN_ID,
                     )

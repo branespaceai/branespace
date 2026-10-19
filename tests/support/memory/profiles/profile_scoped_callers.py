@@ -213,7 +213,7 @@ def _build_fixture(
 
 def _write_outer_plugins(source_root: Path) -> None:
     core_models_dir = source_root / "core.models"
-    core_models_dir.mkdir(parents=True)
+    core_models_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(CORE_MODELS_MANIFEST, core_models_dir / "plugin.json")
     contract_reference = {
         "steward_plugin_id": MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,

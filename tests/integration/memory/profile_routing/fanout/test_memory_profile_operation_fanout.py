@@ -58,8 +58,8 @@ from tests.support.memory.profiles.profile_fanout import (
     _marker,
     _memory_events,
     _memory_events_at,
-    _read_private_items,
-    _seed_private_item,
+    _read_corpus_items,
+    _seed_corpus_item,
 )
 from tests.support.memory.providers.provider_database import _grant_exact_authority
 from tests.support.substrate.home import initialized_home
@@ -203,7 +203,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 _revoke_no_raise(recall, observe)
                 asyncio.run(joined.fixture.mounted_runtime.stop())
 
-    def test_two_provider_observe_then_recall_uses_exact_private_databases(self) -> None:
+    def test_two_provider_observe_then_recall_uses_isolated_selected_corpora(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             joined = _build_profile_fixture(
                 Path(tmpdir),
@@ -268,7 +268,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 for participant in joined.observe_admitted.plan.participants:
                     provider_number = _provider_number(participant.provider.provider_plugin_id)
                     self.assertEqual(
-                        _read_private_items(
+                        _read_corpus_items(
                             joined,
                             participant.provider.provider_plugin_id,
                         ),
@@ -325,7 +325,8 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 core_bytes = database_path(joined.fixture.memory.app_home).read_bytes()
                 self.assertNotIn(_PROMPT_SENTINEL.encode(), core_bytes)
                 for marker in expected_items:
-                    self.assertNotIn(marker.encode(), core_bytes)
+                    self.assertTrue(marker.encode() in core_bytes)
+                    self.assertFalse(any(marker in repr(event.payload) for event in events))
             finally:
                 _revoke_no_raise(recall, observe)
                 asyncio.run(joined.fixture.mounted_runtime.stop())
@@ -465,7 +466,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 for participant in joined.observe_admitted.plan.participants:
                     number = _provider_number(participant.provider.provider_plugin_id)
                     self.assertEqual(
-                        _read_private_items(
+                        _read_corpus_items(
                             joined,
                             participant.provider.provider_plugin_id,
                         ),
@@ -539,7 +540,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 recall = observe = None
                 try:
                     for participant in joined.recall_admitted.plan.participants:
-                        _seed_private_item(
+                        _seed_corpus_item(
                             joined,
                             participant.provider.provider_plugin_id,
                             _marker(_provider_number(participant.provider.provider_plugin_id)),
@@ -625,14 +626,14 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 )
                 self.assertEqual(result.lanes[0].invocation_state, "unavailable")
                 self.assertEqual(
-                    _read_private_items(
+                    _read_corpus_items(
                         joined,
                         plan_fixtures.PROVIDER_ONE_PLUGIN_ID,
                     ),
                     (_marker(1),),
                 )
                 self.assertEqual(
-                    _read_private_items(
+                    _read_corpus_items(
                         joined,
                         plan_fixtures.PROVIDER_TWO_PLUGIN_ID,
                     ),
@@ -653,7 +654,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
             try:
                 for participant in joined.recall_admitted.plan.participants:
                     number = _provider_number(participant.provider.provider_plugin_id)
-                    _seed_private_item(
+                    _seed_corpus_item(
                         joined,
                         participant.provider.provider_plugin_id,
                         _marker(number),
@@ -759,7 +760,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
             signal_path = joined.fixture.memory.call_logs[0].with_name("reveal.signal")
             try:
                 participant = joined.recall_admitted.plan.participants[0]
-                _seed_private_item(
+                _seed_corpus_item(
                     joined,
                     participant.provider.provider_plugin_id,
                     _marker(1),
@@ -909,7 +910,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 self.assertEqual(result.fanout_state, "outcome_unknown")
                 self.assertEqual(result.lanes[0].lane_state, "outcome_unknown")
                 self.assertEqual(
-                    _read_private_items(
+                    _read_corpus_items(
                         joined,
                         plan_fixtures.PROVIDER_TWO_PLUGIN_ID,
                     ),

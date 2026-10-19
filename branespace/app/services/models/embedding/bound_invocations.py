@@ -71,6 +71,7 @@ from .bindings import (
     ModelEmbeddingBindingError,
     ModelEmbeddingOperationBindingContext,
     _resolve_compatible_model_embedding_operation_binding,
+    _resolve_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
 from .invocation_events import ModelEmbeddingInvocationEventContext
@@ -417,22 +418,32 @@ def _inspect_current_embedding_child(
         ):
             _report_preflight_failure("runtime_admission")
             return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
-        resolve_binding = (
-            resolve_projection_embedding_binding
-            if type(child.binding) is MultimodalEmbeddingTargetBinding
-            else resolve_model_embedding_operation_binding
-        )
         stage = "binding_resolution"
         storage_provider, _history = embedding_storage_binding(app_home, runtime)
-        current_binding = resolve_binding(
+        binding_inputs = dict(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             runtime_snapshot=runtime,
             caller_plugin_id=child.binding.caller_plugin_id,
             provider_id=child.binding.provider_id,
             model_id=child.binding.model_id,
-            storage_provider=storage_provider,
         )
+        if type(child.binding) is MultimodalEmbeddingTargetBinding:
+            current_binding = resolve_projection_embedding_binding(
+                **binding_inputs, storage_provider=storage_provider
+            )
+        elif _mounted_runtime is not None or publication is not None:
+            current_binding, _binding_seal = (
+                _resolve_profile_scoped_model_embedding_operation_binding(
+                    **binding_inputs,
+                    mounted_runtime=_mounted_runtime,
+                    host_revalidate=lambda: None,
+                )
+            )
+        else:
+            current_binding = resolve_model_embedding_operation_binding(
+                **binding_inputs, storage_provider=storage_provider
+            )
         history_reader = None
         if (
             current_binding.vector_space.digest != child.binding.vector_space_digest

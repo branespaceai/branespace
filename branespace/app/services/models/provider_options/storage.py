@@ -36,8 +36,11 @@ def model_options_storage(home, runtime_snapshot, storage_provider=None, *, reva
             with permission_read_session(
                 home,
                 provider,
-                runtime_loading_result=runtime_snapshot,
+                # A captured route supplies its own dependency-scoped runtime
+                # check. Keep namespace-wide invalidation for uncaptured reads.
+                runtime_loading_result=runtime_snapshot if revalidate is None else None,
             ) as session:
+                session.require_coherent_read()
                 session.history.require_current(publication.history)
             if revalidate is not None and revalidate() is not None:
                 raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)

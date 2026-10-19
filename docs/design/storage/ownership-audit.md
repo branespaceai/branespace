@@ -1357,3 +1357,51 @@ The challenge pass checked that uncertain effects are not retried, aborted write
 leave no corpus rows, retained callbacks fail before runtime teardown, and audit
 privacy is distinguished from legitimate selected-corpus retention. No production
 code, release evidence, benchmark, package, live home or public deployment changed.
+
+## Selected-corpus fanout and scoped runtime checks — 2026-10-19
+
+The two-provider Memory fanout fixture now reserves and retains propositions,
+reads them through the selected corpus port, and uses real deterministic
+embedding/generation checks. Its setup creates then forgets one synthetic item
+to establish an empty generation before admission. Provider isolation is checked
+inside the selected database, and no private plugin directory is permitted.
+Agent coordinator and sequential callback consumers use the same fixture.
+
+This real-interface rehearsal exposed overbroad invalidation introduced during
+the selected-storage conversion: disabling an optional observer also rejected
+the healthy observer's permission read, audit capture and embedding options.
+Those reads now retain exact database/history custody and fresh grants while
+their existing lane/route owners enforce participant currentness. Mounted bound
+text embeddings use the existing scoped resolver. Declarative, unmounted
+callers retain their original resolver. Generic permission reads are unchanged.
+New coverage rejects foreign/missing history and foreign homes, verifies current
+revocation, and confirms that the disabled lane never executes while its healthy
+sibling succeeds. No approval, effect retry or runtime authority is added.
+
+Verification used the project Python 3.14 with `-B -m unittest -v`:
+
+- `tests.integration.memory.profile_routing.fanout.test_memory_profile_operation_fanout`,
+  `tests.integration.agents.memory_aware.test_memory_aware_agent_coordinator`,
+  `tests.integration.agents.runs.sequential.memory.test_callback`,
+  `tests.integration.memory.operation_authority.test_selected_storage.SQLiteMemoryAuthorityStorageTests`,
+  `tests.integration.models.embedding.test_bound_model_embedding_invocations`,
+  `tests.integration.models.embedding.test_embedding_dispatch_checkpoint`, and
+  `tests.integration.models.provider_options.test_published_model_provider_options`:
+  **73 passed**, `/private/tmp/brane-selected-fanout-final.log`.
+- Direct embedding's runtime-uncertainty and revoked-authority cases: **2 passed**,
+  `/private/tmp/brane-embedding-direct-checks.log`.
+- Memory application/runtime architecture: 28 cases passed initially; the one
+  stale facade assertion was updated to include the already implemented bounded
+  `prepare_initial(generation=...)` interface and passed separately. Bound
+  embedding architecture: **5 passed**. Logs are
+  `/private/tmp/brane-fanout-architecture.log`,
+  `/private/tmp/brane-initial-facade-architecture.log`, and
+  `/private/tmp/brane-embedding-architecture.log`.
+
+Scoped Ruff lint/format, diff whitespace and all nine affected parent-directory
+structure checks pass. The challenge pass checked that currentness still runs
+before child disclosure, grant revocation is read freshly, and audit/storage
+ownership cannot move to another history. Seven test/support modules still
+import the obsolete private migration backend. Windows native continuation,
+the remaining selected-store fixture conversions and the installed lifecycle
+rehearsal remain open. These are focused R&D results, not release qualification.

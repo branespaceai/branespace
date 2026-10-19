@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.memory.operation_authority import authority_checks, invocation_events
 from branespace.app.services.memory.operation_authority import authority_commands as owner
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
@@ -193,6 +194,56 @@ class MemoryAuthorityStorageContract:
                             **self.arguments(role)
                         )
                     self.assertEqual(self.events(), before)
+
+    def test_lane_grant_and_audit_reads_keep_history_without_global_invalidation(self):
+        self.prepare()
+        args = self.arguments("observe")
+        owner.grant_memory_observe_authority(**args)
+        derived = owner._derive_observe_authority(
+            **{key: value for key, value in args.items() if key != "command_origin"},
+            failure_reason="fixture authority unavailable",
+        )
+
+        def inspect(runtime):
+            return authority_checks._inspect_current_memory_observe_authority(
+                app_home=self.home, runtime_snapshot=runtime, participant=derived.prepared
+            )
+
+        disable_plugin(
+            home=self.home,
+            plugin_id=fixtures.PROVIDER_TWO_PLUGIN_ID,
+            command_origin="local.cli",
+            storage_provider=self.provider,
+        )
+        self.assertEqual(inspect(derived.runtime).value, "ready")
+        self.assertEqual(
+            invocation_events._capture_event_storage(derived.app_home, derived.runtime)[1],
+            derived.runtime._publication_metadata.history,
+        )
+        publication = derived.runtime._publication_metadata
+        history_id = str(uuid4())
+        foreign_history = replace(
+            publication.history,
+            history_id=history_id,
+            identity=replace(publication.history.identity, history_id=history_id),
+        )
+        before = self.events()
+        for change in (
+            {"home": self.home / "foreign"},
+            {"history": foreign_history},
+            {"history": None},
+        ):
+            with self.subTest(change=tuple(change)):
+                foreign = replace(
+                    derived.runtime,
+                    _publication_metadata=replace(publication, **change),
+                )
+                self.assertEqual(inspect(foreign).value, "unavailable")
+                with self.assertRaises(RuntimeError):
+                    invocation_events._capture_event_storage(derived.app_home, foreign)
+                self.assertEqual(self.events(), before)
+        owner.revoke_memory_observe_authority(**args)
+        self.assertEqual(inspect(derived.runtime).value, "denied")
 
 
 class SQLiteMemoryAuthorityStorageTests(MemoryAuthorityStorageContract, unittest.TestCase):

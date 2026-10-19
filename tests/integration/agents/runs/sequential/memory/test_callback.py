@@ -67,7 +67,7 @@ from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _grant_plan_authorities,
     _marker,
-    _seed_private_item,
+    _seed_corpus_item,
 )
 
 _INVOCATION_ID = "00000000-0000-4000-8000-000000000001"
@@ -116,7 +116,7 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
             try:
                 _grant_plan_authorities(joined)
                 participant = joined.recall_admitted.plan.participants[0]
-                _seed_private_item(
+                _seed_corpus_item(
                     joined,
                     participant.provider.provider_plugin_id,
                     _marker(1),
