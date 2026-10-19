@@ -11903,3 +11903,95 @@ hooks, native cross-user transport and durable interrupted-package continuation
 still need integration/rehearsal. The journal is retained recovery input, not an
 implemented retry path or proof that private handles survived. No live instance,
 qualified artifact, compatibility pin, public feed or release claim changed.
+
+## R&D checkpoint: native package participant transport (2026-10-19)
+
+The ordinary-account updater now has a bounded native installer connection. A
+single-threaded root coordinator retains the original public inventory and exact
+application leases, forks the registered account, drops groups/capabilities and
+all unrelated descriptors, then executes the staged native candidate. Before
+Python starts, the candidate requires stdin/stdout to be the same local stream
+socket with its actual root parent as the peer. Python repeats that check.
+
+The initial frame contains only the canonical application intent and complete
+public inventory. The account derives its home from OS account data, verifies
+its private subset, and retains the existing private update context. Commands
+are limited to prepare, stop, publish, finish and cancel. Every reply binds the
+full initial frame; private paths, storage coordinates and exception messages
+never become root responses. Terminal success requires private context cleanup
+and actual child exit. A lost, malformed or mismatched response invalidates the
+native session; the command is not dispatched again. Closing the channel permits
+pre-stop cancellation but does not undo or replay a completed/uncertain stop.
+
+The root coordinator keeps both application leases during inspection and
+preparation, releasing its installed-image lease only after acknowledged stop.
+The staged candidate remains retained throughout. The installer executes outside
+both trees, so these parent leases inspect inert application bytes rather than
+claiming that its own mapped image is the installed launcher. The ordinary child
+still acquires the candidate's normal mapped-image lease before Python entry.
+
+The first disposable full scenario exposed that distinction: the parent initially
+used the mapped-image lease for the installed tree and was rejected before private
+coordination. The corrected native scenario passes through actual UID drop,
+framed commands, selected SQLite custody, root file replacement/completion and
+same-user registration completion. Portable release/runtime authentication and
+loaded systemd readback remain explicit fixture substitutions. No service starts.
+
+The challenge review also found that dropping UID alone left an explicitly
+inherited root file descriptor usable by the ordinary child. A fixture reproduces
+that condition with an inert root-only file and a high-numbered descriptor. The
+shared native handoff now closes all non-protocol descriptors before exec using
+the existing descriptor-table enumerator. The regression passes for the updater;
+the existing inspection workflow uses the same correction.
+
+Focused commands actually run:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_candidate_preflight
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_installer_descriptors_do_not_survive_the_native_privilege_drop \
+  tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_native_session_completes_selected_database_and_private_registration \
+  tests.system.package_lifecycle.test_owner_inspection
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_native_disconnect_cancels_preparation_but_does_not_undo_a_stop
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_launcher
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary
+```
+
+The first grouped sanitizer run passed **17** checks before the descriptor and
+disconnect cases were added. After the descriptor correction, the second command
+passed **10** checks, including the full update and eight inspection regressions.
+The disconnect case passed separately for both prepared and stopped states.
+Across these runs, **27 distinct** native candidate/participant/inspection checks
+passed. All **12** ordinary Linux launcher checks and **11** architecture checks
+also passed: **50 distinct** focused checks in total. Ruff, formatting, diff and
+all affected source-directory structure checks passed. No exhaustive verifier
+or canonical qualification ran. Future runs should split the expanded candidate
+module by class because the original 17 checks nearly filled the disposable
+runner's 90-second bound.
+
+Logs, including the original lease and inherited-descriptor failures, are retained
+under `/private/tmp/branespace-linux-consumers-20261019/` as
+`package-transport-initial-failure.log`,
+`package-transport-inherited-descriptor-failure.log`,
+`package-transport-first-sanitized.log`,
+`package-transport-custody-sanitized.log` and
+`package-transport-disconnect-sanitized.log`.
+
+The native session API is connected to the real private participant, but its
+all-account transaction driver and APT/DNF hook wiring remain unfinished. Durable
+interrupted-update continuation, partial public-publication repair, dormant
+registration reconciliation, backup-required updates and real running-service
+rehearsal also remain open. This checkpoint is R&D conformance evidence, not a
+package-manager release or qualification claim.

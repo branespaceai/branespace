@@ -6,6 +6,7 @@
 #include "../native/application_lease.h"
 #include "../native/update_holder.h"
 #include "../package_linux/consumer_registry.h"
+#include "../package_linux/owner_update.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -59,6 +60,14 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--branespace-service-resume")) {
         if (desktop) fail("Service resume requires the native command launcher.");
         branespace_linux_service_resume(argc, argv, application, python, lease);
+    }
+    if (argc > 1 && !strcmp(argv[1], "--branespace-package-owner-update")) {
+        if (desktop || argc != 2 || getuid() == 0 || !branespace_owner_update_peer())
+            fail("Package update requires its native installation owner.");
+        char *const update[] = {python, "-I", "-B", "-m",
+            "branespace.app.runtime.custody.direct_update", "--package-owner-update", application, NULL};
+        execv(python, update);
+        fail("Branespace could not coordinate its package owner.");
     }
     int preflight = argc > 1 && !strcmp(argv[1], "--branespace-package-owner-preflight");
     if (preflight || (argc > 1 && !strcmp(argv[1], "--branespace-package-owner-inspect"))) {

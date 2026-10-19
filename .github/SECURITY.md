@@ -322,6 +322,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   reboot. Only verified completion or explicit repair releases a failed hold.
   Minimal consumer records carry no credentials, private content or commands;
   privileged hooks do not load candidate Python to inspect private homes.
+  The Linux native participant channel verifies its local root parent before
+  loading ordinary-account Python. It accepts only bounded public update facts
+  and fixed phase commands, binds replies to the complete request, and never
+  repeats a phase after an uncertain reply. The UID handoff drops inherited
+  installer descriptors as well as privileges; private exceptions stay private.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact

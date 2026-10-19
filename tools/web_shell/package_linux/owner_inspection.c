@@ -5,6 +5,7 @@
 #include "../linux/fingerprint.h"
 #include "../linux/sha256.h"
 #include "../native/application_lease.h"
+#include "../native/update_custody.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -40,7 +41,7 @@ static int uid_number(const char *text, uid_t *uid) {
     return value == (uint64_t)*uid && *uid != (uid_t)-1;
 }
 
-static _Noreturn void child(const char *executable, const char *operation, uid_t uid,
+_Noreturn void branespace_package_owner_exec(const char *executable, const char *operation, uid_t uid,
     int input, int output, pid_t parent) {
     if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(126);
     struct passwd *account = getpwuid(uid);
@@ -58,6 +59,9 @@ static _Noreturn void child(const char *executable, const char *operation, uid_t
     int errors = open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (errors < 0 || dup2(input, STDIN_FILENO) < 0 || dup2(output, STDOUT_FILENO) < 0 ||
         dup2(errors, STDERR_FILENO) < 0 || chdir("/")) _exit(126);
+    /* A UID drop does not revoke access through already-open root descriptors.
+     * Retain only the dedicated protocol streams and the closed error sink. */
+    if (!branespace_close_other_descriptors(NULL, 0)) _exit(126);
     char *const arguments[] = {(char *)executable, (char *)operation, NULL};
     char *const environment[] = {"PATH=/usr/bin:/bin", "LC_ALL=C", NULL};
     execve(executable, arguments, environment);
@@ -83,7 +87,7 @@ static int inspect(const char *executable, const char *operation, uid_t uid,
     if (pipe2(input, O_CLOEXEC) || pipe2(output, O_CLOEXEC)) goto done;
     pid_t parent = getpid();
     process = fork();
-    if (process == 0) child(executable, operation, uid, input[0], output[1], parent);
+    if (process == 0) branespace_package_owner_exec(executable, operation, uid, input[0], output[1], parent);
     if (process < 0) goto done;
     close(input[0]); input[0] = -1;
     close(output[1]); output[1] = -1;

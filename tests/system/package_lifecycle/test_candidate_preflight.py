@@ -7,12 +7,16 @@ native leases, UID drop, registrations and selected database checks are real.
 
 import hashlib
 import os
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from .fixtures import NativePackageFixture
 
@@ -20,10 +24,10 @@ from .fixtures import NativePackageFixture
 def candidate_fixture(resources, operation):
     import pwd
 
-    from branespace.app.runtime.custody import direct_update, registrations
+    from branespace.app.runtime.custody import direct_update, registration_update, registrations
     from branespace.app.runtime.desktop import application, runner, systemd
-    from branespace.app.runtime.desktop.files import DesktopServiceError, write_bytes
-    from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
+    from branespace.app.runtime.desktop.files import DesktopServiceError, read_json, write_bytes
+    from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, load, save
     from branespace.app.runtime.storage.selection import initialize_selected_core
     from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
     from branespace.bootstrap.home.installed_runtime import (
@@ -66,12 +70,33 @@ def candidate_fixture(resources, operation):
     if operation == "starting":
         runner.record(ServicePaths(home, user, "linux"), "starting", attempts=[])
         return 0
-    assert operation == "--package-owner-preflight"
+    if operation.startswith("verify:"):
+        _, update_id, expected = operation.split(":")
+        paths = ServicePaths(home, user, "linux")
+        state = read_json(
+            paths.directory.parent.parent / "package-updates" / update_id / "state.json"
+        )
+        assert state["phase"] == expected, state
+        selected = load(paths)
+        assert (
+            selected.spec.expected_compatibility_record_sha256
+            == "sha256:" + ("b" if expected == "completed" else "a") * 64
+        )
+        assert not registration_update.registration_update_pending(paths)
+        registrations.SharedPackageRegistration.for_selection(paths, selected).require_active()
+        assert runner.read_state(paths)["state"] == "stopped"
+        return 0
+    assert operation in {"--package-owner-preflight", "--package-owner-update"}
     assert not any(key in os.environ for key in ("PYTHONPATH", "BRANE_PRIVATE_SENTINEL"))
     status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
     assert all(int(status[key], 16) == 0 for key in ("CapInh", "CapPrm", "CapEff", "CapAmb"))
     sys.argv = ["candidate-fixture", operation, str(resources)]
     mode = (resources / "fixture-mode").read_text()
+    if mode == "inherited-descriptor":
+        forbidden = str(resources.parent / "installer-private-fixture")
+        for descriptor in Path("/proc/self/fd").iterdir():
+            with suppress(FileNotFoundError):
+                assert os.readlink(descriptor) != forbidden
     if mode == "pause":
         # Synthetic coordination between the test's root process and its child.
         # It is outside the production inspector and contains no application data.
@@ -90,6 +115,7 @@ def candidate_fixture(resources, operation):
             if mode == "reject-release"
             else None,
         ),
+        patch.object(registration_update, "verify_web_shell_release"),
         patch.object(
             systemd.SystemdUserService,
             "_state",
@@ -107,10 +133,34 @@ def candidate_fixture(resources, operation):
             side_effect=AssertionError("Read-only inspection cannot change services"),
         ),
     ):
+        if operation == "--package-owner-update":
+            if mode == "private-error":
+                with patch.object(
+                    direct_update._PackageOwnerUpdate,
+                    "prepare",
+                    side_effect=RuntimeError("private fixture diagnostic"),
+                ):
+                    return direct_update._package_owner_update_main()
+            if mode in {"lost-stop-reply", "oversized-reply", "wrong-reply-binding"}:
+                original = direct_update._owner_reply
+
+                def lose_reply(stream, state, digest):
+                    if mode == "lost-stop-reply" and state == "stopped":
+                        os._exit(9)
+                    if mode == "oversized-reply" and state == "inspected":
+                        stream.sendall((1 << 31).to_bytes(4, "big"))
+                        os._exit(9)
+                    if mode == "wrong-reply-binding" and state == "inspected":
+                        return original(stream, state, b"a" * 64)
+                    return original(stream, state, digest)
+
+                with patch.object(direct_update, "_owner_reply", side_effect=lose_reply):
+                    return direct_update._package_owner_update_main()
+            return direct_update._package_owner_update_main()
         return registrations._inspection_main()
 
 
-class PackageCandidatePreflightTests(NativePackageFixture):
+class PackageCandidateFixture(NativePackageFixture):
     def setUp(self):
         super().setUp()
         self.candidate = self.root / "candidate"
@@ -166,12 +216,13 @@ class PackageCandidatePreflightTests(NativePackageFixture):
             if path.is_file() and path.stat().st_size
         }
 
+
+class PackageCandidatePreflightTests(PackageCandidateFixture):
     def test_candidate_checks_real_selected_sqlite_without_mutating_the_instance(self):
         before = self.observed()
         self.assertEqual(self.preflight(), b"1\n")
         self.assertEqual(self.observed(), before)
         self.assertFalse(self.pending.exists())
-        self.assertFalse(list(self.home.rglob("*update*")))
 
     def test_candidate_release_rejection_precedes_any_instance_change(self):
         (self.candidate / "fixture-mode").write_text("reject-release")
@@ -250,3 +301,327 @@ class PackageCandidatePreflightTests(NativePackageFixture):
                 child.kill()
                 child.communicate(timeout=5)
         self.assertFalse(self.pending.exists())
+
+
+# The C fixture is only the native installer's driver. It never opens a private
+# home or performs file replacement. Root's test process replaces inert bytes
+# separately while the production native guard holds the application.
+OWNER_DRIVER = r"""
+#define _GNU_SOURCE
+#include "package_linux/owner_update.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc != 8) return 2;
+    struct brane_consumer_snapshot inventory;
+    if (branespace_consumer_registry_freeze(argv[1], &inventory) != BRANE_CONSUMERS_OK) return 3;
+    struct brane_package_update update = {argv[1], argv[2], argv[3], argv[4], argv[5], argv[6]};
+    struct brane_owner_update session;
+    int started = branespace_owner_update_start(&update, &inventory,
+        (uid_t)strtoul(argv[7], NULL, 10), &session, 5000);
+    printf("%d %d\n", started, session.phase); fflush(stdout);
+    char command[96];
+    while (started && fgets(command, sizeof(command), stdin)) {
+        command[strcspn(command, "\n")] = 0;
+        int result;
+        if (!strcmp(command, "close")) break;
+        if (!strcmp(command, "release")) {
+            branespace_consumer_registry_release(&inventory); result = 1;
+        } else {
+            if (!strcmp(command, "wrong-binding")) {
+                session.digest[0] = session.digest[0] == 'a' ? 'b' : 'a';
+                strcpy(command, "prepare");
+            }
+            result = branespace_owner_update_step(&session, command, 5000);
+        }
+        printf("%d %d\n", result, session.phase); fflush(stdout);
+    }
+    branespace_owner_update_close(&session);
+    branespace_consumer_registry_release(&inventory);
+    return 0;
+}
+"""
+
+
+class PackageOwnerTransportTests(PackageCandidateFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        root = cls.binary.parents[2]
+        source = root / "owner-session.c"
+        source.write_text(OWNER_DRIVER)
+        cls.driver = root / "owner-session"
+        tools = Path(__file__).resolve().parents[3] / "tools/web_shell"
+        result = subprocess.run(
+            [
+                "/usr/bin/cc",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                "-I",
+                str(tools),
+                str(source),
+                *[
+                    str(tools / name)
+                    for name in (
+                        "package_linux/consumer_registry.c",
+                        "package_linux/owner_inspection.c",
+                        "package_linux/owner_update.c",
+                        "linux/fingerprint.c",
+                        "native/application_lease.c",
+                        "native/application_guard.c",
+                        "native/update_custody.c",
+                    )
+                ],
+                "-o",
+                str(cls.driver),
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr.decode())
+
+    def setUp(self):
+        super().setUp()
+        (self.candidate / "version").write_text("candidate")
+        self.assertEqual(self.change(None, "preparing"), b"1\n")
+        self.assertEqual(self.change("preparing", "active"), b"1\n")
+        self.foreign = self.raw("active")
+        self.original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        private = self.root / "root-helper"
+        private.mkdir(mode=0o700)
+        self.helper = private / "BranespacePackageGuard"
+        shutil.copyfile(self.command, self.helper)
+        self.helper.chmod(0o500)
+
+    def begin(self, *, mode="accept", owner="apt", uid=65534, preexec=None, pass_fds=()):
+        from branespace.app.runtime.custody.application_guard import ApplicationUpdateIntent
+        from branespace.app.runtime.desktop import bundles
+
+        (self.candidate / "fixture-mode").write_text(mode)
+        records = sorted(
+            self.original.values(), key=lambda raw: (int(raw.splitlines()[1]), raw.splitlines()[2])
+        )
+        self.intent = ApplicationUpdateIntent(
+            self.application,
+            owner,
+            str(uuid4()),
+            bundles.fingerprint(self.application),
+            bundles.fingerprint(self.candidate),
+            hashlib.sha256(b"branespace.package_consumers.v1\n" + b"".join(records)).hexdigest(),
+        )
+        process = subprocess.Popen(
+            [
+                str(self.driver),
+                str(self.application),
+                str(self.candidate),
+                owner,
+                self.intent.update_id,
+                self.intent.previous_sha256,
+                self.intent.candidate_sha256,
+                str(uid),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={"PATH": "/usr/bin:/bin", "BRANE_PRIVATE_SENTINEL": "fixture-only"},
+            preexec_fn=preexec,
+            pass_fds=pass_fds,
+            bufsize=0,
+        )
+        self.addCleanup(self.close, process)
+        return process
+
+    @staticmethod
+    def close(process):
+        if process.poll() is None:
+            process.kill()
+        process.communicate(timeout=5)
+
+    def line(self, process):
+        self.assertTrue(select.select([process.stdout], [], [], 15)[0], "Fixture deadline")
+        return process.stdout.readline().decode().strip()
+
+    def phase(self, process, command):
+        process.stdin.write(command.encode() + b"\n")
+        process.stdin.flush()
+        return self.line(process)
+
+    def end(self, process):
+        process.stdin.write(b"close\n")
+        process.stdin.flush()
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual((process.returncode, stdout, stderr), (0, b"", b""))
+
+    def test_native_session_completes_selected_database_and_private_registration(self):
+        from .test_package_guard import NativeSharedPackageGuardTests as Guard
+
+        process = self.begin(owner="dnf")
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "publish"), "0 1")
+        self.assertEqual(self.phase(process, "prepare"), "1 2")
+        self.assertEqual(self.phase(process, "prepare"), "0 2")
+        self.assertEqual(self.phase(process, "stop"), "1 3")
+        self.assertEqual(self.phase(process, "cancel"), "0 3")
+        guard = Guard.start(self)
+        self.assertEqual(Guard.reply(self, guard), "held")
+        self.application.rename(self.root / "previous")
+        shutil.copytree(self.candidate, self.application)
+        self.assertEqual(self.phase(process, "publish"), "1 4")
+        self.assertEqual(
+            Guard.operation(self, guard, "verify_candidate"), "candidate_bytes_verified"
+        )
+        self.assertEqual(Guard.operation(self, guard, "complete_update"), "completed")
+        self.assertEqual(guard.wait(timeout=5), 0)
+        self.assertEqual(self.phase(process, "release"), "1 4")
+        self.assertEqual(self.phase(process, "finish"), "1 5")
+        self.assertEqual(self.phase(process, "finish"), "0 5")
+        self.end(process)
+        self.probe("verify:" + self.intent.update_id + ":completed")
+        self.assertEqual(
+            (self.registry / ("10001-" + self.registration)).read_bytes(), self.foreign
+        )
+
+    def reply(self, process):
+        from .test_package_guard import NativeSharedPackageGuardTests as Guard
+
+        return Guard.reply(self, process)
+
+    def test_native_cancel_releases_the_private_participant_without_file_changes(self):
+        process = self.begin()
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "prepare"), "1 2")
+        self.assertEqual(self.phase(process, "cancel"), "1 6")
+        self.end(process)
+        self.probe("verify:" + self.intent.update_id + ":cancelled")
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
+        )
+        self.assertFalse(self.pending.exists())
+
+    def test_private_errors_return_only_a_closed_failure_without_replay(self):
+        process = self.begin(mode="private-error")
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "prepare"), "0 -1")
+        self.assertEqual(self.phase(process, "prepare"), "0 -1")
+        self.end(process)
+        self.probe("verify:" + self.intent.update_id + ":cancelled")
+
+    def test_lost_stop_acknowledgement_is_never_dispatched_again(self):
+        process = self.begin(mode="lost-stop-reply")
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "prepare"), "1 2")
+        self.assertEqual(self.phase(process, "stop"), "0 -1")
+        self.assertEqual(self.phase(process, "stop"), "0 -1")
+        self.end(process)
+        self.probe("verify:" + self.intent.update_id + ":stopped")
+        self.assertFalse(self.pending.exists())
+
+    def test_command_with_a_different_public_binding_cannot_prepare(self):
+        process = self.begin()
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "wrong-binding"), "0 -1")
+        self.end(process)
+        self.probe("verify:" + self.intent.update_id + ":cancelled")
+
+    def test_ordinary_peer_and_pipe_invocations_cannot_load_python(self):
+        marker = self.home / "unexpected-python"
+        wrapper = self.candidate / "runtime/bin/python3.14"
+        wrapper.write_text(f"#!/bin/sh\nprintf 'called' > '{marker}'\n")
+        for uid in (0, 65534):
+            result = subprocess.run(
+                [str(self.candidate / "bin/branespace"), "--branespace-package-owner-update"],
+                input=b"",
+                capture_output=True,
+                preexec_fn=self.as_user(uid),
+                timeout=5,
+            )
+            self.assertNotEqual(result.returncode, 0)
+        # A Unix socket alone is insufficient; the creator is the same ordinary
+        # user, not the native installation owner.
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                "import socket,subprocess,sys;a,b=socket.socketpair();"
+                "p=subprocess.run([sys.argv[1],'--branespace-package-owner-update'],"
+                "stdin=b,stdout=b,stderr=subprocess.PIPE,timeout=5);"
+                "raise SystemExit(0 if p.returncode else 1)",
+                str(self.candidate / "bin/branespace"),
+            ],
+            capture_output=True,
+            preexec_fn=self.as_user(65534),
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertFalse(marker.exists())
+
+    def test_changed_candidate_is_rejected_before_phase_dispatch(self):
+        process = self.begin()
+        self.assertEqual(self.line(process), "1 1")
+        (self.candidate / "version").write_text("changed")
+        self.assertEqual(self.phase(process, "prepare"), "0 -1")
+        self.end(process)
+        self.probe("verify:" + self.intent.update_id + ":cancelled")
+        self.assertFalse(self.pending.exists())
+
+    def test_oversized_response_cannot_be_a_successful_handshake(self):
+        process = self.begin(mode="oversized-reply")
+        self.assertEqual(self.line(process), "0 -1")
+        stdout, stderr = process.communicate(timeout=5)
+        self.assertEqual((process.returncode, stdout, stderr), (0, b"", b""))
+        self.assertFalse(self.pending.exists())
+
+    def test_response_must_bind_the_entire_public_request(self):
+        process = self.begin(mode="wrong-reply-binding")
+        self.assertEqual(self.line(process), "0 -1")
+        stdout, stderr = process.communicate(timeout=5)
+        self.assertEqual((process.returncode, stdout, stderr), (0, b"", b""))
+        self.probe("verify:" + self.intent.update_id + ":cancelled")
+
+    def test_unowned_child_exit_signal_and_absent_owner_cannot_start_coordination(self):
+        process = self.begin(preexec=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))
+        self.assertEqual(self.line(process), "0 -1")
+        self.assertEqual(process.wait(timeout=5), 0)
+        for uid in (0, 10001, 99999):
+            process = self.begin(uid=uid)
+            self.assertEqual(self.line(process), "0 -1")
+            self.assertEqual(process.wait(timeout=5), 0)
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
+        )
+
+    def test_installer_descriptors_do_not_survive_the_native_privilege_drop(self):
+        import fcntl
+
+        sentinel = self.root / "installer-private-fixture"
+        sentinel.write_bytes(b"inert fixture")
+        sentinel.chmod(0o600)
+        with sentinel.open("rb") as stream:
+            descriptor = fcntl.fcntl(stream.fileno(), fcntl.F_DUPFD, 200)
+        self.addCleanup(os.close, descriptor)
+        process = self.begin(mode="inherited-descriptor", pass_fds=(descriptor,))
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "cancel"), "1 6")
+        self.end(process)
+
+    def test_native_disconnect_cancels_preparation_but_does_not_undo_a_stop(self):
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped):
+                process = self.begin()
+                self.assertEqual(self.line(process), "1 1")
+                self.assertEqual(self.phase(process, "prepare"), "1 2")
+                if stopped:
+                    self.assertEqual(self.phase(process, "stop"), "1 3")
+                self.end(process)
+                expected = "stopped" if stopped else "cancelled"
+                self.probe("verify:" + self.intent.update_id + ":" + expected)
+                self.assertFalse(self.pending.exists())
+        self.assertFalse(list(self.home.rglob("*update*")))

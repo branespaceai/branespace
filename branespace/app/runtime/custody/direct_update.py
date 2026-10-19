@@ -12,9 +12,13 @@ custody; its native installation owner alone replaces and completes package file
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
+import socket
+import stat
+import struct
 import sys
 import threading
 import time
@@ -51,7 +55,7 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
 )
 
-from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard
+from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard, _canonical
 from .receiver import inspect_native_update_custody, receive_native_update_custody
 from .registration_update import (
     RegistrationUpdatePlan,
@@ -60,7 +64,11 @@ from .registration_update import (
     publish_registration_update,
     require_no_registration_update,
 )
-from .registrations import registered_consumers, registered_package_consumers
+from .registrations import (
+    _package_owner_records,
+    registered_consumers,
+    registered_package_consumers,
+)
 from .storage import (
     SelectedStorageUpdateScope,
     admit_selected_core_update,
@@ -543,6 +551,135 @@ def package_owner_update(anchor, candidate_spec, intent, records):
             participant.close()
 
 
+def _owner_frame(stream, limit):
+    deadline = time.monotonic() + 120
+
+    def receive(size):
+        value = bytearray()
+        while len(value) < size:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise DesktopServiceError("update_incomplete")
+            stream.settimeout(remaining)
+            chunk = stream.recv(size - len(value))
+            if not chunk:
+                raise DesktopServiceError("update_incomplete")
+            value.extend(chunk)
+        return bytes(value)
+
+    size = int.from_bytes(receive(4), "big")
+    if not 0 < size <= limit:
+        raise DesktopServiceError("invalid_application_update")
+    return receive(size)
+
+
+def _owner_reply(stream, state, digest):
+    value = state.encode("ascii") + b"\n" + digest + b"\n"
+    stream.settimeout(120)
+    stream.sendall(len(value).to_bytes(4, "big") + value)
+
+
+def _owner_request(raw):
+    header, separator, body = raw.partition(b"\n")
+    if not separator or header != b"branespace.package_owner_update.v1":
+        raise DesktopServiceError("invalid_application_update")
+    encoded, separator, body = body.partition(b"\n")
+    if not separator or len(encoded) > 4096:
+        raise DesktopServiceError("invalid_application_update")
+    value = json.loads(encoded)
+    if type(value) is not dict or value.pop("schema") != "branespace.application_update_intent.v1":
+        raise DesktopServiceError("invalid_application_update")
+    value["application"] = Path(value["application"])
+    intent = ApplicationUpdateIntent(**value)
+    if intent.owner not in {"apt", "dnf"} or _canonical(intent.payload()) != encoded:
+        raise DesktopServiceError("invalid_application_update")
+    lines = body.split(b"\n")
+    if lines[-1] or (len(lines) - 1) % 7 or not 1 <= (len(lines) - 1) // 7 <= 4096:
+        raise DesktopServiceError("invalid_update_registration")
+    records = tuple(
+        b"\n".join(lines[index : index + 7]) + b"\n" for index in range(0, len(lines) - 1, 7)
+    )
+    uid = str(os.getuid()).encode("ascii")
+    own = b"".join(record for record in records if record.split(b"\n", 2)[1:2] == [uid])
+    anchor, _ = _package_owner_records(own)
+    return anchor, intent, records
+
+
+def _owner_update_session(stream, candidate):
+    """Only a verified root parent supplies public coordinates and closed phases."""
+    raw = _owner_frame(stream, 4096 * 512 + 4096 + 128)
+    digest = hashlib.sha256(raw).hexdigest().encode("ascii")
+    try:
+        anchor, intent, records = _owner_request(raw)
+        with package_owner_update(
+            anchor, application.app_spec(candidate, anchor.home), intent, records
+        ) as participant:
+            _owner_reply(stream, "inspected", digest)
+            while True:
+                command, separator, binding = _owner_frame(stream, 96).partition(b"\n")
+                if not separator or binding != digest + b"\n":
+                    raise DesktopServiceError("invalid_application_update")
+                if command == b"prepare":
+                    state = participant.prepare()
+                elif command == b"stop":
+                    state = participant.stop()
+                elif command == b"publish":
+                    state = participant.publish()
+                elif command == b"finish":
+                    participant.finish()
+                    state = "completed"
+                    break
+                elif command == b"cancel":
+                    participant.cancel()
+                    state = "cancelled"
+                    break
+                else:
+                    raise DesktopServiceError("invalid_application_update")
+                _owner_reply(stream, state, digest)
+        # Terminal success means the private context actually released custody.
+        _owner_reply(stream, state, digest)
+        return 0
+    except Exception:
+        # Neither exception text nor private coordinates cross into root's log.
+        with suppress(OSError):
+            _owner_reply(stream, "unavailable", digest)
+        return 1
+
+
+def _package_owner_update_main():
+    try:
+        if (
+            sys.platform != "linux"
+            or len(sys.argv) != 3
+            or sys.argv[1] != "--package-owner-update"
+            or os.getuid() == 0
+            or os.getuid() != os.geteuid()
+            or os.getgid() != os.getegid()
+        ):
+            return 1
+        before, after = os.fstat(0), os.fstat(1)
+        if not stat.S_ISSOCK(before.st_mode) or (before.st_dev, before.st_ino) != (
+            after.st_dev,
+            after.st_ino,
+        ):
+            return 1
+        with socket.socket(fileno=os.dup(0)) as stream:
+            pid, uid, _ = struct.unpack(
+                "3i", stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+            )
+            if (
+                stream.family != socket.AF_UNIX
+                or stream.type != socket.SOCK_STREAM
+                or uid != 0
+                or pid <= 1
+                or pid != os.getppid()
+            ):
+                return 1
+            return _owner_update_session(stream, Path(sys.argv[2]))
+    except Exception:
+        return 1
+
+
 def inspect_update(anchor: ServicePaths, candidate_spec: WebShellLaunchSpec) -> dict:
     """Inspect the already authenticated, explicit local candidate without stopping."""
     from .direct_repair import inspect_pending
@@ -787,3 +924,7 @@ def apply_update(
             if stopping:
                 raise DirectUpdateIncomplete(inspected.intent.update_id, phase) from error
             raise
+
+
+if __name__ == "__main__":
+    raise SystemExit(_package_owner_update_main())
