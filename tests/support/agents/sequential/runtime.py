@@ -4,7 +4,7 @@ import asyncio
 import json
 import shutil
 from collections.abc import Iterator, Mapping
-from contextlib import closing, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -43,10 +43,6 @@ from branespace.app.services.models.inference.bindings import (
 )
 from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
-)
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
@@ -95,6 +91,7 @@ from tests.support.agents.sequential.execution_preparation import (
     prepare_preconsent_sequential_agent_run_execution_fixture,
 )
 from tests.support.agents.sequential.memory_runtime import (
+    _MEMORY_SCOPE_ID,
     SequentialBoundMemoryAdmission,
     SequentialBoundMemoryCoordination,
     SequentialBoundMemoryRuntimeOwners,
@@ -277,6 +274,7 @@ def sequential_runtime_fixture(
     base, model_call_log = _build_dependency_fixture(
         root,
         memory_recall_items=memory_recall_items,
+        memory_scope_id=_MEMORY_SCOPE_ID,
         model_behavior="echo_last_input" if model_echo_last_input else "fixed",
         model_output_text=model_output_text,
         model_output_texts=model_output_texts,
@@ -364,7 +362,6 @@ def sequential_runtime_fixture(
         loading_result=runtime,
         source_roots=(fixture.source_root,),
     )
-    _seed_memory_recall_items(fixture.app_home, memory_recall_items)
     runtime_scope = mounted.open_operation_scope()
     worker: AgentRunSequentialWorkerBootstrapSession | None = None
     memory_admission: SequentialBoundMemoryAdmission | None = None
@@ -587,18 +584,6 @@ def sequential_runtime_fixture(
             memory_admission.revoke()
         computer_process_gates.finish_shutdown(timeout_seconds=0.0)
         asyncio.run(mounted.stop())
-
-
-def _seed_memory_recall_items(app_home: Path, items: tuple[str, ...]) -> None:
-    if not items:
-        return
-    path = plugin_database_path(app_home, plugin_id=PROVIDER_ONE_PLUGIN_ID)
-    with closing(connect_plugin_database(path)) as connection:
-        connection.executemany(
-            "INSERT INTO memory_items(item_key) VALUES (?)",
-            ((item,) for item in items),
-        )
-        connection.commit()
 
 
 def _bound_model(

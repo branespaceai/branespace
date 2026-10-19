@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.agents.runs.sequential.memory.execution.callback_adr121 as memory_adr121
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
@@ -27,10 +28,6 @@ from branespace.data_layer.sqlite.agents.delegations.store import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
@@ -216,7 +213,13 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
                 arranged.source_root / "memory_plan_provider_1" / "runtime.py"
             ).read_text(encoding="utf-8")
             self.assertNotIn(_RECALLED_CONTEXT, provider_source)
-            self._assert_private_memory_items(
+            self.assertEqual(
+                (arranged.source_root.parent / "memory-query-embedding-calls.log")
+                .read_text(encoding="utf-8")
+                .splitlines(),
+                ["called"],
+            )
+            self._assert_selected_memory_items(
                 arranged.app_home,
                 (_RECALLED_CONTEXT,),
             )
@@ -389,18 +392,19 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
                 msg=f"private text persisted in {candidate.name}",
             )
 
-    def _assert_private_memory_items(
+    def _assert_selected_memory_items(
         self,
         app_home: Path,
         expected: tuple[str, ...],
     ) -> None:
-        path = plugin_database_path(app_home, plugin_id=PROVIDER_ONE_PLUGIN_ID)
-        with closing(connect_plugin_database(path)) as connection:
+        self.assertFalse((app_home / "data" / "plugins").exists())
+        provider = select_core_storage(app_home).conversation_storage()
+        with provider.session(readonly=True) as session, session.read_snapshot():
             actual = tuple(
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT item_key FROM memory_items ORDER BY item_key"
-                ).fetchall()
+                sorted(
+                    item.proposition
+                    for item in session.memory_corpus.query_items(plugin_id=PROVIDER_ONE_PLUGIN_ID)
+                )
             )
         self.assertEqual(actual, expected)
 

@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import tempfile
 import unittest
-from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -73,7 +71,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_FAILED_EVENT_TYPE,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.support.agents.sequential.privacy import assert_private_surfaces_absent
 from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     sequential_runtime_fixture,
@@ -348,7 +346,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                     "request_rejected",
                 )
 
-    def test_private_content_is_absent_from_core_sqlite_inspection_and_logs(self) -> None:
+    def test_private_content_stays_out_of_audit_inspection_and_logs(self) -> None:
         with self.assertRaises(AgentRunSequentialContractValidationError):
             AgentRunSequentialWorkerSettings(
                 {
@@ -443,13 +441,13 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                 + "        raise AssertionError('private Memory record mismatch')\n",
                 1,
             )
-            response_marker = '"items": [{"text": str(row[0])} for row in rows],'
+            response_marker = '"items": [{"text": row.item.proposition} for row in rows],'
             if source.count(response_marker) != 1:
                 raise AssertionError("Memory provider fixture response changed")
             return source.replace(
                 response_marker,
                 '"items": [{"text": private_record["text"]} for row in rows '
-                'if str(row[0]) == private_record["text"]],',
+                'if row.item.proposition == private_record["text"]],',
                 1,
             )
 
@@ -547,7 +545,8 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                     arranged.model_call_log.read_text(encoding="utf-8").splitlines(),
                     ["model.infer called"],
                 )
-                self._assert_core_private_surfaces_absent(
+                assert_private_surfaces_absent(
+                    self,
                     arranged.app_home,
                     job_id=result.job_id,
                     expected_classification="completed",
@@ -575,7 +574,8 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                     ("failed", "worker_failed"),
                 )
                 self.assertIsNone(result.response)
-                self._assert_core_private_surfaces_absent(
+                assert_private_surfaces_absent(
+                    self,
                     arranged.app_home,
                     job_id=result.job_id,
                     expected_classification="failed",
@@ -641,11 +641,13 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                     ],
                 )
                 self.assertFalse(arranged.memory_call_logs[1].exists())
-                self._assert_core_private_surfaces_absent(
+                assert_private_surfaces_absent(
+                    self,
                     arranged.app_home,
                     job_id=result.job_id,
                     expected_classification="completed",
                     sentinels=_PRIVATE_CONTENT_SENTINELS,
+                    retained_memory_text=_PRIVATE_MEMORY_TEXT,
                     exact_worker_pid=worker_pid,
                     required_event_types=(
                         MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
@@ -852,92 +854,6 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
         self.assertIs(run.state, run_state)
         self.assertEqual(tuple(move.state for move in moves), move_states)
 
-    def _assert_core_private_surfaces_absent(
-        self,
-        app_home: Path,
-        *,
-        job_id: str,
-        expected_classification: str,
-        sentinels: tuple[str, ...],
-        exact_worker_pid: int,
-        required_event_types: tuple[str, ...],
-        required_relations: tuple[tuple[str, int], ...],
-    ) -> None:
-        inspection = SequentialAgentRunInspector(
-            SQLiteSequentialInspectionSnapshotReader(app_home=app_home)
-        ).inspect(job_id=job_id)
-        self.assertEqual(inspection.classification, expected_classification)
-        inspection_payload = to_json_compatible(inspection.to_payload())
-        inspection_json = json.dumps(
-            inspection_payload,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-
-        path = database_path(app_home)
-        with closing(connect_existing_database(path)) as connection:
-            database_dump = "\n".join(connection.iterdump())
-            event_types = tuple(
-                row[0]
-                for row in connection.execute(
-                    "SELECT event_type FROM events ORDER BY sequence"
-                ).fetchall()
-            )
-            relation_rows = tuple(
-                connection.execute(
-                    "SELECT id, relation_type FROM relations ORDER BY created_at, id"
-                ).fetchall()
-            )
-            table_names = tuple(
-                row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master "
-                    "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-                ).fetchall()
-            )
-            all_rows: dict[str, tuple[tuple[Any, ...], ...]] = {}
-            for table_name in table_names:
-                if type(table_name) is not str or not table_name.replace("_", "").isalnum():
-                    raise AssertionError("Core SQLite table name is unsafe")
-                rows = connection.execute(f'SELECT * FROM "{table_name}"').fetchall()
-                all_rows[table_name] = tuple(tuple(row) for row in rows)
-
-            for event_type in required_event_types:
-                self.assertIn(event_type, event_types)
-            for required_relation_type, expected_participant_count in required_relations:
-                relation_ids = tuple(
-                    row[0] for row in relation_rows if row[1] == required_relation_type
-                )
-                self.assertEqual(len(relation_ids), 1)
-                participant_count = connection.execute(
-                    "SELECT COUNT(*) FROM relation_participants WHERE relation_id = ?",
-                    (relation_ids[0],),
-                ).fetchone()[0]
-                self.assertEqual(participant_count, expected_participant_count)
-
-        for sentinel in sentinels:
-            self.assertNotIn(sentinel, database_dump, msg="private text entered Core SQLite")
-            self.assertNotIn(
-                sentinel,
-                inspection_json,
-                msg="private text entered sequential inspection",
-            )
-            needle = sentinel.encode()
-            for candidate in path.parent.glob(path.name + "*"):
-                self.assertNotIn(
-                    needle,
-                    candidate.read_bytes(),
-                    msg=f"private text persisted in {candidate.name}",
-                )
-        self.assertFalse(
-            _contains_exact_scalar(all_rows, exact_worker_pid),
-            msg="worker PID entered Core SQLite rows",
-        )
-        self.assertFalse(
-            _contains_exact_scalar(inspection_payload, exact_worker_pid),
-            msg="worker PID entered sequential inspection",
-        )
-
     def _assert_log_files_absent(self, root: Path, sentinels: tuple[str, ...]) -> None:
         logs = tuple(root.rglob("*.log"))
         self.assertTrue(logs)
@@ -970,16 +886,3 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                 candidate.read_bytes(),
                 msg=f"private text persisted in {candidate.name}",
             )
-
-
-def _contains_exact_scalar(value: Any, target: int) -> bool:
-    if type(value) is int:
-        return value == target
-    if isinstance(value, Mapping):
-        return any(
-            _contains_exact_scalar(key, target) or _contains_exact_scalar(item, target)
-            for key, item in value.items()
-        )
-    if isinstance(value, (list, tuple)):
-        return any(_contains_exact_scalar(item, target) for item in value)
-    return False

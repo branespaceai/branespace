@@ -49,6 +49,10 @@ from tests.support.memory.operations.operation_plans import (
     _profiles,
     _provider_id,
 )
+from tests.support.memory.operations.selected_recall import (
+    configure_recall_corpus,
+    seed_recall_corpus,
+)
 from tests.support.memory.providers.plugin import model_selector_schema
 from tests.support.models.embedding_provider import (
     FIXTURE_MODEL_ID as MODEL_ID,
@@ -79,6 +83,7 @@ def _build_dependency_fixture(
     root: Path,
     *,
     memory_recall_items: tuple[str, ...] = (),
+    memory_scope_id: str = "fixture.memory.scope.personal.v1",
     model_behavior: str = "fixed",
     model_output_text: str | None = None,
     model_output_texts: tuple[str, ...] | None = None,
@@ -129,7 +134,9 @@ def _build_dependency_fixture(
         _copy_contract_steward(source_root)
         _write_provider_plugin(
             source_root,
-            provider_call_log_path=model_call_log,
+            provider_call_log_path=(
+                root / "memory-query-embedding-calls.log" if memory_recall_items else model_call_log
+            ),
             behavior="valid",
         )
         _write_model_provider(
@@ -147,6 +154,8 @@ def _build_dependency_fixture(
         )
         if memory_observe_calls_retention:
             _make_memory_observe_call_retention(source_root)
+        if memory_recall_items:
+            configure_recall_corpus(source_root)
         for plugin_id in (MODEL_EMBED_PROVIDER_PLUGIN_ID, MODEL_PROVIDER_PLUGIN_ID):
             install_enable_activate_plugin(app_home, plugin_id, source_root)
 
@@ -180,6 +189,8 @@ def _build_dependency_fixture(
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             runtime_snapshot=runtime,
         )
+    if memory_recall_items:
+        seed_recall_corpus(fixture, memory_scope_id, memory_recall_items)
     return replace(fixture, runtime=runtime), model_call_log
 
 

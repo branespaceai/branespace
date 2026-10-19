@@ -540,6 +540,10 @@ class SequentialMemoryDispatchSnapshotTests(unittest.TestCase):
                     if not revocations:
                         revoked = _revoke_prepared_memory_operation_authority(
                             home=fixture.app_home,
+                            storage_provider=(
+                                fixture.mounted_runtime.loading_result._publication_metadata.storage_provider
+                            ),
+                            runtime_snapshot=fixture.mounted_runtime.loading_result,
                             prepared=participant,
                             command_origin="local.cli",
                             actor_id=None,

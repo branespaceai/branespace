@@ -1405,3 +1405,46 @@ ownership cannot move to another history. Seven test/support modules still
 import the obsolete private migration backend. Windows native continuation,
 the remaining selected-store fixture conversions and the installed lifecycle
 rehearsal remain open. These are focused R&D results, not release qualification.
+
+### Sequential Agent selected-corpus rehearsal — 2026-10-19
+
+The real sequential Recall → model → Observe fixture now seeds and reads retained
+Memory through the selected corpus interface. It uses an actual deterministic
+embedding provider, validates the active generation, invokes the query embedding
+child, and preserves the provider's content-free call log. The previous private
+`memory_items` insert failed before execution; that setup and its private-path
+imports are removed. Fixture seeding happens before the runtime is mounted.
+
+The affected tests exposed one implementation error: the profile database bridge
+checked corpus coordinates against the original mutable participant token, while
+dispatch and audit used the captured participant snapshot. It now validates the
+same captured coordinates. The existing token-substitution, cross-plugin/scope
+rejection, fresh grant revocation, cancellation and uncertain-commit checks remain
+effective. No new authority or persistence boundary is introduced.
+
+The audit privacy assertion now permits the one explicitly retained proposition
+only in its selected corpus column. Every other row/column, inspection result and
+log remains checked for all private sentinels; transient data remains absent from
+the database files. This does not exclude whole corpus tables from inspection.
+
+Verification with Python 3.14 `-B -m unittest -v` covered:
+
+- `tests.system.agents.runs.runtime.test_bound_memory_spine`;
+- `tests.integration.agents.runs.sequential.admission.test_public_bound_preparation`;
+- `tests.integration.memory.profile_coordination.test_sequential_seal_validation.SequentialMemoryDispatchSnapshotTests`;
+- `tests.system.agents.runs.runtime.test_spine.SequentialAgentRuntimeSpineTests.test_private_content_stays_out_of_audit_inspection_and_logs`;
+- `tests.integration.memory.provider_database.test_selected_profile`;
+- `tests.architecture.memory.test_memory_operation_app_architecture` and
+  `tests.architecture.memory.test_memory_runtime_boundaries`.
+
+**53 passed in 101.030 seconds**, recorded in
+`/private/tmp/brane-sequential-selected-final.log`. The earlier failures and their
+bounded traces remain in `/private/tmp/brane-sequential-corpus-*.log` and
+`/private/tmp/brane-sequential-dispatch-*.log`. Ruff lint/format, whitespace, and
+unchanged structure checks for all five affected source parents passed.
+
+Five test/support modules still import the obsolete private migration backend;
+runtime consumers remain zero. Their conversion/retirement, Windows native
+continuation and the installed lifecycle rehearsal remain open. The Mac was
+locked at the latest native-control check. No release qualification, live dev-home
+reset, performance benchmark or public deployment was performed.

@@ -137,7 +137,10 @@ class _MemoryProfileOperationDatabaseFacetOperation:
     ) -> None:
         self._activated = False
         self._closed = False
-        corpus_binding.require_participant(prepared._participant)
+        snapshot = prepared._prepared_owner._participant_snapshot(prepared._participant)
+        corpus_binding.require_participant(
+            prepared._participant if snapshot is None else snapshot._materialize()
+        )
         self._corpus_binding = corpus_binding
         self._closing = False
         self._entered = False
