@@ -71,7 +71,7 @@ int main(int argc, char **argv) {
         branespace_consumer_registry_release(&snapshot);
         return 0;
     }
-    if (!strcmp(argv[1], "change") && argc == 11) {
+    if ((!strcmp(argv[1], "change") || !strcmp(argv[1], "discard-pending")) && argc == 11) {
         struct brane_package_consumer before = {0}, after = {0};
         before.uid = after.uid = (uid_t)strtoul(argv[3], NULL, 10);
         snprintf(before.registration, sizeof(before.registration), "%s", argv[4]);
@@ -82,8 +82,10 @@ int main(int argc, char **argv) {
         snprintf(after.state, sizeof(after.state), "%s", argv[7]);
         snprintf(before.selection_sha256, sizeof(before.selection_sha256), "%s", argv[8]);
         snprintf(after.selection_sha256, sizeof(after.selection_sha256), "%s", argv[9]);
-        int result = branespace_consumer_registry_change(argv[2],
-            strcmp(argv[6], "-") ? &before : NULL, strcmp(argv[7], "-") ? &after : NULL);
+        int result = !strcmp(argv[1], "discard-pending")
+            ? branespace_consumer_registry_discard_pending(argv[2], &after)
+            : branespace_consumer_registry_change(argv[2],
+                strcmp(argv[6], "-") ? &before : NULL, strcmp(argv[7], "-") ? &after : NULL);
         printf("%d\n", result);
         return 0;
     }
@@ -313,6 +315,23 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
         self.freeze(expected=-1)
         self.assertEqual(self.change("-", "preparing"), -5)
         self.assertTrue(temporary.exists())
+
+    def test_discard_flush_failure_does_not_publish_or_claim_success(self):
+        self.assertEqual(self.change("-", "preparing", fault=1), -1)
+        arguments = (
+            10001,
+            self.registration,
+            self.installation,
+            "-",
+            "preparing",
+            "1" * 64,
+            "1" * 64,
+            "2" * 64,
+        )
+        self.assertEqual(self.run_command("discard-pending", *arguments, uid=10001, fault=1), "-1")
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.assertEqual(self.run_command("discard-pending", *arguments, uid=10001), "2")
+        self.assertFalse(self.record().exists())
 
     def test_digest_detects_bypass_mutation_without_interpreting_content(self):
         self.activate()

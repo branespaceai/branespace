@@ -284,7 +284,7 @@ def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
         if runner.read_state(paths)["reason"] == runner.REGISTRATION_RETIRING:
             raise DesktopServiceError("package_registration_retiring")
         shared = SharedPackageRegistration.for_selection(paths, load(paths))
-        if shared is not None and shared.phase() in {None, "preparing"}:
+        if shared is not None and shared.phase() in {None, "preparing", "interrupted"}:
             select(spec)
             stop_foreground(paths)
             return management.install(paths, spec)

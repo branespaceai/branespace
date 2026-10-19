@@ -11440,3 +11440,65 @@ structure checks passed without new exclusions. Partial native `.next` record re
 the same-user package coordinator and complete APT/DNF update/uninstall hook wiring
 remain open. No release artifact, compatibility pin, live instance, database,
 production deployment or public distribution changed. This remains R&D.
+
+## R&D checkpoint: explicit retry of partial Linux registration writes (2026-10-19)
+
+The ordinary controls now handle recognized partial native registration writes.
+Status only observes the interruption. Finish enabling and Finish disabling use
+an explicit native `discard-pending` operation before re-observing the committed
+record and performing the requested workflow. The operation discards an unpublished
+staging prefix; it neither publishes those bytes nor treats the failed attempt as
+successful. Ordinary start, quiet login, status and package initialization never
+perform this repair.
+
+The native owner requires the actual non-root UID, exact instance/registration/
+selection/definition coordinates, private single-link regular-file custody, a
+bounded prefix of a permitted transition from the unchanged committed phase,
+and retained application/inventory leases. It rechecks the committed record and
+staging identity before unlinking, then flushes the directory. A root caller,
+other UID, changed selection, unknown bytes, unsafe mode, symlink, hardlink,
+special file, retired base or pending application update cannot use the operation.
+A flush failure reports uncertainty even if the staging entry has already gone;
+it does not publish or automatically repeat anything. Same-user native compromise
+remains outside the advisory custody model.
+
+Removal intent is recorded privately before its first shared retirement write.
+Consequently a partial retirement still projects Finish disabling and cannot be
+mistaken for unfinished setup. The selected private service definition is settled
+before this operation. Partial preparation before any private selection exists
+can be retried by the ordinary explicit install; partial activation uses Finish
+enabling. Unrecognized corruption remains held for owner investigation rather
+than being erased. This repair does not clear the application-update marker or
+reconcile a change between different release selections.
+
+Focused verification:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_sanitized_tests.py \
+  tests.system.package_lifecycle.test_consumer_registry \
+  tests.system.package_lifecycle.test_consumer_command
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_tests.py \
+  tests.system.package_lifecycle.test_registration_workflow
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_management tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_systemd tests.unit.app.desktop.test_application \
+  tests.unit.release.linux_runtime.test_desktop_protocol \
+  tests.architecture.application.test_desktop_service_boundary
+```
+
+All **25** native ASan/UBSan checks, **13** composed registration scenarios and
+**80** focused local checks passed. Native checks use actual Linux UIDs, files,
+launcher commands and fault-injected flush failure. The composed scenarios retain
+the earlier explicit systemd-bus/release-admission fixtures; these results are not
+a full installed-desktop or package-manager rehearsal. Review examined incomplete
+prefix ambiguity, unchanged-base checks, removal intent, absent acknowledgment,
+other-user custody and the retained update hold. Ruff, formatting, diff and
+affected structure checks passed without adding exclusions.
+
+The same-user package coordinator and complete APT/DNF update/uninstall hook wiring
+remain the next implementation work, followed by disposable integrated rehearsal.
+No qualified artifacts, compatibility pins, live homes or public deployments changed.

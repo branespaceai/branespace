@@ -6,6 +6,7 @@ the production implementations. A full systemd/package-manager rehearsal is sepa
 """
 
 import json
+import os
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -103,6 +104,22 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
         else:
             raise AssertionError("Expected operation to fail")
 
+    def interrupt_shared_write(phase):
+        request = SharedPackageRegistration._request
+
+        def partial(client, *arguments, **options):
+            payload = options.get("payload", b"")
+            if arguments[0] == "change" and payload.endswith(f"\n{phase}\n".encode()):
+                candidate = payload[int(arguments[1]) :]
+                staging = application.parent / f".{application.name}.branespace-consumers"
+                staging /= f"{os.getuid()}-{paths.label}.next"
+                staging.write_bytes(candidate[: len(candidate) // 2])
+                staging.chmod(0o600)
+                raise DesktopServiceError("package_registration_unavailable")
+            return request(client, *arguments, **options)
+
+        return patch.object(SharedPackageRegistration, "_request", partial)
+
     with (
         patch.object(management, "select", return_value=selected),
         patch.object(desktop, "select", return_value=selected),
@@ -123,7 +140,22 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
                 )
             assert not paths.selection.exists() and not paths.unit.exists() and not calls
             return {"state": "blocked", "starts": starts}
-        if scenario == "private_write_failure":
+        if scenario in {"partial_prepare", "partial_activate"}:
+            with interrupt_shared_write("preparing" if scenario == "partial_prepare" else "active"):
+                expect_failure(
+                    lambda: management.install(paths, selected.spec),
+                    "package_registration_unavailable",
+                )
+            assert shared.phase() == "interrupted" and not starts
+            if scenario == "partial_prepare":
+                assert not paths.selection.exists() and not paths.unit.exists()
+            else:
+                status = desktop.observation(paths, selected.spec)
+                assert status["state"] == "prepared" and status["background_registered"]
+                assert status["reason"] == "package_registration_incomplete"
+                expect_failure(lambda: management.start(paths), "package_registration_incomplete")
+                assert shared.phase() == "interrupted"
+        elif scenario == "private_write_failure":
             with (
                 patch.object(management, "_start", side_effect=started),
                 patch.object(
@@ -169,13 +201,31 @@ def exercise(application: Path, user: Path, scenario: str) -> dict:
             assert shared._observe() is None
             return {"state": "blocked", "starts": starts}
         with patch.object(management, "_start", side_effect=started):
-            if scenario == "enable_failure":
+            if scenario in {"enable_failure", "partial_activate"}:
                 desktop.enable_background(paths, selected.spec)
             else:
                 management.install(paths, selected.spec)
         assert shared._observe() == "active" and starts == 1
         status = management.status(paths)
         assert status["registered"] and status["start_at_login"] and status["state"] == "stopped"
+        if scenario == "partial_retire":
+            with interrupt_shared_write("retiring"):
+                expect_failure(
+                    lambda: desktop.disable_background(paths, selected.spec),
+                    "package_registration_unavailable",
+                )
+            assert shared.phase() == "interrupted"
+            status = desktop.observation(paths, selected.spec)
+            assert status["state"] == "needs_attention" and status["background_registered"]
+            assert status["reason"] == "package_registration_retiring"
+            expect_failure(
+                lambda: desktop.enable_background(paths, selected.spec),
+                "package_registration_retiring",
+            )
+            with patch.object(runner, "start_web_shell") as launch:
+                runner._run_owned(paths)
+            launch.assert_not_called()
+            assert shared.phase() == "interrupted"
         if scenario == "selection_changed":
             replacement = replace(
                 selected,

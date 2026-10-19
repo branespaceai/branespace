@@ -200,8 +200,10 @@ def _remove_registration(paths: ServicePaths) -> None:
     require_no_registration_update(paths)
     shared = SharedPackageRegistration.for_selection(paths, load(paths))
     if shared is not None:
-        shared.retire()
+        # Preserve the operator's removal intent even if its first shared
+        # record write is interrupted before the native acknowledgment.
         record(paths, "needs_attention", attempts=[], reason=REGISTRATION_RETIRING)
+        shared.retire()
     manager(paths).remove()
     if shared is not None:
         shared.remove_retired()

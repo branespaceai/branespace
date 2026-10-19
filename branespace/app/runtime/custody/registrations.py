@@ -145,6 +145,25 @@ class SharedPackageRegistration:
 
     def phase(self) -> str | None:
         """Observe exact registration progress without changing its authority."""
+        try:
+            return self._observe()
+        except DesktopServiceError as error:
+            if str(error) != "package_registration_incomplete":
+                raise
+            return "interrupted"
+
+    def _observe_for_explicit_retry(self) -> str | None:
+        current = self.phase()
+        if current != "interrupted":
+            return current
+        # Only explicit install/removal reaches here. The native owner can
+        # discard a known unpublished prefix, never promote it or infer success.
+        facts = self._record("preparing")
+        if self._request("discard-pending", str(len(facts)), payload=facts) not in {
+            (1, b""),
+            (2, b""),
+        }:
+            raise DesktopServiceError("service_operation_unverified")
         return self._observe()
 
     def _change(self, before: str | None, after: str | None) -> None:
@@ -153,7 +172,7 @@ class SharedPackageRegistration:
             raise DesktopServiceError("service_operation_unverified")
 
     def prepare(self) -> None:
-        current = self._observe()
+        current = self._observe_for_explicit_retry()
         if current is None:
             self._change(None, "preparing")
         elif current not in {"preparing", "active"}:
@@ -176,7 +195,7 @@ class SharedPackageRegistration:
             raise DesktopServiceError("package_registration_incomplete")
 
     def retire(self) -> None:
-        current = self._observe()
+        current = self._observe_for_explicit_retry()
         if current is None:
             # A previous removal may have committed before its acknowledgment
             # was lost. Retain inventory custody while the explicit retry

@@ -29,6 +29,13 @@ static int named(int parent, int fd, const char *name) {
     return !fstat(fd, &a) && !fstatat(parent, name, &b, AT_SYMLINK_NOFOLLOW) && same(&a, &b);
 }
 
+static int unchanged(const struct stat *before, const struct stat *after) {
+    return same(before, after) && before->st_mode == after->st_mode && before->st_uid == after->st_uid &&
+        after->st_nlink == 1 && before->st_size == after->st_size &&
+        before->st_mtim.tv_sec == after->st_mtim.tv_sec && before->st_mtim.tv_nsec == after->st_mtim.tv_nsec &&
+        before->st_ctim.tv_sec == after->st_ctim.tv_sec && before->st_ctim.tv_nsec == after->st_ctim.tv_nsec;
+}
+
 static int lower_hex(const char *text, size_t length) {
     if (strnlen(text, length + 1) != length) return 0;
     for (size_t i = 0; i < length; i++)
@@ -194,11 +201,8 @@ static int read_record(int directory, const char *name, struct brane_package_con
     }
     raw[offset] = '\0';
     if (!branespace_consumer_record_decode(raw, offset, record) || record->uid != before.st_uid || !record_name(record, expected) ||
-        strcmp(expected, name) || fstat(fd, &after) || !same(&before, &after) ||
-        before.st_mode != after.st_mode || before.st_uid != after.st_uid || after.st_nlink != 1 ||
-        before.st_size != after.st_size || before.st_mtim.tv_sec != after.st_mtim.tv_sec ||
-        before.st_mtim.tv_nsec != after.st_mtim.tv_nsec || before.st_ctim.tv_sec != after.st_ctim.tv_sec ||
-        before.st_ctim.tv_nsec != after.st_ctim.tv_nsec || !named(directory, fd, name)) goto done;
+        strcmp(expected, name) || fstat(fd, &after) || !unchanged(&before, &after) ||
+        !named(directory, fd, name)) goto done;
     result = 1;
 done:
     close(fd); return result;
@@ -242,6 +246,66 @@ static int transition(const struct brane_package_consumer *before, const struct 
     if (strcmp(before->registration, after->registration) || strcmp(before->installation, after->installation)) return 0;
     if (!strcmp(before->state, "preparing")) return !strcmp(after->state, "active") || !strcmp(after->state, "retiring");
     return !strcmp(before->state, "active") && (!strcmp(after->state, "active") || !strcmp(after->state, "retiring"));
+}
+
+int branespace_consumer_registry_discard_pending(const char *application,
+    const struct brane_package_consumer *facts) {
+    if (!valid(facts) || facts->uid != getuid() || getuid() == 0 || strcmp(facts->state, "preparing"))
+        return BRANE_CONSUMERS_UNAVAILABLE;
+    struct brane_consumer_snapshot held;
+    int result = lock_registry(application, &held), fd = -1;
+    if (result != BRANE_CONSUMERS_OK) goto done;
+    char name[80], temporary[90], raw[BRANE_CONSUMER_RECORD_LIMIT], candidate[BRANE_CONSUMER_RECORD_LIMIT];
+    struct brane_package_consumer base, expected = *facts, observed;
+    struct stat before, after;
+    record_name(facts, name);
+    snprintf(temporary, sizeof(temporary), "%s.next", name);
+    fd = openat(held.directory, temporary, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        result = errno == ENOENT ? BRANE_CONSUMERS_ABSENT : BRANE_CONSUMERS_CHANGED;
+        goto done;
+    }
+    result = BRANE_CONSUMERS_CHANGED;
+    if (fstat(fd, &before) || !S_ISREG(before.st_mode) || before.st_uid != getuid() ||
+        before.st_nlink != 1 || (before.st_mode & 07777) != 0600 || before.st_size < 0 ||
+        before.st_size >= (off_t)sizeof(raw)) goto done;
+    int exists = !fstatat(held.directory, name, &after, AT_SYMLINK_NOFOLLOW);
+    if (exists) {
+        if (!read_record(held.directory, name, &base)) goto done;
+        strcpy(expected.state, base.state);
+        if (!equal(&expected, &base)) goto done;
+    } else if (errno != ENOENT) goto done;
+    size_t offset = 0;
+    while (offset < (size_t)before.st_size) {
+        ssize_t count = read(fd, raw + offset, (size_t)before.st_size - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) goto done;
+        offset += (size_t)count;
+    }
+    int recognized = 0;
+    const char *states[] = {"preparing", "active", "retiring"};
+    for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
+        expected = *facts;
+        strcpy(expected.state, states[i]);
+        if (!transition(exists ? &base : NULL, &expected)) continue;
+        int size = branespace_consumer_record_encode(&expected, candidate);
+        if (size > 0 && offset <= (size_t)size && !memcmp(raw, candidate, offset)) recognized = 1;
+    }
+    if (!recognized || fstat(fd, &after) || !unchanged(&before, &after) ||
+        !named(held.directory, fd, temporary) ||
+        !directory_valid(held.parent, held.directory, held.directory_name)) goto done;
+    if (exists) {
+        if (!read_record(held.directory, name, &observed) || !equal(&base, &observed)) goto done;
+    } else if (fstatat(held.directory, name, &after, AT_SYMLINK_NOFOLLOW) != -1 || errno != ENOENT) goto done;
+    /* This staged file never became the committed record. Discard, do not
+     * promote it or claim that its interrupted operation succeeded. */
+    result = BRANE_CONSUMERS_UNAVAILABLE;
+    if (unlinkat(held.directory, temporary, 0) || fsync(held.directory)) goto done;
+    result = BRANE_CONSUMERS_OK;
+done:
+    if (fd >= 0) close(fd);
+    branespace_consumer_registry_release(&held);
+    return result;
 }
 
 int branespace_consumer_registry_change(const char *application,

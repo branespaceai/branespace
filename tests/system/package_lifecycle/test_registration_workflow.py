@@ -59,6 +59,18 @@ class PackageRegistrationWorkflowTests(NativePackageFixture):
         self.assertEqual(self.probe("private_cleanup_failure"), {"state": "removed", "starts": 2})
         self.assertEqual(list(self.registry.iterdir()), [])
 
+    def test_partial_preparation_finishes_only_on_explicit_install(self):
+        self.assertEqual(self.probe("partial_prepare"), {"state": "removed", "starts": 1})
+        self.assertEqual(list(self.registry.iterdir()), [])
+
+    def test_partial_activation_is_visible_and_normal_enable_finishes_it(self):
+        self.assertEqual(self.probe("partial_activate"), {"state": "removed", "starts": 1})
+        self.assertEqual(list(self.registry.iterdir()), [])
+
+    def test_partial_retirement_retains_intent_and_normal_disable_finishes_it(self):
+        self.assertEqual(self.probe("partial_retire"), {"state": "removed", "starts": 1})
+        self.assertEqual(list(self.registry.iterdir()), [])
+
     def test_start_and_login_cannot_launch_a_missing_shared_registration(self):
         self.assertEqual(self.probe("unregistered_start"), {"state": "blocked", "starts": 0})
 

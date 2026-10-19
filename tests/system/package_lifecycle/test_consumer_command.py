@@ -14,6 +14,41 @@ if sys.platform == "linux":
 
 
 class NativeConsumerCommandTests(NativePackageFixture):
+    def staged(self, raw, *, uid=10001):
+        path = self.registry / f"{uid}-{self.registration}.next"
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        os.chown(path, uid, uid)
+        return path
+
+    def discard(self, *, raw=None, uid=10001):
+        facts = self.raw("preparing") if raw is None else raw
+        return self.native("discard-pending", str(len(facts)), payload=facts, uid=uid)
+
+    def test_explicit_retry_discards_known_staging_without_publishing_or_changing_base(self):
+        for before, after in ((None, "preparing"), ("preparing", "active"), ("active", "retiring")):
+            if before == "preparing":
+                self.assertEqual(self.change(None, "preparing"), b"1\n")
+            elif before == "active":
+                self.assertEqual(self.change("preparing", "active"), b"1\n")
+            for size in (0, 1, len(self.raw(after)) // 2, len(self.raw(after))):
+                with self.subTest(before=before, size=size):
+                    staged = self.staged(self.raw(after)[:size])
+                    self.assertEqual(self.native("observe", self.registration), b"-5\n")
+                    self.assertEqual(self.change(before, after), b"-5\n")
+                    self.assertEqual(self.discard(), b"1\n")
+                    self.assertFalse(staged.exists())
+                    self.assertEqual(
+                        self.native("observe", self.registration),
+                        b"2\n" if before is None else b"1\n" + self.raw(before),
+                    )
+                    self.assertEqual(self.discard(), b"2\n")
+        self.assertEqual(self.change("active", "retiring"), b"1\n")
+        staged = self.staged(b"")
+        self.assertEqual(self.discard(), b"-3\n")
+        self.assertTrue(staged.exists())
+        self.assertEqual(staged.with_suffix("").read_bytes(), self.raw("retiring"))
+
     def test_lifecycle_and_observation_work_without_python_or_instance_data(self):
         self.assertFalse((self.application / "runtime").exists())
         self.assertEqual(self.native("observe", self.registration), b"2\n")
@@ -27,6 +62,58 @@ class NativeConsumerCommandTests(NativePackageFixture):
         self.assertEqual(self.change("retiring", None), b"1\n")
         self.assertEqual(self.native("observe", self.registration), b"2\n")
         self.assertEqual(list(self.registry.iterdir()), [])
+
+    def test_unknown_staging_or_changed_committed_facts_are_preserved(self):
+        self.assertEqual(self.change(None, "preparing"), b"1\n")
+        base = self.raw("preparing")
+        for raw in (
+            b"unknown",
+            self.raw("active") + b"extra",
+            b"x" * 512,
+            self.raw("active").replace(b"b" * 64, b"d" * 64),
+        ):
+            with self.subTest(raw=raw[:12]):
+                staged = self.staged(raw)
+                self.assertEqual(self.discard(), b"-3\n")
+                self.assertEqual(staged.read_bytes(), raw)
+                self.assertEqual(staged.with_suffix("").read_bytes(), base)
+                staged.unlink()
+        staged = self.staged(self.raw("active"))
+        self.assertEqual(self.discard(raw=base.replace(b"b" * 64, b"d" * 64)), b"-3\n")
+        self.assertTrue(staged.exists())
+        self.assertEqual(staged.with_suffix("").read_bytes(), base)
+
+    def test_foreign_unsafe_or_linked_staging_cannot_be_discarded(self):
+        for kind in ("owner", "mode", "symlink", "hardlink", "fifo", "directory"):
+            with self.subTest(kind=kind):
+                staged = self.staged(self.raw("preparing"))
+                other = self.registry / "retained-test-file"
+                if kind == "owner":
+                    os.chown(staged, 10002, 10002)
+                elif kind == "mode":
+                    staged.chmod(0o644)
+                elif kind == "hardlink":
+                    os.link(staged, other)
+                elif kind in {"symlink", "fifo", "directory"}:
+                    staged.unlink()
+                    if kind == "symlink":
+                        other.write_bytes(b"retained")
+                        staged.symlink_to(other)
+                    elif kind == "fifo":
+                        os.mkfifo(staged, 0o600)
+                    else:
+                        staged.mkdir(mode=0o700)
+                self.assertEqual(self.discard(), b"-3\n")
+                self.assertTrue(staged.exists())
+                if kind == "directory":
+                    staged.rmdir()
+                else:
+                    staged.unlink()
+                other.unlink(missing_ok=True)
+        staged = self.staged(self.raw("preparing"))
+        for uid in (0, 10002):
+            self.assertEqual(self.discard(uid=uid), b"-1\n")
+            self.assertEqual(staged.read_bytes(), self.raw("preparing"))
 
     def test_uid_comes_from_process_and_root_cannot_create_user_records(self):
         self.assertEqual(self.native("initialize"), b"-1\n")
@@ -57,6 +144,12 @@ class NativeConsumerCommandTests(NativePackageFixture):
             (("observe", "../another-user"), b""),
             (("initialize", "extra"), b""),
             (("repair",), b""),
+            (("discard-pending", "0"), b""),
+            (("discard-pending", "512"), raw),
+            (("discard-pending", str(len(raw)), "extra"), raw),
+            (("discard-pending", str(len(raw))), raw[:-1]),
+            (("discard-pending", str(len(raw))), raw + b"x"),
+            (("discard-pending", str(len(self.raw("active")))), self.raw("active")),
         ]
         for arguments, payload in cases:
             with self.subTest(arguments=arguments):
@@ -71,15 +164,18 @@ class NativeConsumerCommandTests(NativePackageFixture):
                 b"-4\n",
             )
         self.assertEqual(self.change(None, "preparing"), b"-4\n")
+        self.assertEqual(self.discard(), b"-4\n")
         self.pending.unlink()
         with self.command.open("rb") as stream:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertEqual(self.native("observe", self.registration), b"-2\n")
             self.assertEqual(self.change(None, "preparing"), b"-2\n")
+            self.assertEqual(self.discard(), b"-2\n")
         descriptor = os.open(self.registry, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertEqual(self.native("observe", self.registration), b"-2\n")
+            self.assertEqual(self.discard(), b"-2\n")
         finally:
             os.close(descriptor)
         self.assertEqual(list(self.registry.iterdir()), [])

@@ -72,8 +72,10 @@ _Noreturn void branespace_linux_consumer_command(int argc, char **argv,
     if (argc < 3 || getuid() != geteuid() || getgid() != getegid()) reply(BRANE_CONSUMERS_UNAVAILABLE, NULL);
     const char *operation = argv[2];
     int initialize = !strcmp(operation, "initialize"), observe = !strcmp(operation, "observe");
+    int discard = !strcmp(operation, "discard-pending");
     if ((initialize && (argc != 3 || getuid() != 0)) || (observe && (argc != 4 || getuid() == 0)) ||
-        (!initialize && !observe && (strcmp(operation, "change") || argc != 5 || getuid() == 0)))
+        (discard && (argc != 4 || getuid() == 0)) ||
+        (!initialize && !observe && !discard && (strcmp(operation, "change") || argc != 5 || getuid() == 0)))
         reply(BRANE_CONSUMERS_UNAVAILABLE, NULL);
     int lease = branespace_application_lease(executable, application, 0);
     if (lease < 0) reply(lease == -2 ? BRANE_CONSUMERS_UPDATE_PENDING :
@@ -84,7 +86,7 @@ _Noreturn void branespace_linux_consumer_command(int argc, char **argv,
         int result = branespace_consumer_registry_observe(application, argv[3], &before);
         reply(result, result == BRANE_CONSUMERS_OK ? &before : NULL);
     }
-    size_t before_size = length(argv[3]), after_size = length(argv[4]);
+    size_t before_size = discard ? 0 : length(argv[3]), after_size = length(argv[discard ? 3 : 4]);
     if (!before_size && !after_size) reply(BRANE_CONSUMERS_UNAVAILABLE, NULL);
     char raw[BRANE_CONSUMER_RECORD_LIMIT * 2 + 1], first[BRANE_CONSUMER_RECORD_LIMIT];
     payload(raw, before_size + after_size);
@@ -92,6 +94,7 @@ _Noreturn void branespace_linux_consumer_command(int argc, char **argv,
     if ((before_size && !branespace_consumer_record_decode(first, before_size, &before)) ||
         (after_size && !branespace_consumer_record_decode(raw + before_size, after_size, &after)))
         reply(BRANE_CONSUMERS_UNAVAILABLE, NULL);
+    if (discard) reply(branespace_consumer_registry_discard_pending(application, &after), NULL);
     reply(branespace_consumer_registry_change(application, before_size ? &before : NULL,
         after_size ? &after : NULL), NULL);
 }

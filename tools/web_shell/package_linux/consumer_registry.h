@@ -52,6 +52,11 @@ int branespace_consumer_registry_observe(const char *application, const char *re
  * This never repairs, retries, or removes an unrecognized/unfinished record. */
 int branespace_consumer_registry_change(const char *application,
     const struct brane_package_consumer *before, const struct brane_package_consumer *after);
+/* Explicit same-user retry may discard only an unpublished prefix for these
+ * exact coordinates. Facts use state=preparing; the committed phase determines
+ * allowed prefixes. Never publishes a candidate or alters a committed record. */
+int branespace_consumer_registry_discard_pending(const char *application,
+    const struct brane_package_consumer *facts);
 /* Root-only stable inventory. Keep its exclusive directory lease through
  * publishing the native pending guard; no package replacement is authorized by
  * an inventory alone. Pending updates, partial records and non-active consumers
