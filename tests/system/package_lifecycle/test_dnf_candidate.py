@@ -1,8 +1,8 @@
 """Disposable libdnf5 candidate and native-update integration checks.
 
 The native hook is loaded only by these explicit commands, from a temporary path.
-The locally built packages are unsigned fixtures. Candidate staging and runtime
-authentication remain separate; no installed distribution hook is claimed.
+Packages are disposable fixtures, unsigned or signed with disposable local keys.
+Runtime authentication remains separate; no installed distribution hook is claimed.
 """
 
 import hashlib
@@ -223,8 +223,10 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
     """
 
     run_command = DnfCandidateTests.run_command
+    repository = DnfCandidateTests.repository
     package_name = "branespace-hook-test"
     stage_package = False
+    local_signature_check = "0"
 
     def package(self, source, version):
         top = self.workspace / ("rpm-" + version)
@@ -329,14 +331,14 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         (config / "brane_fixture.conf").write_text("[main]\nname=brane_fixture\nenabled=yes\n")
         (self.workspace / "installed-application").write_text(str(self.application) + "\n")
         (self.workspace / "package-name").write_text(self.package_name + "\n")
-        dnf = ("dnf5", "-y", "--setopt=localpkg_gpgcheck=0")
+        dnf = ("dnf5", "-y", "--setopt=localpkg_gpgcheck=" + self.local_signature_check)
         self.run_command(*dnf, "--disable-repo=*", "install", str(before))
         # Removal below is test cleanup of the exact inert package, not the
         # as-yet unfinished consumer-retiring uninstall path.
         self.addCleanup(self.run_command, "rpm", "-e", "--noscripts", self.package_name)
         hooked = (*dnf, f"--setopt=pluginpath={binary}", f"--setopt=pluginconfpath={config}")
         if self.stage_package:
-            hooked = (*hooked, *DnfCandidateTests.repository(self, after))
+            hooked = (*hooked, *self.repository(after))
             return hooked, f"{self.package_name}-2-1.{os.uname().machine}"
         hooked = (*hooked, "--disable-repo=*")
         return hooked, after
@@ -430,6 +432,125 @@ class DnfStagedTransactionTests(DnfTransactionTests):
             self.assertTrue(candidate.is_relative_to(self.workspace))
             self.assertTrue((candidate.parent / "package.rpm").is_file())
         super().tearDown()
+
+
+@unittest.skipUnless(shutil.which("gpg"), "disposable OpenPGP fixture tooling required")
+class DnfSignedTransactionTests(DnfStagedTransactionTests):
+    """Native DNF verifies both signatures before staged owner coordination."""
+
+    local_signature_check = "1"
+
+    def package(self, source, version):
+        package = super().package(source, version)
+        shutil.copyfile(package, package.with_suffix(".unsigned"))
+        if not hasattr(self, "signing_home"):
+            self.signing_home = self.workspace / "disposable-signing-key"
+            self.signing_home.mkdir(mode=0o700)
+            self.gpg(
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+                "--quick-generate-key",
+                "Branespace disposable DNF fixture",
+                "rsa2048",
+                "sign",
+                "1d",
+            )
+            self.addCleanup(
+                self.run_command, "gpgconf", "--homedir", str(self.signing_home), "--kill", "all"
+            )
+            keys = self.gpg("--with-colons", "--fingerprint", "--list-keys")
+            self.fingerprint = next(
+                line.split(":")[9] for line in keys.splitlines() if line.startswith("fpr:")
+            )
+            self.public_key = self.workspace / "disposable-key.asc"
+            self.gpg("--armor", "--output", str(self.public_key), "--export", self.fingerprint)
+            self.run_command("rpm", "--import", str(self.public_key))
+            # The minimal Fedora image has librpmsign but no rpmsign executable.
+            # Exercise the same native signing API with this fixture-only driver.
+            driver = self.workspace / "sign-fixture.c"
+            driver.write_text(
+                "#include <rpm/rpmlib.h>\n#include <rpm/rpmmacro.h>\n#include <rpm/rpmsign.h>\n"
+                "int main(int argc,char **argv) {\n"
+                " if(argc!=4 || rpmReadConfigFiles(0,0)) return 2;\n"
+                ' rpmPushMacro(0,"_openpgp_sign",0,"gpg",RMIL_CMDLINE);\n'
+                ' rpmPushMacro(0,"_openpgp_sign_id",0,argv[2],RMIL_CMDLINE);\n'
+                ' rpmPushMacro(0,"_gpg_path",0,argv[3],RMIL_CMDLINE);\n'
+                ' rpmPushMacro(0,"_gpg_digest_algo",0,"sha256",RMIL_CMDLINE);\n'
+                " struct rpmSignArgs args={0};\n"
+                " return rpmPkgSign(argv[1],&args) != 0;\n}\n"
+            )
+            self.signer = self.workspace / "sign-fixture"
+            self.run_command(
+                "cc",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                str(driver),
+                "-lrpmsign",
+                "-lrpm",
+                "-lrpmio",
+                "-o",
+                str(self.signer),
+            )
+        self.run_command(str(self.signer), str(package), self.fingerprint, str(self.signing_home))
+        return package
+
+    def gpg(self, *arguments):
+        return self.run_command("gpg", "--homedir", str(self.signing_home), "--batch", *arguments)
+
+    def sign_catalog(self):
+        self.gpg(
+            "--yes",
+            "--armor",
+            "--local-user",
+            self.fingerprint,
+            "--detach-sign",
+            str(self.workspace / "repository/repodata/repomd.xml"),
+        )
+
+    def repository(self, candidate):
+        self.repository_package = self.workspace / "repository" / candidate.name
+        self.unsigned_package = candidate.with_suffix(".unsigned")
+        options = super().repository(candidate)
+        self.sign_catalog()
+        return (
+            *(
+                value
+                for value in options
+                if ".gpgcheck=" not in value and ".repo_gpgcheck=" not in value
+            ),
+            "--refresh",
+            "--setopt=brane-hook-fixture.gpgcheck=1",
+            "--setopt=brane-hook-fixture.repo_gpgcheck=1",
+            "--setopt=brane-hook-fixture.skip_if_unavailable=0",
+            "--setopt=brane-hook-fixture.gpgkey=" + self.public_key.as_uri(),
+        )
+
+    def assert_rejected_before_contact(self, hooked, after, reason):
+        self.request()
+        self.run_command(*hooked, "install", str(after), success=False)
+        self.assertEqual((self.application / "version").read_text(), "1")
+        self.assertIn(reason, self.log.read_text())
+        for name in ("observed", "native-phases", "staged-application", "pre-under-hold"):
+            self.assertFalse((self.workspace / name).exists(), name)
+        self.assertFalse(self.pending.exists())
+
+    def test_unsigned_repository_is_refused_before_owner_contact(self):
+        hooked, after = self.prepare_transaction()
+        (self.workspace / "repository/repodata/repomd.xml.asc").unlink()
+        self.assert_rejected_before_contact(hooked, after, "GPG signature is not available")
+
+    def test_signed_repository_cannot_admit_an_unsigned_package(self):
+        hooked, after = self.prepare_transaction()
+        shutil.copyfile(self.unsigned_package, self.repository_package)
+        # Do not reuse size/mtime metadata: signing can change bytes without
+        # changing their size or timestamp, especially within one fixture second.
+        self.run_command("createrepo_c", str(self.workspace / "repository"))
+        self.sign_catalog()
+        self.assert_rejected_before_contact(hooked, after, "not signed")
 
 
 @unittest.skipUnless(

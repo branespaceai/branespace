@@ -12241,3 +12241,55 @@ release qualification. Shipping DNF/APT hooks, signed acquisition integration,
 raw local RPM admission, interrupted-update repair and the previously recorded
 remaining lifecycle work still follow. No release artifacts were rebuilt or
 production routes changed.
+
+### Signed DNF staging composition (2026-10-19 R&D)
+
+The same disposable workflow now also runs with package and repository
+verification enabled. `DnfSignedTransactionTests` generates a private disposable
+OpenPGP key, signs both package versions and repository metadata, and supplies
+only its public key to the isolated RPM/DNF databases. No staging or production
+signing identity is used. The minimal Fedora fixture has the native RPM signing
+library but no `rpmsign` command, so a test-only driver invokes the library's
+`rpmPkgSign` API with the same signing macros used by the
+[upstream command](https://raw.githubusercontent.com/rpm-software-management/rpm/master/tools/rpmsign.cc).
+The private test key stays outside the served repository; its agent is stopped
+on fixture cleanup.
+
+Four focused methods passed:
+
+- a signed repository and signed RPM complete the busy-owner postponement and
+  subsequent two-account update through native staging;
+- a missing metadata signature fails before DNF calls the pre-transaction hook;
+- a signed repository containing an unsigned RPM fails at package signature
+  verification, also before the hook or any private owner contact; and
+- a failing RPM pre-install script after signed acquisition retains the native
+  and private startup holds without claiming completion.
+
+The rejection checks assert the specific native signature error and absence of
+the hook-entry marker, not merely a nonzero exit. An initial fixture using
+`createrepo_c --update` reused size/mtime metadata after replacing signed bytes
+with unsigned bytes, producing a checksum failure instead. The fixture now
+rebuilds metadata fully, and the corrected package-signature rejection passed.
+The earlier signing-helper digest-option failure is preserved separately.
+
+Exact selection (positive and failure methods were run in separate bounded
+commands; the corrected two signature-rejection methods were rerun together):
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_lifecycle.test_dnf_candidate.DnfSignedTransactionTests
+```
+
+Results remain in `rpm-stage-signed-two-accounts.log`,
+`rpm-stage-signed-rejections-and-hold.log` and
+`rpm-stage-signed-exact-rejections.log` under the same private temporary evidence
+directory. Ruff, formatting, diff and scoped structure checks passed.
+
+This closes the focused signed-acquisition-to-staging composition question.
+The fixture still supplies the privileged hook and application coordinates;
+application release admission and loaded service-manager readback remain
+substituted. It does not establish an installed hook, running-service update,
+public repository, cryptographic freshness or release qualification. The next
+implementation is the installed native manager integration and its interruption
+recovery, within the existing approved update boundary.
