@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout, suppress
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +20,327 @@ from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.bootstrap.home.paths import ensure_home
+
+
+class InstalledRecordPreparationTests(unittest.TestCase):
+    """Real selected storage and native Core preparation; OS manager is a test seam."""
+
+    def setUp(self):
+        import sys
+
+        from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
+        from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+        from branespace.bootstrap.home.installed_runtime import (
+            InstalledRuntimeMetadata,
+            persist_installed_runtime_metadata,
+        )
+        from tests.integration.domain_records.test_plugin_record_activation import (
+            SQLiteRecordSchemaPreparationTests,
+        )
+
+        # macOS's long default temporary prefix exceeds AF_UNIX's path bound.
+        with patch.object(
+            tempfile, "tempdir", "/tmp" if os.name == "posix" else tempfile.gettempdir()
+        ):
+            SQLiteRecordSchemaPreparationTests.setUp(self)
+        self._catalog_count = lambda: SQLiteRecordSchemaPreparationTests.catalog_count(self)
+        user = self.home.parent / "desktop-user"
+        user.mkdir(mode=0o700)
+        self.paths = ServicePaths(self.home, user)
+        self.paths.prepare()
+        metadata = persist_installed_runtime_metadata(
+            self.home,
+            InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
+        )
+        self.selection = DesktopSelection(
+            WebShellLaunchSpec(
+                compatibility_record_path=user / "release.json",
+                expected_compatibility_record_sha256="sha256:" + "a" * 64,
+                compatibility_lock_path=user / "lock.json",
+                shell_archive_path=user / "shell.tar.gz",
+                core_wheel_path=user / "core.whl",
+                integration_contract_path=user / "contract.md",
+                app_home=self.home,
+                plugin_source_roots=(self.sources,),
+            ),
+            metadata.installation_id,
+            Path(sys.executable).absolute(),
+        )
+        save(self.paths, self.selection)
+        self.stops = self.starts = 0
+        self.before_stop = lambda: None
+        self.after_stop = lambda: None
+        self.after_start = lambda: None
+
+    def cli(self):
+        import io
+
+        from branespace.app.cli.main import main
+
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            code = main(
+                [
+                    "plugins",
+                    "activate",
+                    self.plugin_id,
+                    "--home",
+                    str(self.home),
+                    "--plugin-source-root",
+                    str(self.sources),
+                ]
+            )
+        return code, output.getvalue(), errors.getvalue()
+
+    @contextmanager
+    def installed(self):
+        from unittest.mock import Mock
+
+        from branespace.app.runtime.custody import record_activation
+        from branespace.app.runtime.desktop import management
+        from branespace.app.runtime.desktop.selection import DesktopSelection
+        from branespace.bootstrap.storage.runtime import personal_storage_runtime
+
+        server = ExitStack()
+        self.addCleanup(server.close)
+        server.enter_context(personal_storage_runtime(self.home))
+        with patch(
+            "branespace.app.server.application.main._generate_http_command_authority_secret",
+            return_value="disposable-record-preparation",
+        ):
+            app = create_server_app(app_home=self.home, plugin_source_roots=(self.sources,))
+        client = server.enter_context(
+            TestClient(app, headers={"Authorization": "Bearer disposable-record-preparation"})
+        )
+        server.enter_context(ServerUpdatePreparationTests.native_control(self, client))
+        running = True
+
+        def stop(paths):
+            nonlocal running
+            self.assertEqual(paths, self.paths)
+            self.assertEqual(client.get("/api/v1/events").status_code, 503)
+            self.assertEqual(self._catalog_count(), 0)
+            self.before_stop()
+            self.stops += 1
+            server.close()
+            running = False
+            self.after_stop()
+
+        def start(paths, manager):
+            self.assertEqual(paths, self.paths)
+            # Restart admission must happen after exclusive maintenance releases.
+            with (
+                personal_storage_runtime(self.home, require_existing=True),
+                self.storage.runtime_session(readonly=True) as session,
+                session.read_snapshot(),
+            ):
+                session.record_fields.require_prepared(self.request)
+            self.starts += 1
+            self.after_start()
+
+        with (
+            patch.object(record_activation, "paths_for", return_value=self.paths),
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(management, "manager", return_value=Mock()),
+            patch.object(management, "_runner_active", side_effect=lambda _: running),
+            patch.object(management, "_origin", return_value="http://127.0.0.1:49152"),
+            patch.object(management, "_stop", side_effect=stop),
+            patch.object(management, "_start", side_effect=start),
+        ):
+            try:
+                yield client, app.state.update_preparation
+            finally:
+                server.close()
+
+    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
+    def test_cli_prepares_idle_service_then_restarts_with_current_activation(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
+
+        with self.installed():
+            code, output, errors = self.cli()
+        self.assertEqual(code, 0, output + errors)
+        self.assertEqual((self.stops, self.starts), (1, 1))
+        self.assertGreater(self._catalog_count(), 0)
+        result = activate_plugin(
+            home=self.home,
+            plugin_id=self.plugin_id,
+            plugin_source_roots=(self.sources,),
+            command_origin="local.cli",
+        )
+        self.assertTrue(result.activated)
+        self.assertTrue(result.already_activated)
+        # A fresh assembled Core can load the prepared activation; it performs no DDL.
+        with (
+            TestClient(create_server_app(app_home=self.home, plugin_source_roots=(self.sources,))),
+            self.storage.runtime_session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            session.record_fields.require_prepared(self.request)
+
+    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
+    def test_active_work_postpones_without_stop_and_reopens_intake(self):
+        with (
+            self.installed() as (client, owner),
+            patch.object(owner._computer, "has_active_work", return_value=True),
+        ):
+            code, output, errors = self.cli()
+            self.assertEqual(code, 1, output + errors)
+            self.assertIn("postpones plugin activation", errors)
+            self.assertEqual(client.get("/api/v1/events").status_code, 200)
+            self.assertEqual((self.stops, self.starts), (0, 0))
+            self.assertEqual(self._catalog_count(), 0)
+
+    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
+    def test_changed_declaration_after_stop_never_prepares_or_restarts(self):
+        import json
+
+        from branespace.app.runtime.desktop.runner import read_state
+
+        def change():
+            path = self.sources / "catalog_item/plugin.json"
+            value = json.loads(path.read_text())
+            value["name"] = "Changed after inspection"
+            path.write_text(json.dumps(value))
+
+        self.after_stop = change
+        with self.installed():
+            code, output, errors = self.cli()
+        self.assertEqual(code, 1, output + errors)
+        self.assertIn("changed before record schema preparation", errors)
+        self.assertEqual((self.stops, self.starts), (1, 0))
+        self.assertEqual(self._catalog_count(), 0)
+        self.assertEqual(read_state(self.paths)["reason"], "plugin_preparation_failed")
+
+    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
+    def test_another_runtime_prevents_ddl_after_service_stop(self):
+        from branespace.bootstrap.storage.runtime import personal_storage_runtime
+
+        other = ExitStack()
+        self.addCleanup(other.close)
+        self.after_stop = lambda: other.enter_context(personal_storage_runtime(self.home))
+        with self.installed():
+            code, output, errors = self.cli()
+        self.assertEqual(code, 1, output + errors)
+        self.assertEqual((self.stops, self.starts), (1, 0))
+        self.assertEqual(self._catalog_count(), 0)
+
+    def test_stopped_instance_needs_no_desktop_registration(self):
+        from branespace.app.runtime.custody import record_activation
+        from branespace.app.runtime.desktop import management
+
+        self.paths.selection.unlink()
+        with (
+            patch.object(record_activation, "paths_for", return_value=self.paths),
+            patch.object(management, "_stop") as stop,
+            patch.object(management, "_start") as start,
+        ):
+            code, output, errors = self.cli()
+        self.assertEqual(code, 0, output + errors)
+        self.assertGreater(self._catalog_count(), 0)
+        stop.assert_not_called()
+        start.assert_not_called()
+
+    @contextmanager
+    def registered_without_core(self, *, starting=False):
+        from unittest.mock import Mock
+
+        from branespace.app.runtime.custody import record_activation
+        from branespace.app.runtime.desktop import management
+        from branespace.app.runtime.desktop.selection import DesktopSelection
+
+        with (
+            patch.object(record_activation, "paths_for", return_value=self.paths),
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(management, "manager", return_value=Mock()),
+            patch.object(management, "_runner_active", return_value=starting),
+            patch.object(management, "_origin", return_value=None),
+            patch.object(management, "_stop") as stop,
+            patch.object(management, "_start") as start,
+        ):
+            yield
+        stop.assert_not_called()
+        start.assert_not_called()
+
+    def test_registered_starting_service_postpones_before_runtime_gate_exists(self):
+        with self.registered_without_core(starting=True):
+            code, output, errors = self.cli()
+        self.assertEqual(code, 1, output + errors)
+        self.assertIn("not ready for preparation", errors)
+        self.assertEqual(self._catalog_count(), 0)
+
+    def test_pending_update_review_prevents_plugin_maintenance(self):
+        from branespace.app.runtime.desktop.runner import UPDATE_REVIEW_PENDING, read_state, record
+
+        record(self.paths, "needs_attention", attempts=[], reason=UPDATE_REVIEW_PENDING)
+        with self.registered_without_core():
+            code, output, errors = self.cli()
+        self.assertEqual(code, 1, output + errors)
+        self.assertEqual(self._catalog_count(), 0)
+        self.assertEqual(read_state(self.paths)["reason"], UPDATE_REVIEW_PENDING)
+
+    def test_registered_stopped_service_excludes_startup_and_remains_stopped(self):
+        from branespace.app.runtime.custody import record_activation
+        from branespace.app.runtime.desktop.files import is_locked
+
+        prepare = record_activation.prepare_record_schema_under_maintenance
+
+        def guarded_preparation(**kwargs):
+            self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
+            return prepare(**kwargs)
+
+        with (
+            self.registered_without_core(),
+            patch.object(
+                record_activation,
+                "prepare_record_schema_under_maintenance",
+                side_effect=guarded_preparation,
+            ),
+        ):
+            code, output, errors = self.cli()
+        self.assertEqual(code, 0, output + errors)
+        self.assertGreater(self._catalog_count(), 0)
+        self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
+
+    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
+    def test_unconfirmed_stop_does_not_prepare_or_restart(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+        from branespace.app.runtime.desktop.runner import read_state
+
+        def unknown_stop():
+            raise DesktopServiceError("service_stop_unverified")
+
+        self.after_stop = unknown_stop
+        with self.installed():
+            code, output, errors = self.cli()
+        self.assertEqual(code, 1, output + errors)
+        self.assertEqual((self.stops, self.starts), (1, 0))
+        self.assertEqual(self._catalog_count(), 0)
+        self.assertEqual(read_state(self.paths)["reason"], "plugin_preparation_failed")
+
+    @unittest.skipUnless(os.name == "posix", "Unix native control rehearsal")
+    def test_failed_restart_preserves_activation_without_replaying_preparation(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+        from branespace.app.runtime.desktop.runner import read_state
+        from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
+
+        def unknown_start():
+            raise DesktopServiceError("service_start_unverified")
+
+        self.after_start = unknown_start
+        with self.installed():
+            code, output, errors = self.cli()
+        self.assertEqual(code, 1, output + errors)
+        self.assertEqual((self.stops, self.starts), (1, 1))
+        self.assertGreater(self._catalog_count(), 0)
+        self.assertEqual(read_state(self.paths)["reason"], "plugin_preparation_failed")
+        result = activate_plugin(
+            home=self.home,
+            plugin_id=self.plugin_id,
+            plugin_source_roots=(self.sources,),
+            command_origin="local.cli",
+        )
+        self.assertTrue(result.activated)
+        self.assertTrue(result.already_activated)
 
 
 class ServerUpdatePreparationTests(unittest.TestCase):

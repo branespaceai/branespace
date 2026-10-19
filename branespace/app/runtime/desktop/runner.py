@@ -23,6 +23,7 @@ REASONS = frozenset(
         "startup_failed",
         "runtime_recovery_failed",
         "interrupted_start",
+        "plugin_preparation_failed",
         UPDATE_REVIEW_PENDING,
     }
 )

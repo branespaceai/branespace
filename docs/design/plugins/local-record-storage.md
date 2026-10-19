@@ -23,9 +23,11 @@ later layouts and reconstruction of missing historical layouts. The
 records exact commands, interruption coverage and limitations. Canonical release
 fingerprints remain unchanged; this is R&D evidence. It has no serialized fallback. The existing
 `DomainRecordProjectionStore` remains an identity, lifecycle and derived display
-projection, separate from complete native business fields. Automatic idle-service
-schema preparation, plugin-owner normalization review, permanent record deletion
-and the complete disposable installation/update/recovery workflow remain open.
+projection, separate from complete native business fields. Native CLI activation
+now coordinates idle-service schema preparation through the existing preparation
+and exclusive-maintenance gates. Browser-triggered coordination, real OS-manager
+rehearsal, plugin-owner normalization review, permanent record deletion and the
+complete disposable installation/update/recovery workflow remain open.
 
 The initial audit of official plugin commit
 `95e152f568246b74e8f56c3da6d28b28c5bc6c6c` found these consumers:
@@ -1481,3 +1483,48 @@ checks. They do not prove the full Python/ODBC/TLS path, complete fresh schema,
 CRM worker flow, maintenance admission, backup/recovery or Windows service
 lifecycle. Those remain separate native integration work. No release profile,
 artifact, qualification evidence or development home changed.
+
+## R&D checkpoint: native activation coordinates idle preparation (2026-10-19)
+
+The ordinary `plugins activate` command now completes a missing record schema
+while an installed service is running. It captures the exact selected database,
+declaration and plugin artifact, then uses the existing native idle-preparation
+protocol to fence intake. After the OS manager confirms graceful shutdown, the
+coordinator holds the runner gate and exclusive storage custody, revalidates those
+coordinates, calls the selected adapter's preparation port, activates the exact
+plugin and restarts the registered service. No plugin receives SQL or maintenance
+authority. A stopped registered instance remains stopped; an unregistered stopped
+instance uses the existing offline path.
+
+Active work, an incomplete startup or pending application-update review prevents
+maintenance. A changed declaration, another runtime taking storage custody or an
+unconfirmed stop prevents DDL/restart. An uncertain restart preserves the canonical
+activation and records `plugin_preparation_failed` for explicit inspection, without
+replaying preparation or clearing the failure on a later login.
+
+The focused command was:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -q
+  tests.integration.onboarding.test_server_update_preparation
+  tests.integration.domain_records.test_plugin_record_activation.SQLiteRecordSchemaPreparationTests
+  tests.integration.substrate.local_access.test_cli_plugin_activation_integrity
+```
+
+Result: **26 passed in 28.848 seconds**. The new cases use the public CLI, real
+SQLite preparation/activation, assembled Core HTTP admission and the two-hop
+native control protocol. OS-manager stop/start and release-file verification are
+explicit test seams; a fresh assembled Core verifies the resulting activation.
+This is not an actual launchd/systemd/Task Scheduler restart rehearsal.
+
+The same command prefix with `tests.unit.app.desktop.test_runner`,
+`tests.architecture.application.test_desktop_service_boundary` and
+`tests.unit.release.linux_runtime.test_desktop_window` ran **34 tests: 18 passed,
+16 skipped on macOS**. Scoped Ruff, formatting, structure, diff checks and
+`xcrun swiftc -frontend -parse tools/web_shell/distribution/DesktopApp.swift`
+passed. Review addressed startup races, exact identity, pending update custody,
+failure latches and no replay after uncertain effects.
+
+Browser-triggered coordination and actual OS-manager preparation/restart remain,
+along with the other gaps listed at the top. No performance benchmark, release
+build/repin, qualification or modification of the owner's development home ran.

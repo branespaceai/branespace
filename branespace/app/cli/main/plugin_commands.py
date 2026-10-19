@@ -56,16 +56,11 @@ def dispatch(args, *, selected_storage):
 
 
 def activate_with_maintenance(args):
-    """Ordinary CLI activation prepares a missing schema under stopped-node custody."""
+    """Ordinary activation prepares schemas and coordinates an idle installed service."""
+    from branespace.app.runtime.custody.record_activation import complete_record_activation
     from branespace.app.runtime.storage.selection import select_core_storage
-    from branespace.app.services.extensions.management.lifecycle.record_preparation import (
-        prepare_record_schema_under_maintenance,
-    )
     from branespace.bootstrap.home.paths import resolve_home
-    from branespace.bootstrap.storage.runtime import (
-        personal_storage_maintenance,
-        personal_storage_runtime,
-    )
+    from branespace.bootstrap.storage.runtime import personal_storage_runtime
     from branespace.kernel.services.extensions.plugins.activation import (
         ACTIVATION_RECORD_SCHEMA_REQUIRED,
     )
@@ -84,12 +79,5 @@ def activate_with_maintenance(args):
             storage_provider=selected.conversation_storage(),
         )
     if result.failure_code == ACTIVATION_RECORD_SCHEMA_REQUIRED:
-        with personal_storage_maintenance(home) as custody:
-            prepare_record_schema_under_maintenance(
-                home=home,
-                plugin_id=args.plugin_id,
-                plugin_source_roots=roots,
-                custody=custody,
-            )
-            return dispatch(args, selected_storage=select_core_storage(home))
+        result = complete_record_activation(home=home, plugin_source_roots=roots, result=result)
     return args.func(args, command=lambda **_arguments: result)

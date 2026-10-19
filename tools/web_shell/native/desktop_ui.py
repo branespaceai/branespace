@@ -93,6 +93,9 @@ MESSAGES = {
         "instance data has been retained."
     ),
     "interrupted_start": "Background startup was interrupted. Choose Open Branespace to start this instance again.",
+    "plugin_preparation_failed": (
+        "Plugin setup could not finish. Check the plugin's activation status before trying again."
+    ),
 }
 GENERIC_ERROR = (
     "Branespace could not complete the operation. Check its app files and saved "

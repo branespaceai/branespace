@@ -32,15 +32,39 @@ def prepare_record_schema_under_maintenance(
     plugin_source_roots,
     custody,
     vault=None,
+    expected_request=None,
 ):
+    home = resolve_home(home)
+    require_storage_maintenance(custody, home)
+    selected = select_core_storage(home, vault=vault)
+    request = _preparation_request(home, plugin_id, plugin_source_roots, selected)
+    if expected_request is not None and request != expected_request:
+        raise RecordSchemaUnavailable("The plugin changed before record schema preparation.")
+    if request is None:
+        return None
+    port = selected.record_schema_maintenance()
+    if port is None:
+        raise RecordSchemaUnavailable("The selected adapter cannot prepare native record schemas.")
+    # This receipt is not activation. Activation repeats current candidate and
+    # artifact admission and verifies this exact native receipt in its writer.
+    return port.prepare(request)
+
+
+def inspect_record_schema_preparation(*, home, plugin_id, plugin_source_roots, selected):
+    """Capture exact inert preparation inputs before an installed service stops.
+
+    The caller retains ordinary runtime custody. Immutable local artifact staging
+    conveys no DDL authority; the coordinator checks the preceding exact attempt.
+    """
+    return _preparation_request(resolve_home(home), plugin_id, plugin_source_roots, selected)
+
+
+def _preparation_request(home, plugin_id, plugin_source_roots, selected):
     from .commands import (
         activation_runtime_artifact_phase_is_current,
         activation_runtime_artifact_phase_result,
     )
 
-    home = resolve_home(home)
-    require_storage_maintenance(custody, home)
-    selected = select_core_storage(home, vault=vault)
     discovery = discover_source_plugins(tuple(plugin_source_roots))
     candidates = discover_activation_manifest_candidates(discovery)
     candidate = activation_candidate_for(plugin_id, candidates)
@@ -79,14 +103,10 @@ def prepare_record_schema_under_maintenance(
         or not activation_runtime_artifact_phase_is_current(app_home=home, phase=phase)
     ):
         raise RecordSchemaUnavailable("Record preparation requires verified plugin artifacts.")
-    request = RecordSchemaRequest(
+    return RecordSchemaRequest(
         manifest.id,
         manifest.version,
         manifest_contract_digest(manifest),
         None if phase is None else phase.runtime_artifact_revision,
         manifest.domain_record_types,
     )
-    receipt = port.prepare(request)
-    # This receipt is not activation. Activation repeats current candidate and
-    # artifact admission and verifies this exact native receipt in its writer.
-    return receipt

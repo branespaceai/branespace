@@ -48,7 +48,12 @@ class DesktopRunnerTests(unittest.TestCase):
 
     def test_later_login_does_not_clear_a_recorded_failure(self):
         paths, _selected = prepared(self)
-        for reason in ("startup_failed", "runtime_recovery_failed", "recovery_limit"):
+        for reason in (
+            "startup_failed",
+            "runtime_recovery_failed",
+            "recovery_limit",
+            "plugin_preparation_failed",
+        ):
             with self.subTest(reason=reason):
                 runner.record(paths, "needs_attention", attempts=[1], reason=reason)
                 with patch.object(runner, "start_web_shell") as start:

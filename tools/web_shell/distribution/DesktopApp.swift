@@ -183,6 +183,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "Automatic recovery has stopped. Choose Open Branespace to try starting this instance again. Your instance data has been retained."
         case "interrupted_start":
             return "Background startup was interrupted. Choose Open Branespace to start this instance again. Your instance data has been retained."
+        case "plugin_preparation_failed":
+            return "Plugin setup could not finish. Check the plugin's activation status before trying again."
         case "browser_pairing_required":
             return "Finish pairing in the browser first. If the link expired, choose Pair this browser and try again."
         case "registration_changed", "installation_changed":
