@@ -57,6 +57,10 @@ def dispatch(args, *, selected_storage):
 
 def activate_with_maintenance(args):
     """Ordinary activation prepares schemas and coordinates an idle installed service."""
+    return args.func(args, command=_activate_with_maintenance)
+
+
+def _activate_with_maintenance(*, home, plugin_id, plugin_source_roots, command_origin):
     from branespace.app.runtime.custody.record_activation import complete_record_activation
     from branespace.app.runtime.storage.selection import select_core_storage
     from branespace.bootstrap.home.paths import resolve_home
@@ -65,19 +69,20 @@ def activate_with_maintenance(args):
         ACTIVATION_RECORD_SCHEMA_REQUIRED,
     )
 
-    home = resolve_home(args.home)
+    home = resolve_home(home)
     # Already prepared and non-record plugins keep the ordinary runtime path.
     # The first failure is an inspectable preparation requirement, not success.
     with personal_storage_runtime(home):
         selected = select_core_storage(home)
-        roots = administration.plugin_source_roots_from_args(args)
         result = activate_plugin(
             home=home,
-            plugin_id=args.plugin_id,
-            plugin_source_roots=roots,
-            command_origin="local.cli",
+            plugin_id=plugin_id,
+            plugin_source_roots=plugin_source_roots,
+            command_origin=command_origin,
             storage_provider=selected.conversation_storage(),
         )
     if result.failure_code == ACTIVATION_RECORD_SCHEMA_REQUIRED:
-        result = complete_record_activation(home=home, plugin_source_roots=roots, result=result)
-    return args.func(args, command=lambda **_arguments: result)
+        result = complete_record_activation(
+            home=home, plugin_source_roots=plugin_source_roots, result=result
+        )
+    return result

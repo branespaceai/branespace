@@ -13,9 +13,6 @@ from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    plugin_database_path,
-)
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
@@ -56,7 +53,7 @@ class SelectedPluginCliContract:
             "CREATE TABLE plugin_notes (body TEXT NOT NULL);\n"
             "INSERT INTO plugin_notes VALUES ('once');\n"
         )
-        self.private_path = plugin_database_path(self.home, plugin_id=self.plugin_id)
+        self.private_path = self.home / "data" / "plugins" / self.plugin_id / "plugin.sqlite3"
 
     def arguments(self, action):
         arguments = ["plugins", action]

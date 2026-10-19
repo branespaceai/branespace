@@ -27,9 +27,6 @@ from branespace.app.services.extensions.runtime.loading.runtime_loading import (
     load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    plugin_database_path,
-)
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -572,7 +569,9 @@ class RuntimeStorageContract:
                 expected_identity=PluginLifecycleExpectedIdentity(None, None, None, None),
             )
         stage.assert_not_called()
-        self.assertFalse(plugin_database_path(self.home, plugin_id=FIXTURE_PLUGIN_ID).exists())
+        self.assertFalse(
+            (self.home / "data" / "plugins" / FIXTURE_PLUGIN_ID / "plugin.sqlite3").exists()
+        )
         self.assertFalse(self.migration_events())
 
 

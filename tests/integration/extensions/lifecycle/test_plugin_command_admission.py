@@ -32,7 +32,6 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
     has_pending_agent_activity,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -490,7 +489,7 @@ class PluginCommandAdmissionTests(unittest.TestCase):
                 manifest_path=manifest_path,
                 state=PluginLifecycleState.ENABLED,
             )
-            plugin_db_path = plugin_database_path(app_home, plugin_id=PLUGIN_ID)
+            plugin_db_path = app_home / "data" / "plugins" / PLUGIN_ID / "plugin.sqlite3"
 
             result = activate_plugin(
                 home=app_home,

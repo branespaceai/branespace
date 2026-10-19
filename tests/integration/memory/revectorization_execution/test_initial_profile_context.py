@@ -14,7 +14,6 @@ from branespace.app.services.memory.operation_contracts.observations import (
 from branespace.app.services.memory.operation_invocations.fanout_execution import (
     _invoke_memory_observe_profile_plan,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 from tests.support.memory.operations import operation_plans
@@ -84,8 +83,12 @@ class InitialProfileContextTests(unittest.TestCase):
                 )
                 self.assertIsNone(session.memory_corpus.snapshot(owner=owner).generation)
                 self.assertFalse(
-                    plugin_database_path(
-                        joined.fixture.memory.app_home, plugin_id=owner.plugin_id
+                    (
+                        joined.fixture.memory.app_home
+                        / "data"
+                        / "plugins"
+                        / owner.plugin_id
+                        / "plugin.sqlite3"
                     ).exists()
                 )
 

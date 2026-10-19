@@ -1230,3 +1230,46 @@ open. The standalone Adobe PDF/Mailopoly/Zoom operation-ledger conversion remain
 pending architecture approval. Browser-coordinated schema preparation and the
 complete installed update/recovery rehearsal also remain. No benchmark,
 compatibility import, release artifact, public deployment or dev-home reset ran.
+
+## Private-store negative fixtures and activation errors — 2026-10-19
+
+Six more test/support consumers no longer import the obsolete private SQLite
+loader just to calculate a forbidden path. They assert that path's absence
+directly. Twelve legacy consumers still require conversion before the backend
+can be deleted; this is not a backward-compatibility layer.
+
+The focused CLI lifecycle test exposed an unrelated composition regression:
+schema-aware activation ran outside its existing CLI error presenter, so
+activating a disabled plugin raised an uncaught exception. The complete activation
+operation now runs inside that presenter, preserving its error handling and
+single-attempt behavior. The maintenance gate, preparation and restart logic are
+unchanged.
+
+Focused commands used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python
+-B -m unittest -q` with these selections:
+
+- `PluginCommandAdmissionTests.test_activate_admits_http_origin_through_the_existing_command`
+  in `tests.integration.extensions.lifecycle.test_plugin_command_admission`;
+  `SQLiteSelectedPluginCliTests` in
+  `tests.integration.substrate.local_access.test_cli_plugin_lifecycle`;
+  `SQLiteRuntimeStorageTests.test_stale_expected_identity_has_no_artifact_or_private_migration_effect`
+  in `tests.integration.substrate.persistence.test_runtime_storage`;
+  `tests.integration.memory.revectorization_execution.test_initial_profile_context`;
+  and `MemoryProviderDatabaseFacetTests.test_source_only_contract_steward_admits_selected_corpus`
+  in `tests.integration.memory.provider_database.test_memory_provider_database_facet`:
+  seven passed and one exposed the CLI regression, retained in
+  `/private/tmp/brane-private-loader-negative-fixtures.log`.
+- The failing CLI lifecycle case, then `InstalledRecordPreparationTests` and
+  `ServerUpdatePreparationTests` from
+  `tests.integration.onboarding.test_server_update_preparation`: all 14 passed
+  after the correction, in 19.700 seconds. The log is
+  `/private/tmp/brane-plugin-activation-cli-followup.log`.
+
+These are 21 distinct passing local cases. The two embedded PostgreSQL subprocess
+programs compile; their native TLS scenario was not rerun for the path/import-only
+change. Ruff lint/format, diff checks and the unchanged structure checker pass
+for all eight affected Python directories. Review confirmed that errors still
+pass through the existing presenter, startup admission remains outermost, and
+no failed activation is retried. The Windows eligibility change is awaiting its
+native run and is not counted as Windows evidence. No exhaustive suite,
+benchmark, release qualification, package repin or live-home change ran.

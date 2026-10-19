@@ -306,7 +306,7 @@ class PostgreSQLRegistrationActivationTests(ActivationContract, unittest.TestCas
     "requires disposable TLS PostgreSQL fixture",
 )
 class PersonalPostgreSQLActivationStartupTests(tls.PostgreSQLTLSFixture, unittest.TestCase):
-    def test_implicit_plugin_lifecycle_uses_selected_core_and_keeps_private_migrations(self):
+    def test_implicit_plugin_lifecycle_uses_selected_core_without_private_migrations(self):
         from tests.integration.extensions.authorization.registration.test_plugin_registrations import (
             fixture_manifest,
         )
@@ -341,9 +341,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 from branespace.app.services.extensions.management.lifecycle.queries import (
     list_plugins,preflight_plugins,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    plugin_database_path,
-)
 home=Path(sys.argv[1])
 source=home/'sources'/'fixture'
 data=json.loads((source/'plugin.json').read_text())
@@ -376,7 +373,7 @@ with select_core_storage(home).conversation_storage().runtime_session(
     assert not migrations, [e.event_type for e in before]
     assert any(e.event_type=='kernel.plugin.activation.succeeded' for e in before)
     assert any('client_registration' in e.event_type for e in before)
-assert not plugin_database_path(home,plugin_id=data['id']).exists()
+assert not (home/'data'/'plugins'/data['id']/'plugin.sqlite3').exists()
 assert disable_plugin(**args).state=='disabled'
 assert enable_plugin(**args).enabled
 reactivated=activate_plugin(**args)
