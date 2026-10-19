@@ -228,7 +228,11 @@ class WindowsDesktopTests(unittest.TestCase):
         self.assertFalse(result["publication_eligible"])
         self.assertEqual(writes[0][0], self.app / "desktop/desktop_ui.py")
         self.assertEqual(writes[0][1], Path(ui.__file__).read_bytes())
-        self.assertEqual(json.loads(writes[1][1]), result)
+        self.assertEqual(writes[1][0], self.app / "desktop/desktop_text.json")
+        self.assertEqual(
+            writes[1][1], Path(ui.__file__).with_name("desktop_text.json").read_bytes()
+        )
+        self.assertEqual(json.loads(writes[2][1]), result)
         self.assertEqual(set(result["interpreters"]), {"python.exe", "pythonw.exe"})
 
     def test_preparation_refuses_existing_output_and_bad_interpreter_before_writes(self):

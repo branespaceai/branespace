@@ -217,7 +217,7 @@ class DesktopCliTests(unittest.TestCase):
 
     def test_linux_desktop_cannot_inspect_or_execute_macos_bundle_replacement(self):
         paths, _ = prepared(self, platform="linux")
-        for action in ("replacement-plan", "replace-app", "normal-update-plan", "normal-update"):
+        for action in ("replacement-plan", "replace-app"):
             output = io.StringIO()
             with (
                 self.subTest(action=action),

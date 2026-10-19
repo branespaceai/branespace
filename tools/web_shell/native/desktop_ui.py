@@ -21,6 +21,8 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from branespace.app.runtime.desktop.inputs import read_json as read_application_json
+
 STATES = frozenset(
     {
         "setup_required",
@@ -35,88 +37,13 @@ STATES = frozenset(
         "opened",
         "pairing_opened",
         "verified",
+        "package_update_repair_ready",
+        "updated",
     }
 )
-MESSAGES = {
-    "browser_pairing_required": "Finish pairing in the browser first. If the link expired, choose Pair this browser.",
-    "registration_changed": (
-        "This app does not match the registered instance. Open the matching installed "
-        "app before changing its service."
-    ),
-    "installation_changed": (
-        "The selected instance changed. Reopen its matching installed app. "
-        "Your data has been retained."
-    ),
-    "service_registration_required": (
-        "Open Branespace and enable background startup to finish setting up this instance."
-    ),
-    "service_manager_unavailable": (
-        "Your desktop login service is unavailable. Sign in through a desktop session "
-        "with the operating system’s per-user startup service, then try again."
-    ),
-    "desktop_user_required": "Open Branespace from your own non-administrator desktop session.",
-    "service_config_home_unsupported": (
-        "This instance needs the standard per-user systemd configuration location. Your"
-        " data has been retained."
-    ),
-    "service_lingering_unsupported": (
-        "This personal profile starts after login. Disable lingering for this account "
-        "or use the managed service profile."
-    ),
-    "update_selection_changed": "The app or registration changed. Review the current app update again.",
-    "update_review_required": "Finish the storage review, then explicitly resume background startup.",
-    "update_incomplete": "Complete or repair the interrupted application update before starting Branespace.",
-    "invalid_update_registration": (
-        "The saved update record could not be verified. Repair the update before starting Branespace."
-    ),
-    "invalid_app_bundle": "This app is incomplete. Restore or reinstall the complete Branespace application.",
-    "app_runtime_unavailable": (
-        "The bundled Python runtime is unavailable. Restore or reinstall the complete application."
-    ),
-    "app_plugin_catalog_unavailable": (
-        "Required starter plugins are missing. Restore or reinstall the complete application."
-    ),
-    "instance_path_too_long": (
-        "Choose an instance folder closer to your home folder so its local service connection fits."
-    ),
-    "service_start_unverified": "Startup could not be confirmed. Refresh the status before trying another action.",
-    "service_stop_unverified": "Shutdown could not be confirmed. Refresh the status before trying another action.",
-    "service_operation_unverified": (
-        "The operation could not be confirmed. Refresh the status before trying another action."
-    ),
-    "package_registration_unavailable": (
-        "The package's startup registration store is unavailable. Repair the package installation."
-    ),
-    "package_registration_incomplete": (
-        "Background startup setup was interrupted. Choose Finish enabling background startup "
-        "to continue. Your instance data has been retained."
-    ),
-    "package_registration_retiring": (
-        "Background startup removal was interrupted. Choose Finish disabling background startup "
-        "to complete it. Your instance data has been retained."
-    ),
-    "operation_unverified": (
-        "The operation could not be confirmed. It has not been repeated. Refresh the "
-        "status before trying another action."
-    ),
-    "recovery_limit": (
-        "Automatic recovery has stopped. Choose Open Branespace to try again. Your "
-        "instance data has been retained."
-    ),
-    "runtime_recovery_failed": (
-        "Automatic recovery has stopped. Choose Open Branespace to try again. Your "
-        "instance data has been retained."
-    ),
-    "interrupted_start": "Background startup was interrupted. Choose Open Branespace to start this instance again.",
-    "plugin_preparation_failed": (
-        "Plugin setup could not finish. Check the plugin's activation status before trying again."
-    ),
-}
-GENERIC_ERROR = (
-    "Branespace could not complete the operation. Check its app files and saved "
-    "database. Use Review storage if a database update is needed. Your data has "
-    "been retained."
-)
+_TEXT = read_application_json(Path(__file__).with_name("desktop_text.json"))
+MESSAGES = _TEXT["messages"]
+GENERIC_ERROR = _TEXT["generic_error"]
 SESSION_ENV = frozenset(
     {
         "DISPLAY",
@@ -146,6 +73,8 @@ ACTIONS = frozenset(
         "pair",
         "storage-review",
         "update-review",
+        "package-repair-plan",
+        "package-repair",
     }
 )
 
@@ -255,7 +184,9 @@ class NativeCommands:
             str(home),
         ]
         if expected_update is not None:
-            if action != "update-review" or not re.fullmatch(r"[0-9a-f]{64}", expected_update):
+            if action not in {"update-review", "package-repair"} or not re.fullmatch(
+                r"[0-9a-f]{64}", expected_update
+            ):
                 raise ValueError("Invalid update selection")
             command.extend(["--expected-update", expected_update])
         environment = {name: os.environ[name] for name in SESSION_ENV if name in os.environ}
@@ -284,11 +215,11 @@ class NativeCommands:
             **options,
         )
 
-    def request(self, action: str, home: Path, *, timeout=120) -> dict:
+    def request(self, action: str, home: Path, *, timeout=120, expected_update=None) -> dict:
         """Bound output and waiting; an uncertain operation is never retried."""
         process = None
         try:
-            process = self.spawn(action, home)
+            process = self.spawn(action, home, expected_update=expected_update)
             deadline = time.monotonic() + timeout
             raw = read_response(process, deadline)
             process.wait(timeout=max(0.01, deadline - time.monotonic()))
@@ -471,21 +402,25 @@ class DesktopWindow:
         pending = self.busy or self.closing
         initializing = self.state in {"loading", "starting", "setting_up", "reviewing_storage"}
         ready = self.state in {"foreground", "prepared"}
+        interrupted = self.reason in {"update_incomplete", "invalid_update_registration"}
         allowed = {
             "open": not initializing
+            and not interrupted
             and self.state not in {"app_update_required", "update_review_required"}
             and self.reason
             not in {"package_registration_incomplete", "package_registration_retiring"},
             "enable": ready,
             "disable": self.background_registered
             and not initializing
+            and not interrupted
             and self.state != "app_update_required",
             "pair": self.state in {"running", "foreground"},
             "stop": self.state in {"running", "foreground", "starting"}
             or self.foreground is not None,
             "choose": self.foreground is None,
-            "storage": not initializing and self.state != "app_update_required",
-            "update": self.state == "app_update_required" and self.expected_update is not None,
+            "storage": not initializing and not interrupted and self.state != "app_update_required",
+            "update": self.package_repair_available()
+            or (self.state == "app_update_required" and self.expected_update is not None),
             "refresh": True,
         }
         for key, button in self.buttons.items():
@@ -505,10 +440,15 @@ class DesktopWindow:
             if self.reason == "package_registration_retiring"
             else "Disable background startup…"
         )
+        self.buttons["update"].configure(
+            text="Repair interrupted update…"
+            if self.package_repair_available()
+            else "Review app update…"
+        )
         for key, visible in (
             ("enable", ready),
             ("disable", self.background_registered and self.state != "app_update_required"),
-            ("update", self.state == "app_update_required"),
+            ("update", self.state == "app_update_required" or self.package_repair_available()),
             ("storage", self.state != "app_update_required"),
         ):
             self.buttons[key].grid() if visible else self.buttons[key].grid_remove()
@@ -596,11 +536,11 @@ class DesktopWindow:
         self.polling = True
         self._request("status", "status")
 
-    def _request(self, action, kind):
+    def _request(self, action, kind, *, expected_update=None):
         home, epoch = self.home, self.epoch
 
         def work():
-            reply = self.commands.request(action, home)
+            reply = self.commands.request(action, home, expected_update=expected_update)
             self.results.put((kind, epoch, reply))
 
         threading.Thread(target=work, daemon=True).start()
@@ -612,6 +552,10 @@ class DesktopWindow:
             if kind == "status":
                 self.polling = False
             if epoch != self.epoch:
+                continue
+            if kind == "package-repair-plan":
+                self.busy = False
+                self.finish_package_review(reply)
                 continue
             if kind == "close":
                 self.busy = False
@@ -700,7 +644,7 @@ class DesktopWindow:
         self.epoch += 1
         self.busy = True
         self.render()
-        kind = "disable" if action == "disable" else "action"
+        kind = action if action in {"disable", "package-repair-plan"} else "action"
         if action == "stop" and sys.platform == "win32" and self.foreground is not None:
             kind = "foreground-stop"
         self._request(action, kind)
@@ -783,6 +727,9 @@ class DesktopWindow:
             self.review("storage-review")
 
     def update(self):
+        if self.package_repair_available():
+            self.perform("package-repair-plan")
+            return
         if self.expected_update and self.confirm(
             "Review this app update?",
             (
@@ -792,6 +739,32 @@ class DesktopWindow:
             ),
         ):
             self.review("update-review", self.expected_update)
+
+    def package_repair_available(self):
+        return (
+            sys.platform == "linux"
+            and self.state == "needs_attention"
+            and self.reason == "update_incomplete"
+        )
+
+    def finish_package_review(self, reply):
+        digest = reply.get("expected_update")
+        if reply["state"] == "package_update_repair_ready" and digest:
+            if self.confirm(
+                "Finish this interrupted update?",
+                "The package files and database update are complete. Finish updating this account’s "
+                "instances and resume only those that were running before the update.",
+            ):
+                self.epoch += 1
+                self.busy = True
+                self._request("package-repair", "action", expected_update=digest)
+        elif reply["state"] != "updated":
+            self.dialogs.showerror(
+                "This update needs further recovery",
+                MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
+                parent=self.root,
+            )
+        self.refresh()
 
     def review(self, action, expected_update=None):
         if self.busy or self.closing:

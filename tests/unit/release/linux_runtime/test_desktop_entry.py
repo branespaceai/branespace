@@ -1,5 +1,6 @@
 """Desktop menu preparation and native Exec parsing, without publishing a menu item."""
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -27,10 +28,35 @@ class DesktopEntryTests(unittest.TestCase):
         command.chmod(0o700)
         self.output = self.root / "branespace.desktop"
 
+    def test_prepared_window_reads_text_through_application_input_custody(self):
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+
+        entry.install_desktop(self.application)
+        source = self.application / "desktop/desktop_ui.py"
+
+        def load():
+            spec = importlib.util.spec_from_file_location("disposable_desktop_window", source)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+
+        self.assertIn("update_incomplete", load().MESSAGES)
+        text = source.with_name("desktop_text.json")
+        text.chmod(0o666)
+        with self.assertRaises(DesktopServiceError):
+            load()
+        text.chmod(0o600)
+        retained = self.root / "retained-text.json"
+        text.rename(retained)
+        text.symlink_to(retained)
+        with self.assertRaises((OSError, DesktopServiceError)):
+            load()
+
     def test_payload_and_entry_are_private_inert_and_never_overwritten(self):
         inventory = entry.install_desktop(self.application)
-        self.assertEqual(set(inventory), {"desktop_ui.py"})
+        self.assertEqual(set(inventory), {"desktop_ui.py", "desktop_text.json"})
         self.assertEqual(inventory["desktop_ui.py"]["mode"], 0o600)
+        self.assertEqual(inventory["desktop_text.json"]["mode"], 0o600)
         launcher = self.application / "bin/branespace-desktop"
         self.assertEqual(launcher.stat().st_mode & 0o777, 0o700)
         self.assertEqual(launcher.read_bytes(), (self.application / "bin/branespace").read_bytes())

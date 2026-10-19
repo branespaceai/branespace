@@ -12409,3 +12409,126 @@ removal and other manager/OS paths remain separate. The hook intentionally refus
 reinstall/downgrade/removal until their workflows exist. No qualified application
 artifact, compatibility lock, public repository or production deployment was
 created or repinned.
+
+## R&D checkpoint: private completion after interrupted package updates (2026-10-19)
+
+This bounded slice handles a native package update whose application files,
+selected-storage admission and private selections have already completed, but
+whose ordinary-account completion was interrupted. The owning account can now
+inspect and explicitly complete its remaining registration work in a fresh
+process. The Linux desktop offers **Repair interrupted update…** and binds its
+confirmation to the exact inspected result. Successful repair does not start a
+previously stopped instance or reopen a browser. Ordinary Open, storage review
+and background removal remain unavailable while this update needs repair.
+
+Every package participant retains the original content-free public inventory
+beside its private update intent. This has the native 4096-record limit and a
+dedicated private regular-file reader; the ordinary 64 KiB service JSON limit
+is unchanged. The native receipt binds the full inventory digest; the private
+snapshot must reconstruct the exact original subset for this OS account.
+Inspection also checks the installed root-owned candidate, release admission,
+retained helper bytes, storage binding and private journals. An invalid receipt,
+pending root hold, changed inventory/helper or incomplete storage cannot be
+turned into a completed update by this path.
+
+Apply completes only unfinished private registrations, using the existing native
+compare-and-swap and held runtime/storage custody. If a process exits after
+publication, the next explicit repair reads that exact publication before
+finishing. If all instance journals completed but the account's final status
+write was lost, only that status is reconciled. Repeating an already-completed
+repair is readback. Running consumers still require their original retained or
+recoverable native holders; that package-specific running workflow has not yet
+been exercised end to end. No files or records recreate those handles.
+
+Five native scenarios passed in the existing offline two-account Linux fixture:
+fresh-process completion while the other account was already complete; changed
+inventory/helper/receipt refusal without private writes; refusal while a root
+hold remains; process exit after public registration publication; and process
+exit before the final private status write. The final group took 87.044 seconds
+and used the existing AddressSanitizer/UndefinedBehaviorSanitizer native helper.
+Release admission and loaded systemd readback remain substituted; native custody,
+SQLite stores, account separation, public records and private journals are real.
+The first negative run had an incorrect fixture-home helper; its failure and the
+corrected results are retained separately. The production repair did not change
+to accommodate that fixture mistake.
+
+The native command was:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py \
+  tests.system.package_lifecycle.test_package_repair.CompletedPackageRepairTests
+```
+
+Host checks discovered 46 tests: 40 passed and six platform-only cases skipped.
+These include the inventory's full native size, malformed/private-file checks,
+CLI boundaries, native UI protocol and Linux/Windows desktop preparation:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.system.package_lifecycle.test_package_repair.PublicPackageInventoryTests \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.release.web_shell_delivery.test_windows_desktop \
+  tests.unit.release.linux_runtime.test_desktop_entry \
+  tests.unit.release.linux_runtime.test_desktop_protocol
+```
+
+The Linux Tk window and protocol modules passed all 31 checks under Xvfb using
+the retained prepared runtime. New window cases cover inspection before
+confirmation, exact-digest dispatch, refusal, cancellation and stale replies.
+These window checks use deterministic command doubles, separately from the
+native CLI scenarios. The window's static text now lives in the adjacent
+`desktop_text.json`, copied and inventoried by both platform preparation tools,
+keeping the window source within the repository's 1000-line limit. It uses the
+existing application-input reader, including ownership, alias and size checks.
+The focused prepared-window test confirms refusal of public-write permissions
+and redirected text. The GUI copy initially retained the Mac's UID 501 and was
+correctly refused by that reader; its disposable source tree was made root-owned,
+matching the shared-package profile, before repeating the native GUI checks.
+
+```text
+docker exec --user bs-test branespace-linux-desktop-manager-rd-20261015 \
+  /usr/bin/env -i HOME=/home/bs-test PATH=/usr/bin:/bin \
+  /usr/bin/timeout --kill-after=5s 60s /usr/bin/xvfb-run -a \
+  /home/bs-test/BranespaceXft/runtime/bin/python3.14 -I -B \
+  /var/tmp/branespace-package-repair-gui-gruvz3r6/run_tests.py \
+  tests.unit.release.linux_runtime.test_desktop_protocol \
+  tests.unit.release.linux_runtime.test_desktop_window
+```
+
+The GUI container was network-isolated and has been stopped again. Native logs
+are retained as `package-repair-first-positive.log`,
+`package-repair-fixture-path-failure.log`, `package-repair-failure-cases.log` and
+`package-repair-final-native.log` under
+`/private/tmp/branespace-linux-consumers-20261019`. The staging credentials and
+the already-completed large R2 upload rehearsal were inspected without exposing
+secrets or repeating uploads. No live home, database, production deployment,
+application release artifact or compatibility lock changed.
+
+Four existing direct-update regressions passed as well: completed-receipt
+readback, partial-publication repair without repeat database admission,
+recovery before native handle dispatch, and refusal to misclassify an interrupted
+running consumer as stopped. They were selected from
+`tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests` using
+`python -B -m unittest`; the latter two needed permission for their disposable
+loopback listener after the sandbox refused binding before the scenarios began.
+The exact method names were
+`test_completed_native_and_private_receipts_are_read_without_repeating_completion`,
+`test_partial_publication_repair_does_not_repeat_database_admission`,
+`test_running_update_recovers_before_any_native_handles_were_dispatched`, and
+`test_interrupted_running_consumer_cannot_be_completed_as_previously_stopped`.
+The two focused `DesktopServiceBoundaryTests` methods named in the prior
+checkpoint also passed. Ruff lint/format, whitespace and all nine affected
+directory structure checks passed. Review corrected a stale CLI test that still
+treated Linux normal updates as macOS-only; the macOS bundle-replacement refusal
+remains covered. `package-repair-gui-final.log` and its preceding fixture-custody
+failure are retained with the native logs. Native Windows execution, a full
+installed application rehearsal and exhaustive qualification did not run.
+
+This does not implement root coordinator recovery, partially replaced files,
+interrupted database maintenance, reboot-lost running holders or the complete
+installed DNF running-service workflow. The historical root coordinator journal
+remains untouched by ordinary-account repair. APT hooks, dormant consumers,
+required-backup updates, removal and other manager/OS paths remain separate.
+This is focused R&D evidence, not release qualification; the five-part goal
+remains active.

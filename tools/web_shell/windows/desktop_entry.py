@@ -33,19 +33,22 @@ def prepare_desktop(application: Path) -> dict:
         images[name] = hashlib.sha256(raw).hexdigest()
     source = Path(__file__).parents[1] / "native/desktop_ui.py"
     contents = read_regular_input(source, label="shared desktop window source")
-    if not 0 < len(contents) <= 64 * 1024:
+    text = read_regular_input(source.with_name("desktop_text.json"), label="shared desktop text")
+    if not 0 < len(contents) <= 64 * 1024 or not 0 < len(text) <= 64 * 1024:
         raise ReleaseValidationError("Desktop window source exceeds its preparation bound")
     report = {
         "mode": "R&D Windows desktop preparation",
         "release_qualified": False,
         "publication_eligible": False,
         "desktop_source_sha256": hashlib.sha256(contents).hexdigest(),
+        "desktop_text_sha256": hashlib.sha256(text).hexdigest(),
         "interpreters": images,
     }
     directory(desktop, private=True, create=True)
     # Preserve partial output if either publication fails; do not silently repeat
     # or replace it. Native private writes retain the existing NTFS custody.
     write_bytes(desktop / "desktop_ui.py", contents)
+    write_bytes(desktop / "desktop_text.json", text)
     write_bytes(desktop / "preparation.json", (json.dumps(report, sort_keys=True) + "\n").encode())
     return report
 

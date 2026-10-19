@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -328,6 +329,83 @@ def _capture(anchor: ServicePaths, application: Path) -> tuple[RegisteredConsume
         ):
             raise DesktopServiceError("registration_changed")
     return tuple(consumers)
+
+
+def retain_package_records(path: Path, records: tuple[bytes, ...]) -> None:
+    """Retain the root-supplied public inventory for explicit same-user repair.
+
+    Its digest is bound by the native completion receipt. It contains no private
+    home, credential or executable command. Keep the native 4096-record bound
+    without widening the ordinary 64-KiB service-file reader.
+    """
+    directory(path.parent, private=True)
+    if (
+        type(records) is not tuple
+        or not 1 <= len(records) <= 4096
+        or any(
+            type(raw) is not bytes
+            or not 0 < len(raw) < 512
+            or len(raw.split(b"\n")) != 8
+            or not raw.endswith(b"\n")
+            for raw in records
+        )
+    ):
+        raise DesktopServiceError("invalid_update_registration")
+    descriptor = os.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600
+    )
+    with os.fdopen(descriptor, "wb") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        for raw in records:
+            stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    from branespace.app.runtime.desktop.bundles import sync_directory
+
+    sync_directory(path.parent)
+
+
+def read_package_records(path: Path) -> tuple[bytes, ...]:
+    directory(path.parent, private=True)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.getuid()
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_nlink != 1
+            or not 0 < before.st_size < 4096 * 512
+        ):
+            raise DesktopServiceError("unsafe_service_file")
+        records = []
+        while first := stream.readline(512):
+            raw = first + b"".join(stream.readline(512) for _ in range(6))
+            if (
+                len(records) >= 4096
+                or not 0 < len(raw) < 512
+                or len(raw.split(b"\n")) != 8
+                or not raw.endswith(b"\n")
+            ):
+                raise DesktopServiceError("invalid_update_registration")
+            records.append(raw)
+        after, named = os.fstat(stream.fileno()), path.lstat()
+        fields = (
+            "st_dev",
+            "st_ino",
+            "st_mode",
+            "st_nlink",
+            "st_size",
+            "st_mtime_ns",
+            "st_ctime_ns",
+        )
+        if any(
+            getattr(before, key) != getattr(value, key)
+            for value in (after, named)
+            for key in fields
+        ):
+            raise DesktopServiceError("registration_changed")
+    return tuple(records)
 
 
 class RegistrationSnapshot:

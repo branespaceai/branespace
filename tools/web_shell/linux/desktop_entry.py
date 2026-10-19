@@ -25,6 +25,11 @@ def install_desktop(payload: Path) -> dict:
     for source, destination, mode in (
         (Path(__file__).parents[1] / "native/desktop_ui.py", desktop / "desktop_ui.py", 0o600),
         (
+            Path(__file__).parents[1] / "native/desktop_text.json",
+            desktop / "desktop_text.json",
+            0o600,
+        ),
+        (
             payload / "bin/branespace",
             payload / "bin/branespace-desktop",
             0o700,

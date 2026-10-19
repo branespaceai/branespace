@@ -368,6 +368,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   retains the private hold; an exact already-committed publication is only read back.
   Native service continuation requires the advanced public registration before
   it may report the private update complete.
+  Explicit same-user repair can now finish that private tail after an exact native
+  completion receipt. Each participant retains the original bounded public
+  inventory privately; repair revalidates its digest, original private subset,
+  installed release, helper bytes, admitted storage and per-instance journals.
+  Inspection and application are bound by an exact review digest. Already-completed
+  instances are read back; unfinished stopped instances stay stopped. A previously
+  running instance still requires its original retained or recoverable native
+  holder, never a reconstructed PID or lock. Repair cannot repeat storage
+  maintenance, replace package files, clear a root pending hold or complete the
+  root coordinator journal. Earlier interrupted phases require separate recovery.
+  The Linux desktop exposes this bounded repair without giving ordinary Open,
+  storage review or background-startup controls authority to clear its hold.
   Exact compatible admission for the selected provider/store is delegated by
   the update action, using existing exclusion and canonical receipts after known
   forward-maintenance and backup/recovery prerequisites. Other maintenance,

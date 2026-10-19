@@ -159,12 +159,19 @@ class DesktopProtocolTests(unittest.TestCase):
     def test_unknown_actions_and_mismatched_update_tokens_never_spawn(self):
         commands = ui.NativeCommands(Path("/app"), Path("/user"))
         with patch.object(ui.subprocess, "Popen") as spawn:
-            for action, digest in (("delete", None), ("open", "a" * 64), ("update-review", "bad")):
+            for action, digest in (
+                ("delete", None),
+                ("open", "a" * 64),
+                ("update-review", "bad"),
+                ("package-repair", "bad"),
+            ):
                 with self.subTest(action=action), self.assertRaises(ValueError):
                     commands.spawn(action, Path("/instance"), expected_update=digest)
             spawn.assert_not_called()
             commands.spawn("update-review", Path("/instance"), expected_update="a" * 64)
             self.assertEqual(spawn.call_args.args[0][-2:], ["--expected-update", "a" * 64])
+            commands.spawn("package-repair", Path("/instance"), expected_update="b" * 64)
+            self.assertEqual(spawn.call_args.args[0][-2:], ["--expected-update", "b" * 64])
 
     def run_child(self, source, *, timeout=2):
         commands = ui.NativeCommands(Path("/unused"), Path("/unused"))

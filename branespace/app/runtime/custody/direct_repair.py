@@ -8,7 +8,10 @@ private records never reconstruct those handles or authorize a replacement PID.
 from __future__ import annotations
 
 import hashlib
-from contextlib import ExitStack, nullcontext
+import os
+import re
+import sys
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
@@ -20,6 +23,7 @@ from branespace.app.runtime.desktop.files import (
     json_bytes,
     locked,
     read_json,
+    write_bytes,
 )
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
@@ -49,9 +53,11 @@ from .registration_update import (
     RegistrationUpdatePlan,
     _read,
     complete_stopped_registration_update,
+    publish_package_registration_update,
     publish_registration_update,
     reconcile_registration_origin,
 )
+from .registrations import read_package_records, registered_consumers
 from .storage import (
     admit_selected_core_update,
     inspect_selected_core_update,
@@ -137,7 +143,16 @@ def _storage_state(home):
     )
 
 
-def _plans(spec, snapshot, entries, intent, *, completed_application, exchanged):
+def _plans(
+    spec,
+    snapshot,
+    entries,
+    intent,
+    *,
+    completed_application,
+    exchanged,
+    private_registrations_sha256=None,
+):
     if type(entries) is not list or not 1 <= len(entries) == len(snapshot.consumers) <= 64:
         raise DesktopServiceError("invalid_update_registration")
     plans, scopes, current, bindings, observations, publications = [], [], [], [], [], []
@@ -157,10 +172,8 @@ def _plans(spec, snapshot, entries, intent, *, completed_application, exchanged)
         if type(was_running) is not bool:
             raise DesktopServiceError("invalid_update_registration")
         journal, native, native_state = _read(consumer.paths), None, None
-        completed_running = (
-            was_running and journal is not None and journal == {**evidence, "phase": "completed"}
-        )
-        if completed_running:
+        completed = journal is not None and journal == {**evidence, "phase": "completed"}
+        if completed:
             if not completed_application:
                 raise DesktopServiceError("application_guard_unconfirmed")
         elif was_running:
@@ -255,7 +268,13 @@ def _plans(spec, snapshot, entries, intent, *, completed_application, exchanged)
         observations.append(native)
         publications.append(publication)
     plans = tuple(plans)
-    reconcile_registration_origin(snapshot, plans, expected_sha256=intent.registrations_sha256)
+    reconcile_registration_origin(
+        snapshot,
+        plans,
+        expected_sha256=intent.registrations_sha256
+        if private_registrations_sha256 is None
+        else private_registrations_sha256,
+    )
     return plans, tuple(scopes), current, tuple(bindings), tuple(observations), tuple(publications)
 
 
@@ -515,3 +534,222 @@ def finish_pending(snapshot, pending):
         }
     except BaseException as error:
         raise update.DirectUpdateIncomplete(inspected.intent.update_id, phase) from error
+
+
+@contextmanager
+def _completed_package(anchor, spec):
+    """Inspect a finished native package transaction's unfinished private tail.
+
+    Native file completion follows each owner's storage publication. This same-user
+    recovery cannot replace files, clear a root hold or admit storage again.
+    """
+    if (
+        sys.platform != "linux"
+        or anchor.platform != "linux"
+        or os.getuid() == 0
+        or os.getuid() != os.geteuid()
+        or os.getgid() != os.getegid()
+    ):
+        raise DesktopServiceError("desktop_user_required")
+    journal = _read(anchor)
+    if journal is None:
+        raise DesktopServiceError("update_incomplete")
+    attempt = anchor.directory.parent.parent / "package-updates" / journal["update_id"]
+    directory(attempt.parent, private=True)
+    directory(attempt, private=True)
+    value, state = read_json(attempt / "intent.json"), read_json(attempt / "state.json")
+    if (
+        set(value) != {"schema", "application", "private_registrations_sha256", "registrations"}
+        or value["schema"] != "branespace.package_owner_update.v1"
+        or set(state) != {"schema", "phase"}
+        or state["schema"] != "branespace.package_owner_update_state.v1"
+        or state["phase"] not in {"selected", "completing", "restarting", "repairing", "completed"}
+        or not isinstance(value["private_registrations_sha256"], str)
+        or re.fullmatch(r"[0-9a-f]{64}", value["private_registrations_sha256"]) is None
+    ):
+        raise DesktopServiceError("invalid_application_update")
+    raw = value["application"]
+    try:
+        intent = ApplicationUpdateIntent(
+            Path(raw["application"]),
+            raw["owner"],
+            raw["update_id"],
+            raw["previous_sha256"],
+            raw["candidate_sha256"],
+            raw["registrations_sha256"],
+        )
+    except KeyError, TypeError, ValueError:
+        raise DesktopServiceError("invalid_application_update") from None
+    target = spec.compatibility_record_path.parent.parent
+    if (
+        raw != intent.payload()
+        or intent.owner not in {"apt", "dnf"}
+        or intent.update_id != journal["update_id"]
+        or target != intent.application
+        or target.lstat().st_uid != 0
+        or update.application.app_spec(target, anchor.home) != spec
+        or bundles.shared_fingerprint(target) != intent.candidate_sha256
+    ):
+        raise DesktopServiceError("replacement_changed")
+    update.verify_web_shell_release(
+        **{key: getattr(spec, key) for key in update.application.RELEASE_FILES},
+        expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+    )
+    guard = NativeApplicationGuard(attempt / "BranespacePackageGuard", intent, mode="resume")
+    guard._validate_helper()
+    with guard.helper.open("rb") as helper, update._command(target).open("rb") as installed:
+        if (
+            hashlib.file_digest(helper, "sha256").digest()
+            != hashlib.file_digest(installed, "sha256").digest()
+        ):
+            raise DesktopServiceError("replacement_changed")
+    records = read_package_records(attempt / "public-inventory")
+    with registered_consumers(anchor, target) as snapshot, guard:
+        guard.require_completed()
+        plans, scopes, current, bindings, native, publications = _plans(
+            spec,
+            snapshot,
+            value["registrations"],
+            intent,
+            completed_application=True,
+            exchanged=True,
+            private_registrations_sha256=value["private_registrations_sha256"],
+        )
+        snapshot.require_package_intent(intent, records)
+        # Package completion follows every successful private storage/selection
+        # publication. Any other state requires the installation owner's repair.
+        if any(
+            binding != plan.storage_after
+            or scope is not None
+            or publication is not None
+            or _read(consumer.paths)
+            not in (
+                {**plan.evidence(), "phase": "selected"},
+                {**plan.evidence(), "phase": "completed"},
+            )
+            for consumer, plan, scope, binding, publication in zip(
+                snapshot.consumers, plans, scopes, bindings, publications, strict=True
+            )
+        ):
+            raise DesktopServiceError("update_storage_recovery_required")
+        digest = hashlib.sha256(json_bytes({"intent": value, "current": current})).hexdigest()
+        pending = _Repair(
+            update._Inspection(intent, plans, scopes, target),
+            attempt,
+            True,
+            digest,
+            bindings,
+            native,
+            tuple(entry["migration_digest"] for entry in value["registrations"]),
+            "resume",
+            publications,
+        )
+        yield snapshot, pending, records, guard
+
+
+def _package_phase(attempt, phase):
+    value = {"schema": "branespace.package_owner_update_state.v1", "phase": phase}
+    if read_json(attempt / "state.json") != value:
+        write_bytes(attempt / "state.json", json_bytes(value), replace=True)
+
+
+def repair_completed_package_update(anchor, spec, *, expected_update=None, apply=False):
+    """Explicit same-user reconciliation after native package completion.
+
+    Inspection is read-only. Apply binds that observation, completes only the
+    unfinished private publications, and resumes only retained running holders.
+    Completed consumers are read back, never restarted a second time.
+    """
+    with _completed_package(anchor, spec) as (snapshot, pending, records, guard):
+        inspected = pending.inspection
+        unfinished = tuple(
+            _read(consumer.paths)["phase"] != "completed" for consumer in snapshot.consumers
+        )
+        observation = {
+            "state": "package_update_repair_ready" if any(unfinished) else "updated",
+            "expected_update": pending.digest,
+            "update_id": inspected.intent.update_id,
+            "instances": len(inspected.plans),
+            "running_instances": sum(item is not None for item in pending.native),
+        }
+        if not apply:
+            return observation
+        if expected_update != pending.digest:
+            raise DesktopServiceError("update_selection_changed")
+        try:
+            if not any(unfinished):
+                _package_phase(pending.attempt, "completed")
+                return {**observation, "restarted_instances": 0}
+            with ExitStack() as stack:
+                storage, runtimes, runners, received, observations = {}, {}, {}, {}, {}
+                for consumer, plan, native, needed in zip(
+                    snapshot.consumers, inspected.plans, pending.native, unfinished, strict=True
+                ):
+                    if not needed:
+                        continue
+                    home = consumer.paths.home
+                    if plan.was_running:
+                        state = update._observe_native_custody(native)
+                        acquire = {
+                            "retained": receive_native_update_custody,
+                            "recoverable": recover_native_update_custody,
+                        }.get(state)
+                        if acquire is None:
+                            raise DesktopServiceError("update_running_repair_required")
+                        received[home] = stack.enter_context(acquire(native))
+                        directory_fd, _, storage_fd, _, _, _ = received[home].descriptors
+                        storage[home] = stack.enter_context(
+                            borrow_native_storage_maintenance(
+                                home,
+                                directory=directory_fd,
+                                descriptor=storage_fd,
+                            )
+                        )
+                        observations[home] = native
+                    else:
+                        runners[home] = stack.enter_context(ExitStack())
+                        runners[home].enter_context(
+                            locked(consumer.paths.directory / "runner.lock")
+                        )
+                        runtimes[home] = stack.enter_context(_acquire_installed_runtime_lock(home))
+                        storage[home] = stack.enter_context(
+                            personal_storage_maintenance(home, require_existing=True)
+                        )
+                snapshot.require_current()
+                guard.require_completed()
+                _package_phase(pending.attempt, "repairing")
+                for plan, needed in zip(inspected.plans, unfinished, strict=True):
+                    if not needed:
+                        continue
+                    home = plan.after.spec.app_home
+                    if _storage_state(home) != (plan.storage_after, None):
+                        raise DesktopServiceError("storage_selection_changed")
+                    publish_package_registration_update(
+                        snapshot,
+                        plan,
+                        custody=storage[home],
+                        application_guard=guard,
+                        package_records=records,
+                    )
+                    if not plan.was_running:
+                        runners[home].close()
+                        complete_stopped_registration_update(
+                            snapshot,
+                            plan,
+                            custody=storage[home],
+                            runtime_custody=runtimes[home],
+                            application_guard=guard,
+                            package_records=records,
+                        )
+                update._restart(received, observations, inspected.intent)
+                snapshot.require_current()
+                guard.require_completed()
+                if any(
+                    _read(consumer.paths) != {**plan.evidence(), "phase": "completed"}
+                    for consumer, plan in zip(snapshot.consumers, inspected.plans, strict=True)
+                ):
+                    raise DesktopServiceError("update_incomplete")
+                _package_phase(pending.attempt, "completed")
+            return {**observation, "state": "updated", "restarted_instances": len(received)}
+        except BaseException as error:
+            raise update.DirectUpdateIncomplete(inspected.intent.update_id, "repairing") from error

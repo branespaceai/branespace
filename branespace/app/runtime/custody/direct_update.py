@@ -68,6 +68,7 @@ from .registrations import (
     _package_owner_records,
     registered_consumers,
     registered_package_consumers,
+    retain_package_records,
 )
 from .storage import (
     SelectedStorageUpdateScope,
@@ -329,6 +330,7 @@ class _PackageOwnerUpdate:
         with self.helper.open("rb") as stream:
             os.fsync(stream.fileno())
         self._unchanged()
+        retain_package_records(self.attempt / "public-inventory", records)
         write_bytes(
             self.attempt / "intent.json",
             json_bytes(

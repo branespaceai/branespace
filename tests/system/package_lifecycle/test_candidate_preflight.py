@@ -98,7 +98,8 @@ def candidate_fixture(resources, operation):
                 shared.require_active()
         assert runner.read_state(paths)["state"] == "stopped"
         return 0
-    assert operation in {"--package-owner-preflight", "--package-owner-update"}
+    repairing = operation.startswith("repair:")
+    assert repairing or operation in {"--package-owner-preflight", "--package-owner-update"}
     assert not any(key in os.environ for key in ("PYTHONPATH", "BRANE_PRIVATE_SENTINEL"))
     status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
     assert all(int(status[key], 16) == 0 for key in ("CapInh", "CapPrm", "CapEff", "CapAmb"))
@@ -145,6 +146,10 @@ def candidate_fixture(resources, operation):
             side_effect=AssertionError("Read-only inspection cannot change services"),
         ),
     ):
+        if repairing:
+            from .test_package_repair import repair_fixture
+
+            return repair_fixture(resources, home, operation)
         if operation == "--package-owner-update":
             if (
                 mode in {"second-prepare-error", "second-publish-error", "second-finish-error"}
@@ -223,7 +228,7 @@ class PackageCandidateFixture(NativePackageFixture):
         shutil.rmtree(paths.directory, ignore_errors=True)
         shutil.rmtree(home, ignore_errors=True)
 
-    def probe(self, operation, *, uid=65534):
+    def probe(self, operation, *, uid=65534, expected_returncode=0):
         if operation == "prepare":
             self.addCleanup(self.cleanup_instance, uid)
         result = subprocess.run(
@@ -243,7 +248,7 @@ class PackageCandidateFixture(NativePackageFixture):
             capture_output=True,
             timeout=15,
         )
-        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.returncode, expected_returncode, result.stderr.decode())
         self.assertEqual((result.stdout, result.stderr), (b"", b""))
 
     def preflight(self, candidate=None, *, uid=0):

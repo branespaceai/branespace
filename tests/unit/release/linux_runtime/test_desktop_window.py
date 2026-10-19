@@ -38,11 +38,17 @@ class DesktopWindowTests(unittest.TestCase):
         self.commands = Mock(spec=ui.NativeCommands)
         self.commands.spawn.side_effect = lambda *a, **kw: Child()
         self.requests = []
+        self.update_selections = []
+
+        def request(window, action, kind, *, expected_update=None):
+            self.requests.append((action, kind, window.epoch))
+            self.update_selections.append(expected_update)
+
         self.enterContext(
             patch.object(
                 ui.DesktopWindow,
                 "_request",
-                lambda window, action, kind: self.requests.append((action, kind, window.epoch)),
+                request,
             )
         )
         self.window = ui.DesktopWindow(
@@ -103,6 +109,44 @@ class DesktopWindowTests(unittest.TestCase):
         self.deliver("running", start_at_login=True)
         self.assertEqual([r[0] for r in self.requests].count("open"), 1)
         self.commands.spawn.assert_not_called()
+
+    def test_package_repair_requires_inspection_and_passes_the_exact_reviewed_update(self):
+        self.deliver("needs_attention", reason="update_incomplete", background_registered=True)
+        self.assertEqual(self.window.buttons["update"].cget("text"), "Repair interrupted update…")
+        for key in ("open", "storage", "disable"):
+            self.assertTrue(self.window.buttons[key].instate(["disabled"]))
+        self.window.buttons["update"].invoke()
+        self.assertEqual(self.requests[-1][0], "package-repair-plan")
+        self.window.dialogs.askokcancel.assert_not_called()
+        self.deliver(
+            "package_update_repair_ready", kind="package-repair-plan", expected_update="a" * 64
+        )
+        self.assertEqual(self.requests[-1][0], "package-repair")
+        self.assertEqual(self.update_selections[-1], "a" * 64)
+        self.deliver("updated", kind="action")
+        self.deliver("stopped", background_registered=True, start_at_login=True)
+        self.commands.spawn.assert_not_called()
+        self.assertNotIn("open", [request[0] for request in self.requests])
+
+    def test_package_repair_refusal_cancellation_and_stale_reply_never_apply(self):
+        self.deliver("needs_attention", reason="update_incomplete")
+        self.window.update()
+        self.deliver(
+            "needs_attention", kind="package-repair-plan", reason="application_guard_unconfirmed"
+        )
+        self.window.dialogs.showerror.assert_called_once()
+        self.window.update()
+        self.window.dialogs.askokcancel.return_value = False
+        self.deliver(
+            "package_update_repair_ready", kind="package-repair-plan", expected_update="a" * 64
+        )
+        self.deliver(
+            "package_update_repair_ready",
+            kind="package-repair-plan",
+            epoch=self.window.epoch - 1,
+            expected_update="b" * 64,
+        )
+        self.assertNotIn("package-repair", [request[0] for request in self.requests])
 
     def test_enable_handoff_finishes_without_stopping_the_background_service(self):
         self.deliver("setup_required", start_at_login=False)

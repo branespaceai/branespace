@@ -6,7 +6,7 @@ import json
 import signal
 from pathlib import Path
 
-from branespace.app.runtime.custody import direct_update, personal_backup
+from branespace.app.runtime.custody import direct_repair, direct_update, personal_backup
 from branespace.app.runtime.desktop import application, management, replacement, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.selection import paths_for
@@ -34,6 +34,7 @@ _REASONS = frozenset(
         "foreground_runtime_active",
         "service_registration_required",
         "update_selection_changed",
+        "update_registration_changed",
         "update_review_required",
         "update_incomplete",
         "invalid_update_registration",
@@ -79,6 +80,8 @@ def register_app_parser(commands, *, add_home_argument) -> None:
             "replace-app",
             "normal-update-plan",
             "normal-update",
+            "package-repair-plan",
+            "package-repair",
             "backup",
         ),
     )
@@ -118,6 +121,13 @@ def run_app_command(args) -> int:
             result = direct_update.inspect_update(paths, spec)
         elif args.action == "normal-update":
             result = direct_update.apply_update(paths, spec, expected_update=args.expected_update)
+        elif args.action in {"package-repair-plan", "package-repair"}:
+            result = direct_repair.repair_completed_package_update(
+                paths,
+                spec,
+                expected_update=args.expected_update,
+                apply=args.action == "package-repair",
+            )
         elif args.action == "status":
             result = application.observation(paths, spec)
         elif args.action in {"open", "storage-review", "update-review"}:
@@ -184,7 +194,7 @@ def run_app_command(args) -> int:
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except KeyboardInterrupt:
-        if args.action == "normal-update":
+        if args.action in {"normal-update", "package-repair"}:
             print('{"state":"needs_attention","reason":"update_incomplete"}')
             return 1
         if args.action == "backup":
