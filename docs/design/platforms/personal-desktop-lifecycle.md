@@ -12293,3 +12293,119 @@ substituted. It does not establish an installed hook, running-service update,
 public repository, cryptographic freshness or release qualification. The next
 implementation is the installed native manager integration and its interruption
 recovery, within the existing approved update boundary.
+
+## R&D checkpoint: installed DNF5 hook and RPM composition (2026-10-19)
+
+DNF now loads the native Branespace integration from the files owned by the
+installed RPM: `/usr/lib64/libdnf5/plugins/branespace-rd.so` and
+`/etc/dnf/libdnf5-plugins/branespace-rd.conf`. The test supplies no alternate
+plugin path, hook implementation or transaction-coordinate file. The integration
+derives the exact package selection from DNF, verifies that the configured
+repository and package signature checks are enabled, stages the authenticated
+RPM and retains the native coordinator across DNF's transaction callbacks.
+Only that coordinator contacts the private ordinary-account participants.
+
+The native manager session copies the installed helper into a new root-private
+control directory outside both application trees. It binds the old and staged
+fingerprints, uses fixed arguments and a clean environment, and retains ownership
+of its bounded child process. Completion checks the native RPM database and
+installed integration bytes before publishing the existing application receipt.
+No privileged Python reads private instance data. An uncertain phase is not
+redispatched, and loss of the manager connection retains applicable holds.
+
+The initial installed-hook run exposed Fedora's default `nodocs` transaction
+option. The hook now permits that option while staging rejects optional RPM
+documentation entries, so it cannot omit any selected application file. Other
+nonordinary flags, including `noscripts`, remain rejected. Failed staging stays
+private. Missing integration files or a configuration that disables the hook
+also fail before owner preparation.
+
+The ordinary unprivileged R&D RPM builder now compiles and packages the hook,
+records `dnf_plugin_sha256`, and includes ELF loader requirements obtained from
+the native `rpmdeps` reader. The current R&D package requires DNF/libdnf5
+5.4.6.0 or newer and RPM libraries 6.0.2 or newer, plus the actual linked library
+and symbol requirements. These are build dependencies, not qualification claims
+for untested distributions or future ABI changes. Package inspection and staging
+repository preparation require `--expected-dnf-plugin-sha256` for RPMs. Inspection
+streams the archive, privately spools only the digest-verified library for native
+dependency reading, and compares the complete archive/dependency selection.
+It never loads that library. The application payload remains separately pinned.
+
+Composition review also caught the first-install initializer being inappropriate
+during a held update. The RPM postinstall script now initializes the public
+consumer registry only when RPM reports first install; the update path leaves
+existing registrations to the retained coordinator. The actual generated script
+is included in the installed-hook update tests.
+
+Focused verification used the existing disposable Fedora 44 aarch64 container
+with DNF 5.4.6.0 and RPM 6.0.2. All six installed-hook methods passed: busy-owner
+postponement followed by a fresh successful two-account update; failed RPM
+replacement retaining both private holds; unsigned repository rejection;
+unsigned package rejection; disabled signature checking/unsafe flags rejected
+before staging; and changed installed configuration retaining the hold. The
+positive, RPM-failure and changed-configuration methods were rerun after the
+final native linkage and postinstall changes, together with four initial-hook
+tests, and all seven passed in 58.254 seconds.
+
+The final lifecycle group and local commands were:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_dnf_postpones_busy_owner_then_completes_both_accounts \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_rpm_failure_after_preparation_retains_the_native_and_private_holds \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_replaced_dnf_configuration_keeps_the_application_hold \
+  tests.system.package_lifecycle.test_initial_package.InitialPackageHookTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_rpm_stage_sanitized.py \
+  tests.system.package_managers.test_dnf_candidate.RpmStageTests.test_dnf_integration_requires_both_fixed_files_and_the_enabled_configuration
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.release.web_shell_delivery.test_linux_package
+```
+
+The bounded host runners insert `/core` explicitly under isolated Python, set
+`BRANESPACE_DISPOSABLE_PACKAGE_TEST=1`, and retain output. The native lifecycle
+and extraction fixtures run as root with synthetic accounts. The separate RPM
+preparation command uses `docker exec --user 65534:65534` and the same environment,
+with `/usr/bin/timeout --kill-after=5s 160s /usr/bin/python3.14 -I -B`; its `-c`
+entry inserts `/core` and selects
+`tests.unit.release.web_shell_delivery.test_linux_package.LinuxPackagePreparationTests.test_native_rpm_includes_exact_installed_dnf_hook`
+through `unittest.main`. The methods were selected in bounded
+groups rather than an exhaustive product suite. Local package tests ran 41
+methods: 39 passed and two native-only methods skipped. The new RPM preparation
+method passed separately in its native ordinary-user environment, including a
+wrong-hook-digest rejection. Native extraction tests used AddressSanitizer and
+UndefinedBehaviorSanitizer; eleven methods passed before the final integration
+case was added. That final method passed separately and checks valid, incomplete
+and disabled hook payloads. Ruff, formatting, diff and affected-directory
+structure checks passed.
+The two focused architecture methods
+`DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate`
+and `DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership`
+also passed through `python -B -m unittest` in
+`tests.architecture.application.test_desktop_service_boundary`.
+The native package-manager tests now live in `tests/system/package_managers`;
+older checkpoint commands above record their historical paths.
+
+Private temporary evidence is under
+`/private/tmp/branespace-linux-consumers-20261019/`: the initial failed run
+`dnf-installed-first-failure.log`, the five negative scenarios
+`dnf-installed-failure-cases.log`, final lifecycle output
+`dnf-installed-final-lifecycle.log`, final package preparation
+`dnf-rpm-preparation-final.log`, and extraction sanitizer logs. Native preparation
+also retains its private build/inspection workspace inside the disposable
+container. No staging or production signing credential was used.
+Final readback found no surviving test processes, installed `branespace-rd`,
+installed hook/configuration, consumer registry or pending hold at the fixture's
+system paths. The disposable container was stopped with retained workspaces intact.
+
+This closes the installed DNF hook and R&D RPM composition slice, not the normal
+update feature as a whole. Application release admission and loaded-unit
+readback remain substituted in the two-account fixture; its private SQLite
+storage, journals, consumer records and native custody are real. Running-service
+updates, interrupted-update repair, dormant consumers, required-backup updates,
+removal and other manager/OS paths remain separate. The hook intentionally refuses
+reinstall/downgrade/removal until their workflows exist. No qualified application
+artifact, compatibility lock, public repository or production deployment was
+created or repinned.

@@ -177,6 +177,52 @@ class LinuxArchiveInspectionTests(unittest.TestCase):
         )
         inspect_cpio(self.cpio(), self.expected)
 
+    def test_native_hook_uses_exact_digest_with_bounded_streaming(self):
+        expected = {name: dict(row) for name, row in self.expected.items()}
+        expected["bin/app"].pop("size")
+        expected["bin/app"]["maximum_size"] = 16 * 1024 * 1024
+        inspect_cpio(self.cpio(), expected)
+        expected["bin/app"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ReleaseValidationError, "file bytes differ"):
+            inspect_cpio(self.cpio(), expected)
+        expected["bin/app"]["maximum_size"] = len(self.data) - 1
+        with self.assertRaisesRegex(ReleaseValidationError, "metadata differs"):
+            inspect_cpio(self.cpio(), expected)
+
+    def test_rpm_selection_requires_an_explicit_hook_and_fixed_configuration(self):
+        from tools.web_shell.package_linux import dnf_build
+
+        for digest in (None, "", "unknown", "A" * 64):
+            with self.subTest(digest=digest), self.assertRaises(ReleaseValidationError):
+                inspection.payload_selection({}, debian=False, expected_dnf_plugin_sha256=digest)
+        with self.assertRaises(ReleaseValidationError):
+            inspection.payload_selection({}, debian=True, expected_dnf_plugin_sha256="a" * 64)
+        expected = inspection.payload_selection(
+            {}, debian=False, expected_dnf_plugin_sha256="a" * 64
+        )
+        self.assertEqual(expected[str(dnf_build.PLUGIN.relative_to("/"))]["sha256"], "a" * 64)
+        self.assertEqual(
+            expected[str(dnf_build.CONFIGURATION.relative_to("/"))],
+            inspection._bytes_record(dnf_build.configuration("branespace-rd").encode()),
+        )
+
+    def test_native_hook_dependency_rows_cannot_inject_package_directives(self):
+        from tools.web_shell.package_linux import dnf_build
+
+        good = b"libdnf5.so.2()(64bit)\nlibc.so.6(GLIBC_2.38)(64bit)\nrtld(GNU_HASH)\n"
+        with patch.object(dnf_build, "run_step", return_value=good):
+            self.assertEqual(
+                dnf_build.rpm_requirements(Path("fixture"), workspace=Path("unused")),
+                tuple(sorted(good.decode().splitlines())),
+            )
+        for data in (b"", b"other-package\n", b"%post\n", good + b"Requires: shell\n", good * 44):
+            with (
+                self.subTest(data=data[:40]),
+                patch.object(dnf_build, "run_step", return_value=data),
+                self.assertRaisesRegex(ReleaseValidationError, "loader requirements"),
+            ):
+                dnf_build.rpm_requirements(Path("fixture"), workspace=Path("unused"))
+
     def test_duplicate_missing_extra_and_changed_payloads_are_refused(self):
         for build, inspect in ((self.tar, inspect_tar), (self.cpio, inspect_cpio)):
             for parameters in (
@@ -668,6 +714,19 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         with self.assertRaises(ReleaseValidationError):
             package.coordinates(self.app)
 
+    def test_rpm_update_does_not_reinitialize_the_held_consumer_registry(self):
+        for argument, status in (("2", 0), ("0", 1), ("3", 1), ("", 1)):
+            with self.subTest(argument=argument):
+                result = subprocess.run(
+                    ["/bin/sh", "-s", "--", argument],
+                    input=package.rpm_postinstall(),
+                    text=True,
+                    capture_output=True,
+                    timeout=3,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.stdout + result.stderr, "")
+
     def test_mismatched_release_and_inconsistent_architecture_refused(self):
         self.write("desktop.json", b"{}")
         with self.assertRaises(ReleaseValidationError):
@@ -686,6 +745,47 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         self.assertFalse(result["release_admission_executed"])
         self.assertEqual(result["application_sha256"], self.digest)
         self.assertEqual(json.loads((self.output / "preparation.json").read_text()), result)
+
+    @unittest.skipUnless(
+        os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"
+        and sys.platform == "linux"
+        and os.getuid() != 0
+        and Path("/usr/bin/rpmbuild").is_file(),
+        "explicit disposable unprivileged native RPM build only",
+    )
+    def test_native_rpm_includes_exact_installed_dnf_hook(self):
+        from tools.web_shell.package_linux import dnf_build
+
+        # Retain native preparation/inspection diagnostics independently of the
+        # temporary inert input, including on failure. Never install this RPM.
+        retained = Path(tempfile.mkdtemp(prefix="brane-rpm-hook-package-", dir="/var/tmp"))
+        print(f"Disposable RPM hook preparation: {retained}", flush=True)
+        result = package.prepare(
+            app=self.app,
+            workspace=retained / "package",
+            expected_sha256=self.digest,
+            package_format="rpm",
+        )
+        self.assertTrue(result["dnf5_update_hook"])
+        self.assertFalse(result["package_consumer_initialization_only"])
+        for relative in (dnf_build.PLUGIN, dnf_build.CONFIGURATION):
+            path = retained / "package/extracted" / relative.relative_to("/")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        arguments = dict(
+            app=self.app,
+            artifact=Path(result["package"]),
+            package_format="rpm",
+            expected_application_sha256=self.digest,
+            expected_package_sha256=result["package_sha256"],
+            expected_dnf_plugin_sha256=result["dnf_plugin_sha256"],
+        )
+        inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
+        self.assertEqual(inspected["dnf_plugin_sha256"], result["dnf_plugin_sha256"])
+        self.assertFalse(inspected["publication_eligible"])
+        arguments["expected_dnf_plugin_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ReleaseValidationError, "file bytes differ"):
+            inspection.inspect_package(workspace=retained / "wrong-hook", **arguments)
+        self.assertTrue((retained / "wrong-hook/failure.json").is_file())
 
     def test_native_archive_payload_mutation_is_detected_and_retained(self):
         def corrupt(*args):

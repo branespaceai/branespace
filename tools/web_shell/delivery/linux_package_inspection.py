@@ -1,7 +1,9 @@
-"""Inspect selected native package bytes without extracting or executing payloads.
+"""Inspect selected native package bytes without installing or executing payloads.
 
 This closes archive-to-application identity for the Linux repository publisher.
 It does not sign, publish, qualify a release, or replace installed-release admission.
+The exact digest-verified DNF library is spooled privately for native ELF dependency
+inspection. No archive path is used as an extraction destination.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
 from tools.web_shell.delivery.linux_package_payload import MAX_BYTES, inventory, inventory_digest
 from tools.web_shell.native.commands import run_step
+from tools.web_shell.package_linux import dnf_build
 
 
 def _reject(message: str) -> None:
@@ -68,6 +71,7 @@ def _entry(
     expected: dict,
     seen: set[str],
     link: str | None = None,
+    copy_to: BinaryIO | None = None,
 ) -> str | None:
     name = _name(name)
     if name in seen or name not in expected:
@@ -92,7 +96,10 @@ def _entry(
         if link != wanted["link"]:
             _reject("Native package link target differs")
         return None
-    if kind != "file" or mode != wanted["mode"] or size != wanted["size"]:
+    size_matches = (
+        size == wanted["size"] if "size" in wanted else 0 < size <= wanted["maximum_size"]
+    )
+    if kind != "file" or mode != wanted["mode"] or not size_matches:
         _reject("Native package file metadata differs")
     sha256 = hashlib.sha256()
     md5 = hashlib.md5(usedforsecurity=False)  # Debian installed-file convention only.
@@ -101,6 +108,8 @@ def _entry(
         data = _read(stream, min(remaining, 1024 * 1024))
         sha256.update(data)
         md5.update(data)
+        if copy_to is not None:
+            copy_to.write(data)
         remaining -= len(data)
     if sha256.hexdigest() != wanted["sha256"]:
         _reject("Native package file bytes differ")
@@ -178,7 +187,9 @@ def inspect_tar(stream: BinaryIO, expected: dict) -> dict[str, str]:
     return checksums
 
 
-def inspect_cpio(stream: BinaryIO, expected: dict) -> None:
+def inspect_cpio(
+    stream: BinaryIO, expected: dict, *, capture: tuple[str, BinaryIO] | None = None
+) -> None:
     """Read the RPM newc profile, rejecting links/special files outside the selection."""
     seen: set[str] = set()
     while True:
@@ -215,6 +226,7 @@ def inspect_cpio(stream: BinaryIO, expected: dict) -> None:
             size=size,
             expected=expected,
             seen=seen,
+            copy_to=capture[1] if capture is not None and _name(name) == capture[0] else None,
         )
         if any(_read(stream, -size % 4)):
             _reject("Native cpio contains nonzero payload padding")
@@ -226,7 +238,19 @@ def _bytes_record(contents: bytes, mode: int = 0o644) -> dict:
     return {"sha256": hashlib.sha256(contents).hexdigest(), "size": len(contents), "mode": mode}
 
 
-def payload_selection(selected: dict, *, debian: bool) -> dict:
+def payload_selection(
+    selected: dict, *, debian: bool, expected_dnf_plugin_sha256: str | None = None
+) -> dict:
+    if (
+        debian
+        and expected_dnf_plugin_sha256 is not None
+        or not debian
+        and (
+            not isinstance(expected_dnf_plugin_sha256, str)
+            or re.fullmatch(r"[0-9a-f]{64}", expected_dnf_plugin_sha256) is None
+        )
+    ):
+        _reject("Select the exact built DNF hook digest for RPM packages only")
     result = {
         (package.TARGET.relative_to("/") / name).as_posix(): record
         for name, record in selected.items()
@@ -241,6 +265,15 @@ def payload_selection(selected: dict, *, debian: bool) -> dict:
                 name: {"directory": True, "mode": 0o755}
                 for name in (".", "opt", "usr", "usr/bin", "usr/share", "usr/share/applications")
             }
+        )
+    else:
+        result[str(dnf_build.PLUGIN.relative_to("/"))] = {
+            "sha256": expected_dnf_plugin_sha256,
+            "maximum_size": dnf_build.MAX_PLUGIN_BYTES,
+            "mode": 0o644,
+        }
+        result[str(dnf_build.CONFIGURATION.relative_to("/"))] = _bytes_record(
+            dnf_build.configuration("branespace-rd").encode()
         )
     return result
 
@@ -312,7 +345,11 @@ def _spool(command: list[str], workspace: Path, label: str, maximum: int) -> Pat
 
 
 def _payload(command: list[str], workspace: Path, label: str, expected: dict) -> Path:
-    maximum = sum(row.get("size", 4096) for row in expected.values()) + len(expected) * 8192 + 10240
+    maximum = (
+        sum(row.get("size", row.get("maximum_size", 4096)) for row in expected.values())
+        + len(expected) * 8192
+        + 10240
+    )
     return _spool(command, workspace, label, maximum)
 
 
@@ -350,7 +387,9 @@ def _rpm_files(stream: BinaryIO, expected: dict) -> None:
         _reject("Native RPM header omits selected paths")
 
 
-def _rpm_header(artifact: Path, workspace: Path, facts: dict, expected: dict) -> None:
+def _rpm_header(
+    artifact: Path, workspace: Path, facts: dict, expected: dict, native_requires: tuple[str, ...]
+) -> None:
     def query(option: str, label: str) -> str:
         return (
             run_step(
@@ -416,7 +455,7 @@ def _rpm_header(artifact: Path, workspace: Path, facts: dict, expected: dict) ->
         _rpm_files(stream, expected)
     wanted = {
         entry
-        for line in package.rpm_spec(facts).splitlines()
+        for line in package.rpm_spec(facts, native_requires).splitlines()
         if line.startswith("Requires: ")
         for entry in line.removeprefix("Requires: ").split(", ")
     }
@@ -441,6 +480,7 @@ def inspect_package(
     package_format: str,
     expected_application_sha256: str,
     expected_package_sha256: str,
+    expected_dnf_plugin_sha256: str | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         _reject("Inspect native packages as an unprivileged Linux user")
@@ -466,7 +506,11 @@ def inspect_package(
     captured = workspace / ("application." + package_format)
     try:
         _capture(artifact, captured, expected_package_sha256)
-        expected = payload_selection(selected, debian=package_format == "deb")
+        expected = payload_selection(
+            selected,
+            debian=package_format == "deb",
+            expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
+        )
         if package_format == "deb":
             data = _payload(
                 ["/usr/bin/dpkg-deb", "--fsys-tarfile", str(captured)],
@@ -491,10 +535,15 @@ def inspect_package(
             with control.open("rb") as stream:
                 inspect_tar(stream, metadata)
         else:
-            _rpm_header(captured, workspace, facts, expected)
             data = _payload(["/usr/bin/rpm2cpio", str(captured)], workspace, "rpm-data", expected)
-            with data.open("rb") as stream:
-                inspect_cpio(stream, expected)
+            plugin = workspace / "dnf-plugin"
+            with data.open("rb") as stream, plugin.open("xb") as native:
+                plugin.chmod(0o600)
+                inspect_cpio(
+                    stream, expected, capture=(str(dnf_build.PLUGIN.relative_to("/")), native)
+                )
+            requirements = dnf_build.rpm_requirements(plugin, workspace=workspace)
+            _rpm_header(captured, workspace, facts, expected, requirements)
         if inventory(app) != selected:
             _reject("Selected application changed during package inspection")
         result = {
@@ -504,6 +553,9 @@ def inspect_package(
             "archive_payload_verified": True,
             "release_admission_executed": False,
             "publication_eligible": False,
+            **(
+                {"dnf_plugin_sha256": expected_dnf_plugin_sha256} if package_format == "rpm" else {}
+            ),
             **facts,
         }
         (workspace / "inspection.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -528,6 +580,9 @@ def main() -> int:
     parser.add_argument("--package-format", choices=("deb", "rpm"), required=True)
     parser.add_argument("--expected-application-sha256", required=True)
     parser.add_argument("--expected-package-sha256", required=True)
+    parser.add_argument(
+        "--expected-dnf-plugin-sha256", help="Required for RPM: exact built native DNF hook"
+    )
     print(json.dumps(inspect_package(**vars(parser.parse_args())), indent=2))
     return 0
 

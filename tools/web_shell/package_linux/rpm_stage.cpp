@@ -4,6 +4,7 @@
 #include "../linux/fingerprint.h"
 #include <rpm/header.h>
 #include <rpm/rpmarchive.h>
+#include <rpm/rpmdb.h>
 #include <rpm/rpmfi.h>
 #include <rpm/rpmio.h>
 #include <rpm/rpmlib.h>
@@ -42,8 +43,10 @@ struct Rpm {
     Header header{};
     rpmfiles files{};
     rpmfi iterator{}, archive{};
+    rpmdbMatchIterator installed{};
     FD_t input{};
     ~Rpm() {
+        if (installed) rpmdbFreeIterator(installed);
         if (archive) rpmfiFree(archive);
         if (iterator) rpmfiFree(iterator);
         if (files) rpmfilesFree(files);
@@ -135,6 +138,8 @@ std::map<std::string, Entry> entries(Rpm &rpm, const RpmStageRequest &request, c
     const fs::path installed = fs::path("/opt") / request.name;
     const std::string command = "/usr/bin/" + request.name;
     const std::string menu = "/usr/share/applications/" + request.name + ".desktop";
+    const std::string plugin = "/usr/lib64/libdnf5/plugins/" + request.name + ".so";
+    const std::string configuration = "/etc/dnf/libdnf5-plugins/" + request.name + ".conf";
     std::map<std::string, Entry> result;
     std::uint64_t total = 0;
     rpm.files = rpmfilesNew(nullptr, rpm.header, RPMTAG_BASENAMES, RPMFI_NOHEADER);
@@ -152,7 +157,7 @@ std::map<std::string, Entry> entries(Rpm &rpm, const RpmStageRequest &request, c
         const auto mode = rpmfiFMode(rpm.iterator);
         auto size = rpmfiFSize(rpm.iterator);
         const auto flags = rpmfiFFlags(rpm.iterator);
-        require(!(flags & (RPMFILE_CONFIG | RPMFILE_GHOST | RPMFILE_MISSINGOK | RPMFILE_NOREPLACE)) &&
+        require(!(flags & (RPMFILE_CONFIG | RPMFILE_GHOST | RPMFILE_MISSINGOK | RPMFILE_NOREPLACE | RPMFILE_DOC)) &&
             size <= maximum_bytes - total, "Package file is not an immutable bounded payload");
         total += size;
         require((S_ISREG(mode) && (mode & 07777) == 0644) ||
@@ -176,12 +181,18 @@ std::map<std::string, Entry> entries(Rpm &rpm, const RpmStageRequest &request, c
             require(S_ISREG(mode) && (mode & 07777) == 0644 && size <= 65536,
                 "Package desktop entry is invalid");
             entry.destination = request.workspace / "desktop-entry";
+        } else if (path == plugin || path == configuration) {
+            require(S_ISREG(mode) && (mode & 07777) == 0644 &&
+                size > 0 && size <= (path == plugin ? 16 * 1024 * 1024 : 512),
+                "Package DNF integration is invalid");
+            entry.destination = request.workspace / (path == plugin ? "dnf-plugin" : "dnf-configuration");
         } else require(false, "Package contains an unrelated installation path");
         require(result.size() < maximum_entries && result.emplace(name, entry).second,
             "Package contains repeated or excessive paths");
     }
     require(index == -1 && result.contains(installed.string()) &&
         S_ISDIR(result.at(installed.string()).mode), "Package application directory is missing");
+    require(result.contains(plugin) == result.contains(configuration), "Package DNF integration is incomplete");
     for (const auto &[path, entry] : result) {
         if (!entry.application || path == installed) continue;
         auto parent = result.find(fs::path(path).parent_path().string());
@@ -275,11 +286,69 @@ RpmStageResult stage_rpm(const RpmStageRequest &request) {
     const fs::path application = request.workspace / "application";
     auto records = entries(rpm, request, application);
     extract(rpm, records);
+    const bool integration = records.contains("/usr/lib64/libdnf5/plugins/" + request.name + ".so");
+    if (integration) {
+        Descriptor config(open((request.workspace / "dnf-configuration").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+        const std::string expected = "[main]\nname=" + request.name + "\nenabled=yes\n";
+        char raw[513];
+        ssize_t size = config.value < 0 ? -1 : read(config.value, raw, sizeof(raw));
+        require(size == static_cast<ssize_t>(expected.size()) && !memcmp(raw, expected.data(), expected.size()),
+            "Package DNF configuration differs from its fixed integration");
+    }
     char digest[65];
     require(branespace_linux_fingerprint(application.c_str(), digest), "Staged application failed native integrity inspection");
     require(!fchmod(workspace.value, 0755) && !fsync(workspace.value), "Staged package could not be published to its owners");
     Descriptor parent(open(request.workspace.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     require(parent.value >= 0 && !fsync(parent.value), "Staged package namespace could not be retained");
-    return {application, digest};
+    return {application, digest, integration};
+}
+
+void verify_rpm_installation(const RpmStageRequest &request, const RpmStageResult &staged) {
+    const auto &name = request.name;
+    require(getuid() == 0 && geteuid() == 0 && staged.dnf_integration &&
+        (name == "branespace-rd" || name == "branespace"), "DNF integration verification requires its installation owner");
+    Rpm rpm;
+    rpm.transaction = rpmtsCreate();
+    require(rpm.transaction, "Installed RPM database is unavailable");
+    rpm.installed = rpmtsInitIterator(rpm.transaction, RPMDBI_NAME, name.c_str(), name.size());
+    require(rpm.installed, "Branespace is missing from the installed RPM database");
+    Header header = rpmdbNextIterator(rpm.installed);
+    require(header && field(header, RPMTAG_NAME) == name && field(header, RPMTAG_VERSION) == request.version &&
+        field(header, RPMTAG_RELEASE) == request.release && field(header, RPMTAG_ARCH) == request.architecture &&
+        headerGetNumber(header, RPMTAG_EPOCH) == request.epoch && !rpmdbNextIterator(rpm.installed),
+        "Installed RPM identity differs from the selected Branespace package");
+    ancestry(staged.application.parent_path());
+    for (const auto &[source, target] : std::vector<std::pair<fs::path, fs::path>>{
+        {staged.application.parent_path() / "dnf-plugin", fs::path("/usr/lib64/libdnf5/plugins") / (name + ".so")},
+        {staged.application.parent_path() / "dnf-configuration", fs::path("/etc/dnf/libdnf5-plugins") / (name + ".conf")}}) {
+        ancestry(target.parent_path());
+        Descriptor left(open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+        Descriptor right(open(target.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+        struct stat a{}, b{}, after_a{}, after_b{};
+        require(left.value >= 0 && right.value >= 0 && !fstat(left.value, &a) && !fstat(right.value, &b) &&
+            S_ISREG(a.st_mode) && S_ISREG(b.st_mode) && a.st_uid == 0 && b.st_uid == 0 &&
+            a.st_nlink == 1 && b.st_nlink == 1 && (a.st_mode & 07777) == 0600 && (b.st_mode & 07777) == 0644 &&
+            a.st_size > 0 && a.st_size <= 16 * 1024 * 1024 && a.st_size == b.st_size,
+            "Installed DNF integration metadata differs from the staged package");
+        unsigned char first[65536], second[65536];
+        auto remaining = a.st_size;
+        while (remaining > 0) {
+            auto size = static_cast<std::size_t>(std::min<std::uint64_t>(remaining, sizeof(first)));
+            for (const auto &[fd, output] : {std::pair{left.value, first}, std::pair{right.value, second}}) {
+                std::size_t used = 0;
+                while (used < size) {
+                    ssize_t count = read(fd, output + used, size - used);
+                    if (count < 0 && errno == EINTR) continue;
+                    require(count > 0, "Installed DNF integration changed during inspection");
+                    used += static_cast<std::size_t>(count);
+                }
+            }
+            require(!memcmp(first, second, size), "Installed DNF integration differs from the staged package");
+            remaining -= size;
+        }
+        require(read(left.value, first, 1) == 0 && read(right.value, second, 1) == 0 &&
+            !fstat(left.value, &after_a) && !fstat(right.value, &after_b) &&
+            unchanged(a, after_a) && unchanged(b, after_b), "DNF integration changed during verification");
+    }
 }
 }

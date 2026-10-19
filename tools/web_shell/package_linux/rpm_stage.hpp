@@ -15,6 +15,7 @@ struct RpmStageRequest {
 struct RpmStageResult {
     std::filesystem::path application;
     std::string application_sha256;
+    bool dnf_integration{};
 };
 
 // Root installer only, before owner preparation. The native manager must supply
@@ -25,6 +26,9 @@ struct RpmStageResult {
 // RPM's existing native library verifies header/payload integrity; this function
 // does not supply channel/key trust, freshness or application release admission.
 RpmStageResult stage_rpm(const RpmStageRequest &request);
+// Check native RPM database identity and the fixed installed DNF integration
+// before publishing application completion. No code is loaded by this check.
+void verify_rpm_installation(const RpmStageRequest &, const RpmStageResult &);
 
 }
 #endif

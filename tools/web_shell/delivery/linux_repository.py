@@ -183,6 +183,7 @@ def prepare_repository(
     signing_home: Path,
     fingerprint: str,
     valid_until: int,
+    expected_dnf_plugin_sha256: str | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         raise ReleaseValidationError("Prepare the repository as an unprivileged Linux user")
@@ -229,6 +230,7 @@ def prepare_repository(
             package_format=package_format,
             expected_application_sha256=expected_application_sha256,
             expected_package_sha256=expected_package_sha256,
+            expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
         )
         _verify_release(app, workspace, expected_application_sha256)
 
@@ -298,6 +300,7 @@ def prepare_repository(
                 package_format="rpm",
                 expected_application_sha256=expected_application_sha256,
                 expected_package_sha256=_digest(rpm),
+                expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
             )
             rpm.rename(packages / (_digest(rpm) + ".rpm"))
             run_step(
@@ -337,6 +340,9 @@ def prepare_repository(
             "package_format": package_format,
             "architecture": facts["architecture"],
             "input_package_sha256": expected_package_sha256,
+            **(
+                {"dnf_plugin_sha256": expected_dnf_plugin_sha256} if package_format == "rpm" else {}
+            ),
             "application_sha256": expected_application_sha256,
             "fingerprint": fingerprint,
             "archive_payload_verified": True,
@@ -369,6 +375,9 @@ def main() -> int:
     for name in ("app", "artifact", "workspace", "signing-home"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--package-format", choices=("deb", "rpm"), required=True)
+    parser.add_argument(
+        "--expected-dnf-plugin-sha256", help="Required for RPM: exact built native DNF hook"
+    )
     for name in ("expected-application-sha256", "expected-package-sha256", "fingerprint"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument(

@@ -2,8 +2,8 @@
 
 No candidate code is executed. This command never signs, downloads, installs,
 registers services or opens an instance. Fixed branespace-rd coordinates reserve
-the output for disposable initial-install tests. Public licenses, release labels,
-signed repositories and active package replacement remain separate work.
+the output for disposable tests. RPM preparation includes the native DNF5 update
+hook. Public release labels and lifecycle qualification remain separate work.
 """
 
 from __future__ import annotations
@@ -25,7 +25,9 @@ from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery.linux_package_payload import copy_payload, inventory, inventory_digest
 from tools.web_shell.linux.desktop_entry import entry_contents
+from tools.web_shell.linux.native import file_facts, inspect_elf
 from tools.web_shell.native.commands import run_step
+from tools.web_shell.package_linux import dnf_build
 
 TARGET = Path("/opt/branespace-rd")
 COMMAND = Path("/usr/bin/branespace-rd")
@@ -54,10 +56,22 @@ def deb_postinst() -> str:
     )
 
 
+def rpm_postinstall() -> str:
+    # RPM passes the number of installed package instances. During an upgrade
+    # the DNF coordinator already owns the registry and replacement hold.
+    return (
+        'set -eu\ncase "${1-}" in\n'
+        "    1) ;;\n"
+        "    2) exit 0 ;;\n"
+        "    *) exit 1 ;;\n"
+        "esac\n" + initialize_consumers_script()
+    )
+
+
 def rpm_scripts() -> str:
     # --scripts exposes both the interpreter and every executable scriptlet.
     # Admit precisely this block; additional hooks/interpreters remain rejected.
-    return "postinstall scriptlet (using /bin/sh):\n" + initialize_consumers_script()
+    return "postinstall scriptlet (using /bin/sh):\n" + rpm_postinstall()
 
 
 def coordinates(app: Path) -> dict:
@@ -104,9 +118,9 @@ def coordinates(app: Path) -> dict:
         raise ReleaseValidationError("Package release coordinates are inconsistent") from error
 
 
-def rpm_spec(facts: dict) -> str:
+def rpm_spec(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
     arch = {"arm64": "aarch64", "x86_64": "x86_64"}[facts["architecture"]]
-    return f"""# Disposable initial-install fixture, not a release license declaration.
+    return f"""# Disposable package fixture, not a release license declaration.
 %global debug_package %{{nil}}
 %global __os_install_post %{{nil}}
 %global _build_id_links none
@@ -122,9 +136,11 @@ AutoReqProv: no
 Requires: glibc >= {facts["glibc_minimum"]}, systemd >= {facts["systemd_minimum"]}
 Requires: libgcc, libstdc++, zlib, libX11, libXft, fontconfig, freetype, libXrender, xdg-utils, dbus-daemon
 Requires: /bin/sh
+Requires: dnf5 >= 5.4.6.0, libdnf5 >= 5.4.6.0, rpm-libs >= 6.0.2
+{"".join(f"Requires: {row}\n" for row in native_requires)}
 
 %description
-Private initial-install R&D only; not qualified or eligible for distribution.
+Private installation/update R&D only; not qualified or eligible for distribution.
 First-party code retains AGPL-3.0-only; third-party notices remain unchanged.
 No instance creation, service registration or application startup occurs.
 
@@ -133,14 +149,18 @@ mkdir -p "%{{buildroot}}/opt" "%{{buildroot}}/usr/bin" "%{{buildroot}}/usr/share
 cp -a --no-preserve=ownership "$RPM_SOURCE_DIR/payload" "%{{buildroot}}{TARGET}"
 ln -s "{TARGET}/bin/branespace" "%{{buildroot}}{COMMAND}"
 install -m 644 "$RPM_SOURCE_DIR/branespace-rd.desktop" "%{{buildroot}}{MENU}"
+install -D -m 644 "$RPM_SOURCE_DIR/branespace-rd.so" "%{{buildroot}}{dnf_build.PLUGIN}"
+install -D -m 644 "$RPM_SOURCE_DIR/branespace-rd.conf" "%{{buildroot}}{dnf_build.CONFIGURATION}"
 
 %post -p /bin/sh
-{initialize_consumers_script()}
+{rpm_postinstall()}
 %files
 %defattr(-,root,root,-)
 {TARGET}
 {COMMAND}
 {MENU}
+{dnf_build.PLUGIN}
+{dnf_build.CONFIGURATION}
 """
 
 
@@ -211,8 +231,25 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     payload = workspace / "SOURCES/payload"
     copy_payload(app, payload, selected)
     _write(workspace / "SOURCES/branespace-rd.desktop", entry_contents(TARGET), public=True)
+    native = workspace / "dnf-build"
+    native.mkdir(mode=0o700)
+    plugin = workspace / "SOURCES/branespace-rd.so"
+    dnf_build.build_plugin(plugin, workspace=native)
+    inspect_elf(
+        plugin,
+        workspace=native,
+        label="dnf-plugin",
+        expected_machine={"arm64": 183, "x86_64": 62}[facts["architecture"]],
+    )
+    if not 0 < plugin.stat().st_size <= dnf_build.MAX_PLUGIN_BYTES:
+        raise ReleaseValidationError("DNF integration exceeds its native package bound")
+    _write(
+        workspace / "SOURCES/branespace-rd.conf",
+        dnf_build.configuration("branespace-rd"),
+        public=True,
+    )
     spec = workspace / "SPECS/branespace-rd.spec"
-    _write(spec, rpm_spec(facts))
+    _write(spec, rpm_spec(facts, dnf_build.rpm_requirements(plugin, workspace=native)))
     run_step(
         ["/usr/bin/rpmbuild", "-bb", "--define", f"_topdir {workspace}", str(spec)],
         workspace=workspace,
@@ -255,7 +292,12 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         destination=paths,
     )
     names = set(read_regular_input(paths, label="RPM file list").decode().splitlines())
-    expected = {str(TARGET / name) for name in selected} | {str(COMMAND), str(MENU)}
+    expected = {str(TARGET / name) for name in selected} | {
+        str(COMMAND),
+        str(MENU),
+        str(dnf_build.PLUGIN),
+        str(dnf_build.CONFIGURATION),
+    }
     if names != expected:
         raise ReleaseValidationError("RPM contains unexpected installation paths")
     archive = workspace / "payload.cpio"
@@ -397,6 +439,18 @@ def prepare(*, app: Path, workspace: Path, expected_sha256: str, package_format:
             raise ReleaseValidationError("Built package changed its command target")
         if (extracted / MENU.relative_to("/")).read_text() != entry_contents(TARGET):
             raise ReleaseValidationError("Built package changed its desktop entry")
+        integration = {}
+        if package_format == "rpm":
+            built = file_facts(workspace / "SOURCES/branespace-rd.so", label="Built DNF hook")
+            unpacked = file_facts(
+                extracted / dnf_build.PLUGIN.relative_to("/"), label="Packaged DNF hook"
+            )
+            configuration = extracted / dnf_build.CONFIGURATION.relative_to("/")
+            if built != unpacked or configuration.read_text() != dnf_build.configuration(
+                "branespace-rd"
+            ):
+                raise ReleaseValidationError("Built package changed its DNF integration")
+            integration["dnf_plugin_sha256"] = built.sha256
         with package.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         result = {
@@ -410,8 +464,10 @@ def prepare(*, app: Path, workspace: Path, expected_sha256: str, package_format:
             "application_sha256": expected_sha256,
             "application_entries": len(selected),
             "archive_payload_verified": True,
-            "package_consumer_initialization_only": True,
+            "package_consumer_initialization_only": package_format == "deb",
+            "dnf5_update_hook": package_format == "rpm",
             "release_admission_executed": False,
+            **integration,
             **facts,
         }
         _write(workspace / "preparation.json", json.dumps(result, indent=2) + "\n")

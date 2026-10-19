@@ -13,11 +13,7 @@ class InitialPackageHookTests(NativePackageFixture):
         # Keep the effects under this test's private root; all other bytes are
         # the product hook. Exact /opt payloads are inspected in native archives.
         with patch.object(package, "TARGET", self.application):
-            return (
-                package.deb_postinst()
-                if package_format == "deb"
-                else package.initialize_consumers_script()
-            )
+            return package.deb_postinst() if package_format == "deb" else package.rpm_postinstall()
 
     def invoke(self, package_format, *arguments, uid=0):
         return subprocess.run(

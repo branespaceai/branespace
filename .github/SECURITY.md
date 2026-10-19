@@ -341,7 +341,20 @@ Branespace is currently a local-first, same-user, trusted-host system:
   modes and escaping links; failed staging remains private. The caller must
   authenticate that digest through the package manager's configured trust.
   This adapter alone grants no repository, release or ordinary-user execution
-  authority and is not yet an installed DNF hook.
+  authority. The R&D DNF5 integration is now an RPM-owned native library loaded
+  through fixed installed configuration. It requires a signed configured
+  repository, package signatures and the selected whole-package digest before
+  staging; ordinary-user release admission remains with the native coordinator.
+  It retains that coordinator through RPM replacement and verifies the installed
+  RPM identity, application and both fixed integration files before completion.
+  Failed or uncertain work preserves the holds. Reinstall, downgrade and removal
+  remain refused pending their explicit recovery/retirement implementation.
+  The R&D RPM builder includes the hook and native loader dependencies derived
+  from its exact ELF bytes. Independent package inspection pins the hook digest
+  and verifies those dependencies without loading the library. Its postinstall
+  script initializes the consumer registry only on first install; the update
+  coordinator owns existing registrations. Disposable installed-hook tests do not
+  qualify releases, other DNF versions, running services or interruption recovery.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact

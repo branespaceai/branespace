@@ -19,7 +19,7 @@ import unittest
 from functools import partial
 from pathlib import Path
 
-from . import test_package_update as native_update
+from ..package_lifecycle import test_package_update as native_update
 
 
 @unittest.skipUnless(
@@ -233,6 +233,20 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         for directory in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
             (top / directory).mkdir(parents=True)
         scripts = ""
+        integration_install = integration_files = ""
+        if getattr(self, "installed_plugin", None):
+            configuration = self.workspace / "branespace-rd.conf"
+            configuration.write_text("[main]\nname=branespace-rd\nenabled=yes\n")
+            integration_install = (
+                f"install -D -m 644 '{self.installed_plugin}' "
+                "'%{buildroot}/usr/lib64/libdnf5/plugins/branespace-rd.so'\n"
+                f"install -D -m 644 '{configuration}' "
+                "'%{buildroot}/etc/dnf/libdnf5-plugins/branespace-rd.conf'\n"
+            )
+            integration_files = (
+                "/usr/lib64/libdnf5/plugins/branespace-rd.so\n"
+                "/etc/dnf/libdnf5-plugins/branespace-rd.conf\n"
+            )
         if version == "2":
             scripts = (
                 "%pre -p /bin/sh\n"
@@ -240,6 +254,15 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
                 f"touch '{self.workspace}/pre-under-hold'\n"
                 f"test ! -f '{self.workspace}/reject-rpm' || exit 1\n"
             )
+            if getattr(self, "installed_plugin", None):
+                from tools.web_shell.delivery.linux_package import rpm_postinstall
+
+                scripts += (
+                    "%post -p /bin/sh\n"
+                    f"if test -f '{self.workspace}/tamper-integration'; then\n"
+                    "  printf changed > /etc/dnf/libdnf5-plugins/branespace-rd.conf\n"
+                    "fi\n" + rpm_postinstall()
+                )
         spec = top / "SPECS/fixture.spec"
         spec.write_text(
             "%global debug_package %{nil}\n%global __os_install_post %{nil}\n"
@@ -252,8 +275,10 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
             "%install\n"
             f"mkdir -p '%{{buildroot}}{self.application.parent}'\n"
             f"cp -a '{source}' '%{{buildroot}}{self.application}'\n"
+            + integration_install
             + scripts
             + f"%files\n%defattr(-,root,root,-)\n{self.application}\n"
+            + integration_files
         )
         self.run_command("rpmbuild", "-bb", "--define", f"_topdir {top}", str(spec))
         packages = list((top / "RPMS").rglob("*.rpm"))
@@ -288,6 +313,11 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         (self.application / "version").write_text("1")
         (self.candidate / "version").write_text("2")
         before, after = self.package(self.application, "1"), self.package(self.candidate, "2")
+        if getattr(self, "installed_plugin", None):
+            dnf = ("dnf5", "-y", "--setopt=localpkg_gpgcheck=1")
+            self.run_command(*dnf, "--disable-repo=*", "install", str(before))
+            self.addCleanup(self.run_command, "rpm", "-e", "--noscripts", self.package_name)
+            return (*dnf, *self.repository(after)), f"{self.package_name}-2-1.{os.uname().machine}"
         binary, config = self.workspace / "bin", self.workspace / "conf"
         binary.mkdir()
         config.mkdir()
@@ -645,6 +675,24 @@ class RpmStageTests(unittest.TestCase):
         if defect == "setuid":
             (payload / "bin/branespace").chmod(0o4755)
         extra = ""
+        integration_files = ""
+        if defect.startswith("integration-"):
+            plugin = "/usr/lib64/libdnf5/plugins/branespace-rd.so"
+            configuration = "/etc/dnf/libdnf5-plugins/branespace-rd.conf"
+            extra = (
+                f"mkdir -p %{{buildroot}}{Path(plugin).parent}\n"
+                f"printf inert-library > %{{buildroot}}{plugin}\n"
+            )
+            integration_files = plugin + "\n"
+            if defect != "integration-incomplete":
+                config = top / "SOURCES/hook.conf"
+                config.write_text(
+                    "[main]\nname=branespace-rd\nenabled=yes\n"
+                    if defect == "integration-valid"
+                    else "[main]\nenabled=no\n"
+                )
+                extra += f"install -D -m 644 '{config}' %{{buildroot}}{configuration}\n"
+                integration_files += configuration + "\n"
         if defect == "outside":
             extra = (
                 "mkdir -p %{buildroot}/etc\nprintf bad > %{buildroot}/etc/brane-staging-outside\n"
@@ -666,6 +714,8 @@ class RpmStageTests(unittest.TestCase):
             "%files\n%defattr(-,root,root,-)\n/opt/branespace-rd\n/usr/bin/branespace-rd\n"
             "/usr/share/applications/branespace-rd.desktop\n"
             + ("/etc/brane-staging-outside\n" if defect == "outside" else "")
+            + ("%doc /opt/branespace-rd/data\n" if defect == "documentation" else "")
+            + integration_files
         )
         self.run_command("rpmbuild", "-bb", "--define", f"_topdir {top}", str(spec))
         packages = list((top / "RPMS").rglob("*.rpm"))
@@ -784,6 +834,30 @@ class RpmStageTests(unittest.TestCase):
     def test_privileged_payload_modes_are_rejected(self):
         package, _ = self.package(defect="setuid")
         self.stage(package, success=False)
+
+    def test_optional_documentation_payload_is_rejected(self):
+        package, _ = self.package(defect="documentation")
+        result = self.stage(package, success=False)
+        self.assertIn(b"not an immutable bounded payload", result.stderr)
+
+    def test_dnf_integration_requires_both_fixed_files_and_the_enabled_configuration(self):
+        original = self.workspace
+        try:
+            for defect in ("integration-valid", "integration-incomplete", "integration-changed"):
+                with self.subTest(defect=defect):
+                    self.workspace = original / defect
+                    self.workspace.mkdir(mode=0o755)
+                    package, _ = self.package(defect=defect)
+                    result = self.stage(package, success=defect == "integration-valid")
+                    if defect == "integration-valid":
+                        self.assertEqual(
+                            (self.workspace / "stage/dnf-plugin").read_bytes(), b"inert-library"
+                        )
+                    else:
+                        self.assertIn(b"Package DNF", result.stderr)
+                        self.assertEqual((self.workspace / "stage").stat().st_mode & 0o777, 0o700)
+        finally:
+            self.workspace = original
 
     def test_ordinary_accounts_cannot_stage_a_shared_package(self):
         package, _ = self.package()
