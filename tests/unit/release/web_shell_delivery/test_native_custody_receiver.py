@@ -1,4 +1,4 @@
-"""Actual macOS holder-to-updater descriptor transfer, without a release build."""
+"""Actual macOS/Linux holder-to-updater transfer, without a release build."""
 
 import array
 import json
@@ -36,13 +36,17 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.release.web_shell_delivery import test_native_application_guard as guard_fixture
 
 
-@unittest.skipUnless(sys.platform == "darwin", "Native macOS custody transport")
+@unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native POSIX custody transport")
 class NativeHolderFixture:
     setUpClass = classmethod(guard_fixture.NativeApplicationGuardTests.setUpClass.__func__)
 
     def setUp(self):
         self.root = Path(
-            self.enterContext(tempfile.TemporaryDirectory(prefix="bnr-", dir="/private/tmp"))
+            self.enterContext(
+                tempfile.TemporaryDirectory(
+                    prefix="bnr-", dir="/private/tmp" if sys.platform == "darwin" else "/tmp"
+                )
+            )
         ).resolve()
         self.home = self.root / "home"
         initialize_selected_core(self.home)
@@ -295,6 +299,78 @@ class NativeCustodyReceiverTests(NativeHolderFixture, unittest.TestCase):
             self.wait_state("retained")
         with receiver.receive_native_update_custody(self.observation):
             self.assert_excluded()
+
+    def test_malformed_closed_frames_do_not_consume_custody(self):
+        payload = receiver._request(self.observation, "receive_custody")
+
+        def encode(value):
+            return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+        raw = encode(payload)
+        invalid = (
+            raw + b" ",
+            raw.replace(b'"version":1', b'"version":true'),
+            raw.replace(b'"version":1', b'"version":1.0'),
+            raw.replace(b'"version":1', b'"version":01'),
+            raw.replace(b'"version":1', b'"version":2147483648'),
+            raw.replace(b'"version":1', b'"version":1,"version":1'),
+            raw.replace(b'"operation"', b'"\\u006fperation"'),
+            encode(payload | {"unknown": "field"}),
+            encode(payload | {"receiver_token": str(uuid4())}),
+            encode(payload | {"application_intent": {}}),
+            raw.replace(b'"receive_custody"', b'"receive_\xffcustody"'),
+            raw + b"\x00",
+        )
+        for body in invalid:
+            with self.subTest(body=body), _connect_control(self.home, 3) as channel:
+                channel.sendall(len(body).to_bytes(4, "big") + body)
+                self.assertEqual(channel.recv(1), b"")
+            self.wait_state("retained")
+        with receiver.receive_native_update_custody(self.observation):
+            self.assert_excluded()
+
+    def test_partial_control_frame_has_a_deadline_without_releasing_custody(self):
+        with _connect_control(self.home, 4) as channel:
+            channel.sendall((100).to_bytes(4, "big") + b"{")
+            self.assertEqual(channel.recv(1), b"")
+        self.wait_state("retained")
+        self.assert_excluded()
+
+    def test_stopped_update_inspection_does_not_cancel_or_transfer_resources(self):
+        from branespace.app.runtime.web_shell.control import (
+            WebShellUpdateRequest,
+            request_installed_runtime_control,
+        )
+
+        result = request_installed_runtime_control(
+            self.home, WebShellUpdateRequest(str(uuid4()), "inspect_update", "", "", "")
+        )
+        self.assertEqual(
+            (result.state, result.generation_id, result.update_id, result.selection_digest),
+            (
+                "stopped",
+                self.observation.generation_id,
+                self.observation.update_id,
+                self.observation.selection_digest,
+            ),
+        )
+        for operation in ("prepare_update", "stop_update", "cancel_update"):
+            with self.subTest(operation=operation):
+                result = request_installed_runtime_control(
+                    self.home,
+                    WebShellUpdateRequest(
+                        str(uuid4()),
+                        operation,
+                        self.observation.generation_id,
+                        self.observation.update_id,
+                        self.observation.selection_digest,
+                    ),
+                )
+                self.assertEqual(
+                    result.state, "unavailable" if operation == "cancel_update" else "stopped"
+                )
+                self.wait_state("retained")
+                self.assert_excluded()
 
     def test_takeover_retires_holder_while_receiver_retains_all_resources(self):
         with receiver.receive_native_update_custody(self.observation) as custody:

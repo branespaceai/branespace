@@ -33,6 +33,8 @@ def install_launcher(payload: Path, *, workspace: Path) -> dict:
             str(Path(__file__).with_name("fingerprint.c")),
             str(Path(__file__).parents[1] / "native/application_guard.c"),
             str(Path(__file__).parents[1] / "native/update_custody.c"),
+            str(Path(__file__).parents[1] / "native/application_lease.c"),
+            str(Path(__file__).parents[1] / "native/update_holder.c"),
             "-o",
             str(path),
         ],

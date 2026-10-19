@@ -6,6 +6,7 @@ import os
 import select
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from uuid import uuid4
@@ -113,7 +114,9 @@ else: raise AssertionError(name)
 def native_resume_fixture(root_path, real_python):
     """Synthetic release authentication around real native exec/Core/Shell.
 
-    This substitutes only installed-package coordinates and the user-home lookup.
+    This substitutes installed-package coordinates, user-home lookup and Linux
+    systemd's loaded-unit/login readback. Native exec, file custody, unit bytes and
+    Core/Shell readiness remain real. No OS-manager activation is claimed here.
     It is never included in an application or called by an installer.
     """
     import base64
@@ -122,15 +125,22 @@ def native_resume_fixture(root_path, real_python):
     from unittest.mock import Mock, patch
 
     from branespace.app.runtime.custody import native_resume
-    from branespace.app.runtime.desktop import runner
+    from branespace.app.runtime.desktop import runner, systemd
     from branespace.app.runtime.desktop.selection import ServicePaths
     from branespace.app.runtime.web_shell import processes, supervisor
     from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
 
     args = sys.argv[1:]
+    source = Path(__file__).resolve().parents[4]
     prefix = ["-I", "-B", "-m", "branespace.app.runtime.custody.native_resume"]
     service = args[:7] == ["-I", "-B", "-m", "branespace", "shell", "service", "run"]
     if args[:4] != prefix and not service:
+        if args[:4] == ["-I", "-B", "-m", "branespace"]:
+            driver = (
+                f"import sys,runpy;sys.path.insert(0,{str(source)!r});"
+                "sys.argv[0]='branespace';runpy.run_module('branespace',run_name='__main__')"
+            )
+            os.execv(real_python, [real_python, "-I", "-B", "-c", driver, *args[4:]])
         os.execv(real_python, [real_python, *args])  # The packaged Shell bootstrap.
     root = Path(root_path)
     settings = json.loads((root / "fixture-release.json").read_text())
@@ -144,9 +154,16 @@ def native_resume_fixture(root_path, real_python):
         settings["manifest"],
         "0.1.0rc1",
     )
-    source = Path(__file__).resolve().parents[4]
     spawn = processes._popen
     resume = native_resume.resume
+    start = runner.start_web_shell
+    wrap_child = processes._child
+    children = []
+
+    def observed_child(*args, **kwargs):
+        child = wrap_child(*args, **kwargs)
+        children.append(child)
+        return child
 
     def observed_resume(raw):
         try:
@@ -155,6 +172,21 @@ def native_resume_fixture(root_path, real_python):
             import traceback
 
             traceback.print_exc(limit=6)
+            raise
+
+    def observed_start(*args, **kwargs):
+        try:
+            return start(*args, **kwargs)
+        except BaseException:
+            import traceback
+
+            # This fixture contains only disposable state. Preserve the cause
+            # even when the service records its bounded public startup status.
+            traceback.print_exc(limit=6)
+            for child in children:
+                sys.stderr.write(f"\n{child.role} exit={child.process.poll()}\n")
+                sys.stderr.write(child.errors.private_tail().decode(errors="replace"))
+                sys.stderr.write(child.output.private_tail().decode(errors="replace"))
             raise
 
     def from_source(command, **kwargs):
@@ -171,6 +203,14 @@ def native_resume_fixture(root_path, real_python):
             ]
         return spawn(command, **kwargs)
 
+    def login_readback(_service, program, *arguments):
+        if (program, arguments) != (
+            "/usr/bin/loginctl",
+            ("show-user", str(os.getuid()), "--property=Linger", "--value"),
+        ):
+            raise AssertionError("Unexpected OS-manager command in native resume fixture")
+        return subprocess.CompletedProcess([program, *arguments], 0, "no\n", "")
+
     if not service:
         (root / "resume-process.json").write_text(
             json.dumps({"pid": os.getpid(), "args": args[:4]})
@@ -179,14 +219,32 @@ def native_resume_fixture(root_path, real_python):
     sys.argv = [prefix[-1], *args[4:]]
     with (
         patch.object(
-            native_resume, "paths_for", return_value=ServicePaths(root / "home", root / "user")
+            native_resume,
+            "paths_for",
+            return_value=ServicePaths(root / "home", root / "user", sys.platform),
         ),
         patch.object(supervisor, "verify_web_shell_release", return_value=release),
         patch.object(processes, "_popen", side_effect=from_source),
+        patch.object(processes, "_child", side_effect=observed_child),
         patch.object(native_resume, "resume", side_effect=observed_resume),
+        patch.object(runner, "start_web_shell", side_effect=observed_start),
+        patch.object(
+            systemd.SystemdUserService, "_command", autospec=True, side_effect=login_readback
+        ),
+        patch.object(
+            systemd.SystemdUserService,
+            "_state",
+            autospec=True,
+            side_effect=lambda service: {
+                "LoadState": "loaded",
+                "FragmentPath": str(service.paths.unit),
+                "DropInPaths": "",
+                "NeedDaemonReload": "no",
+            },
+        ),
     ):
         if service:
-            raise SystemExit(runner.run(ServicePaths(root / "home", root / "user")))
+            raise SystemExit(runner.run(ServicePaths(root / "home", root / "user", sys.platform)))
         raise SystemExit(native_resume.main())
 
 
@@ -198,6 +256,12 @@ class NativeApplicationGuardFixture:
         cls.build = tempfile.TemporaryDirectory(prefix="brane-guard-build-")
         cls.addClassCleanup(cls.build.cleanup)
         root = Path(cls.build.name)
+        if sys.platform == "linux":
+            from tools.web_shell.linux.launcher import install_launcher
+
+            install_launcher(root, workspace=root)
+            cls.binary = root / "bin/branespace"
+            return
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"
         objects = []
         for stem in ("application_lease", "update_custody", "application_guard"):

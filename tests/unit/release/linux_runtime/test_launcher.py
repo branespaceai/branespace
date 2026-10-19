@@ -281,6 +281,8 @@ class LinuxLauncherTests(unittest.TestCase):
                 str(source.with_name("fingerprint.c")),
                 str(source.parents[1] / "native/application_guard.c"),
                 str(source.parents[1] / "native/update_custody.c"),
+                str(source.parents[1] / "native/application_lease.c"),
+                str(source.parents[1] / "native/update_holder.c"),
                 "-o",
                 str(self.launcher),
             ],

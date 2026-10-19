@@ -10699,3 +10699,71 @@ The final Linux image-path clarification keeps macOS's `Contents/MacOS`
 exclusion platform-specific. Its focused
 `test_update_custody.LinuxUpdateCustodyTests.test_native_image_requires_private_exact_copy_and_descriptor_cleanup_uses_real_table`
 case passed again in **0.171 seconds**, including that literal Linux path.
+
+### Linux native holder and same-process resume R&D (2026-10-19)
+
+The Linux native command now implements the existing stopped-holder protocol and
+same-PID service continuation. The holder retains the six already-owned instance
+resources outside the application tree while Python is unloaded. Its bounded,
+closed request parser permits inspection, one receiver grant, proven-departure
+recovery, explicit takeover and exact completed-application resume. Malformed
+requests and lost replies do not authorize another grant or release the hold.
+No plugin, database routine or arbitrary controller-supplied command runs here.
+
+Resume verifies the completed application intent and candidate tree, retains the
+new image lease, and execs the fixed native command and Python resume module in
+the same process. The replacement independently rechecks its mapped image,
+resources, selected registration/database and service definition. Only ready
+Core/Shell processes complete the registration. Previously stopped registrations,
+changed database bindings and changed candidate bytes remain refused. The
+application-lease implementation is now shared by macOS and Linux rather than
+duplicated in the Linux entry.
+
+The existing native transfer/resume fixtures now also run on Linux. They use real
+native executables, locks, Unix sockets, process identities, descriptor transfers,
+selected SQLite, Core and Shell. Release authentication, installed-package source
+coordinates and user-home lookup are explicit synthetic seams. The offline Linux
+fixture also supplies systemd's loaded-unit/non-lingering-login readbacks, while
+checking the actual unit bytes. It does not exercise a running systemd manager.
+
+Focused checks used Python 3.14 with `-B`, actual C compilation with warnings as
+errors, disposable homes and the offline non-root container runner
+`/private/tmp/brane-linux-holder-builder-20261019/run_tests.py`:
+
+- Linux targets: `tests.unit.release.linux_runtime.test_launcher`,
+  `test_native_guard_client`, `test_update_custody`, plus
+  `tests.unit.release.web_shell_delivery.test_native_custody_receiver.NativeCustodyReceiverTests`
+  and `test_native_custody_restart.NativeServiceResumeTests`.
+  The grouped run passed 49 cases; one ordinary CLI fixture initially could not
+  import the checkout. Its corrected source wrapper passed that exact case in
+  **5.541 seconds**. The additional real running-service → settled native-holder
+  cycle passed in **12.901 seconds**. The seven newly enabled Linux
+  `test_native_custody_restart.NativeCustodyRestartTests` adoption/cleanup cases
+  passed in **10.952 seconds**: **58 distinct Linux cases passed** overall.
+- macOS `python -B -m unittest -v` selecting `test_native_application_guard`,
+  `test_native_custody_receiver.NativeCustodyReceiverTests` and
+  `test_native_custody_restart.NativeServiceResumeTests` passed **53 cases in
+  76.921 seconds**. The eight resume cases passed again after shared diagnostic
+  fixture changes (**34.554 seconds**); the corrected CLI fixture passed in
+  **5.650 seconds**. The added service-to-holder cycle passed in **9.731 seconds**:
+  **54 distinct macOS cases passed** overall.
+- Five Linux malformed-frame, departed-receiver, takeover, same-PID Core/Shell
+  resume and changed-candidate cases passed under AddressSanitizer and
+  UndefinedBehaviorSanitizer in **16.983 seconds**. The runner confirmed two
+  instrumented native entry builds; this was not an uninstrumented Python-only
+  run. No sanitizer finding occurred.
+
+Logs are retained under `/private/tmp/brane-linux-holder-{focused,cli-final,cycle,adoption,sanitized}-20261019.log`
+and `/private/tmp/brane-holder-macos-{regression,resume-final,cli-final,cycle}-20261019.log`.
+The older disposable compiler image lacked Git, current declared server/identity
+dependencies and several read-only fixture inputs; these were supplied in its
+successor image before the integrated checks. A temporary diagnostic ready-pipe
+reference used to identify the missing dependency was removed before passing
+verification. No product timeout or authority rule was weakened. Focused Ruff,
+format, diff and affected-directory structure checks passed.
+
+This completes the Linux native holder/resume slice, including the next update's
+real Python-to-native handover. Actual systemd service-manager activation,
+login/reboot, Linux update-owner coordination, APT/DNF hooks and shared-package
+update/uninstall still require implementation or integrated rehearsal. No release
+artifact, compatibility repin, exhaustive qualification or public publication ran.

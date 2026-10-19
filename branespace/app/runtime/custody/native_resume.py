@@ -19,14 +19,13 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
 
-from branespace.app.runtime.desktop import runner
+from branespace.app.runtime.desktop import launchd, runner, systemd
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     json_bytes,
     locked,
     write_bytes,
 )
-from branespace.app.runtime.desktop.launchd import LaunchAgent, _native_launcher
 from branespace.app.runtime.desktop.selection import load, paths_for
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
@@ -59,7 +58,7 @@ def _decode(raw):
 
     value = json.loads(raw, object_pairs_hook=_object)
     if (
-        sys.platform != "darwin"
+        sys.platform not in {"darwin", "linux"}
         or os.getuid() == 0
         or os.getuid() != os.geteuid()
         or os.getgid() != os.getegid()
@@ -114,8 +113,13 @@ def _decode(raw):
     application = Path(intent["application"])
     if len(leases) != 1 or leases[0] in (*handles, completion):
         raise DesktopServiceError("invalid_app_bundle")
-    actual = fcntl.fcntl(leases[0], fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
-    if os.fsdecode(actual) != str(application / "Contents/MacOS/BranespaceCLI"):
+    actual = (
+        os.readlink(f"/proc/self/fd/{leases[0]}")
+        if sys.platform == "linux"
+        else os.fsdecode(fcntl.fcntl(leases[0], fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
+    )
+    relative = "bin/branespace" if sys.platform == "linux" else "Contents/MacOS/BranespaceCLI"
+    if actual != str(application / relative):
         raise DesktopServiceError("invalid_app_bundle")
     for descriptor in (*handles, completion):
         os.set_inheritable(descriptor, False)
@@ -123,8 +127,12 @@ def _decode(raw):
 
 
 def _selected(paths, value):
+    from branespace.app.runtime.desktop.management import manager
+
     selection = load(paths)
     current = _read(paths)
+    platform = systemd if paths.platform == "linux" else launchd
+    relative = "bin/branespace" if paths.platform == "linux" else "Contents/MacOS/BranespaceCLI"
     if (
         current is None
         or current["phase"] != "selected"
@@ -134,12 +142,12 @@ def _selected(paths, value):
         or current["after_sha256"] != _sha256(json_bytes(selection.payload()))
         or current["storage_after_sha256"]
         != _sha256(capture_settled_binding(paths.home).to_bytes())
-        or _native_launcher(selection)
-        != Path(value["application_intent"]["application"]) / "Contents/MacOS/BranespaceCLI"
+        or platform._native_launcher(selection)
+        != Path(value["application_intent"]["application"]) / relative
     ):
         raise DesktopServiceError("update_registration_changed")
     selection.require_runtime()
-    LaunchAgent(paths).require_definition(selection)
+    manager(paths).require_definition(selection)
     return selection, current
 
 
@@ -167,7 +175,7 @@ def resume(raw: bytes) -> int:
     custody = InheritedServiceCustody(home, handles)
     previous = signal.signal(signal.SIGTERM, runner._terminate)
     try:
-        paths = paths_for(home, macos_only=True)
+        paths = paths_for(home)
         with locked(paths.directory / "runner.lock"):
             with borrow_native_storage_maintenance(
                 home, directory=handles[0], descriptor=handles[2]

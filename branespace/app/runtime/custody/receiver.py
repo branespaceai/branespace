@@ -1,6 +1,6 @@
 """One-attempt receipt of a stopped native updater's existing OS handles.
 
-This private macOS transport grants no candidate trust, file replacement, storage
+This private macOS/Linux transport grants no candidate trust, file replacement, storage
 admission or restart by itself. The owning updater authenticates the candidate
 and binds its plan before preparing the exact instance update. The native holder
 keeps its originals on receipt, failure and controller loss. The exact receiver
@@ -200,7 +200,7 @@ class NativeUpdateCustody:
 
 def _request(observation, operation):
     if (
-        sys.platform != "darwin"
+        sys.platform not in {"darwin", "linux"}
         or os.getuid() == 0
         or os.getuid() != os.geteuid()
         or os.getgid() != os.getegid()

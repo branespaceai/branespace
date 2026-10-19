@@ -271,6 +271,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
     """Real native same-PID exec and children, with synthetic release trust."""
 
     application_name = "Branespace č.app"
+    command_path = "bin/branespace" if sys.platform == "linux" else "Contents/MacOS/BranespaceCLI"
 
     request_bytes = guard_fixture.NativeApplicationGuardTests.request_bytes
     start_guard = guard_fixture.NativeApplicationGuardTests.start_guard
@@ -289,14 +290,20 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
 
         observation = super().update_observation()
         self.app = self.root / self.application_name
-        binaries = self.app / "Contents/MacOS"
+        binaries = self.app / ("bin" if sys.platform == "linux" else "Contents/MacOS")
         binaries.mkdir(parents=True)
-        for name in ("Branespace", "BranespaceCLI"):
+        names = (
+            ("branespace-desktop", "branespace")
+            if sys.platform == "linux"
+            else ("Branespace", "BranespaceCLI")
+        )
+        for name in names:
             shutil.copyfile(self.binary, binaries / name)
             (binaries / name).chmod(0o700)
-        self.interpreter = self.app / "Contents/Resources/runtime/bin/python3.14"
+        resources = self.app if sys.platform == "linux" else self.app / "Contents/Resources"
+        self.interpreter = resources / "runtime/bin/python3.14"
         self.interpreter.parent.mkdir(parents=True)
-        self.release_root = self.app / "Contents/Resources/release"
+        self.release_root = resources / "release"
         self.release_root.mkdir()
         source = Path(__file__).resolve().parents[4]
         driver = (
@@ -310,7 +317,10 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         self.interpreter.chmod(0o700)
         self.candidate = self.root / "Candidate.app"
         shutil.copytree(self.app, self.candidate)
-        (self.candidate / "Contents/Resources/version.txt").write_text("next")
+        self.version_path = Path(
+            "version.txt" if sys.platform == "linux" else "Contents/Resources/version.txt"
+        )
+        (self.candidate / self.version_path).write_text("next")
         self.guard = self.root / "BranespacePackageGuard"
         shutil.copyfile(self.binary, self.guard)
         self.guard.chmod(0o500)
@@ -332,7 +342,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         return replace(observation, selection_digest=hashlib.sha256(raw).hexdigest())
 
     def setUp(self):
-        from branespace.app.runtime.desktop import launchd, runner
+        from branespace.app.runtime.desktop import management, runner, systemd
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
         from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
         from branespace.bootstrap.storage.maintenance import capture_settled_binding
@@ -359,11 +369,16 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
             plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
         )
         (self.root / "user").mkdir(mode=0o700)
-        self.paths = ServicePaths(self.home, self.root / "user")
+        self.paths = ServicePaths(self.home, self.root / "user", sys.platform)
         self.paths.prepare()
         self.selected = DesktopSelection(self.spec, self.metadata.installation_id, self.interpreter)
         save(self.paths, self.selected)
-        launchd.LaunchAgent(self.paths).publish(self.selected)
+        if sys.platform == "linux":
+            # The offline container has no login manager. Exercise exact unit
+            # bytes; the child fixture substitutes only systemd's loaded state.
+            write_bytes(self.paths.unit, systemd.definition(self.paths, self.selected))
+        else:
+            management.manager(self.paths).publish(self.selected)
         runner.record(self.paths, "running", attempts=[])
         storage = capture_settled_binding(self.home)
         evidence = {
@@ -414,7 +429,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
     def test_completed_candidate_native_entry_retains_its_application_files(self):
         self.complete_application()
         result = subprocess.run(
-            [str(self.app / "Contents/MacOS/BranespaceCLI"), "--help"],
+            [str(self.app / self.command_path), "--help"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=10,
@@ -431,15 +446,15 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
                     self.resume_error = error.decode(errors="replace")
                 return state
             proof = self.root / "resume-process.json"
-            self.assertLess(
-                time.monotonic(),
-                deadline,
-                {
+            if time.monotonic() >= deadline:
+                observation = {
                     "state": self.paths.state.read_text(),
                     "exit": self.holder.poll(),
                     "entered_runtime": proof.read_text() if proof.exists() else None,
-                },
-            )
+                }
+                self.holder.terminate()
+                _, error = self.holder.communicate(timeout=5)
+                self.fail(f"{observation!r}\n{error.decode(errors='replace')}")
 
     def test_same_pid_resumes_real_core_shell_and_completes_exact_registration(self):
         before = (self.home / "config/installed-runtime.sock").stat()
@@ -505,9 +520,47 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         self.assertTrue(registration_update.registration_update_pending(self.paths))
         self.assertFalse((self.root / "resume-process.json").exists())
 
+    def test_resumed_service_settles_back_into_native_holder_for_its_next_update(self):
+        import fcntl
+
+        from branespace.app.runtime.custody.application_guard import (
+            ApplicationUpdateIntent,
+            NativeApplicationGuard,
+        )
+        from branespace.app.runtime.custody.updates import InstanceUpdateGroup
+        from branespace.app.runtime.desktop import bundles
+
+        self.complete_application()
+        with receive_native_update_custody(self.observation) as custody:
+            custody.resume_service(self.observation, self.intent)
+            self.assertEqual(self.completion(custody), "service_running")
+        intent = ApplicationUpdateIntent(
+            self.app, "direct", str(uuid4()), bundles.fingerprint(self.app), "e" * 64, "c" * 64
+        )
+        group = InstanceUpdateGroup(
+            (self.home,), update_id=intent.update_id, selection_digest=intent.selection_digest
+        )
+        self.assertEqual(group.prepare(timeout_seconds=10), "ready")
+        with (self.app / self.command_path).open("rb") as image, self.assertRaises(BlockingIOError):
+            fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertEqual(group.stop(timeout_seconds=15), "stopped")
+        self.observation = group.observations[0]
+        self.wait_state("retained")
+        self.assertIsNone(self.holder.poll())  # Same original OS service process.
+        self.assert_excluded()
+        self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
+        with NativeApplicationGuard(self.guard, intent, timeout=10) as guard:
+            self.assertEqual(guard.state, "held")
+            self.assertEqual(group.inspect(), "stopped")
+            with receive_native_update_custody(self.observation):
+                self.assert_excluded()
+        # This intentionally stops before a second replacement. The disposable
+        # pending intent remains; controller loss must not authorize a restart.
+        self.assertTrue((self.root / f".{self.app.name}.branespace-update-pending").exists())
+
     def test_changed_candidate_cannot_resume_even_with_a_completion_receipt(self):
         self.complete_application()
-        (self.app / "Contents/Resources/version.txt").write_text("different")
+        (self.app / self.version_path).write_text("different")
         with receive_native_update_custody(self.observation) as custody:
             custody.resume_service(self.observation, self.intent)
             self.assertEqual(self.completion(custody), "resume_failed")
@@ -603,8 +656,10 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
                 operating_systems=(
                     {
                         "architecture": platform.machine(),
-                        "name": "macos",
-                        "version": platform.mac_ver()[0],
+                        "name": "linux" if sys.platform == "linux" else "macos",
+                        "version": platform.release()
+                        if sys.platform == "linux"
+                        else platform.mac_ver()[0],
                     },
                 ),
             )
