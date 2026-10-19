@@ -10767,3 +10767,30 @@ real Python-to-native handover. Actual systemd service-manager activation,
 login/reboot, Linux update-owner coordination, APT/DNF hooks and shared-package
 update/uninstall still require implementation or integrated rehearsal. No release
 artifact, compatibility repin, exhaustive qualification or public publication ran.
+
+### Real systemd native handover R&D (2026-10-19)
+
+Source `206484cd5` passed the next focused rehearsal under Debian 13/systemd 257
+in a new offline container, with a private cgroup namespace, no host mounts and
+a temporary non-root login account. The actual user manager enabled and started
+the native command, retained its MainPID while Core/Shell settled into the native
+holder, and observed the same PID after verified candidate completion and resume.
+The control socket, selected instance and browser origin remained unchanged;
+Core/Shell answered successfully. An ordinary systemd stop/start then ran the
+updated command with a new PID and the same instance. The owned service was
+removed and the disposable container deleted afterward.
+
+The runner supplies synthetic release authentication, source-package coordinates
+and the exact private registration-completion record; it does not exercise a
+finished installation-owner updater. Systemd, logind, service definitions, native
+commands, file replacement exclusion, selected SQLite and Core/Shell were real.
+The first fixture attempt rejected noncanonical Git file modes; the second
+inspected before native handover had finished. The corrected runner uses the
+fixture's required source modes and bounded read-only polling, without replaying
+the stop request. No product change or timeout increase was needed.
+
+`/private/tmp/brane-linux-systemd-update-20261019/attempt-3.json` records all four
+checks and cleanup as passed; `attempt-3.log`, `manager.log`, both earlier failure
+records and the two runner sources are retained alongside it. Linux owner
+coordination, APT/DNF/shared-package hooks, real login/reboot and release
+qualification remain open.
