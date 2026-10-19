@@ -28,7 +28,10 @@ from branespace.app.runtime.custody.registration_update import (
     RegistrationUpdatePlan, publish_registration_update, registration_update_pending,
 )
 from branespace.app.runtime.custody.registrations import registered_consumers
-from branespace.app.runtime.custody.storage import inspect_selected_core_update, admit_selected_core_update
+from branespace.app.runtime.custody.storage import (
+    inspect_selected_core_update, inspect_selected_core_update_under_maintenance,
+    admit_selected_core_update,
+)
 from branespace.app.runtime.desktop.files import write_bytes
 from branespace.app.runtime.desktop.launchd import definition
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save, load
@@ -37,6 +40,7 @@ from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadata, persist_installed_runtime_metadata
 from branespace.bootstrap.storage.files import read_bindings
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 home = Path(sys.argv[1]).resolve()
 before = read_bindings(home)[1]
 after = replace(before, artifact_digest=_binding_descriptor(before, home).artifact_digest,
@@ -69,10 +73,19 @@ original_definition = paths.plist.read_bytes()
 # application authenticity and bundled-runtime verification are separate tests.
 with patch('branespace.app.runtime.custody.registration_update.verify_web_shell_release'):
     with registered_consumers(paths, app) as inventory, personal_storage_maintenance(home) as custody:
+        assert inspect_selected_core_update_under_maintenance(
+            home, before=before, after=after, custody=custody) == scope
         admitted = admit_selected_core_update(home, custody=custody, expected=scope)
         assert admitted.applied_count == 0
         assert publish_registration_update(inventory, plan, custody=custody) == 'selected'
         inventory.require_current()
+    try:
+        inspect_selected_core_update_under_maintenance(
+            home, before=before, after=after, custody=custody)
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError('Released maintenance custody inspected an update')
     times = (paths.selection.stat().st_mtime_ns,
              (paths.directory / 'registration-update.json').stat().st_mtime_ns)
     with registered_consumers(paths, app) as inventory, personal_storage_maintenance(home) as custody:

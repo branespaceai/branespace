@@ -115,7 +115,7 @@ func nativeUpdateResponse(_ payload: [String: Any], _ held: [String: Any]) -> [S
 
 func nativeCustodyRequest(_ payload: [String: Any], _ held: [String: Any]) -> String? {
     guard let operation = payload["operation"] as? String,
-          ["receive_custody", "inspect_custody", "take_over_custody", "resume_service"].contains(operation) else { return nil }
+          ["receive_custody", "recover_custody", "inspect_custody", "take_over_custody", "resume_service"].contains(operation) else { return nil }
     var fields = Set(["schema", "version", "request_id", "operation",
                       "generation_id", "update_id", "selection_digest"])
     if operation == "take_over_custody" { fields.insert("receiver_token") }
@@ -168,6 +168,7 @@ func nativeUpdateHold() -> Never {
     let control = descriptors[3]
     var transferState = "retained"
     var receiverToken = ""
+    var receiverIdentity = [UInt64](repeating: 0, count: 3)
     var completion = [Int32](repeating: -1, count: 2)
     while true {
         var observation = pollfd(fd: control, events: Int16(POLLIN), revents: 0)
@@ -184,8 +185,24 @@ func nativeUpdateHold() -> Never {
         let count = header.reduce(0) { ($0 << 8) | Int($1) }
         guard let bytes = nativeRead(client, count), let payload = nativeObject(bytes) else { continue }
         if let operation = nativeCustodyRequest(payload, held) {
-            let dispatch = operation == "receive_custody" && transferState == "retained"
+            let recoverable = transferState == "dispatched" && receiverIdentity.withUnsafeBufferPointer {
+                branespace_update_receiver_departed($0.baseAddress, completion[1]) == 1
+            }
+            let dispatch = (operation == "receive_custody" && transferState == "retained") ||
+                (operation == "recover_custody" && recoverable)
             if dispatch {
+                var peer = [UInt64](repeating: 0, count: 3)
+                guard peer.withUnsafeMutableBufferPointer({
+                    branespace_update_receiver_identity(client, $0.baseAddress) == 1
+                }) else { continue }
+                // Explicit exact-intent repair after OS proof of departure is a
+                // new grant. Retire its old correlation before dispatching once.
+                if operation == "recover_custody" {
+                    if completion[1] >= 0 { close(completion[1]) }
+                    completion = [-1, -1]
+                    receiverToken = ""
+                }
+                receiverIdentity = peer
                 transferState = branespace_validate_update_custody(descriptors[0], descriptors[1],
                     descriptors[2], descriptors[3], descriptors[4], descriptors[5]) == 1 ? "dispatched" : "unavailable"
                 if transferState == "dispatched" {
@@ -213,7 +230,7 @@ func nativeUpdateHold() -> Never {
             }
             let takeOver = operation == "take_over_custody" && transferState == "dispatched" &&
                 nativeUUID(payload["receiver_token"]) == receiverToken && !receiverToken.isEmpty
-            var state = transferState
+            var state = operation == "inspect_custody" && recoverable ? "recoverable" : transferState
             if operation == "take_over_custody" {
                 guard takeOver else { continue }
                 guard branespace_validate_update_custody(descriptors[0], descriptors[1], descriptors[2],

@@ -6,6 +6,8 @@
 #include <mach-o/dyld.h>
 #include <sys/proc_info.h>
 #include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <sys/proc.h>
 #include <unistd.h>
 
 static int private_image(const char *expected_name) {
@@ -131,6 +134,46 @@ int branespace_update_control_client(int client) {
         !setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) &&
         !setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) &&
         !setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+}
+
+int branespace_update_receiver_identity(int client, uint64_t identity[3]) {
+    pid_t pid = 0;
+    uid_t user;
+    gid_t group;
+    socklen_t size = sizeof(pid);
+    struct proc_bsdinfo process = {0};
+    if (!identity || getpeereid(client, &user, &group) || user != getuid() ||
+        getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) ||
+        size != sizeof(pid) || pid <= 1 ||
+        proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &process, sizeof(process)) != sizeof(process) ||
+        process.pbi_pid != (uint32_t)pid || process.pbi_uid != getuid() ||
+        process.pbi_ruid != getuid() || !process.pbi_start_tvsec) return 0;
+    identity[0] = (uint64_t)pid;
+    identity[1] = process.pbi_start_tvsec;
+    identity[2] = process.pbi_start_tvusec;
+    return 1;
+}
+
+int branespace_update_receiver_departed(const uint64_t identity[3], int completion) {
+    /* Both facts are required: this exact peer process has ended and all read
+     * references to its completion pipe are gone. No probe byte is written.
+     * A timeout, socket disconnect, PID alone or unknown proc result is not proof. */
+    if (!identity || identity[0] <= 1 || identity[0] > INT_MAX || !identity[1] ||
+        !branespace_update_completion_writer(completion)) return 0;
+    struct pollfd reader = {.fd = completion, .events = POLLOUT};
+    if (poll(&reader, 1, 0) != 1 || !(reader.revents & POLLHUP) ||
+        (reader.revents & POLLNVAL)) return 0;
+    struct proc_bsdinfo process = {0};
+    pid_t pid = (pid_t)identity[0];
+    errno = 0;
+    int count = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &process, sizeof(process));
+    if (count == sizeof(process) && process.pbi_pid == (uint32_t)pid) {
+        return process.pbi_start_tvsec != identity[1] ||
+            process.pbi_start_tvusec != identity[2] || process.pbi_status == SZOMB;
+    }
+    /* Signal zero is existence inspection only. Unknown/denied results retain
+     * the old grant. A reused live PID cannot satisfy this branch. */
+    return count == 0 && kill(pid, 0) == -1 && errno == ESRCH;
 }
 
 int branespace_update_home(int directory, char *home, size_t capacity) {

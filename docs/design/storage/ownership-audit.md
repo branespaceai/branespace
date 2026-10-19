@@ -2333,3 +2333,67 @@ Focused verification with the existing Python 3.14 environment (`-B -m unittest 
   Swift GUI typechecking passed. Release authentication remains a fixture seam;
   the signed GUI is not qualified by these checks. No exhaustive suite, benchmark,
   release build, compatibility repin or owner dev-home change was made.
+
+### Running-instance update continuation — 2026-10-19
+
+The exact interrupted direct-update path now reconnects to the original native
+instance holders. A fresh custody grant requires both OS facts: the original
+receiver process (PID plus start time) has departed, and every reader of its
+private completion pipe has closed. A disconnected socket, elapsed timeout,
+closed descriptors in a still-live receiver, or a surviving inherited completion
+reader is insufficient. Ordinary receive remains single-use. Explicit repair
+retires the old correlation and obtains a new grant of the holder's retained
+descriptors; it neither reconstructs OS handles from JSON nor creates a new
+service process to replace an unproven holder.
+
+Review reads only the closed selected-storage binding while that native holder
+owns the exclusive gate. Apply recovers the actual descriptors and reinspects
+the selected database under that same exclusive gate. Repair can then continue
+an exact update interrupted before custody dispatch, before the application
+guard starts, after the atomic exchange, or before service readiness. It still
+skips a proven completed exchange or database admission. The previously running
+instance resumes through its original PID and listeners; stopped consumers and
+their attention state remain stopped. Already completed service readiness is
+observed without sending another restart. No held user message or external work
+is replayed. Native release authentication remains a fixture seam.
+
+Focused verification used the existing Python 3.14 environment with
+`-B -m unittest -v`:
+
+- The two new native peer/pipe proof scenarios passed in
+  `/private/tmp/brane-native-receiver-recovery-first.log` (3.372 seconds).
+- Four real native/Core/Shell interruption scenarios passed in
+  `/private/tmp/brane-running-update-recovery-first.log` (66.287 seconds),
+  including a second stopped consumer and real code-only SQLite admission.
+- `tests.unit.app.desktop.test_replacement`,
+  `tests.unit.app.desktop.test_selection.NormalUpdateRegistrationTests`,
+  `tests.unit.app.desktop.test_cli`,
+  `tests.unit.release.web_shell_delivery.test_native_custody_receiver`,
+  `tests.unit.release.web_shell_delivery.test_native_custody_restart`,
+  `tests.architecture.application.test_desktop_service_boundary` and
+  `tests.integration.substrate.restore.sqlite.test_registration_update` ran
+  **111 checks: 109 passed, one failed, one opt-in launchd case skipped**
+  in 192.357 seconds. Log:
+  `/private/tmp/brane-running-update-recovery-regression.log`.
+  The failure exposed a lost-reply test closing its socket before the native
+  holder authenticated the receiver. No transfer had occurred. The test now
+  waits for read-only confirmation of dispatch before discarding the reply.
+  The production identity check remains intact.
+- The complete native custody receiver module and the additional real-service
+  interruption before any handles are dispatched then passed **12 checks**
+  in 24.556 seconds:
+  `/private/tmp/brane-running-update-recovery-final.log`. This reruns the failed
+  scenario after correcting its fixture; the entire earlier matrix was not
+  repeated. Released storage custody is also rejected by the focused SQLite
+  integration check.
+- Scoped Ruff, formatting, whitespace, all six affected code-directory
+  structure checks and Swift GUI typechecking passed. No exhaustive suite,
+  benchmark, release artifact, compatibility repin or dev-home change was made.
+
+This is R&D progress, not release qualification. Missing native holders after
+a reboot, unknown service-resume outcomes, and interrupted database-maintenance
+publication retain their holds and need their remaining repair paths. Schema
+updates requiring a backup still await the proposed forward-recovery boundary.
+Trusted update discovery, shared/package-manager coordination and the signed
+installer workflow remain unfinished. Windows reconnection remains pending;
+the separate Windows test edit is not part of this checkpoint.

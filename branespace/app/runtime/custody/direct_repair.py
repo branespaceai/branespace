@@ -1,17 +1,17 @@
 """Exact continuation of an interrupted direct macOS application update.
 
-This phase currently completes previously stopped consumers. It recognizes the
-two exact sides of the atomic exchange and never reverses a completed exchange.
-Native running-holder recovery remains a separate missing phase: these private
-records cannot reconstruct lost OS descriptors or authorize a replacement PID.
+Recognize the two exact sides of the atomic exchange without reversing it.
+Running consumers require their existing native holder's recovered descriptors;
+private records never reconstruct those handles or authorize a replacement PID.
 """
 
 from __future__ import annotations
 
 import hashlib
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
+from uuid import uuid4
 
 from branespace.app.runtime.desktop import bundles
 from branespace.app.runtime.desktop.files import (
@@ -22,15 +22,27 @@ from branespace.app.runtime.desktop.files import (
     read_json,
 )
 from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.web_shell.control import (
+    WebShellControlError,
+    WebShellUpdateRequest,
+    WebShellUpdateResult,
+    request_installed_runtime_control,
+)
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
 from branespace.bootstrap.storage.runtime import (
+    borrow_native_storage_maintenance,
     personal_storage_maintenance,
     personal_storage_runtime,
 )
 
 from . import direct_update as update
 from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard
+from .receiver import (
+    inspect_native_update_custody,
+    receive_native_update_custody,
+    recover_native_update_custody,
+)
 from .registration_update import (
     RegistrationUpdatePlan,
     _read,
@@ -38,7 +50,12 @@ from .registration_update import (
     publish_registration_update,
     reconcile_registration_origin,
 )
-from .storage import admit_selected_core_update, inspect_selected_core_update
+from .storage import (
+    admit_selected_core_update,
+    inspect_selected_core_update,
+    inspect_selected_core_update_under_maintenance,
+)
+from .updates import InstanceUpdateObservation
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,14 +64,32 @@ class _Repair:
     attempt: Path
     exchanged: bool
     digest: str
+    bindings: tuple
+    native: tuple
+    migrations: tuple
+    guard_mode: str
 
     def observation(self):
         return {
             "state": "update_repair_ready",
             "expected_update": self.digest,
             "instances": len(self.inspection.plans),
-            "running_instances": 0,
+            "running_instances": sum(item is not None for item in self.native),
         }
+
+
+def _native_update(home):
+    try:
+        value = request_installed_runtime_control(
+            home, WebShellUpdateRequest(str(uuid4()), "inspect_update"), timeout_seconds=0.5
+        )
+        if type(value) is WebShellUpdateResult and value.state == "stopped":
+            return InstanceUpdateObservation(
+                home, value.generation_id, value.update_id, value.selection_digest, value.state
+            )
+    except WebShellControlError:
+        pass
+    return None
 
 
 def _pending_intent(target, snapshot):
@@ -68,6 +103,9 @@ def _pending_intent(target, snapshot):
         journal = _read(consumer.paths)
         if journal is not None and journal["phase"] != "completed":
             identifiers.add(journal["update_id"])
+        held = _native_update(consumer.paths.home)
+        if held is not None:
+            identifiers.add(held.update_id)
     if native is not None:
         try:
             intent = ApplicationUpdateIntent(
@@ -88,10 +126,10 @@ def _pending_intent(target, snapshot):
     return (next(iter(identifiers)), native) if identifiers else None
 
 
-def _plans(spec, snapshot, entries, intent):
+def _plans(spec, snapshot, entries, intent, *, completed_application):
     if type(entries) is not list or not 1 <= len(entries) == len(snapshot.consumers) <= 64:
         raise DesktopServiceError("invalid_update_registration")
-    plans, scopes, current = [], [], []
+    plans, scopes, current, bindings, observations = [], [], [], [], []
     keys = {
         "evidence",
         "before_release",
@@ -104,11 +142,28 @@ def _plans(spec, snapshot, entries, intent):
         if type(entry) is not dict or set(entry) != keys or type(entry["evidence"]) is not dict:
             raise DesktopServiceError("invalid_update_registration")
         evidence = entry["evidence"]
-        # Do not turn an originally running consumer into a stopped completion
-        # just because its updater disappeared. Native continuation is required.
-        if evidence.get("was_running") is not False:
-            raise DesktopServiceError("update_running_repair_required")
-        if update._running(consumer.paths):
+        was_running = evidence.get("was_running")
+        if type(was_running) is not bool:
+            raise DesktopServiceError("invalid_update_registration")
+        journal, native, native_state = _read(consumer.paths), None, None
+        completed_running = (
+            was_running and journal is not None and journal == {**evidence, "phase": "completed"}
+        )
+        if completed_running:
+            if not completed_application:
+                raise DesktopServiceError("application_guard_unconfirmed")
+        elif was_running:
+            native = _native_update(consumer.paths.home)
+            if (
+                native is None
+                or native.update_id != intent.update_id
+                or native.selection_digest != intent.selection_digest
+            ):
+                raise DesktopServiceError("update_running_repair_required")
+            native_state = inspect_native_update_custody(native)
+            if native_state not in ("retained", "recoverable"):
+                raise DesktopServiceError("update_running_repair_required")
+        elif update._running(consumer.paths):
             raise DesktopServiceError("update_postponed")
         selected = consumer.selection
         before = replace(
@@ -118,7 +173,13 @@ def _plans(spec, snapshot, entries, intent):
             ),
         )
         after = update._replacement(before, spec, intent.application)
-        with personal_storage_runtime(consumer.paths.home, require_existing=True):
+        # Read only the closed boot binding while the native holder retains EX.
+        # Database scope is reinspected after a new exact recovery grant in Apply.
+        with (
+            nullcontext()
+            if native is not None
+            else personal_storage_runtime(consumer.paths.home, require_existing=True)
+        ):
             binding = capture_settled_binding(consumer.paths.home)
             prior = replace(
                 binding,
@@ -131,11 +192,22 @@ def _plans(spec, snapshot, entries, intent):
                 selection_revision=prior.selection_revision
                 + (entry["before_artifact"] != entry["after_artifact"]),
             )
-            plan = RegistrationUpdatePlan(intent.update_id, before, after, prior, admitted, False)
+            plan = RegistrationUpdatePlan(
+                intent.update_id, before, after, prior, admitted, was_running
+            )
             if plan.evidence() != evidence or binding not in (prior, admitted):
                 raise DesktopServiceError("update_registration_changed")
+            if (
+                journal is not None
+                and journal["update_id"] == intent.update_id
+                and journal["phase"] == "completed"
+                and binding != admitted
+            ):
+                raise DesktopServiceError("storage_selection_changed")
             scope = None
-            if binding == admitted:
+            if native is not None:
+                pass
+            elif binding == admitted:
                 if select_core_storage(consumer.paths.home).binding != admitted:
                     raise DesktopServiceError("storage_selection_changed")
             else:
@@ -152,13 +224,18 @@ def _plans(spec, snapshot, entries, intent):
                     "selection": selected.payload(),
                     "storage": hashlib.sha256(binding.to_bytes()).hexdigest(),
                     "journal": _read(consumer.paths),
+                    "native": None
+                    if native is None
+                    else {"generation_id": native.generation_id, "state": native_state},
                 }
             )
         plans.append(plan)
         scopes.append(scope)
+        bindings.append(binding)
+        observations.append(native)
     plans = tuple(plans)
     reconcile_registration_origin(snapshot, plans, expected_sha256=intent.registrations_sha256)
-    return plans, tuple(scopes), current
+    return plans, tuple(scopes), current, tuple(bindings), tuple(observations)
 
 
 def _exchange_state(intent, retained):
@@ -220,13 +297,23 @@ def inspect_pending(anchor, spec, snapshot):
         ):
             raise DesktopServiceError("replacement_changed")
     exchanged = _exchange_state(intent, attempt / "Retained.app")
+    completed_application, guard_mode = False, "resume"
     if native is None:
-        completed = read_json(
-            target.parent / f".{target.name}.branespace-update-completed-{identifier}"
-        )
-        if completed != raw or not exchanged:
+        try:
+            completed = read_json(
+                target.parent / f".{target.name}.branespace-update-completed-{identifier}"
+            )
+        except FileNotFoundError:
+            completed = None
+        if completed is not None and completed == raw and exchanged:
+            completed_application = True
+        elif completed is None and not exchanged:
+            guard_mode = "begin"  # Holders stopped before the first app guard began.
+        else:
             raise DesktopServiceError("application_guard_unconfirmed")
-    plans, scopes, current = _plans(spec, snapshot, value["registrations"], intent)
+    plans, scopes, current, bindings, observations = _plans(
+        spec, snapshot, value["registrations"], intent, completed_application=completed_application
+    )
     inspected = update._Inspection(intent, plans, scopes, worker)
     # The original reviewed digest includes the original migration scopes even
     # when a repair observes their already-admitted database revision.
@@ -253,16 +340,48 @@ def inspect_pending(anchor, spec, snapshot):
             }
         )
     ).hexdigest()
-    return _Repair(inspected, attempt, exchanged, digest)
+    return _Repair(
+        inspected,
+        attempt,
+        exchanged,
+        digest,
+        bindings,
+        observations,
+        tuple(entry["migration_digest"] for entry in value["registrations"]),
+        guard_mode,
+    )
 
 
 def finish_pending(snapshot, pending):
     inspected, phase = pending.inspection, "repairing"
     try:
         with ExitStack() as stack:
-            storage, runtimes, runners = {}, {}, {}
-            for consumer in snapshot.consumers:
+            storage, runtimes, runners, received, observations = {}, {}, {}, {}, {}
+            scopes = list(inspected.scopes)
+            for consumer, plan, native in zip(
+                snapshot.consumers, inspected.plans, pending.native, strict=True
+            ):
                 home = consumer.paths.home
+                if plan.was_running:
+                    if native is None:  # Already completed: inspect, never restart again.
+                        stack.enter_context(personal_storage_runtime(home, require_existing=True))
+                        continue
+                    state = inspect_native_update_custody(native)
+                    acquire = {
+                        "retained": receive_native_update_custody,
+                        "recoverable": recover_native_update_custody,
+                    }.get(state)
+                    if acquire is None:
+                        raise DesktopServiceError("update_running_repair_required")
+                    received[home] = stack.enter_context(acquire(native))
+                    directory_fd, _, storage_fd, _, _, _ = received[home].descriptors
+                    storage[home] = stack.enter_context(
+                        borrow_native_storage_maintenance(
+                            home, directory=directory_fd, descriptor=storage_fd
+                        )
+                    )
+                    observations[home] = native
+                    continue
                 runners[home] = stack.enter_context(ExitStack())
                 runners[home].enter_context(locked(consumer.paths.directory / "runner.lock"))
                 runtimes[home] = stack.enter_context(_acquire_installed_runtime_lock(home))
@@ -276,12 +395,33 @@ def finish_pending(snapshot, pending):
                 != pending.exchanged
             ):
                 raise DesktopServiceError("replacement_changed")
-            for plan, scope in zip(inspected.plans, inspected.scopes, strict=True):
-                expected = plan.storage_before if scope is not None else plan.storage_after
+            for index, (plan, expected) in enumerate(
+                zip(inspected.plans, pending.bindings, strict=True)
+            ):
                 if capture_settled_binding(plan.before.spec.app_home) != expected:
                     raise DesktopServiceError("storage_selection_changed")
+                home = plan.before.spec.app_home
+                if expected == plan.storage_after:
+                    if select_core_storage(home).binding != expected:
+                        raise DesktopServiceError("storage_selection_changed")
+                elif pending.native[index] is not None:
+                    scope = inspect_selected_core_update_under_maintenance(
+                        home,
+                        before=plan.storage_before,
+                        after=plan.storage_after,
+                        custody=storage[home],
+                    )
+                    scope.storage.require_compatible_forward()
+                    if (
+                        scope.storage.database_backup_required
+                        or scope.intent.migration_digest != pending.migrations[index]
+                    ):
+                        raise DesktopServiceError("update_storage_recovery_required")
+                    scopes[index] = scope
             with NativeApplicationGuard(
-                pending.attempt / "BranespacePackageGuard", inspected.intent, mode="resume"
+                pending.attempt / "BranespacePackageGuard",
+                inspected.intent,
+                mode=pending.guard_mode,
             ) as guard:
                 if not pending.exchanged:
                     if guard.state == "completed":
@@ -293,7 +433,7 @@ def finish_pending(snapshot, pending):
                     guard.verify_candidate()
                 phase = "admitting_storage"
                 update._phase(pending.attempt, phase)
-                for plan, scope in zip(inspected.plans, inspected.scopes, strict=True):
+                for plan, scope in zip(inspected.plans, scopes, strict=True):
                     if scope is not None:
                         admit_selected_core_update(
                             plan.after.spec.app_home,
@@ -317,6 +457,8 @@ def finish_pending(snapshot, pending):
                 phase = "completing"
                 update._phase(pending.attempt, phase)
                 for consumer, plan in zip(snapshot.consumers, inspected.plans, strict=True):
+                    if plan.was_running:
+                        continue
                     runners[consumer.paths.home].close()
                     complete_stopped_registration_update(
                         snapshot,
@@ -325,13 +467,16 @@ def finish_pending(snapshot, pending):
                         runtime_custody=runtimes[consumer.paths.home],
                         application_guard=guard,
                     )
+                phase = "restarting"
+                update._phase(pending.attempt, phase)
+                update._restart(received, observations, inspected.intent)
                 snapshot.require_current()
                 update._phase(pending.attempt, "completed")
         return {
             "state": "updated",
             "update_id": inspected.intent.update_id,
             "instances": len(inspected.plans),
-            "restarted_instances": 0,
+            "restarted_instances": len(received),
         }
     except BaseException as error:
         raise update.DirectUpdateIncomplete(inspected.intent.update_id, phase) from error

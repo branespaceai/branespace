@@ -207,7 +207,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "update_storage_recovery_required":
             return "This update needs a database backup and recovery path that is not ready yet. The installed app and your selected database have been retained."
         case "update_running_repair_required":
-            return "This interrupted update needs instance recovery that is not available yet. Your workspace and update state have been retained."
+            return "This instance's update recovery is not ready. Let any earlier updater finish or close before trying again. Your workspace and update state have been retained."
         case "update_review_required":
             return "Finish the storage review, then explicitly resume background startup. Your workspace has been retained."
         case "update_incomplete", "invalid_update_registration", "application_guard_unconfirmed", "application_guard_unavailable", "application_candidate_unverified":
@@ -493,7 +493,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let repair = state == "update_repair_ready"
             guard self.confirm(repair ? "Finish interrupted update?" : "Update installed Branespace?",
                 repair
-                    ? "Branespace will check this exact update and finish its remaining steps. A completed file replacement or database admission will not be repeated. Your workspaces and browser pairing stay in place, and stopped instances stay stopped."
+                    ? "Branespace will check this exact update and finish its remaining steps. A completed file replacement or database admission will not be repeated. Instances paused by this update will resume; other stopped instances stay stopped. Your workspaces and browser pairing stay in place."
                     : "Branespace will update this app and its registered instances, then restart the instances that are running now. Active work postpones the update. Your selected databases, workspaces and browser pairing stay in place. Stopped instances will stay stopped.",
                 repair ? "Finish update" : "Update") else { return }
             self.busy = true

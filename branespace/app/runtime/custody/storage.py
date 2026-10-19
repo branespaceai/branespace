@@ -62,6 +62,20 @@ def inspect_selected_core_update(
         return _inspect(home, before, after, vault)
 
 
+def inspect_selected_core_update_under_maintenance(
+    home: Path,
+    *,
+    before: CoreStorageBinding,
+    after: CoreStorageBinding,
+    custody: StorageMaintenanceCustody,
+    vault: BootCredentialResolver | None = None,
+) -> SelectedStorageUpdateScope:
+    """Reinspect exact update scope after recovering its native exclusive gate."""
+    _require_update_boundary(home, before, after)
+    require_storage_maintenance(custody, home)
+    return _inspect(home, before, after, vault)
+
+
 def admit_selected_core_update(
     home: Path,
     *,

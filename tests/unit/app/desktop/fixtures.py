@@ -1,7 +1,13 @@
+import json
+import shutil
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.runtime.desktop import application, management, runner
+from branespace.app.runtime.desktop.launchd import LaunchAgent
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 from branespace.bootstrap.home.installed_runtime import (
@@ -9,6 +15,7 @@ from branespace.bootstrap.home.installed_runtime import (
     persist_installed_runtime_metadata,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
 
 
 def prepared(test, *, platform="darwin"):
@@ -37,3 +44,213 @@ def prepared(test, *, platform="darwin"):
     )
     save(paths, selection)
     return paths, selection
+
+
+class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
+    def setUp(self):
+        from branespace.app.runtime.custody import direct_update, registration_update
+        from branespace.app.runtime.desktop.selection import DesktopSelection, save
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+        from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+        from branespace.bootstrap.home.installed_runtime import (
+            InstalledRuntimeMetadata,
+            persist_installed_runtime_metadata,
+        )
+
+        with patch("tempfile.tempdir", "/private/tmp"):
+            super().setUp()
+        self.user = self.root / "user"
+        self.user.mkdir(mode=0o700)
+        target = self.user / "Applications/Branespace.app"
+        target.parent.mkdir(mode=0o700)
+        self.app.rename(target)
+        self.app, self.binaries = target, target / "Contents/MacOS"
+        self.home = self.root / "home"
+        initialize_selected_core(self.home)
+        self.paths = ServicePaths(self.home, self.user)
+        self.paths.prepare()
+        self.metadata = persist_installed_runtime_metadata(
+            self.home,
+            InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
+        )
+        self.old_spec = WebShellLaunchSpec(
+            **{
+                key: target / "Contents/Resources/release" / name
+                for key, name in application.RELEASE_FILES.items()
+            },
+            expected_compatibility_record_sha256="sha256:" + "a" * 64,
+            app_home=self.home,
+            plugin_source_roots=(target / "Contents/Resources/plugins",),
+        )
+        self.selected = DesktopSelection(
+            self.old_spec,
+            self.metadata.installation_id,
+            target / "Contents/Resources/runtime/bin/python3.14",
+        )
+        save(self.paths, self.selected)
+        LaunchAgent(self.paths).publish(self.selected)
+        runner.record(self.paths, "stopped", attempts=[])
+        self.spec = replace(
+            self.old_spec,
+            **{
+                key: self.candidate / "Contents/Resources/release" / name
+                for key, name in application.RELEASE_FILES.items()
+            },
+            expected_compatibility_record_sha256="sha256:" + "b" * 64,
+            plugin_source_roots=(self.candidate / "Contents/Resources/plugins",),
+        )
+        self.verify = self.enterContext(patch.object(direct_update, "verify_web_shell_release"))
+        self.enterContext(patch.object(registration_update, "verify_web_shell_release"))
+        # The test process stands in for the portable candidate interpreter.
+        # No storage, file guard, native exchange or registration gate is mocked.
+        self.enterContext(
+            patch.object(application, "app_spec", side_effect=lambda *_args: self.spec)
+        )
+
+    def inspect(self):
+        from branespace.app.runtime.custody.direct_update import inspect_update
+
+        return inspect_update(self.paths, self.spec)
+
+    def apply(self, expected=None):
+        from branespace.app.runtime.custody.direct_update import apply_update
+
+        return apply_update(
+            self.paths,
+            self.spec,
+            expected_update=expected or self.inspect()["expected_update"],
+        )
+
+    def prepare_real_service(self, *, capture_logs=False):
+        import base64
+        import shlex
+        import socket
+        from pathlib import Path
+
+        from branespace.bootstrap.home.installed_runtime import replace_installed_runtime_metadata
+        from tests.unit.release.web_shell_delivery.test_native_custody_restart import (
+            NativeCustodyRestartTests,
+        )
+
+        # A real available origin is selected once, before the first service.
+        original_metadata = self.metadata
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            self.metadata = replace(self.metadata, shell_port=listener.getsockname()[1])
+        replace_installed_runtime_metadata(
+            self.home, expected=original_metadata, replacement=self.metadata
+        )
+        source = Path(__file__).resolve().parents[4]
+        driver = (
+            f"import sys;sys.path.insert(0,{str(source)!r});"
+            "from tests.unit.release.web_shell_delivery.fixtures import native_resume_fixture;"
+            f"native_resume_fixture({str(self.root)!r},{sys.executable!r})"
+        )
+        for bundle in (self.app, self.candidate):
+            runtime = bundle / "Contents/Resources/runtime/bin/python3.14"
+            runtime.write_text(
+                "#!/bin/sh\nexec "
+                + shlex.join([sys.executable, "-I", "-B", "-c", driver])
+                + ' "$@"'
+                + (
+                    " >> " + shlex.quote(str(self.root / "service.log")) + " 2>&1"
+                    if capture_logs
+                    else ""
+                )
+                + "\n"
+            )
+        release = NativeCustodyRestartTests.prepare_release(self)
+        (self.root / "fixture-release.json").write_text(
+            json.dumps(
+                {
+                    "manifest": release.manifest,
+                    "payloads": {
+                        key: base64.b64encode(value).decode()
+                        for key, value in release.archive_payloads.items()
+                    },
+                    "interpreter": str(self.selected.interpreter),
+                }
+            )
+        )
+        self.service_log = (self.root / "service.log").open("w+b")
+        self.addCleanup(self.service_log.close)
+
+    def start_real_service(self):
+        import subprocess
+        import time
+
+        self.prepare_real_service()
+        self.service = subprocess.Popen(
+            [
+                str(self.app / "Contents/MacOS/BranespaceCLI"),
+                "shell",
+                "service",
+                "run",
+                "--home",
+                str(self.home),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=self.service_log,
+            stderr=self.service_log,
+            env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
+        )
+        self.addCleanup(self.stop_real_service)
+        deadline = time.monotonic() + 15
+        while not management._origin(self.paths):
+            if self.service.poll() is not None or time.monotonic() >= deadline:
+                self.service_log.seek(0)
+                self.fail(self.service_log.read().decode(errors="replace")[-3000:])
+            time.sleep(0.05)
+        self.assertTrue(management._runner_active(self.paths))
+
+    def stop_real_service(self):
+        if self.service.poll() is None:
+            self.service.terminate()
+        self.service.wait(timeout=10)
+
+    def add_consumer(self, *, previous_core=False):
+        import subprocess
+        from pathlib import Path
+
+        from branespace.app.runtime.desktop.selection import save
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+        from branespace.bootstrap.home.installed_runtime import (
+            InstalledRuntimeMetadata,
+            persist_installed_runtime_metadata,
+        )
+
+        home = self.root / "second-home"
+        if previous_core:
+            source = self.root / "previous-core"
+            shutil.copytree(
+                Path(__file__).resolve().parents[4] / "branespace",
+                source / "branespace",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+            (source / "branespace/disposable_previous_revision.py").write_text(
+                "# Prior fixture revision.\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-B", "-m", "branespace", "init", "--home", str(home)],
+                cwd=source,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            initialize_selected_core(home)
+        metadata = persist_installed_runtime_metadata(
+            home, InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued()
+        )
+        paths = ServicePaths(home, self.user)
+        paths.prepare()
+        selected = replace(
+            self.selected,
+            spec=replace(self.old_spec, app_home=home),
+            installation_id=metadata.installation_id,
+        )
+        save(paths, selected)
+        LaunchAgent(paths).publish(selected)
+        runner.record(paths, "needs_attention", attempts=[1.0], reason="recovery_limit")
+        return paths

@@ -7,7 +7,8 @@ keeps its originals on receipt, failure and controller loss. The exact receiver
 may request takeover or same-PID service resume. Distinct private completion
 bytes prove retired-holder custody or a ready resumed service; service readiness
 never permits installer adoption. Lost mutations are inspectable but never
-repeated; inspection cannot recover missing handles.
+repeated. Explicit exact-intent repair can obtain a new grant only after the
+holder proves that the old peer process and its completion reader have departed.
 """
 
 import array
@@ -278,7 +279,14 @@ def _receive(channel, request, *, transfer):
             or type(value["version"]) is not int
             or type(value["state"]) is not str
             or value["state"]
-            not in {"retained", "dispatched", "unavailable", "taken_over", "resume_failed"}
+            not in {
+                "retained",
+                "dispatched",
+                "recoverable",
+                "unavailable",
+                "taken_over",
+                "resume_failed",
+            }
             or type(value["descriptor_count"]) is not int
             or value["descriptor_count"] != len(descriptors)
             or (transfer and (value["state"] != "dispatched" or len(descriptors) != 7))
@@ -321,6 +329,16 @@ def receive_native_update_custody(observation: InstanceUpdateObservation) -> Nat
 def inspect_native_update_custody(observation: InstanceUpdateObservation) -> str:
     """Observe retained/dispatched/unavailable without transferring or replaying."""
     return _exchange(observation, "inspect_custody", transfer=False)
+
+
+def recover_native_update_custody(observation: InstanceUpdateObservation) -> NativeUpdateCustody:
+    """Explicit repair grant once, after native proof that the old updater exited.
+
+    The holder requires the exact prepared intent and loss of every completion
+    reader. A live, unknown or reused peer identity is never treated as a timeout.
+    Failure remains inspectable; this caller does not retry the recovery grant.
+    """
+    return _exchange(observation, "recover_custody", transfer=True)
 
 
 def _exchange(observation, operation, *, transfer, receiver_token=None):

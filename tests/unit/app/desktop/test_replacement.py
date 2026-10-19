@@ -16,87 +16,95 @@ from branespace.app.runtime.desktop.launchd import LaunchAgent
 from branespace.app.runtime.desktop.selection import ServicePaths, load
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
-from tests.unit.app.desktop.fixtures import prepared
-from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+from tests.unit.app.desktop.fixtures import NormalDirectUpdateFixture, prepared
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Native macOS direct update")
-class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
+class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
     """Real native/SQLite/registration composition; release authentication is synthetic."""
 
-    def setUp(self):
-        from branespace.app.runtime.custody import direct_update, registration_update
-        from branespace.app.runtime.desktop.selection import DesktopSelection, save
-        from branespace.app.runtime.storage.selection import initialize_selected_core
-        from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
-        from branespace.bootstrap.home.installed_runtime import (
-            InstalledRuntimeMetadata,
-            persist_installed_runtime_metadata,
-        )
+    def repair_after_updater_exit(self, stage):
+        import time
 
-        with patch("tempfile.tempdir", "/private/tmp"):
-            super().setUp()
-        self.user = self.root / "user"
-        self.user.mkdir(mode=0o700)
-        target = self.user / "Applications/Branespace.app"
-        target.parent.mkdir(mode=0o700)
-        self.app.rename(target)
-        self.app, self.binaries = target, target / "Contents/MacOS"
-        self.home = self.root / "home"
-        initialize_selected_core(self.home)
-        self.paths = ServicePaths(self.home, self.user)
-        self.paths.prepare()
-        self.metadata = persist_installed_runtime_metadata(
-            self.home,
-            InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
-        )
-        self.old_spec = WebShellLaunchSpec(
-            **{
-                key: target / "Contents/Resources/release" / name
-                for key, name in application.RELEASE_FILES.items()
-            },
-            expected_compatibility_record_sha256="sha256:" + "a" * 64,
-            app_home=self.home,
-            plugin_source_roots=(target / "Contents/Resources/plugins",),
-        )
-        self.selected = DesktopSelection(
-            self.old_spec,
-            self.metadata.installation_id,
-            target / "Contents/Resources/runtime/bin/python3.14",
-        )
-        save(self.paths, self.selected)
-        LaunchAgent(self.paths).publish(self.selected)
-        runner.record(self.paths, "stopped", attempts=[])
-        self.spec = replace(
-            self.old_spec,
-            **{
-                key: self.candidate / "Contents/Resources/release" / name
-                for key, name in application.RELEASE_FILES.items()
-            },
-            expected_compatibility_record_sha256="sha256:" + "b" * 64,
-            plugin_source_roots=(self.candidate / "Contents/Resources/plugins",),
-        )
-        self.verify = self.enterContext(patch.object(direct_update, "verify_web_shell_release"))
-        self.enterContext(patch.object(registration_update, "verify_web_shell_release"))
-        # The test process stands in for the portable candidate interpreter.
-        # No storage, file guard, native exchange or registration gate is mocked.
-        self.enterContext(
-            patch.object(application, "app_spec", side_effect=lambda *_args: self.spec)
-        )
+        from branespace.app.runtime.custody import direct_update
+        from branespace.app.runtime.custody.registration_update import registration_update_pending
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
 
-    def inspect(self):
-        from branespace.app.runtime.custody.direct_update import inspect_update
+        self.start_real_service()
+        other = self.add_consumer(previous_core=True)
+        original_state = other.state.read_bytes()
+        service_pid = self.service.pid
+        original = bundles.fingerprint(self.app)
+        process = os.fork()
+        if process == 0:
+            try:
+                swap, restart = bundles.swap, direct_update._restart
 
-        return inspect_update(self.paths, self.spec)
+                def crash(*args, **kwargs):
+                    if stage == "after_exchange":
+                        swap(*args, **kwargs)
+                    elif stage == "after_readiness":
+                        restart(*args, **kwargs)
+                    os._exit(42)  # Lose all updater descriptors without cleanup.
 
-    def apply(self, expected=None):
-        from branespace.app.runtime.custody.direct_update import apply_update
-
-        return apply_update(
-            self.paths,
-            self.spec,
-            expected_update=expected or self.inspect()["expected_update"],
+                owner, operation = {
+                    "before_guard": (direct_update.NativeApplicationGuard, "__enter__"),
+                    "before_receive": (direct_update, "_receive"),
+                    "after_exchange": (bundles, "swap"),
+                    "before_restart": (direct_update, "_restart"),
+                    "after_readiness": (direct_update, "_restart"),
+                }[stage]
+                with patch.object(owner, operation, side_effect=crash):
+                    self.apply()
+            except BaseException:
+                os._exit(77)
+            os._exit(78)
+        deadline = time.monotonic() + 40
+        while True:
+            settled, status = os.waitpid(process, os.WNOHANG)
+            if settled:
+                self.assertEqual(os.waitstatus_to_exitcode(status), 42)
+                break
+            if time.monotonic() >= deadline:
+                os.kill(process, 15)  # Our still-unreaped fixture process only.
+                os.waitpid(process, 0)
+                self.fail("Disposable updater did not reach its interruption point")
+            time.sleep(0.02)
+        self.assertIsNone(self.service.poll())
+        if stage in ("before_guard", "before_receive"):
+            self.assertEqual(bundles.fingerprint(self.app), original)
+        expected = self.inspect()
+        if stage == "after_readiness":
+            self.assertEqual(expected, {"state": "already_installed"})
+        else:
+            self.assertEqual(expected["state"], "update_repair_ready")
+            self.assertEqual(expected["running_instances"], 1)
+            result = self.apply(expected["expected_update"])
+            self.assertEqual((result["instances"], result["restarted_instances"]), (2, 1))
+        self.assertEqual(
+            json.loads((self.root / "resume-process.json").read_text())["pid"], service_pid
         )
+        self.assertIsNone(self.service.poll())
+        self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
+        self.assertEqual(other.state.read_bytes(), original_state)
+        self.assertEqual(capture_settled_binding(other.home).selection_revision, 2)
+        for paths in (self.paths, other):
+            self.assertFalse(registration_update_pending(paths))
+
+    def test_running_update_recovers_after_controller_exits_before_app_guard(self):
+        self.repair_after_updater_exit("before_guard")
+
+    def test_running_update_recovers_before_any_native_handles_were_dispatched(self):
+        self.repair_after_updater_exit("before_receive")
+
+    def test_running_update_recovers_after_controller_exits_after_exchange(self):
+        self.repair_after_updater_exit("after_exchange")
+
+    def test_running_update_recovers_after_controller_exits_before_restart(self):
+        self.repair_after_updater_exit("before_restart")
+
+    def test_completed_running_update_is_observed_without_another_restart(self):
+        self.repair_after_updater_exit("after_readiness")
 
     def test_stopped_update_replaces_and_registers_without_start_or_pairing(self):
         from branespace.app.runtime.custody.registration_update import registration_update_pending
@@ -272,93 +280,6 @@ class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
         self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
         self.assertIsNone(self.service.poll())
 
-    def prepare_real_service(self, *, capture_logs=False):
-        import base64
-        import shlex
-        import socket
-        from pathlib import Path
-
-        from branespace.bootstrap.home.installed_runtime import replace_installed_runtime_metadata
-        from tests.unit.release.web_shell_delivery.test_native_custody_restart import (
-            NativeCustodyRestartTests,
-        )
-
-        # A real available origin is selected once, before the first service.
-        original_metadata = self.metadata
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            self.metadata = replace(self.metadata, shell_port=listener.getsockname()[1])
-        replace_installed_runtime_metadata(
-            self.home, expected=original_metadata, replacement=self.metadata
-        )
-        source = Path(__file__).resolve().parents[4]
-        driver = (
-            f"import sys;sys.path.insert(0,{str(source)!r});"
-            "from tests.unit.release.web_shell_delivery.fixtures import native_resume_fixture;"
-            f"native_resume_fixture({str(self.root)!r},{sys.executable!r})"
-        )
-        for bundle in (self.app, self.candidate):
-            runtime = bundle / "Contents/Resources/runtime/bin/python3.14"
-            runtime.write_text(
-                "#!/bin/sh\nexec "
-                + shlex.join([sys.executable, "-I", "-B", "-c", driver])
-                + ' "$@"'
-                + (
-                    " >> " + shlex.quote(str(self.root / "service.log")) + " 2>&1"
-                    if capture_logs
-                    else ""
-                )
-                + "\n"
-            )
-        release = NativeCustodyRestartTests.prepare_release(self)
-        (self.root / "fixture-release.json").write_text(
-            json.dumps(
-                {
-                    "manifest": release.manifest,
-                    "payloads": {
-                        key: base64.b64encode(value).decode()
-                        for key, value in release.archive_payloads.items()
-                    },
-                    "interpreter": str(self.selected.interpreter),
-                }
-            )
-        )
-        self.service_log = (self.root / "service.log").open("w+b")
-        self.addCleanup(self.service_log.close)
-
-    def start_real_service(self):
-        import subprocess
-        import time
-
-        self.prepare_real_service()
-        self.service = subprocess.Popen(
-            [
-                str(self.app / "Contents/MacOS/BranespaceCLI"),
-                "shell",
-                "service",
-                "run",
-                "--home",
-                str(self.home),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=self.service_log,
-            stderr=self.service_log,
-            env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
-        )
-        self.addCleanup(self.stop_real_service)
-        deadline = time.monotonic() + 15
-        while not management._origin(self.paths):
-            if self.service.poll() is not None or time.monotonic() >= deadline:
-                self.service_log.seek(0)
-                self.fail(self.service_log.read().decode(errors="replace")[-3000:])
-            time.sleep(0.05)
-        self.assertTrue(management._runner_active(self.paths))
-
-    def stop_real_service(self):
-        if self.service.poll() is None:
-            self.service.terminate()
-        self.service.wait(timeout=10)
-
     def test_running_core_and_shell_update_at_the_same_origin_and_pid(self):
         import http.client
 
@@ -513,53 +434,6 @@ class NormalDirectUpdateTests(NativeApplicationGuardFixture, unittest.TestCase):
                     main([*prefix, "normal-update", *arguments, "--expected-update", expected]), 0
                 )
         self.assertEqual(json.loads(applied.getvalue())["state"], "updated")
-
-    def add_consumer(self, *, previous_core=False):
-        import subprocess
-        from pathlib import Path
-
-        from branespace.app.runtime.desktop.selection import save
-        from branespace.app.runtime.storage.selection import initialize_selected_core
-        from branespace.bootstrap.home.installed_runtime import (
-            InstalledRuntimeMetadata,
-            persist_installed_runtime_metadata,
-        )
-
-        home = self.root / "second-home"
-        if previous_core:
-            source = self.root / "previous-core"
-            shutil.copytree(
-                Path(__file__).resolve().parents[4] / "branespace",
-                source / "branespace",
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
-            (source / "branespace/disposable_previous_revision.py").write_text(
-                "# Prior fixture revision.\n"
-            )
-            result = subprocess.run(
-                [sys.executable, "-B", "-m", "branespace", "init", "--home", str(home)],
-                cwd=source,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        else:
-            initialize_selected_core(home)
-        metadata = persist_installed_runtime_metadata(
-            home, InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued()
-        )
-        paths = ServicePaths(home, self.user)
-        paths.prepare()
-        selected = replace(
-            self.selected,
-            spec=replace(self.old_spec, app_home=home),
-            installation_id=metadata.installation_id,
-        )
-        save(paths, selected)
-        LaunchAgent(paths).publish(selected)
-        runner.record(paths, "needs_attention", attempts=[1.0], reason="recovery_limit")
-        return paths
 
     def test_two_consumers_include_code_only_database_admission_and_stopped_state(self):
         from branespace.app.runtime.custody.registration_update import registration_update_pending

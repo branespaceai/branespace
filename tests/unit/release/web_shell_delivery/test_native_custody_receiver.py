@@ -138,6 +138,100 @@ class NativeHolderFixture:
 
 
 class NativeCustodyReceiverTests(NativeHolderFixture, unittest.TestCase):
+    def child_receiver(self):
+        parent, child = socket.socketpair()
+        pid = os.fork()
+        if pid == 0:
+            parent.close()
+            try:
+                with receiver.receive_native_update_custody(self.observation) as custody:
+                    child.sendall(b"ready")
+                    while True:
+                        command = child.recv(1)
+                        if command == b"c":
+                            custody.close()
+                            child.sendall(b"closed")
+                        elif command == b"k":
+                            child.sendmsg(
+                                [b"r"],
+                                [
+                                    (
+                                        socket.SOL_SOCKET,
+                                        socket.SCM_RIGHTS,
+                                        array.array("i", [custody._completion]),
+                                    )
+                                ],
+                            )
+                        else:
+                            os._exit(0)
+            except BaseException:
+                os._exit(77)
+        child.close()
+        parent.settimeout(5)
+
+        def cleanup():
+            parent.close()
+            try:
+                settled, _ = os.waitpid(pid, os.WNOHANG)
+                if settled == 0:
+                    os.kill(pid, 15)  # Still our unreaped disposable child.
+                    os.waitpid(pid, 0)
+            except ChildProcessError:
+                pass
+
+        self.addCleanup(cleanup)
+        self.assertEqual(parent.recv(5), b"ready")
+        return pid, parent
+
+    def test_recovery_requires_departed_peer_and_is_not_an_ordinary_transfer_retry(self):
+        pid, channel = self.child_receiver()
+        self.wait_state("dispatched")
+        with self.assertRaises(WebShellControlError):
+            receiver.recover_native_update_custody(self.observation)
+        channel.sendall(b"c")
+        self.assertEqual(channel.recv(6), b"closed")
+        self.wait_state("dispatched")  # Closed reader alone cannot replace a live updater.
+        with self.assertRaises(WebShellControlError):
+            receiver.recover_native_update_custody(self.observation)
+        channel.sendall(b"q")
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 0)
+        self.wait_state("recoverable")
+        with self.assertRaises(WebShellControlError):
+            receiver.receive_native_update_custody(self.observation)
+        with self.assertRaises(WebShellControlError):
+            receiver.recover_native_update_custody(
+                replace(self.observation, update_id=str(uuid4()))
+            )
+        with receiver.recover_native_update_custody(self.observation) as custody:
+            self.assertEqual(len(custody.descriptors), 6)
+            self.assert_excluded()
+            self.wait_state("dispatched")
+            with self.assertRaises(WebShellControlError):
+                receiver.recover_native_update_custody(self.observation)
+
+    def test_surviving_completion_reader_prevents_recovery_after_peer_exit(self):
+        pid, channel = self.child_receiver()
+        channel.sendall(b"k")
+        data, rights, flags, _ = channel.recvmsg(1, socket.CMSG_SPACE(array.array("i").itemsize))
+        self.assertEqual((data, flags, len(rights)), (b"r", 0, 1))
+        level, kind, raw = rights[0]
+        self.assertEqual((level, kind), (socket.SOL_SOCKET, socket.SCM_RIGHTS))
+        values = array.array("i")
+        values.frombytes(raw)
+        self.assertEqual(len(values), 1)
+        reader = values[0]
+        try:
+            channel.sendall(b"q")
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 0)
+            self.wait_state("dispatched")
+            with self.assertRaises(WebShellControlError):
+                receiver.recover_native_update_custody(self.observation)
+        finally:
+            os.close(reader)
+        self.wait_state("recoverable")
+        with receiver.recover_native_update_custody(self.observation):
+            self.assert_excluded()
+
     def test_received_handles_capture_real_database_without_releasing_original_holder(self):
         from branespace.app.services.backups.personal import (
             create_personal_backup_under_maintenance,
@@ -180,7 +274,9 @@ class NativeCustodyReceiverTests(NativeHolderFixture, unittest.TestCase):
     def test_lost_transfer_acknowledgement_is_inspectable_and_never_repeated(self):
         with _connect_control(self.home, 2) as channel:
             send_control_payload(channel, receiver._request(self.observation, "receive_custody"))
-            # Discard the entire response. Either send outcome remains dispatched.
+            # Admit the peer and dispatch before discarding the entire response.
+            # Disconnecting before peer authentication proves no transfer at all.
+            self.wait_state("dispatched")
         self.wait_state("dispatched")
         with self.assertRaises(WebShellControlError):
             receiver.receive_native_update_custody(self.observation)
