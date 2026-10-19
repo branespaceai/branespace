@@ -16,12 +16,13 @@ _MAINTENANCE_KEY = object()
 class StorageMaintenanceCustody:
     """Live same-thread proof of the existing exclusive home runtime gate."""
 
-    def __init__(self, home: Path, *, _key):
+    def __init__(self, home: Path, *, _key, _native=None):
         if _key is not _MAINTENANCE_KEY:
             raise CoreStorageUnavailable("Core maintenance custody is unavailable.")
         self._home = home
         self._owner = (os.getpid(), threading.get_ident())
         self._active = True
+        self._native = _native
 
     def require(self, home: Path) -> None:
         if (
@@ -30,6 +31,8 @@ class StorageMaintenanceCustody:
             or self._owner != (os.getpid(), threading.get_ident())
         ):
             raise CoreStorageUnavailable("Core maintenance custody is unavailable.")
+        if self._native is not None:
+            _require_native_maintenance(home, *self._native)
 
 
 class StorageRuntimeCustody:
@@ -105,6 +108,77 @@ def require_storage_maintenance(custody: StorageMaintenanceCustody, home: Path) 
     if type(custody) is not StorageMaintenanceCustody:
         raise CoreStorageUnavailable("Core maintenance custody is unavailable.")
     custody.require(home)
+
+
+def _require_native_maintenance(home, directory, descriptor):
+    """Prove existing exclusive custody without converting a shared lock."""
+    import fcntl
+
+    try:
+        _require_directory(home, directory)
+        _require_named_gate(directory, descriptor, RUNTIME_LOCK_FILENAME)
+        probe = _open_gate(directory, RUNTIME_LOCK_FILENAME, True)
+        try:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # Some exclusive holder exists. Reasserting on the inherited
+                # description proves it is ours, not an unrelated open handle.
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                raise CoreStorageUnavailable("Inherited storage custody is not exclusive.")
+        finally:
+            os.close(probe)
+        _require_named_gate(directory, descriptor, RUNTIME_LOCK_FILENAME)
+        _require_directory(home, directory)
+    except OSError as error:
+        raise CoreStorageUnavailable("Inherited storage custody is unavailable.") from error
+
+
+@contextmanager
+def borrow_native_storage_maintenance(home: Path, *, directory: int, descriptor: int):
+    """Use inherited exclusive custody for one trusted native-owner operation.
+
+    Candidate authentication and the exact update plan belong to the native
+    caller. This is no browser/plugin entrypoint and creates no lock or store.
+    Inputs remain caller-owned; this scope owns duplicates and never unlocks
+    their shared open-file description. Its maintenance token expires on exit.
+    """
+    if (
+        os.name != "posix"
+        or os.getuid() == 0
+        or os.getuid() != os.geteuid()
+        or os.getgid() != os.getegid()
+        or not isinstance(home, Path)
+        or not home.is_absolute()
+        or any(
+            type(value) is not int or not 3 <= value <= 2**31 - 1
+            for value in (directory, descriptor)
+        )
+        or directory == descriptor
+    ):
+        raise CoreStorageUnavailable("Native maintenance requires exact OS-user custody.")
+    owned = []
+    custody = None
+    try:
+        if home.resolve(strict=True) != home:
+            raise CoreStorageUnavailable("Native maintenance requires a canonical home.")
+        for value in (directory, descriptor):
+            duplicate = os.dup(value)
+            owned.append(duplicate)
+            os.set_inheritable(duplicate, False)
+        _require_native_maintenance(home, *owned)
+        custody = StorageMaintenanceCustody(home, _key=_MAINTENANCE_KEY, _native=tuple(owned))
+        yield custody
+    except OSError as error:
+        if custody is not None:
+            raise
+        raise CoreStorageUnavailable("Native maintenance descriptors are unavailable.") from error
+    finally:
+        if custody is not None:
+            custody._active = False
+        for value in reversed(owned):
+            os.close(value)
 
 
 def _require_directory(home, directory):

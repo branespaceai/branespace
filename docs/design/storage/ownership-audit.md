@@ -1757,3 +1757,37 @@ affected code parents. Native Windows and Linux execution of this transition,
 new-owner handle adoption, storage admission through that owner, automatic restart
 and the combined update workflow remain outstanding. No benchmark, release pin,
 signed artifact or qualification gate was produced.
+
+### Receiving inherited storage custody — 2026-10-19
+
+The replacement-side bootstrap adapter can now borrow an already-exclusive
+native storage handle for one same-thread maintenance scope. It duplicates the
+supplied descriptors, verifies their current user, private directory, named lock
+identity and existing exclusive custody, and expires the maintenance token when
+the scope ends. Closing the receiver's duplicates does not unlock the original
+holder. Shared handles, unrelated open descriptions, changed paths, lost
+exclusivity and privileged callers are refused. This adapter neither selects a
+candidate nor authenticates an update and has no browser or plugin entrypoint.
+The owning native update protocol must still serialize and authorize its calls.
+
+Python 3.14 `-B -m unittest -v
+tests.unit.app.development.test_storage_runtime_admission
+tests.integration.substrate.restore.custody.test_update_inspection.SQLiteUpdateInspectionTests.test_native_code_only_admission_preserves_store_and_reconciles_without_replay`
+passed **26 tests in 12.592 seconds**, recorded in
+`/private/tmp/brane-native-storage-receiver.log`. A real replacement process
+inherits the descriptors; both successful exit and a synthetic failure leave
+ordinary runtime and independent maintenance excluded by the original holder.
+The disposable old/new SQLite admission test now uses this receiver and confirms
+unchanged data and exact completed readback without maintenance replay.
+
+The challenge pass checked shared-handle refusal without implicit promotion,
+another holder's lock, changed inodes, token lifetime/thread affinity, lost
+exclusivity and caller descriptor ownership. Missing-home errors also remain
+typed storage failures. The runtime-admission module and
+`tests.architecture.application.test_desktop_service_boundary` subsequently
+passed **35 tests**, recorded in
+`/private/tmp/brane-native-storage-receiver-challenge.log`. Scoped Ruff,
+formatting, whitespace and structure checks pass for the three code parents.
+The native holder's replacement-worker transport and automatic restart are not
+yet connected. Jump Desktop still returns `cgWindowNotFound`; no new Windows
+result, performance measurement or release qualification is claimed.

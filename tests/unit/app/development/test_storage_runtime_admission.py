@@ -18,6 +18,7 @@ from branespace.app.server.application import main as server
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage.runtime import (
     RUNTIME_LOCK_FILENAME,
+    borrow_native_storage_maintenance,
     personal_storage_maintenance,
     personal_storage_runtime,
 )
@@ -435,3 +436,185 @@ print('BLOCKED')
             with self.assertRaises(CoreStorageUnavailable):
                 custody.duplicate_native_update_handles()
         self.assert_runtime_released()
+
+    @unittest.skipUnless(
+        os.name == "posix" and os.getuid() != 0, "Native OS-user descriptor custody"
+    )
+    def test_replacement_process_borrows_exclusive_custody_without_releasing_original(self):
+        script = """
+import sys
+from pathlib import Path
+from branespace.bootstrap.storage.runtime import borrow_native_storage_maintenance, personal_storage_runtime
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+home = Path(sys.argv[1])
+with borrow_native_storage_maintenance(home, directory=int(sys.argv[2]), descriptor=int(sys.argv[3])) as custody:
+    custody.require(home)
+    try:
+        with personal_storage_runtime(home, require_existing=True):
+            raise AssertionError('runtime overlapped inherited maintenance')
+    except CoreStorageUnavailable:
+        pass
+    if sys.argv[4] == 'fail':
+        raise RuntimeError('synthetic receiver failure')
+try:
+    custody.require(home)
+except CoreStorageUnavailable:
+    print('EXPIRED')
+else:
+    raise AssertionError('expired native token survived its scope')
+"""
+        with personal_storage_runtime(self.home) as owner:
+            directory, descriptor = owner.duplicate_native_update_handles()
+        try:
+            for behavior, code in (("complete", 0), ("fail", 1)):
+                with self.subTest(behavior=behavior):
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            "-B",
+                            "-c",
+                            script,
+                            str(self.home),
+                            str(directory),
+                            str(descriptor),
+                            behavior,
+                        ],
+                        pass_fds=(directory, descriptor),
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    if code == 0:
+                        self.assertEqual(result.stdout.strip(), "EXPIRED")
+                    for enter in (personal_storage_runtime, personal_storage_maintenance):
+                        with self.assertRaises(CoreStorageUnavailable), enter(self.home):
+                            self.fail("receiver exit released original custody")
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+        self.assert_runtime_released()
+
+    @unittest.skipUnless(
+        os.name == "posix" and os.getuid() != 0, "Native OS-user descriptor custody"
+    )
+    def test_shared_storage_handle_cannot_be_promoted_by_receiver(self):
+        with personal_storage_runtime(self.home) as owner:
+            with (
+                self.assertRaises(CoreStorageUnavailable),
+                borrow_native_storage_maintenance(
+                    self.home, directory=owner._directory, descriptor=owner._descriptor
+                ),
+            ):
+                self.fail("receiver promoted an ordinary runtime lock")
+            self.assert_runtime_held()
+
+    @unittest.skipUnless(
+        os.name == "posix" and os.getuid() != 0, "Native OS-user descriptor custody"
+    )
+    def test_unheld_handle_cannot_claim_another_descriptions_exclusive_lock(self):
+        with personal_storage_runtime(self.home) as owner:
+            directory, descriptor = owner.duplicate_native_update_handles()
+        other = os.open(self.home / "config" / RUNTIME_LOCK_FILENAME, os.O_RDWR | os.O_CLOEXEC)
+        try:
+            with (
+                self.assertRaises(CoreStorageUnavailable),
+                borrow_native_storage_maintenance(self.home, directory=directory, descriptor=other),
+            ):
+                self.fail("receiver claimed another open description's lock")
+            with borrow_native_storage_maintenance(
+                self.home, directory=directory, descriptor=descriptor
+            ) as custody:
+                custody.require(self.home)
+        finally:
+            os.close(other)
+            os.close(descriptor)
+            os.close(directory)
+
+    @unittest.skipUnless(
+        os.name == "posix" and os.getuid() != 0, "Native OS-user descriptor custody"
+    )
+    def test_borrowed_token_revalidates_lock_identity_and_thread_on_use(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with personal_storage_runtime(self.home) as owner:
+            directory, descriptor = owner.duplicate_native_update_handles()
+        try:
+            with borrow_native_storage_maintenance(
+                self.home, directory=directory, descriptor=descriptor
+            ) as custody:
+                custody.require(self.home)
+                with self.assertRaises(CoreStorageUnavailable):
+                    custody.require(self.home.parent)
+                with (
+                    ThreadPoolExecutor(max_workers=1) as pool,
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    pool.submit(custody.require, self.home).result(timeout=5)
+                guard = self.home / "config" / RUNTIME_LOCK_FILENAME
+                guard.rename(guard.with_suffix(".retained"))
+                guard.touch(mode=0o600)
+                with self.assertRaises(CoreStorageUnavailable):
+                    custody.require(self.home)
+            with self.assertRaises(CoreStorageUnavailable):
+                custody.require(self.home)
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+
+    @unittest.skipUnless(
+        os.name == "posix" and os.getuid() != 0, "Native OS-user descriptor custody"
+    )
+    def test_receiver_detects_lost_exclusivity_without_implicitly_reacquiring_it(self):
+        import fcntl
+
+        with personal_storage_runtime(self.home) as owner:
+            directory, descriptor = owner.duplicate_native_update_handles()
+        try:
+            with borrow_native_storage_maintenance(
+                self.home, directory=directory, descriptor=descriptor
+            ) as custody:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+                with self.assertRaises(CoreStorageUnavailable):
+                    custody.require(self.home)
+                self.assert_runtime_released()
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+
+    @unittest.skipUnless(
+        os.name == "posix" and os.getuid() != 0, "Native OS-user descriptor custody"
+    )
+    def test_native_receiver_rejects_other_home_or_invalid_roles_without_closing_inputs(self):
+        other = ensure_home(self.home.parent / "other")
+        with personal_storage_runtime(self.home) as owner:
+            directory, descriptor = owner.duplicate_native_update_handles()
+        try:
+            for home, left, right in (
+                (other, directory, descriptor),
+                (self.home.parent / "missing", directory, descriptor),
+                (self.home, descriptor, directory),
+                (self.home, directory, directory),
+                (self.home, True, descriptor),
+            ):
+                with (
+                    self.subTest(home=home, left=left, right=right),
+                    self.assertRaises(CoreStorageUnavailable),
+                    borrow_native_storage_maintenance(home, directory=left, descriptor=right),
+                ):
+                    self.fail("receiver admitted mismatched custody")
+            os.fstat(directory)
+            os.fstat(descriptor)
+            with (
+                patch("os.geteuid", return_value=0),
+                self.assertRaises(CoreStorageUnavailable),
+                borrow_native_storage_maintenance(
+                    self.home, directory=directory, descriptor=descriptor
+                ),
+            ):
+                self.fail("privileged receiver admitted private custody")
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_runtime(self.home):
+                self.fail("failed receiver admission released original custody")
+        finally:
+            os.close(descriptor)
+            os.close(directory)

@@ -196,10 +196,12 @@ scope.require_compatible_forward()
             + """
 from branespace.app.runtime.custody.storage import admit_selected_core_update
 from branespace.app.runtime.storage.selection import select_core_storage
-from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.bootstrap.storage.runtime import personal_storage_runtime, borrow_native_storage_maintenance
 from unittest.mock import patch
 expected = inspect_selected_core_update(home, before=before, after=after)
-with personal_storage_maintenance(home, require_existing=True) as custody:
+with personal_storage_runtime(home, require_existing=True) as owner:
+    directory, descriptor = owner.duplicate_native_update_handles()
+with borrow_native_storage_maintenance(home, directory=directory, descriptor=descriptor) as custody:
     result = admit_selected_core_update(home, custody=custody, expected=expected)
     assert result.applied_count == 0
     assert select_core_storage(home).binding == after
@@ -207,6 +209,9 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
         observed = admit_selected_core_update(home, custody=custody, expected=expected)
         assert observed == result
         again.assert_not_called()
+import os
+os.close(descriptor)
+os.close(directory)
 assert read_bindings(home)[1] == after
 """
         )
