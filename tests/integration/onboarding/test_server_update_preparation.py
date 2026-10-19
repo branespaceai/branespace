@@ -45,8 +45,14 @@ class InstalledRecordPreparationTests(unittest.TestCase):
             SQLiteRecordSchemaPreparationTests.setUp(self)
         self._catalog_count = lambda: SQLiteRecordSchemaPreparationTests.catalog_count(self)
         user = self.home.parent / "desktop-user"
-        user.mkdir(mode=0o700)
-        self.paths = ServicePaths(self.home, user)
+        if os.name == "nt":
+            from branespace.bootstrap.windows.custody import ensure_private_home
+
+            ensure_private_home(user, ())
+            self.paths = ServicePaths(self.home, user, "win32", user / "AppData/Local")
+        else:
+            user.mkdir(mode=0o700)
+            self.paths = ServicePaths(self.home, user)
         self.paths.prepare()
         metadata = persist_installed_runtime_metadata(
             self.home,

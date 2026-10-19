@@ -1528,3 +1528,25 @@ failure latches and no replay after uncertain effects.
 Browser-triggered coordination and actual OS-manager preparation/restart remain,
 along with the other gaps listed at the top. No performance benchmark, release
 build/repin, qualification or modification of the owner's development home ran.
+
+### Native Windows stopped-instance checks
+
+The same `InstalledRecordPreparationTests` class ran under the non-administrator
+CodexBuddy account on Windows Server 2025 with Python 3.14. Its test setup now
+creates the disposable service directory through the native private-directory
+API and selects Windows service paths. The earlier setup attempt rejected the
+ordinary `mkdir` directory's permissions before exercising activation; production
+permission checks were preserved.
+
+```text
+python.exe -B -m unittest -v
+  tests.integration.onboarding.test_server_update_preparation.InstalledRecordPreparationTests
+```
+
+Result: **4 passed, 6 Unix-control cases skipped, 15.533 seconds**. The successful
+cases cover unregistered offline activation, registered stopped-instance
+preparation, exclusion of a competing startup, and pending-update review. Windows
+logs remain in the disposable `recovery-native-20261019/attempt12.stdout` and
+`attempt12.stderr` files. No existing application database or service changed.
+The ten cases also passed on macOS in 14.313 seconds. The Windows running-service
+named-pipe and actual Task Scheduler lifecycle remain unverified by this fixture.
