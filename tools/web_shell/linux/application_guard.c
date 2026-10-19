@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -122,8 +123,22 @@ static int fingerprint_matches(const char *application, const char *expected) {
     return branespace_linux_fingerprint(application, observed) && !strcmp(expected, observed);
 }
 
+static int package_parent(const char *application) {
+    char parent[PATH_MAX], canonical[PATH_MAX];
+    struct stat value;
+    size_t length = strlen(application);
+    if (!length || length >= sizeof(parent)) return 0;
+    memcpy(parent, application, length + 1);
+    char *name = strrchr(parent, '/');
+    if (!name || name == parent || !name[1]) return 0;
+    *name = '\0';
+    return realpath(parent, canonical) && !strcmp(parent, canonical) &&
+        !lstat(parent, &value) && S_ISDIR(value.st_mode) && value.st_uid == 0 &&
+        !(value.st_mode & 0022);
+}
+
 _Noreturn void branespace_linux_application_guard(int argc, char **argv) {
-    if (argc != 3 || getuid() == 0 || getuid() != geteuid() || getgid() != getegid()) fail();
+    if (argc != 3 || getuid() != geteuid() || getgid() != getegid()) fail();
     signal(SIGPIPE, SIG_IGN);
     if (branespace_close_other_descriptors(NULL, 0) != 1) fail();
     for (int i = 0; i <= 1; i++) {
@@ -148,6 +163,8 @@ _Noreturn void branespace_linux_application_guard(int argc, char **argv) {
         (strcmp(owner, "direct") && strcmp(owner, "apt") && strcmp(owner, "dnf")) || !uuid(update) ||
         !lower_hex(previous, 64) || !lower_hex(candidate, 64) || !lower_hex(registrations, 64) ||
         !strcmp(previous, candidate) || strcmp(schema, "branespace.application_guard_request.v1")) fail();
+    int package = strcmp(owner, "direct") != 0;
+    if ((getuid() == 0 && !package) || (package && !package_parent(application))) fail();
     char quoted[FRAME_LIMIT + 1];
     if (!branespace_linux_json_quote(application, quoted, sizeof(quoted), 0)) fail();
     int length = snprintf(intent, sizeof(intent),
@@ -158,12 +175,19 @@ _Noreturn void branespace_linux_application_guard(int argc, char **argv) {
     private_image(application);
     if (chdir("/")) fail();
     int resume = !strcmp(mode, "resume"), retained[4];
-    if (resume && branespace_application_update_completed(application, update, intent, (size_t)length) == 1 &&
+    struct stat installed;
+    int owner_matches = !package || (!lstat(application, &installed) &&
+        S_ISDIR(installed.st_mode) && installed.st_uid == 0 && !(installed.st_mode & 0022));
+    if (resume && owner_matches &&
+        branespace_application_update_completed(application, update, intent, (size_t)length) == 1 &&
         fingerprint_matches(application, candidate) &&
         branespace_application_update_completed(application, update, intent, (size_t)length) == 1) {
         respond(update, "completed", resume);
         exit(0);
     }
+    /* An ordinary account may only observe verified package completion. It
+     * cannot begin/resume an installer hold or publish a package receipt. */
+    if (package && getuid() != 0) fail();
     if (branespace_application_update_guard(application, intent, (size_t)length, resume, retained) != 1) fail();
     if (!resume && (branespace_application_update_guard_current(application, intent, (size_t)length, retained) != 1 ||
         !fingerprint_matches(application, previous) ||

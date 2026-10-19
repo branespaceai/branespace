@@ -322,6 +322,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   reboot. Only verified completion or explicit repair releases a failed hold.
   Minimal consumer records carry no credentials, private content or commands;
   privileged hooks do not load candidate Python to inspect private homes.
+  Linux's native package file guard publishes completion as a root-owned,
+  read-only receipt containing only the bound public application/update
+  coordinates and digests. An ordinary instance owner can verify that exact
+  receipt and installed bytes, but cannot begin, resume or complete the package
+  guard. A pending marker invalidates completion readback. This file-custody
+  proof grants no database, private-registration or service-restart authority.
   Exact compatible admission for the selected provider/store is delegated by
   the update action, using existing exclusion and canonical receipts after known
   forward-maintenance and backup/recovery prerequisites. Other maintenance,

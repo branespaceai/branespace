@@ -9,7 +9,9 @@ int branespace_application_update_guard_current(const char *application, const v
                                                size_t length, const int retained[4]);
 /* The installer calls complete only after its private consumers/storage are
  * admitted and the candidate bytes have been reverified under this guard.
- * The receipt describes application custody, not database/release qualification. */
+ * The receipt describes application custody, not database/release qualification.
+ * Linux root package completion is a root-owned read-only public receipt of
+ * these content-free coordinates; pending intents remain private to the owner. */
 int branespace_application_update_complete(const char *application, const char *update,
                                            const void *intent, size_t length,
                                            const int retained[4]);

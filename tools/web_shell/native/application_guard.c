@@ -93,12 +93,12 @@ static int image(int binaries, const char *name) {
     return descriptor;
 }
 
-static int exact_intent(int parent, int descriptor, const char *name,
-                        const void *intent, size_t length) {
+static int exact_record(int parent, int descriptor, const char *name,
+                        const void *intent, size_t length, uid_t owner, mode_t mode) {
     struct stat value;
     unsigned char bytes[4096];
     if (fstat(descriptor, &value) || !S_ISREG(value.st_mode) ||
-        value.st_uid != getuid() || (value.st_mode & 07777) != 0600 ||
+        value.st_uid != owner || (value.st_mode & 07777) != mode ||
         value.st_nlink != 1 || value.st_size != (off_t)length ||
         !current_name(parent, descriptor, name)) return 0;
     size_t offset = 0;
@@ -109,6 +109,34 @@ static int exact_intent(int parent, int descriptor, const char *name,
         offset += (size_t)received;
     }
     return !memcmp(bytes, intent, length);
+}
+
+static int exact_intent(int parent, int descriptor, const char *name,
+                        const void *intent, size_t length) {
+    return exact_record(parent, descriptor, name, intent, length, getuid(), 0600);
+}
+
+static mode_t completion_mode(void) {
+#if defined(__linux__)
+    /* Package completion contains only public application/update coordinates.
+     * Ordinary instance owners must be able to verify root's exact receipt. */
+    if (getuid() == 0) return 0444;
+#endif
+    return 0600;
+}
+
+static int exact_completion(int parent, int descriptor, const char *name,
+                            const void *intent, size_t length) {
+#if defined(__linux__)
+    struct stat value;
+    if (fstat(parent, &value)) return 0;
+    /* A user-owned receipt in root's namespace is not package proof, even if
+     * the caller could read it. Nor can a writable namespace establish proof. */
+    if (value.st_uid == 0)
+        return !(value.st_mode & 0022) &&
+            exact_record(parent, descriptor, name, intent, length, 0, 0444);
+#endif
+    return exact_record(parent, descriptor, name, intent, length, getuid(), 0600);
 }
 
 int branespace_application_update_guard(const char *application, const void *intent,
@@ -247,11 +275,11 @@ int branespace_application_update_complete(const char *application, const char *
         O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     int created = descriptor >= 0, result = 0;
     if (descriptor < 0 && errno == EEXIST)
-        descriptor = openat(retained[0], receipt, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        descriptor = openat(retained[0], receipt,
+            (completion_mode() == 0600 ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (descriptor < 3) { if (descriptor >= 0) close(descriptor); return 0; }
     if (flock(descriptor, LOCK_EX | LOCK_NB)) goto done;
     if (created) {
-        if (fchmod(descriptor, 0600)) goto done;
         size_t offset = 0;
         while (offset < length) {
             ssize_t written = write(descriptor, (const char *)intent + offset, length - offset);
@@ -259,12 +287,16 @@ int branespace_application_update_complete(const char *application, const char *
             if (written <= 0) goto done;
             offset += (size_t)written;
         }
+        /* The public mode is set only after the complete record is written.
+         * The pending marker still excludes starts through both durability
+         * barriers and any lost acknowledgement. */
+        if (fchmod(descriptor, completion_mode())) goto done;
     }
     /* A receipt is published before releasing startup exclusion. An interrupted
      * receipt is retained for repair; it is never overwritten or called success. */
-    if (!exact_intent(retained[0], descriptor, receipt, intent, length) ||
+    if (!exact_completion(retained[0], descriptor, receipt, intent, length) ||
         flush_namespace(descriptor, retained[0]) ||
-        !exact_intent(retained[0], descriptor, receipt, intent, length) ||
+        !exact_completion(retained[0], descriptor, receipt, intent, length) ||
         !branespace_application_update_guard_current(application, intent, length, retained)) goto done;
     if (unlinkat(retained[0], marker, 0) || flush_removal(descriptor, retained[0])) goto done;
     result = 1;
@@ -286,7 +318,7 @@ int branespace_application_update_completed(const char *application, const char 
     if (!safe_parent(directory) ||
         !fstatat(directory, marker, &named, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
     descriptor = openat(directory, receipt, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (descriptor < 3 || !exact_intent(directory, descriptor, receipt, intent, length)) goto done;
+    if (descriptor < 3 || !exact_completion(directory, descriptor, receipt, intent, length)) goto done;
     /* A later in-progress update is never mistaken for this completed one. */
     if (!fstatat(directory, marker, &named, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
     struct stat opened;

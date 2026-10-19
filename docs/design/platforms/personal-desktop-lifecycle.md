@@ -11712,3 +11712,56 @@ Held same-user coordination, dormant-consumer reconciliation, complete APT/DNF
 update/uninstall hooks and integrated rehearsal remain unfinished. No qualified
 artifact, compatibility pin, live instance, public deployment or release claim
 changed.
+
+## R&D checkpoint: native shared-package file completion (2026-10-19)
+
+Linux's existing native file guard now supports root-owned APT/DNF application
+replacement. It runs only from the fixed protected helper outside the replaced
+tree, and never loads candidate Python or opens private homes. The pending guard
+remains root-private and survives installer exit. Exact root resume can verify
+the installed candidate and finish completion without repeating file replacement.
+Root cannot use this entrypoint as a personal direct-update owner; an ordinary
+account cannot begin, resume or complete an APT/DNF file hold.
+
+The guard's existing content-free completion intent becomes a root-owned `0444`
+receipt for Linux package installations. Same-user instance coordinators and
+native service holders can independently validate the exact receipt in its
+protected root namespace, absence of a pending marker and the candidate bytes.
+Readback uses the existing ordinary-account client and grants no privileges or
+private storage authority. Personal direct-update receipts retain their private
+`0600` custody. This implements the accepted shared-owner update boundary; the
+receipt does not replace per-user preparation, admission or restart confirmation.
+
+Focused verification:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_package_guard
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_application_guard \
+  tests.unit.release.linux_runtime.test_native_guard_client
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardTests.test_published_receipt_with_pending_intent_is_still_held_until_completion \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests.test_exact_replacement_and_completion_then_independent_readback
+```
+
+All **7** shared-package checks passed under ASan/UBSan, **19** unprivileged Linux
+guard/client checks passed, and **2** selected macOS regressions passed. The root
+fixture exercises actual native binaries, root/non-root UIDs, protected records
+and ordinary-client readback with inert application files. It verifies installer
+loss, retained startup exclusion, explicit exact resume, rejected ordinary-user
+mutation, read-only completion, changed/foreign/aliased receipts, later pending
+holds and partial completion. A fully published receipt with its pending marker
+still present is observed as unfinished until the root owner completes it; that
+completion does not rewrite the receipt. Ruff, formatting, diff and affected
+directory structure checks passed.
+
+No private instance, live service, real package transaction, release artifact or
+public feed was changed by these tests. The remaining integration must retain
+same-user runtime/storage custody and exact private plans, reconcile the shared
+registration records, and release/restart consumers only after all package and
+private phases complete. This is not a complete package update or qualification.
