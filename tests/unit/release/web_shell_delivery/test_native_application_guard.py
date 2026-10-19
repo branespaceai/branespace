@@ -740,23 +740,40 @@ class NativeApplicationGuardTests(unittest.TestCase):
         self.assert_entry_held()
         # The actual old Core -> native holder path now supplies the receiving
         # updater's maintenance handles while retaining the original exclusion.
+        received_custodies = []
         for observation in group.observations:
             home = observation.home
-            with receive_native_update_custody(observation) as received:
-                directory, _, storage, _, _, _ = received.descriptors
-                with borrow_native_storage_maintenance(
-                    home, directory=directory, descriptor=storage
-                ) as custody:
-                    manifest = create_personal_backup_under_maintenance(
-                        home=home,
-                        custody=custody,
-                        directory=home.parent / "backup",
-                        admission_directory=home.parent / "recovery",
-                    )
-                    self.assertTrue(manifest.backup_id)
+            received = self.enterContext(receive_native_update_custody(observation))
+            received_custodies.append(received)
+            directory, _, storage, _, _, _ = received.descriptors
+            with borrow_native_storage_maintenance(
+                home, directory=directory, descriptor=storage
+            ) as custody:
+                manifest = create_personal_backup_under_maintenance(
+                    home=home,
+                    custody=custody,
+                    directory=home.parent / "backup",
+                    admission_directory=home.parent / "recovery",
+                )
+                self.assertTrue(manifest.backup_id)
             with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
-                self.fail("receiver completion released the native holder")
+                self.fail("receiver backup released the native holder")
         self.assertEqual(group.inspect(), "stopped")
+        # This fixture has no changed storage adapter or startup registration.
+        # Complete its exact replacement before retiring either native holder.
+        resumed = self.start_guard(mode="resume")
+        self.finish_guard(resumed)
+        for observation, received, owner in zip(
+            group.observations, received_custodies, owners, strict=True
+        ):
+            received.take_over(observation)
+            self.assertEqual(owner.wait(timeout=5), 0)
+            self.assertEqual(received.inspect_takeover(), "taken_over")
+            with (
+                self.assertRaises(CoreStorageUnavailable),
+                personal_storage_runtime(observation.home),
+            ):
+                self.fail("native takeover released the receiver's storage custody")
 
     def test_native_parent_policy_reads_standard_applications_without_mutating_it(self):
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"

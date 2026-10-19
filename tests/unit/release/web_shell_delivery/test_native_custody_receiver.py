@@ -125,8 +125,9 @@ class NativeCustodyReceiverTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, state)
             time.sleep(0.02)
 
-    def assert_excluded(self):
-        self.assertIsNone(self.holder.poll())
+    def assert_excluded(self, *, holder_alive=True):
+        if holder_alive:
+            self.assertIsNone(self.holder.poll())
         for enter in (personal_storage_runtime, personal_storage_maintenance):
             with self.assertRaises(CoreStorageUnavailable), enter(self.home, require_existing=True):
                 self.fail("native holder released storage custody")
@@ -196,6 +197,60 @@ class NativeCustodyReceiverTests(unittest.TestCase):
         with receiver.receive_native_update_custody(self.observation):
             self.assert_excluded()
 
+    def test_takeover_retires_holder_while_receiver_retains_all_resources(self):
+        with receiver.receive_native_update_custody(self.observation) as custody:
+            self.assertEqual(custody.inspect_takeover(), "pending")
+            with self.assertRaises(WebShellControlError):
+                custody.take_over(replace(self.observation, update_id=str(uuid4())))
+            with self.assertRaises(WebShellControlError):
+                receiver._exchange(
+                    self.observation,
+                    "take_over_custody",
+                    transfer=False,
+                    receiver_token=str(uuid4()),
+                )
+            self.assert_excluded()
+            custody.take_over(self.observation)
+            self.assertEqual(self.holder.wait(timeout=5), 0)
+            self.assertEqual(custody.inspect_takeover(), "taken_over")
+            self.assert_excluded(holder_alive=False)
+            with self.assertRaises(WebShellControlError):
+                custody.take_over(self.observation)
+        with personal_storage_maintenance(self.home, require_existing=True):
+            pass
+        for address in self.addresses:
+            with socket.socket() as candidate:
+                candidate.bind(address)
+
+    def test_lost_takeover_reply_uses_completion_pipe_without_repeating_command(self):
+        receive = receiver._receive
+        calls = []
+
+        def lost_reply(channel, request, **kwargs):
+            receive(channel, request, **kwargs)
+            calls.append(request["operation"])
+            raise WebShellControlError("synthetic lost takeover acknowledgement")
+
+        with receiver.receive_native_update_custody(self.observation) as custody:
+            with patch.object(receiver, "_receive", side_effect=lost_reply):
+                custody.take_over(self.observation)
+            self.assertEqual(calls, ["take_over_custody"])
+            self.assertEqual(self.holder.wait(timeout=5), 0)
+            self.assertEqual(custody.inspect_takeover(), "taken_over")
+            self.assert_excluded(holder_alive=False)
+
+    def test_holder_exit_without_completion_is_not_takeover_proof(self):
+        with receiver.receive_native_update_custody(self.observation) as custody:
+            self.settle()
+            self.assertEqual(custody.inspect_takeover(timeout_seconds=1), "unconfirmed")
+            with (
+                patch.object(receiver, "_exchange") as exchange,
+                self.assertRaises(WebShellControlError),
+            ):
+                custody.take_over(self.observation)
+            exchange.assert_not_called()
+            self.assert_excluded(holder_alive=False)
+
 
 @unittest.skipUnless(os.name == "posix", "Unix ancillary handle validation")
 class CustodyFrameTests(unittest.TestCase):
@@ -212,19 +267,23 @@ class CustodyFrameTests(unittest.TestCase):
         valid = request | {
             "schema": "branespace.native_custody_result.v1",
             "state": "dispatched",
-            "descriptor_count": 6,
+            "descriptor_count": 7,
+            "receiver_token": str(uuid4()),
         }
         for change, handle_count, transfer, truncated in (
-            ({"version": True}, 6, True, False),
-            ({"descriptor_count": True}, 6, True, False),
-            ({"descriptor_count": 5}, 6, True, False),
-            ({"update_id": str(uuid4())}, 6, True, False),
-            ({"state": {}}, 6, True, False),
-            ({"extra": "unrecognized"}, 6, True, False),
-            ({"descriptor_count": 7}, 7, True, False),
+            ({"version": True}, 7, True, False),
+            ({"descriptor_count": True}, 7, True, False),
+            ({"descriptor_count": 5}, 7, True, False),
+            ({"update_id": str(uuid4())}, 7, True, False),
+            ({"state": {}}, 7, True, False),
+            ({"extra": "unrecognized"}, 7, True, False),
+            ({"descriptor_count": 8}, 8, True, False),
             ({"descriptor_count": 20}, 20, True, False),
-            ({}, 6, False, False),
-            ({}, 6, True, True),
+            ({}, 7, False, False),
+            ({}, 7, True, True),
+            ({"receiver_token": False}, 7, True, False),
+            ({"receiver_token": "invalid"}, 7, True, False),
+            ({}, 7, True, False),
         ):
             with (
                 self.subTest(change=change, count=handle_count, transfer=transfer),
@@ -292,3 +351,48 @@ class CustodyFrameTests(unittest.TestCase):
         for descriptor in descriptors:
             with self.assertRaises(OSError):
                 os.fstat(descriptor)
+
+    def test_completion_pipe_cannot_be_written_by_receiver(self):
+        request = {
+            "schema": "branespace.native_custody_request.v1",
+            "version": 1,
+            "request_id": str(uuid4()),
+            "operation": "receive_custody",
+            "generation_id": str(uuid4()),
+            "update_id": str(uuid4()),
+            "selection_digest": "a" * 64,
+        }
+        response = request | {
+            "schema": "branespace.native_custody_result.v1",
+            "state": "dispatched",
+            "descriptor_count": 7,
+            "receiver_token": str(uuid4()),
+        }
+        with ExitStack() as stack:
+            left, right = socket.socketpair()
+            stack.enter_context(left)
+            stack.enter_context(right)
+            descriptors = [stack.enter_context(tempfile.TemporaryFile()).fileno() for _ in range(6)]
+            read_end, write_end = os.pipe()
+            stack.callback(os.close, read_end)
+            stack.callback(os.close, write_end)
+            body = json.dumps(response, sort_keys=True, separators=(",", ":")).encode()
+            left.sendmsg(
+                [len(body).to_bytes(4, "big") + body],
+                [
+                    (
+                        socket.SOL_SOCKET,
+                        socket.SCM_RIGHTS,
+                        array.array("i", descriptors + [write_end]),
+                    )
+                ],
+            )
+            with (
+                patch.object(receiver.os, "close", wraps=os.close) as close,
+                self.assertRaises(WebShellControlError),
+            ):
+                receiver._receive(right, request, transfer=True)
+            self.assertEqual(close.call_count, 7)
+            for call in close.call_args_list:
+                with self.assertRaises(OSError):
+                    os.fstat(call.args[0])

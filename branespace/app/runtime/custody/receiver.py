@@ -3,19 +3,23 @@
 This private macOS transport grants no candidate trust, file replacement, storage
 admission or restart by itself. The owning updater authenticates the candidate
 and binds its plan before preparing the exact instance update. The native holder
-keeps its originals on receipt, failure and controller loss. A lost transfer is
+keeps its originals on receipt, failure and controller loss until the exact
+receiver requests takeover. A private completion pipe proves that the holder
+has stopped accepting requests and closed its originals. Lost mutations are
 inspectable but never repeated; inspection cannot recover missing handles.
 """
 
 import array
 import os
+import select
 import socket
+import stat
 import sys
 import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
@@ -24,6 +28,7 @@ from branespace.app.runtime.web_shell.control import (
     _parse_object,
     send_control_payload,
 )
+from branespace.bootstrap.storage.runtime import borrow_native_storage_maintenance
 
 from .updates import InstanceUpdateObservation
 
@@ -31,8 +36,17 @@ from .updates import InstanceUpdateObservation
 class NativeUpdateCustody:
     """Owned duplicates; consumers borrow or duplicate them, never unlock them."""
 
-    def __init__(self, descriptors):
-        self._descriptors = tuple(descriptors)
+    def __init__(self, descriptors, *, request=None, token=""):
+        self._descriptors = tuple(descriptors[:6])
+        self._completion = descriptors[6] if len(descriptors) == 7 else None
+        self._token = token
+        self._binding = (
+            tuple(request[key] for key in ("generation_id", "update_id", "selection_digest"))
+            if request
+            else None
+        )
+        self._takeover_sent = False
+        self._takeover_state = "pending"
         self._owner = (os.getpid(), threading.get_ident())
 
     @property
@@ -44,9 +58,64 @@ class NativeUpdateCustody:
 
     def close(self):
         descriptors, self._descriptors = self._descriptors, ()
+        if self._completion is not None:
+            descriptors += (self._completion,)
+            self._completion = None
+        self._token = ""
         for descriptor in descriptors:
             with suppress(OSError):
                 os.close(descriptor)
+
+    def inspect_takeover(self, *, timeout_seconds=0.0) -> str:
+        """Read the native completion pipe, never another control-server request."""
+        _ = self.descriptors
+        if type(timeout_seconds) not in {int, float} or not 0 <= timeout_seconds <= 2:
+            raise WebShellControlError("Native takeover inspection timeout is invalid.")
+        if self._completion is None:
+            raise WebShellControlError("Native takeover completion custody is unavailable.")
+        if self._takeover_state != "pending":
+            return self._takeover_state
+        try:
+            if select.select([self._completion], [], [], timeout_seconds)[0]:
+                self._takeover_state = (
+                    "taken_over" if os.read(self._completion, 2) == b"\x01" else "unconfirmed"
+                )
+        except OSError as error:
+            raise WebShellControlError("Native takeover inspection is unavailable.") from error
+        return self._takeover_state
+
+    def take_over(self, observation: InstanceUpdateObservation) -> None:
+        """Relinquish the old holder once, after verified replacement/admission.
+
+        The updater must still own the completed application update, unchanged
+        registration and all received handles. This does not select a candidate,
+        start a server, reopen storage admission or clear an attention hold.
+        """
+        directory, _, storage, _, _, _ = self.descriptors
+        request = _request(observation, "take_over_custody")
+        if (
+            self._takeover_sent
+            or not self._token
+            or self.inspect_takeover() != "pending"
+            or self._binding
+            != tuple(request[key] for key in ("generation_id", "update_id", "selection_digest"))
+        ):
+            raise WebShellControlError("Native takeover is unavailable; inspect without retry.")
+        for descriptor in (*self.descriptors, self._completion):
+            os.fstat(descriptor)
+        with borrow_native_storage_maintenance(
+            observation.home, directory=directory, descriptor=storage
+        ) as custody:
+            custody.require(observation.home)
+        self._takeover_sent = True
+        try:
+            _exchange(observation, "take_over_custody", transfer=False, receiver_token=self._token)
+        except WebShellControlError:
+            if self.inspect_takeover(timeout_seconds=2) == "taken_over":
+                return
+            raise
+        if self.inspect_takeover(timeout_seconds=2) != "taken_over":
+            raise WebShellControlError("Native takeover is unconfirmed; inspect without retry.")
 
     def __enter__(self):
         _ = self.descriptors
@@ -130,20 +199,37 @@ def _receive(channel, request, *, transfer):
             body.extend(part)
         value = _parse_object(bytes(body))
         expected = request | {"schema": "branespace.native_custody_result.v1"}
+        expected.pop("receiver_token", None)
         if (
-            set(value) != set(expected) | {"state", "descriptor_count"}
+            set(value) != set(expected) | {"state", "descriptor_count", "receiver_token"}
             or any(value[key] != item for key, item in expected.items())
             or type(value["version"]) is not int
             or type(value["state"]) is not str
-            or value["state"] not in {"retained", "dispatched", "unavailable"}
+            or value["state"] not in {"retained", "dispatched", "unavailable", "taken_over"}
             or type(value["descriptor_count"]) is not int
             or value["descriptor_count"] != len(descriptors)
-            or (transfer and (value["state"] != "dispatched" or len(descriptors) != 6))
-            or (not transfer and descriptors)
+            or (transfer and (value["state"] != "dispatched" or len(descriptors) != 7))
+            or (not transfer and (descriptors or value["receiver_token"] != ""))
         ):
             raise WebShellControlError("Native custody response differs from this exact request.")
         if transfer:
-            result = NativeUpdateCustody(descriptors)
+            import fcntl
+
+            token = value["receiver_token"]
+            try:
+                valid_token = type(token) is str and str(UUID(token)) == token
+            except ValueError:
+                valid_token = False
+            if not valid_token:
+                raise WebShellControlError("Native takeover correlation is invalid.")
+            completion = descriptors[-1]
+            if (
+                not stat.S_ISFIFO(os.fstat(completion).st_mode)
+                or fcntl.fcntl(completion, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY
+            ):
+                raise WebShellControlError("Native takeover completion pipe is invalid.")
+            os.set_blocking(completion, False)
+            result = NativeUpdateCustody(descriptors, request=request, token=token)
             retained = True
             return result
         return value["state"]
@@ -164,10 +250,12 @@ def inspect_native_update_custody(observation: InstanceUpdateObservation) -> str
     return _exchange(observation, "inspect_custody", transfer=False)
 
 
-def _exchange(observation, operation, *, transfer):
+def _exchange(observation, operation, *, transfer, receiver_token=None):
     result = None
     try:
         request = _request(observation, operation)
+        if receiver_token is not None:
+            request["receiver_token"] = receiver_token
         with _connect_control(observation.home, 2.0) as channel:
             send_control_payload(channel, request)
             result = _receive(channel, request, transfer=transfer)

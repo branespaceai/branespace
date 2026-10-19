@@ -1879,3 +1879,41 @@ and structure checks pass for all four affected code parents. No live home,
 release pin, signed artifact, performance or qualification gate was changed.
 Candidate-worker execution, final listener takeover, automatic restart and the
 full package-manager workflow remain outstanding.
+
+### Native receiver takeover without an acknowledgement gap — 2026-10-19
+
+The exact macOS receiver may now retire the old native holder once it owns the
+transferred resources. A private correlation token binds that request to the
+single transfer. A seventh transferred descriptor is the read end of a private
+completion pipe: the holder writes its completion byte only after leaving its
+accept loop and closing all six original handles. The receiver continues to own
+their duplicates. A lost socket reply can therefore be reconciled without
+repeating takeover or admitting two control servers. EOF without that byte is
+unconfirmed, including a holder crash; it never authorizes adoption. The receiver
+rejects a writable pipe end, invalid correlation, wrong update and repeat calls.
+Neither transfer nor takeover selects a candidate, changes registration, admits
+storage, clears an update hold, pairs a browser or starts a process by itself.
+
+The first eight focused native/transport checks passed in 8.790 seconds in
+`/private/tmp/brane-native-takeover-focused.log`. Python 3.14 `-B -m unittest -v
+tests.unit.release.web_shell_delivery.test_native_custody_receiver
+tests.unit.release.web_shell_delivery.test_native_application_guard
+tests.architecture.application.test_desktop_service_boundary` then ran 45 checks:
+44 passed; the extended integration fixture incorrectly expected the guard's
+incomplete-exit status after successful completion. Correcting that fixture to
+use its existing successful-completion helper made the exact
+`NativeApplicationGuardTests.test_coordinated_core_handoffs_retain_custody_across_installer_exit`
+scenario pass in 10.089 seconds. Results are retained in
+`/private/tmp/brane-native-takeover-regression.log` and
+`/private/tmp/brane-native-takeover-integrated.log`; the unaffected checks were
+not repeated.
+
+The integrated scenario settles two real disposable Cores, retains exclusion
+across installer loss, captures each selected SQLite backup, completes the exact
+application fixture replacement, and retires both native holders while the
+receivers still exclude storage admission. The native fixture separately checks
+both ports remain bound, lost replies reconcile once, and crash/invalid-handle
+paths do not claim success. Scoped Ruff, formatting, whitespace and structure
+checks pass. Jump Desktop still reports `cgWindowNotFound`, so no additional
+Windows result is claimed. Supervisor adoption/restart and the complete normal
+package update remain unfinished; this is focused R&D, not release qualification.

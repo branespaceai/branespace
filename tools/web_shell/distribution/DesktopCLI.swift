@@ -113,12 +113,14 @@ func nativeUpdateResponse(_ payload: [String: Any], _ held: [String: Any]) -> [S
 }
 
 func nativeCustodyRequest(_ payload: [String: Any], _ held: [String: Any]) -> String? {
-    guard Set(payload.keys) == Set(["schema", "version", "request_id", "operation",
-                                    "generation_id", "update_id", "selection_digest"]),
+    guard let operation = payload["operation"] as? String,
+          ["receive_custody", "inspect_custody", "take_over_custody"].contains(operation) else { return nil }
+    var fields = Set(["schema", "version", "request_id", "operation",
+                      "generation_id", "update_id", "selection_digest"])
+    if operation == "take_over_custody" { fields.insert("receiver_token") }
+    guard Set(payload.keys) == fields,
           payload["schema"] as? String == "branespace.native_custody_request.v1",
           nativeInteger(payload["version"]) == 1, nativeUUID(payload["request_id"]) != nil,
-          let operation = payload["operation"] as? String,
-          ["receive_custody", "inspect_custody"].contains(operation),
           ["generation_id", "update_id", "selection_digest"].allSatisfy({
               payload[$0] as? String == held[$0] as? String
           }) else { return nil }
@@ -163,6 +165,8 @@ func nativeUpdateHold() -> Never {
     guard chdir("/") == 0 else { fail("Native update workspace is unavailable.") }
     let control = descriptors[3]
     var transferState = "retained"
+    var receiverToken = ""
+    var completion = [Int32](repeating: -1, count: 2)
     while true {
         var observation = pollfd(fd: control, events: Int16(POLLIN), revents: 0)
         if poll(&observation, 1, 1000) < 0 {
@@ -182,22 +186,54 @@ func nativeUpdateHold() -> Never {
             if dispatch {
                 transferState = branespace_validate_update_custody(descriptors[0], descriptors[1],
                     descriptors[2], descriptors[3], descriptors[4], descriptors[5]) == 1 ? "dispatched" : "unavailable"
+                if transferState == "dispatched" {
+                    if pipe(&completion) != 0 || completion.contains(where: { $0 < 3 }) ||
+                       completion.contains(where: { fcntl($0, F_SETFD, FD_CLOEXEC) != 0 }) ||
+                       fcntl(completion[1], F_SETNOSIGPIPE, 1) != 0 {
+                        transferState = "unavailable"
+                        for descriptor in completion where descriptor >= 0 { close(descriptor) }
+                        completion = [-1, -1]
+                    } else {
+                        receiverToken = UUID().uuidString.lowercased()
+                    }
+                }
             }
             let sendRights = dispatch && transferState == "dispatched"
+            let takeOver = operation == "take_over_custody" && transferState == "dispatched" &&
+                nativeUUID(payload["receiver_token"]) == receiverToken && !receiverToken.isEmpty
+            var state = transferState
+            if operation == "take_over_custody" {
+                guard takeOver else { continue }
+                guard branespace_validate_update_custody(descriptors[0], descriptors[1], descriptors[2],
+                                                        descriptors[3], descriptors[4], descriptors[5]) == 1 else { continue }
+                // The receiver owns duplicates before authorizing this transition.
+                // Stop accepting and close our originals before the independent
+                // completion byte. A lost socket reply can then be read back
+                // without repeating takeover or running two control servers.
+                for descriptor in descriptors { close(descriptor) }
+                var complete: UInt8 = 1
+                guard Darwin.write(completion[1], &complete, 1) == 1 else { exit(75) }
+                close(completion[1])
+                state = "taken_over"
+            }
             let response: [String: Any] = [
                 "schema": "branespace.native_custody_result.v1", "version": 1,
                 "request_id": payload["request_id"]!, "operation": operation,
                 "generation_id": held["generation_id"]!, "update_id": held["update_id"]!,
-                "selection_digest": held["selection_digest"]!, "state": transferState,
-                "descriptor_count": sendRights ? descriptors.count : 0,
+                "selection_digest": held["selection_digest"]!, "state": state,
+                "descriptor_count": sendRights ? descriptors.count + 1 : 0,
+                "receiver_token": sendRights ? receiverToken : "",
             ]
             guard let frame = nativeFrame(response) else { continue }
             if sendRights {
-                _ = frame.withUnsafeBytes { bytes in descriptors.withUnsafeBufferPointer {
+                let transferred = descriptors + [completion[0]]
+                _ = frame.withUnsafeBytes { bytes in transferred.withUnsafeBufferPointer {
                     branespace_send_update_custody(client, bytes.baseAddress, bytes.count,
                                                    $0.baseAddress, Int32($0.count))
                 }}
+                close(completion[0])
             } else { nativeWrite(client, frame) }
+            if takeOver { exit(0) }
             continue
         }
         guard let response = nativeUpdateResponse(payload, held), let frame = nativeFrame(response) else { continue }
