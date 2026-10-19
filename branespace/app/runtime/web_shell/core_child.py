@@ -7,6 +7,7 @@ import os
 import socket
 import stat
 import threading
+from contextlib import suppress
 from pathlib import Path
 from uuid import RFC_4122, UUID
 
@@ -249,6 +250,11 @@ def _adopt_bound_loopback_listener(
     except OSError as exc:
         if listener is not None:
             listener.close()
+        else:
+            # A failed socket constructor has not taken ownership of the raw
+            # inherited handle. socket.close also handles Windows SOCKETs.
+            with suppress(OSError):
+                socket.close(descriptor)
         raise WebShellCoreChildError("Core listener descriptor is unavailable.") from exc
     assert listener is not None
     if (

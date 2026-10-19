@@ -121,6 +121,19 @@ class NativeUpdateCustody:
         _ = self.descriptors
         return self
 
+    def _detach_for_runtime(self, home: Path) -> tuple[int, ...]:
+        """Transfer ownership once to the supervisor after confirmed takeover."""
+        directory, _, storage, _, _, _ = self.descriptors
+        if self.inspect_takeover() != "taken_over":
+            raise WebShellControlError("Native runtime takeover is not confirmed.")
+        with borrow_native_storage_maintenance(
+            home, directory=directory, descriptor=storage
+        ) as maintenance:
+            maintenance.require(home)
+        descriptors, self._descriptors = self._descriptors, ()
+        self.close()
+        return descriptors
+
     def __exit__(self, *_):
         self.close()
 

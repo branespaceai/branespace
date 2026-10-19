@@ -14,7 +14,9 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.runtime.custody.adoption import adopt_native_runtime
 from branespace.app.runtime.custody.handoff import prepare_update_handoff
+from branespace.app.runtime.custody.receiver import NativeUpdateCustody
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
     RuntimeControlListener,
@@ -74,17 +76,11 @@ from .processes import (
     CORE_SHUTDOWN_SECONDS,
     WEB_SHELL_PROCESS_POLL_SECONDS,
     WEB_SHELL_SHUTDOWN_SECONDS,
-    CoreLaunchSpec,
     PreparedUpdateShutdown,
     _Child,
-    _child,
-    _close_quietly,
-    _core_environment,
-    _pipe_argument,
-    _popen,
-    _private_pipe,
-    _shell_environment,
     _shutdown_children,
+    _spawn_core,
+    _spawn_shell,
 )
 from .processes import (
     WebShellLaunchError as WebShellLaunchError,
@@ -100,14 +96,6 @@ WEB_SHELL_CHILD_RESTART_LIMIT = 3
 
 
 WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS = 60.0
-
-
-_SHELL_BOOTSTRAP = (
-    "import runpy,sys;"
-    "root=sys.argv.pop(1);"
-    "sys.path.insert(0,root);"
-    "runpy.run_path(root+'/server.py',run_name='__main__')"
-)
 
 
 class WebShellSession:
@@ -625,6 +613,7 @@ def start_web_shell(
     *,
     trusted_launch_sink: Callable[[TrustedWebShellLaunch], None],
     setup_launch_sink: Callable[[str], None] | None = None,
+    native_custody: NativeUpdateCustody | None = None,
 ) -> WebShellSession | None:
     """Start one verified pair and return explicit, idempotent stop custody."""
 
@@ -648,6 +637,8 @@ def start_web_shell(
     setup_requested = is_storage_setup_launch(spec.app_home, explicit=spec.storage_setup)
     if setup_requested and (not callable(setup_launch_sink) or spec.rebind_origin):
         raise WebShellLaunchError("Web Shell storage setup launch configuration is invalid.")
+    if native_custody is not None and (setup_requested or spec.rebind_origin):
+        raise WebShellLaunchError("Native update cannot initialize storage or change its origin.")
 
     runtime_parent = create_runtime_parent()
     os.chmod(runtime_parent, 0o700)
@@ -661,13 +652,20 @@ def start_web_shell(
     storage_runtime_gate = None
     native_storage_custody = None
     try:
-        if not setup_requested:
-            storage_runtime_gate = personal_storage_runtime(spec.app_home)
-            native_storage_custody = storage_runtime_gate.__enter__()
-        runtime_lock = _acquire_installed_runtime_lock(spec.app_home)
-        control_listener = bind_installed_runtime_control(spec.app_home)
+        if native_custody is not None:
+            adopted = adopt_native_runtime(spec.app_home, native_custody)
+            storage_runtime_gate, native_storage_custody = adopted.storage_gate, adopted.storage
+            runtime_lock, control_listener = adopted.runtime_lock, adopted.control
+            core_listener, shell_listener = adopted.core, adopted.shell
+            installed_runtime = adopted.metadata
+        else:
+            if not setup_requested:
+                storage_runtime_gate = personal_storage_runtime(spec.app_home)
+                native_storage_custody = storage_runtime_gate.__enter__()
+            runtime_lock = _acquire_installed_runtime_lock(spec.app_home)
+            control_listener = bind_installed_runtime_control(spec.app_home)
+            installed_runtime = load_installed_runtime_metadata(spec.app_home)
         materialized = materialize_verified_web_shell(release, parent=runtime_parent)
-        installed_runtime = load_installed_runtime_metadata(spec.app_home)
         if spec.rebind_origin:
             if installed_runtime is None:
                 raise WebShellLaunchError("installed Shell origin is unavailable for rebind.")
@@ -696,13 +694,14 @@ def start_web_shell(
                 spec.app_home,
                 InstalledRuntimeMetadata.create(shell_port=shell_port),
             )
-        else:
+        elif shell_listener is None:
             # Closed browser connections may retain this stable port in TIME_WAIT.
             # Address reuse does not share a live listener or select another origin.
             shell_listener = _reserve_loopback_listener(
                 installed_runtime.shell_port, reuse_address=True
             )
-        core_listener = _reserve_loopback_listener()
+        if core_listener is None:
+            core_listener = _reserve_loopback_listener()
         core_port = core_listener.getsockname()[1]
         shell_port = shell_listener.getsockname()[1]
         if shell_port != installed_runtime.shell_port:
@@ -747,7 +746,7 @@ def start_web_shell(
             installation_id=installed_runtime.installation_id,
             supervisor_lifetime_id=supervisor_lifetime_id,
             issue_initial_pairing=not installed_runtime.initial_pairing_issued,
-            listener_already_active=setup_requested,
+            listener_already_active=setup_requested or native_custody is not None,
         )
         children.append(core)
         ready = receive_core_ready_v2_frame(
@@ -764,6 +763,7 @@ def start_web_shell(
                 materialized=materialized,
                 listener=shell_listener,
                 core_origin=ready.core_origin,
+                listener_already_active=native_custody is not None,
             )
             children.append(shell)
             receive_shell_ready_frame(
@@ -817,6 +817,7 @@ def start_web_shell(
         BrowserBindingOriginRebindError,
         CoreStorageUnavailable,
         InstalledRuntimeMetadataError,
+        WebShellControlError,
         WebShellProtocolError,
         WebShellReleaseError,
     ) as exc:
@@ -839,127 +840,6 @@ def start_web_shell(
         with suppress(OSError):
             os.chmod(runtime_parent, 0o700)
             os.rmdir(runtime_parent)
-
-
-def _spawn_core(
-    *,
-    spec: CoreLaunchSpec,
-    listener: socket.socket,
-    shell_port: int,
-    installation_id: str,
-    supervisor_lifetime_id: str,
-    issue_initial_pairing: bool,
-    listener_already_active: bool = False,
-    development_mode: bool = False,
-) -> tuple[_Child, int]:
-    ready_read, ready_write = _private_pipe()
-    parent_death_read, parent_death_write = _private_pipe()
-    control_parent, control_child = socket.socketpair()
-    control_parent.set_inheritable(False)
-    control_child.set_inheritable(False)
-    command = [
-        sys.executable,
-        "-I",
-        "-B",
-        "-m",
-        "branespace.app.runtime.web_shell.supervisor",
-        "--core-child",
-        "--home",
-        str(spec.app_home),
-        "--listen-fd",
-        str(listener.fileno()),
-        "--ready-fd",
-        str(_pipe_argument(ready_write)),
-        "--parent-death-fd",
-        str(_pipe_argument(parent_death_read)),
-        "--shell-port",
-        str(shell_port),
-        "--installation-id",
-        installation_id,
-        "--supervisor-lifetime-id",
-        supervisor_lifetime_id,
-        "--control-fd",
-        str(control_child.fileno()),
-    ]
-    if issue_initial_pairing:
-        command.append("--issue-initial-pairing")
-    if listener_already_active:
-        command.append("--listener-already-active")
-    if development_mode:
-        command.append("--development-foundation")
-    for root in spec.plugin_source_roots:
-        command.extend(("--plugin-source-root", str(root)))
-    try:
-        process = _popen(
-            command,
-            pass_fds=(ready_write, parent_death_read),
-            pass_sockets=(listener, control_child),
-            environment=_core_environment(),
-        )
-    except BaseException:
-        for descriptor in (ready_read, ready_write, parent_death_read, parent_death_write):
-            _close_quietly(descriptor)
-        control_parent.close()
-        control_child.close()
-        raise
-    _close_quietly(ready_write)
-    _close_quietly(parent_death_read)
-    control_child.close()
-    return _child(
-        "Core",
-        process,
-        parent_death_write,
-        control=control_parent,
-        forward_output=development_mode,
-    ), ready_read
-
-
-def _spawn_shell(
-    *,
-    release: VerifiedWebShellRelease,
-    materialized: MaterializedWebShell,
-    listener: socket.socket,
-    core_origin: str,
-    listener_already_active: bool = False,
-) -> tuple[_Child, int]:
-    ready_read, ready_write = _private_pipe()
-    parent_death_read, parent_death_write = _private_pipe()
-    command = [
-        sys.executable,
-        "-I",
-        "-S",
-        "-B",
-        "-c",
-        _SHELL_BOOTSTRAP,
-        str(materialized.root),
-        "--artifact-root",
-        str(materialized.root),
-        "--listen-fd",
-        str(listener.fileno()),
-        "--ready-fd",
-        str(_pipe_argument(ready_write)),
-        "--parent-death-fd",
-        str(_pipe_argument(parent_death_read)),
-        "--core-origin",
-        core_origin,
-    ]
-    if listener_already_active:
-        command.append("--listener-already-active")
-    try:
-        process = _popen(
-            command,
-            pass_fds=(ready_write, parent_death_read),
-            pass_sockets=(listener,),
-            environment=_shell_environment(materialized.root),
-        )
-    except BaseException:
-        for descriptor in (ready_read, ready_write, parent_death_read, parent_death_write):
-            _close_quietly(descriptor)
-        raise
-    _close_quietly(ready_write)
-    _close_quietly(parent_death_read)
-    del release  # The child receives only the verified materialization and exact coordinates.
-    return _child("Shell", process, parent_death_write), ready_read
 
 
 def _validate_launch_spec(spec: WebShellLaunchSpec) -> None:

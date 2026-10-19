@@ -103,6 +103,40 @@ class StorageRuntimeCustody:
             os.close(directory)
             raise
 
+    def _resume_after_native_update(self):
+        """Return settled exclusive custody to runtime without an admission gap."""
+        import fcntl
+
+        if (
+            not self._exclusive
+            or not self._active
+            or self._owner != (os.getpid(), threading.get_ident())
+        ):
+            raise CoreStorageUnavailable("Core native runtime custody is unavailable.")
+        _require_named_gate(self._directory, self._admission, RUNTIME_ADMISSION_FILENAME)
+        fcntl.flock(self._admission, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        release_admission = True
+        try:
+            _require_named_gate(self._directory, self._admission, RUNTIME_ADMISSION_FILENAME)
+            _require_native_maintenance(self._home, self._directory, self._descriptor)
+            try:
+                # Downward flock conversion is not assumed atomic either.
+                # New runtimes and maintenance cannot pass the admission gate.
+                fcntl.flock(self._descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                _require_named_gate(self._directory, self._descriptor, RUNTIME_LOCK_FILENAME)
+                _require_directory(self._home, self._directory)
+            except BaseException:
+                release_admission = False
+                self._active = False
+                fcntl.flock(self._descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self._active = True
+                release_admission = True
+                raise
+            self._exclusive = False
+        finally:
+            if release_admission:
+                fcntl.flock(self._admission, fcntl.LOCK_UN)
+
 
 def require_storage_maintenance(custody: StorageMaintenanceCustody, home: Path) -> None:
     if type(custody) is not StorageMaintenanceCustody:
@@ -174,6 +208,41 @@ def borrow_native_storage_maintenance(home: Path, *, directory: int, descriptor:
         if custody is not None:
             raise
         raise CoreStorageUnavailable("Native maintenance descriptors are unavailable.") from error
+    finally:
+        if custody is not None:
+            custody._active = False
+        for value in reversed(owned):
+            os.close(value)
+
+
+@contextmanager
+def resume_native_storage_runtime(home: Path, *, directory: int, descriptor: int):
+    """Adopt a completed native update's exclusive gate for normal runtime.
+
+    The caller first confirms the old holder retired and finishes maintenance.
+    This scope owns duplicates; conversion changes their shared open-file
+    description. Closing the scope never explicitly unlocks a caller's copy.
+    """
+    owned = []
+    custody = None
+    admitted = False
+    try:
+        with borrow_native_storage_maintenance(home, directory=directory, descriptor=descriptor):
+            for value in (directory, descriptor):
+                duplicate = os.dup(value)
+                owned.append(duplicate)
+                os.set_inheritable(duplicate, False)
+            admission = _open_gate(owned[0], RUNTIME_ADMISSION_FILENAME, True)
+            owned.append(admission)
+            custody = StorageRuntimeCustody(home, *owned, _key=_MAINTENANCE_KEY)
+            custody._exclusive = True
+        custody._resume_after_native_update()
+        admitted = True
+        yield custody
+    except OSError as error:
+        if admitted:
+            raise
+        raise CoreStorageUnavailable("Native runtime admission is unavailable.") from error
     finally:
         if custody is not None:
             custody._active = False

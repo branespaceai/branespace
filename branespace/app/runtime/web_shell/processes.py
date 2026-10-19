@@ -12,11 +12,23 @@ from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from branespace.app.runtime.custody.application import application_child
 
 from .control import WebShellControlError, WebShellUpdateResult
+
+if TYPE_CHECKING:
+    from .release_custody import MaterializedWebShell, VerifiedWebShellRelease
+
+
+_SHELL_BOOTSTRAP = (
+    "import runpy,sys;"
+    "root=sys.argv.pop(1);"
+    "sys.path.insert(0,root);"
+    "runpy.run_path(root+'/server.py',run_name='__main__')"
+)
+
 
 WEB_SHELL_PROCESS_POLL_SECONDS = 0.1
 CORE_UPDATE_STOP_EXIT_CODE = 77
@@ -456,3 +468,124 @@ class PreparedUpdateShutdown:
             self._failed = True
             return "unavailable"
         return "stopped"
+
+
+def _spawn_core(
+    *,
+    spec: CoreLaunchSpec,
+    listener: socket.socket,
+    shell_port: int,
+    installation_id: str,
+    supervisor_lifetime_id: str,
+    issue_initial_pairing: bool,
+    listener_already_active: bool = False,
+    development_mode: bool = False,
+) -> tuple[_Child, int]:
+    ready_read, ready_write = _private_pipe()
+    parent_death_read, parent_death_write = _private_pipe()
+    control_parent, control_child = socket.socketpair()
+    control_parent.set_inheritable(False)
+    control_child.set_inheritable(False)
+    command = [
+        sys.executable,
+        "-I",
+        "-B",
+        "-m",
+        "branespace.app.runtime.web_shell.supervisor",
+        "--core-child",
+        "--home",
+        str(spec.app_home),
+        "--listen-fd",
+        str(listener.fileno()),
+        "--ready-fd",
+        str(_pipe_argument(ready_write)),
+        "--parent-death-fd",
+        str(_pipe_argument(parent_death_read)),
+        "--shell-port",
+        str(shell_port),
+        "--installation-id",
+        installation_id,
+        "--supervisor-lifetime-id",
+        supervisor_lifetime_id,
+        "--control-fd",
+        str(control_child.fileno()),
+    ]
+    if issue_initial_pairing:
+        command.append("--issue-initial-pairing")
+    if listener_already_active:
+        command.append("--listener-already-active")
+    if development_mode:
+        command.append("--development-foundation")
+    for root in spec.plugin_source_roots:
+        command.extend(("--plugin-source-root", str(root)))
+    try:
+        process = _popen(
+            command,
+            pass_fds=(ready_write, parent_death_read),
+            pass_sockets=(listener, control_child),
+            environment=_core_environment(),
+        )
+    except BaseException:
+        for descriptor in (ready_read, ready_write, parent_death_read, parent_death_write):
+            _close_quietly(descriptor)
+        control_parent.close()
+        control_child.close()
+        raise
+    _close_quietly(ready_write)
+    _close_quietly(parent_death_read)
+    control_child.close()
+    return _child(
+        "Core",
+        process,
+        parent_death_write,
+        control=control_parent,
+        forward_output=development_mode,
+    ), ready_read
+
+
+def _spawn_shell(
+    *,
+    release: VerifiedWebShellRelease,
+    materialized: MaterializedWebShell,
+    listener: socket.socket,
+    core_origin: str,
+    listener_already_active: bool = False,
+) -> tuple[_Child, int]:
+    ready_read, ready_write = _private_pipe()
+    parent_death_read, parent_death_write = _private_pipe()
+    command = [
+        sys.executable,
+        "-I",
+        "-S",
+        "-B",
+        "-c",
+        _SHELL_BOOTSTRAP,
+        str(materialized.root),
+        "--artifact-root",
+        str(materialized.root),
+        "--listen-fd",
+        str(listener.fileno()),
+        "--ready-fd",
+        str(_pipe_argument(ready_write)),
+        "--parent-death-fd",
+        str(_pipe_argument(parent_death_read)),
+        "--core-origin",
+        core_origin,
+    ]
+    if listener_already_active:
+        command.append("--listener-already-active")
+    try:
+        process = _popen(
+            command,
+            pass_fds=(ready_write, parent_death_read),
+            pass_sockets=(listener,),
+            environment=_shell_environment(materialized.root),
+        )
+    except BaseException:
+        for descriptor in (ready_read, ready_write, parent_death_read, parent_death_write):
+            _close_quietly(descriptor)
+        raise
+    _close_quietly(ready_write)
+    _close_quietly(parent_death_read)
+    del release  # The child receives only the verified materialization and exact coordinates.
+    return _child("Shell", process, parent_death_write), ready_read

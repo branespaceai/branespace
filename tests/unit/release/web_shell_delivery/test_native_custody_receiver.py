@@ -37,7 +37,7 @@ from tests.unit.release.web_shell_delivery import test_native_application_guard 
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Native macOS custody transport")
-class NativeCustodyReceiverTests(unittest.TestCase):
+class NativeHolderFixture:
     setUpClass = classmethod(guard_fixture.NativeApplicationGuardTests.setUpClass.__func__)
 
     def setUp(self):
@@ -135,6 +135,8 @@ class NativeCustodyReceiverTests(unittest.TestCase):
             with socket.socket() as candidate, self.assertRaises(OSError):
                 candidate.bind(address)
 
+
+class NativeCustodyReceiverTests(NativeHolderFixture, unittest.TestCase):
     def test_received_handles_capture_real_database_without_releasing_original_holder(self):
         from branespace.app.services.backups.personal import (
             create_personal_backup_under_maintenance,

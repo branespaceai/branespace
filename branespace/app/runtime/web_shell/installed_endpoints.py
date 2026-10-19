@@ -109,6 +109,53 @@ class InstalledRuntimeCustody(ExitStack):
         return super().__exit__(*arguments)
 
 
+def _borrow_native_installed_runtime_lock(home: Path, descriptor: int) -> InstalledRuntimeCustody:
+    """Retain an already exclusive inherited lock without unlocking its owner."""
+    if (
+        os.name != "posix"
+        or os.getuid() == 0
+        or os.getuid() != os.geteuid()
+        or os.getgid() != os.getegid()
+        or type(descriptor) is not int
+        or descriptor < 3
+        or not home.is_absolute()
+        or home.resolve(strict=True) != home
+    ):
+        raise WebShellLaunchError("Native installed runtime custody is invalid.")
+    import fcntl
+
+    path = home / "config" / WEB_SHELL_RUNTIME_LOCK_FILENAME
+    with InstalledRuntimeCustody() as custody:
+        duplicate = os.dup(descriptor)
+        custody.callback(_close_quietly, duplicate)
+        os.set_inheritable(duplicate, False)
+        opened, named = os.fstat(duplicate), path.lstat()
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or stat.S_IMODE(opened.st_mode) != 0o600
+            or opened.st_uid != os.getuid()
+            or opened.st_nlink != 1
+            or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)
+        ):
+            raise WebShellLaunchError("Native installed runtime lock changed.")
+        probe = os.open(path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                fcntl.flock(duplicate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                raise WebShellLaunchError("Native installed runtime lock is not exclusive.")
+        finally:
+            os.close(probe)
+        current = path.lstat()
+        if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+            raise WebShellLaunchError("Native installed runtime lock changed during admission.")
+        retained = custody.pop_all()
+        retained._native_descriptor = duplicate
+        return retained
+
+
 def _acquire_installed_runtime_lock(home: Path) -> ExitStack:
     """Retain native lock custody until the returned stack is explicitly closed."""
     if os.name == "nt":

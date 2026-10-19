@@ -1917,3 +1917,60 @@ paths do not claim success. Scoped Ruff, formatting, whitespace and structure
 checks pass. Jump Desktop still reports `cgWindowNotFound`, so no additional
 Windows result is claimed. Supervisor adoption/restart and the complete normal
 package update remain unfinished; this is focused R&D, not release qualification.
+
+### Confirmed native takeover into the existing supervisor — 2026-10-19
+
+`start_web_shell` can now consume an exact, completed native takeover. It keeps
+the existing installed-runtime lock, native control socket, Core port and Shell
+port; it requires existing paired metadata and cannot initialize storage or
+change the origin. Release verification still precedes consumption. The adopted
+storage scope converts exclusive update custody to ordinary shared runtime
+custody under the admission interlock, so maintenance cannot enter a non-atomic
+`flock` conversion gap. A failed conversion reasserts exclusive custody without
+automatically trying the transition again. The replacement can later export
+custody for another settled update. Ordinary database reads remain admitted once
+runtime resumes; exclusive maintenance remains excluded.
+
+The native receiver's handles are consumed once. The supervisor owns the adopted
+resources and its existing child settlement/cleanup afterward. Candidate
+authentication, compatible storage admission, exact re-registration and the
+update's persistent completion/attention state remain responsibilities of the
+owning updater; this private entrypoint does not implement that orchestrator or
+an OS-manager restart. Existing child-spawn routines moved into their process
+helper module without changing commands or inherited-handle policy, keeping the
+supervisor below the repository's file-size limit.
+
+Three focused storage transition checks passed in 0.044 seconds, including a
+real subprocess runtime admission, a deliberately exposed conversion gap and
+failed-conversion recovery (`/private/tmp/brane-native-runtime-resume-focused.log`).
+The live restart scenario uses the actual Core and packaged Shell HTTP server on
+their retained listeners. It confirms HTTP and native status, unchanged
+installation metadata/control-socket identity, no initial pairing disclosure,
+maintenance exclusion and settled cleanup. Its release-verifier input is a
+synthetic disposable fixture, so it establishes neither publisher authenticity
+nor release qualification.
+
+Python 3.14 `-B -m unittest -v` ran these six affected modules:
+`tests.unit.release.web_shell_delivery.test_native_custody_restart`,
+`tests.unit.release.web_shell_delivery.test_native_custody_receiver`,
+`tests.unit.app.development.test_storage_runtime_admission`,
+`tests.unit.app.runtime.test_web_shell_supervisor`,
+`tests.unit.app.runtime.test_web_shell_supervisor_restart_safety`, and
+`tests.architecture.application.test_desktop_service_boundary`.
+Of **86 checks, 84 passed**; two tests still patched a helper at its old module
+location. Those references were corrected. The failure-path challenge also
+demonstrated that a failed socket constructor could leave an inherited duplicate
+open; the Core-listener and native-control paths now close that raw handle and
+report a typed launch failure. The original failing evidence remains in
+`/private/tmp/brane-native-restart-invalid-listener-before.log`.
+
+The final focused run passed **11 tests in 10.874 seconds**: the complete seven-test
+native restart module, both corrected concurrent-cleanup cases, the existing
+loopback-adoption test, and the new installed-lock shared-promotion refusal. The
+exact case names and outcomes are recorded in
+`/private/tmp/brane-native-restart-challenge.log`; the earlier affected-module
+run is in `/private/tmp/brane-native-restart-regression.log`. Scoped Ruff,
+formatting, whitespace and six-parent structure checks pass. Full candidate
+worker orchestration, selected-database schema-changing update prerequisites,
+OS service/package-manager integration and the unavailable native Windows check
+remain outstanding. No performance benchmark or canonical release gate ran.

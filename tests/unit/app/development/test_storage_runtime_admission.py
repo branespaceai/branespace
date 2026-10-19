@@ -21,6 +21,7 @@ from branespace.bootstrap.storage.runtime import (
     borrow_native_storage_maintenance,
     personal_storage_maintenance,
     personal_storage_runtime,
+    resume_native_storage_runtime,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
@@ -618,3 +619,151 @@ else:
         finally:
             os.close(descriptor)
             os.close(directory)
+
+    @unittest.skipUnless(os.name == "posix" and os.getuid() != 0, "Native OS-user custody")
+    def test_native_resume_admits_child_runtime_and_preserves_maintenance_exclusion(self):
+        with personal_storage_runtime(self.home) as original:
+            directory, descriptor = original.duplicate_native_update_handles()
+        try:
+            with resume_native_storage_runtime(
+                self.home, directory=directory, descriptor=descriptor
+            ) as resumed:
+                self.assert_runtime_held()
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-B",
+                        "-c",
+                        """
+import sys
+from pathlib import Path
+from branespace.bootstrap.storage.runtime import personal_storage_runtime, personal_storage_maintenance
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+with personal_storage_runtime(Path(sys.argv[1]), require_existing=True):
+    try:
+        with personal_storage_maintenance(Path(sys.argv[1]), require_existing=True):
+            raise AssertionError('maintenance overlapped the replacement runtime')
+    except CoreStorageUnavailable:
+        print('RUNTIME_ADMITTED')
+""",
+                        str(self.home),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "RUNTIME_ADMITTED")
+                # The replacement can itself settle and hand off another update.
+                future_directory, future_gate = resumed.duplicate_native_update_handles()
+                os.close(future_directory)
+                os.close(future_gate)
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_runtime(self.home):
+                self.fail("closing the receiver unlocked the retained native handle")
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+        self.assert_runtime_released()
+
+    @unittest.skipUnless(os.name == "posix" and os.getuid() != 0, "Native OS-user custody")
+    def test_native_resume_conversion_gap_excludes_runtime_and_maintenance(self):
+        import fcntl
+
+        from branespace.bootstrap.storage.runtime import StorageRuntimeCustody
+
+        resume = StorageRuntimeCustody._resume_after_native_update
+        flock = fcntl.flock
+        phases = []
+
+        def guarded_resume(custody):
+            def conversion(descriptor, mode):
+                if descriptor == custody._descriptor and mode == fcntl.LOCK_SH | fcntl.LOCK_NB:
+                    flock(descriptor, fcntl.LOCK_UN)
+                    for enter in (personal_storage_runtime, personal_storage_maintenance):
+                        with self.assertRaises(CoreStorageUnavailable), enter(self.home):
+                            self.fail("new admission passed the downward conversion gap")
+                    phases.append("excluded")
+                return flock(descriptor, mode)
+
+            with patch.object(fcntl, "flock", side_effect=conversion):
+                resume(custody)
+
+        with personal_storage_runtime(self.home) as original:
+            directory, descriptor = original.duplicate_native_update_handles()
+        try:
+            with (
+                patch.object(StorageRuntimeCustody, "_resume_after_native_update", guarded_resume),
+                resume_native_storage_runtime(
+                    self.home, directory=directory, descriptor=descriptor
+                ),
+            ):
+                self.assert_runtime_held()
+            self.assertEqual(phases, ["excluded"])
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+
+    @unittest.skipUnless(os.name == "posix" and os.getuid() != 0, "Native OS-user custody")
+    def test_failed_native_resume_reasserts_exclusive_custody_without_retry(self):
+        import fcntl
+
+        from branespace.bootstrap.storage.runtime import StorageRuntimeCustody
+
+        resume = StorageRuntimeCustody._resume_after_native_update
+        flock = fcntl.flock
+        attempts = []
+
+        def guarded_resume(custody):
+            def conversion(descriptor, mode):
+                if descriptor == custody._descriptor and mode == fcntl.LOCK_SH | fcntl.LOCK_NB:
+                    flock(descriptor, fcntl.LOCK_UN)
+                    attempts.append("failed")
+                    raise OSError("synthetic downward conversion failure")
+                return flock(descriptor, mode)
+
+            with patch.object(fcntl, "flock", side_effect=conversion):
+                resume(custody)
+
+        with personal_storage_runtime(self.home) as original:
+            directory, descriptor = original.duplicate_native_update_handles()
+        try:
+            with (
+                patch.object(StorageRuntimeCustody, "_resume_after_native_update", guarded_resume),
+                self.assertRaises(CoreStorageUnavailable),
+                resume_native_storage_runtime(
+                    self.home, directory=directory, descriptor=descriptor
+                ),
+            ):
+                self.fail("failed conversion admitted a runtime")
+            self.assertEqual(attempts, ["failed"])
+            with borrow_native_storage_maintenance(
+                self.home, directory=directory, descriptor=descriptor
+            ) as retained:
+                retained.require(self.home)
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+
+    @unittest.skipUnless(os.name == "posix" and os.getuid() != 0, "Native OS-user custody")
+    def test_installed_native_receiver_cannot_promote_a_shared_lock(self):
+        import fcntl
+
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+            _borrow_native_installed_runtime_lock,
+        )
+        from branespace.app.runtime.web_shell.processes import WebShellLaunchError
+
+        with _acquire_installed_runtime_lock(self.home) as owner:
+            descriptor = owner.duplicate_native_handle()
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                with self.assertRaises(WebShellLaunchError):
+                    _borrow_native_installed_runtime_lock(self.home, descriptor)
+                probe = os.open(self.home / "config" / "installed-runtime.lock", os.O_RDWR)
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                finally:
+                    os.close(probe)
+            finally:
+                os.close(descriptor)

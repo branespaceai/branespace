@@ -251,7 +251,7 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
                 side_effect=shutdown,
             ),
             patch("branespace.app.runtime.web_shell.supervisor._spawn_core") as spawn_core,
-            patch("branespace.app.runtime.web_shell.supervisor._close_quietly") as close,
+            patch("branespace.app.runtime.web_shell.processes._close_quietly") as close,
             patch("branespace.app.runtime.web_shell.supervisor.os.chmod") as chmod,
             patch("branespace.app.runtime.web_shell.supervisor.os.rmdir") as rmdir,
         ):
@@ -336,7 +336,7 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
                 side_effect=receive_ready,
             ),
             patch("branespace.app.runtime.web_shell.supervisor._spawn_shell") as spawn_shell,
-            patch("branespace.app.runtime.web_shell.supervisor._close_quietly") as close,
+            patch("branespace.app.runtime.web_shell.processes._close_quietly") as close,
             patch("branespace.app.runtime.web_shell.supervisor.os.chmod") as chmod,
             patch("branespace.app.runtime.web_shell.supervisor.os.rmdir") as rmdir,
         ):
