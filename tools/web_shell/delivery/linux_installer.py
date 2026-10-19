@@ -1,0 +1,107 @@
+"""Render an explicit-version APT/DNF bootstrap; no signing or publication.
+
+Repository publication must separately admit the complete application release and
+package coordinates. This renderer consumes owner-selected channel pins; it never
+discovers a signing key or a latest version from the feed it will trust.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shlex
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def render_installer(
+    *,
+    channel: str,
+    base_url: str,
+    fingerprint: str,
+    architecture: str,
+    release_version: str,
+    deb_version: str,
+    rpm_version: str,
+    rpm_release: str,
+    package: str = "branespace",
+) -> str:
+    """Pin one release/architecture and one channel, without executing inputs."""
+    if channel not in {"staging", "production"}:
+        raise ValueError("Select the staging or production channel explicitly.")
+    if architecture not in {"arm64", "x86_64"}:
+        raise ValueError("Unsupported Linux architecture.")
+    if package not in {"branespace", "branespace-rd"}:
+        raise ValueError("Only Branespace application packages are eligible.")
+    if channel == "production" and package == "branespace-rd":
+        raise ValueError("R&D packages cannot use the production channel.")
+    if not re.fullmatch(r"(?:[A-F0-9]{40}|[A-F0-9]{64})", fingerprint):
+        raise ValueError("A complete uppercase OpenPGP fingerprint is required.")
+    parts = urlsplit(base_url)
+    if (
+        base_url != parts.geturl()
+        or parts.scheme != "https"
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.port not in (None, 443)
+        or parts.query
+        or parts.fragment
+        or not re.fullmatch(r"[a-z0-9.-]+", parts.netloc)
+        or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*", parts.path)
+    ):
+        raise ValueError("Use a canonical HTTPS repository base without credentials or redirects.")
+    for value, pattern in (
+        (release_version, r"[0-9][A-Za-z0-9.+_-]{0,79}"),
+        (deb_version, r"[0-9][A-Za-z0-9.+:~_-]{0,79}"),
+        (rpm_version, r"[0-9][A-Za-z0-9.+~^_]{0,79}"),
+        (rpm_release, r"[0-9][A-Za-z0-9.+~^_]{0,79}"),
+    ):
+        if not re.fullmatch(pattern, value):
+            raise ValueError("Explicit safe release and native package versions are required.")
+    pins = {
+        "CHANNEL": channel,
+        "BASE_URL": f"{base_url}/{channel}",
+        "REPOSITORY_HOST": parts.hostname,
+        "KEY_FINGERPRINT": fingerprint,
+        "ARCHITECTURE": architecture,
+        "RELEASE_VERSION": release_version,
+        "DEB_VERSION": deb_version,
+        "RPM_VERSION": rpm_version,
+        "RPM_RELEASE": rpm_release,
+        "PACKAGE": package,
+    }
+    block = "\n".join(f"    readonly {key}={shlex.quote(value)}" for key, value in pins.items())
+    return (
+        Path(__file__)
+        .with_name("install_linux.sh")
+        .read_text()
+        .replace("    # RELEASE_PINS", block)
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in (
+        "channel",
+        "base-url",
+        "fingerprint",
+        "architecture",
+        "release-version",
+        "deb-version",
+        "rpm-version",
+        "rpm-release",
+    ):
+        parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--package", default="branespace")
+    parser.add_argument("--output", type=Path, required=True)
+    args = vars(parser.parse_args())
+    output = args.pop("output")
+    script = render_installer(**args)
+    with output.open("x", encoding="utf-8") as stream:
+        stream.write(script)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1279,6 +1279,20 @@ Application signing and release storage remain separate from ADR-176's plugin
 Registry. Acquisition grants no setup, pairing, maintenance or update ownership.
 No current ADR identity retires and the existing browser companion is unchanged.
 
+The owner-approved 2026-10-19 Linux acquisition amendment extends ADR-162 through
+native APT/DNF verification. Owner-controlled OpenPGP signing stays separate from
+Cloudflare and plugin signing; staging and production have distinct pinned roots
+and feeds. HTTPS bootstraps explicit-version acquisition. APT requires scoped
+Signed-By and signed expiry; DNF requires metadata and package signatures. Failed
+refresh never falls back to stale-cache success. Immutable packages/indexes precede
+the signed catalog; repository eligibility is limited to Branespace names.
+Normal-update custody, compatibility and private instance authority stay unchanged.
+Requested Linux installation is the concrete pressure; repository trust is durable
+and independent of a particular feed. HTTPS-only checksums, a separate application
+TUF service and deferral are the alternatives. The existing acquisition owner admits
+this bounded extension, so no new/retired identity, companion or LEGACY-MAP change
+is needed. Acceptance authorizes implementation, not qualification or public release.
+
 ADR-162's 2026-10-14 packaging clarification makes the prepared personal runtime's
 pinned public TLS roots explicit at application entry and clean-exec child launch.
 Missing prepared trust fails closed, and connection-specific CA configuration

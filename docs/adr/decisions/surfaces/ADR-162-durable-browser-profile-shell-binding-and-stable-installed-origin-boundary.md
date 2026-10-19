@@ -21,6 +21,7 @@ Packaging clarification, 2026-10-14: prepared public TLS roots are explicit at e
 Owner-approved normal update amendment, 2026-10-16: one installation-owner operation coordinates settled replacement, registration and restart, superseding the 2026-10-14 manual re-registration/resume requirement for compatible updates. Amended by ADR-175 on 2026-10-16 for bounded compatible-storage admission within that operation.
 Amended by ADR-175 on 2026-10-18: normal updates may capture a required personal selected-database backup; explicit same-instance restoration remains a separate native-owner action. Its personal-recovery clarification below preserves fresh native pairing and excludes historical browser authority.
 Owner-approved download amendment, 2026-10-14: separate macOS application acquisition authenticates an exact release before executing it; local replacement grants no acquisition authority.
+Owner-approved Linux acquisition amendment, 2026-10-19: native APT/DNF repository verification extends application-download trust to explicit Linux package versions, with owner-controlled OpenPGP keys and separately pinned staging/production feeds. The macOS boundary and normal-update custody remain unchanged.
 Owner-approved ownership amendment, 2026-10-15: distributed application inputs may be root-owned and publicly readable on macOS/Linux instead of requiring current-user ownership and private metadata; private instance/service custody is unchanged.
 Owner-approved Windows amendment, 2026-10-15: local-only, explicitly user-protected named pipes replace the Windows native-control deferral; verified peer identity and bounded I/O preserve the existing installed-runtime authority.
 
@@ -91,22 +92,21 @@ Native packages share read-only application inputs. Application readers admit cu
 Reading the catalogue grants no plugin installation, activation or permissions. Instance data, selections, locks and service records retain private current-user custody through separate readers.
 Exact interpreter, release, compatibility and selected-storage checks still apply; root ownership is not download authentication or release qualification. Host administrators remain within the existing trust boundary. The read boundary grants no startup, pairing, maintenance or effect authority; normal updates retain the separate custody above.
 
-### Application acquisition (2026-10-14 amendment)
+### Application acquisition (2026-10-14 and 2026-10-19 amendments)
 
-Personal macOS delivery admits explicit immutable-release acquisition before local replacement.
-The official HTTPS website and bootstrap script are initial trust inputs; same-source checksums are not independent authentication.
-Before any candidate code executes, verify exact bytes/coordinates, Apple's Developer ID chain, the owner-pinned team and application identity,
-code/resource integrity and notarization through Gatekeeper acceptance.
-Ad-hoc signatures, another developer or missing verification fail closed without disabling platform checks.
+The official HTTPS website and bootstrap script are initial trust inputs for explicit immutable-release acquisition. Same-source checksums do not protect against initial-bootstrap compromise. Application signing remains owner-controlled and distinct from the website and ADR-176's plugin publisher, Registry and release signer. The compatibility record and lock remain release authority; native signatures add no automatic updates or rollback protection.
 
-Application signing remains owner-controlled and distinct from the website and ADR-176's plugin publisher, Registry and release signer.
-Separate application-release storage serves immutable coordinates that publication cannot replace with different bytes.
-The compatibility record and lock remain release authority. Explicit versions/native signatures add no channel freshness, automatic updates or rollback protection.
+Personal macOS delivery admits immutable-release acquisition before local replacement. Before any candidate code executes, verify exact bytes/coordinates, Apple's Developer ID chain, the owner-pinned team and application identity, code/resource integrity and notarization through Gatekeeper acceptance. Ad-hoc signatures, another developer or missing verification fail closed without disabling platform checks. These signatures add no channel freshness. Signing uses narrowly justified interpreter entitlements, without blanket launcher exceptions or plugin sandboxing claims.
 
-Acquisition does not grant installation ownership, startup, pairing, storage maintenance, plugin admission or effect replay; native installation/review own those operations.
-An independent installer cannot overwrite package-managed files. Same-user native compromise remains excluded.
-Signing uses narrowly justified interpreter entitlements, without blanket launcher exceptions or plugin sandboxing claims.
-The browser companion is unchanged; no acquisition companion or kernel abstraction is added.
+Linux acquisition delegates to APT or DNF using a dedicated owner-controlled OpenPGP application-release identity. Signing keys remain outside Cloudflare, plugin Registry signing and build/test outputs. Staging and production use distinct keys, feeds and pinned fingerprints; disposable R&D keys cannot authorize production. The bootstrap pins the selected channel's public-key fingerprint and repository, and installs only an explicit requested version for a supported architecture. A feed cannot nominate a replacement root; key changes require explicit operator-controlled configuration.
+
+APT requires repository-scoped Signed-By authentication of signed release metadata, index hashes and package bytes, with signed expiry and native expiry checks. DNF requires both signed repository metadata and RPM package signatures. A required refresh failure stops acquisition; stale cache, unavailable-feed fallback or disabled verification cannot turn failure into success. Native DNF refresh settings do not establish cryptographic freshness, and neither profile promises rollback prevention.
+
+Publication verifies package identity, architecture, exact bytes and the full release selection before signing. Immutable packages and digest-named indexes precede the signed catalog that references them; partial publication cannot expose missing or different package bytes. Separate application-release storage serves immutable coordinates that publication cannot replace with different bytes; its website serves public bytes without signing keys.
+
+Repository eligibility is scoped to Branespace package names. The native manager owns shared application files and ordinary OS dependency resolution; acquisition grants no instance creation, database choice, startup registration, browser pairing, storage maintenance, plugin publication or effect replay. Acquisition does not grant installation ownership; an independent installer cannot overwrite package-managed files. Installed compatibility verification and normal-update custody still apply. Same-user native compromise remains excluded.
+
+HTTPS plus adjacent hashes lacks independent feed authentication; a separate application TUF service would duplicate native verification for APT/DNF. Deferral leaves requested Linux installation unavailable. Native signatures are the bounded choice, with signer and initial-bootstrap compromise outside their protection. This amendment does not authorize production publication or declare release qualification. The browser companion is unchanged; no acquisition companion, kernel abstraction or new ADR identity is added.
 
 ### One Durable Credential Per Browser Profile
 

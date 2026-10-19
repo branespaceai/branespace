@@ -6,6 +6,36 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class DesktopServiceBoundaryTests(unittest.TestCase):
+    def test_linux_repository_trust_keeps_native_and_instance_authorities_separate(self):
+        adr = " ".join(
+            (
+                ROOT
+                / "docs/adr/decisions/surfaces"
+                / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Owner-approved Linux acquisition amendment, 2026-10-19",
+            "Staging and production use distinct keys, feeds and pinned fingerprints",
+            "A feed cannot nominate a replacement root",
+            "repository-scoped Signed-By",
+            "both signed repository metadata and RPM package signatures",
+            "A required refresh failure stops acquisition",
+            "Repository eligibility is scoped to Branespace package names",
+            "acquisition grants no instance creation, database choice",
+            "normal-update custody still apply",
+        ):
+            self.assertIn(clause, adr)
+        self.assertIn(
+            "2026-10-19 Linux acquisition amendment", (ROOT / "docs/adr/README.md").read_text()
+        )
+        self.assertIn(
+            "Failed refresh stops acquisition without stale-cache success",
+            " ".join((ROOT / ".github/SECURITY.md").read_text().split()),
+        )
+
     def test_windows_native_control_admission_retains_existing_authority(self):
         adr = " ".join(
             (

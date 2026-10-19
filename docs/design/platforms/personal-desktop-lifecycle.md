@@ -5348,9 +5348,9 @@ format checking, `git diff --check` and the skill structure checks passed for
 exclusions. Computer-use still reported the Mac locked after the latest Windows
 availability message, so no Windows login-task execution result is claimed.
 
-## Linux application repository trust — proposed 2026-10-16
+## Linux application repository trust — proposed 2026-10-16, approved 2026-10-19
 
-**Status: proposed; owner approval is required before product implementation.**
+**Status: owner approved on 2026-10-19; recorded in ADR-162.**
 This is a bounded extension of ADR-162's existing application-acquisition rule,
 not a new numbered ADR, a package-update decision or release qualification.
 ADR-126 continues to own exact Core/Shell/plugin compatibility. ADR-175 continues
@@ -5361,7 +5361,7 @@ and DNF installation. The current R&D commands preserve package payloads, but
 neither a bare SHA-256 beside a download nor the Registry's plugin signature
 establishes authority for an operating-system application package.
 
-Proposed decision:
+Approved design (ADR-162 remains the architecture authority):
 
 1. Use the operating system's native repository verification with a dedicated,
    owner-controlled OpenPGP application-release identity. Keep that signing key
@@ -5420,8 +5420,8 @@ and [DNF's separate package and repository signature controls](https://dnf5.read
 Native tests must cover valid acquisition, missing/wrong keys, altered catalogs,
 changed package bytes, signed expiry where supported, and refresh failure after
 an earlier valid cache. Passing those tests is R&D evidence, not approval or
-qualification. Adoption requires the ADR-162 amendment, register/precedence and
-security-policy updates plus focused executable boundary checks in the same change.
+qualification. Adoption is recorded with the ADR-162 amendment, register/precedence,
+security-policy updates and focused executable boundary checks in the same change.
 
 ## Native signed repository experiment — 2026-10-16
 
@@ -10906,3 +10906,119 @@ passed. This completes Linux's composed direct-update mechanism, not authenticat
 installer acquisition, desktop update presentation, shared package coordination,
 APT/DNF hooks, login/reboot qualification or release qualification. No exhaustive
 suite, dependent repin, release build or public publication ran.
+
+## Linux signed-repository bootstrap — 2026-10-19 R&D
+
+The owner approved the Linux repository trust proposal. ADR-162 now records the
+bounded acquisition rule, with the register spine, security policy and focused
+architecture checks updated together. Its existing acquisition section shares
+common trust/authority rules without changing macOS verification or adding an ADR
+identity or normative companion. This is implementation authority, not qualification.
+
+`tools/web_shell/delivery/linux_installer.py` renders an inert, explicit-release
+Bash installer from owner-selected channel, fingerprint, architecture and native
+package coordinates. It never discovers a latest version or replacement key from
+the feed. Canonical HTTPS URLs, full fingerprints and bounded package/version
+syntax are checked before rendering. Staging/production URLs are separate; R&D
+package names cannot render a production bootstrap. Distinct real channel keys
+still need owner provisioning; this renderer does not create them.
+
+The complete function is parsed before execution when piped to Bash. Installation
+requires the exact `--version`, Linux/CPU/native-manager agreement and normal root
+package authority. The script requires existing OS `curl`, GnuPG and standard
+utilities; automatic prerequisite setup is not yet implemented. It accepts one
+pinned public identity, refuses redirects, serializes bootstrap configuration and
+preserves differing operator-owned configuration for explicit review.
+An unreadable/damaged native package database stops preflight; it cannot be
+interpreted as an absent package and accidentally enter an installation path.
+
+APT uses a separate initial source/cache with scoped `Signed-By`, mandatory refresh,
+native signature/hash/date/expiry checks, and an explicit check that the authenticated
+cached `InRelease` contains `Valid-Until`. The publisher controls that signed expiry;
+the installer imposes no additional seven-day publication cadence. It downloads and
+checks the exact native package coordinates before adding persistent configuration.
+An origin preference admits only the Branespace package name from the repository
+host. Normal OS repositories remain available for dependency resolution. DNF5 uses
+both repository and package verification, disables unavailable-repository fallback,
+and restricts the explicit package to the selected repository while allowing ordinary
+OS dependencies. Neither path executes application onboarding or chooses storage.
+
+Initial installation is the current executable slice. Existing/partially installed
+packages are refused so this helper cannot bypass the accepted coordinated-update
+boundary. Package hooks, multi-user coordination, DNF4 support, automatic prerequisite
+installation and update presentation remain work. No public install endpoint is live
+from this change. Release-selection validation before signing, immutable feed publication,
+real channel-key custody and Site/R2 staging integration are separate remaining steps.
+
+### Focused checks and real native rehearsal
+
+Local verification command:
+
+```sh
+python -B -m unittest \
+  tests.unit.release.web_shell_delivery.test_linux_package \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_project_metadata.AcceptedBrowserShellBindingAdrTests \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adr_numbers_are_unique_and_match_titles \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adrs_have_valid_dates_core_sections_and_statuses \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adr_references_resolve \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_contains_only_accepted_adrs \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_accepted_status_metadata_does_not_reference_proposed_adrs \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata
+```
+
+The command ran 46 checks: 45 passed on macOS, with the native Linux set-ID case
+skipped there. The existing offline unprivileged Linux runner then passed that case
+and all five installer preparation tests (six passed). No exhaustive product suite
+or dependency repin ran. Bash syntax, scoped Ruff/format, ADR structure, final diff
+and all three affected source-directory structure checks passed.
+
+The generated script itself ran against actual APT 3.0.3 on Debian 13 and DNF5
+5.4.6 on Fedora 44, both arm64/aarch64. The existing full R&D application packages
+were reused; only disposable repository metadata/signatures were prepared. A fresh
+one-day OpenPGP fixture key stayed in the separate signer container. Client tests
+used loopback HTTPS with a disposable CA, no external network and no host mounts.
+The unrelated Oracle container and live development home were untouched.
+
+APT passed 13 scenarios: wrong key, extra public identity, unsigned metadata,
+changed metadata, changed package bytes, expired signed metadata, missing signed
+expiry, exact successful install/payload verification, refusal to replace an existing
+installation, failed refresh with a warm cache, redirected key, and preservation of
+changed operator configuration, and damaged native package database. The repository's
+unrelated package had no eligible candidate. DNF passed the 12 corresponding applicable scenarios, including rejection
+of an unsigned RPM under otherwise valid signed metadata; it makes no signed-expiry
+claim. Native configuration readback confirmed both signature controls and package
+name scoping. Both positive installations passed native payload verification and were
+removed before cache-failure checks. No instance or startup entry was created.
+
+The first harness setup encountered overlay-filesystem cross-device directory moves;
+copying the disposable OS-source configuration fixed that setup. APT then exposed
+the test server's HTTP/1.0 TLS-close behavior, before successful repository verification;
+using persistent HTTP/1.1 fixed the harness. Those failed APT results were preserved
+and are not counted as security-check passes. URL parsing silently stripped embedded
+newlines; canonical-input validation now rejects it, with a regression case. Final
+review also found that a failed package query could appear to mean "not installed."
+Native database faults now stop explicitly before key fetch, with real fault checks
+in both clients followed by successful intact-database workflows. Review removed an
+unnecessary client expiry cap and reran APT with publisher-controlled expiry.
+
+Commands inside the disposable clients were:
+
+```text
+python3 -B /var/tmp/bootstrap/probe_client.py apt
+python3 -B /var/tmp/bootstrap/probe_client.py dnf
+python3 -B /var/tmp/bootstrap/probe_client.py apt --case changed-configuration
+python3 -B /var/tmp/bootstrap/probe_client.py apt --case redirect
+python3 -B /var/tmp/bootstrap/probe_client.py dnf --case changed-configuration
+python3 -B /var/tmp/bootstrap/probe_client.py dnf --case redirect
+python3 -B /var/tmp/bootstrap/fault_database.py apt
+python3 -B /var/tmp/bootstrap/fault_database.py dnf
+```
+
+Reports, generated bootstrap, fixture/harness sources and input digests are retained
+under `/private/tmp/branespace-linux-bootstrap-20261019`, including `apt-attempt-1`,
+`apt-passed` and `dnf-passed`. Disposable containers were removed after inspection;
+no production keys, Cloudflare publication, release artifacts or qualification were
+created. Native behavior follows [APT's scoped signature chain](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
+and [DNF5's repository-scoped install with ordinary dependency resolution](https://dnf5.readthedocs.io/en/latest/commands/install.8.html).

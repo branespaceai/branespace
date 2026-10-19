@@ -355,6 +355,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Acquisition grants no installation ownership, pairing, service or migration
   authority and promises no automatic channel freshness or rollback prevention.
   Developer ID signing, notarization and public delivery remain unqualified.
+- Linux application acquisition uses owner-controlled OpenPGP signing separate
+  from Cloudflare and plugin Registry signing. Staging and production pin distinct
+  keys and feeds; disposable keys cannot authorize production. The HTTPS bootstrap
+  is initial trust and pins the channel fingerprint before native installation of
+  an explicit version. APT uses repository-scoped Signed-By, signed expiry and
+  native hash/signature checks; DNF requires metadata and package signatures.
+  Failed refresh stops acquisition without stale-cache success or disabled checks.
+  Repository eligibility is limited to Branespace names; immutable packages and
+  indexes precede their signed catalog. Workers receive no signing keys. Native
+  managers own files/dependencies, without granting instance, database, startup,
+  pairing, maintenance or plugin authority. Initial-bootstrap/signer compromise
+  and rollback prevention remain outside this profile. Qualification is separate.
 - New versioned Shell release records bind closed OS/ABI support profiles to
   exact artifact bytes. Qualification-host observations do not widen support;
   legacy records retain exact-host admission. Unknown fields, unsupported CPU,
