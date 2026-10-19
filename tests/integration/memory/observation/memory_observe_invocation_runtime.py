@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 from dataclasses import dataclass, replace
@@ -121,6 +122,12 @@ class _Fixture:
     inference_call_log_path: Path
     embedding_call_log_path: Path
     retained_callbacks_key: str
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        asyncio.run(self.mounted_runtime.stop())
 
 
 def _build_fixture(
@@ -343,19 +350,6 @@ def _write_memory_provider(
 ) -> None:
     plugin_dir = source_root / "memory_plan_provider_1"
     plugin_dir.mkdir(parents=True)
-    migration_path = plugin_dir / "migrations" / "001_memory.sql"
-    migration_path.parent.mkdir(parents=True)
-    migration_path.write_text(
-        """
-CREATE TABLE observed_items (
-    observation_id TEXT PRIMARY KEY NOT NULL,
-    disposition TEXT NOT NULL,
-    payload_text TEXT NOT NULL
-);
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
     _write_json(
         plugin_dir / "plugin.json",
         _base_manifest(
@@ -386,7 +380,7 @@ CREATE TABLE observed_items (
                 ],
             },
             runtime_artifacts=["runtime.py"],
-            migrations=["migrations/001_memory.sql"],
+            migrations=[],
         ),
     )
     (plugin_dir / "runtime.py").write_text(
@@ -409,7 +403,12 @@ def _memory_runtime_source(
 
 import builtins
 import json
+import struct
 from threading import Thread
+
+from branespace.plugin_api.memory.corpus_v1 import (
+    MemoryCorpusGeneration, MemoryRetainedItem, ModelEmbeddingVectorSpace,
+)
 
 MODE_PATH = {str(mode_path)!r}
 CALL_LOG_PATH = {str(call_log_path)!r}
@@ -446,15 +445,44 @@ def append_log(value):
         stream.write(json.dumps(value, sort_keys=True) + "\\n")
 
 
-def write_observation(context, request, disposition):
-    payload_text = request.text_inputs[0] if disposition == "retained" else ""
+def retain_observation(database, request, embedding=None):
+    # Fault modes use a complete synthetic descriptor without calling a model.
+    space = embedding.vector_space if embedding is not None else (
+        ModelEmbeddingVectorSpace.from_payload({{
+            "schema_id": "model.embed.vector_space.v1",
+            "provider_id": "fixture.synthetic.observe",
+            "provider_plugin_id": {PROVIDER_ONE_PLUGIN_ID!r},
+            "provider_artifact_digest": "sha256:" + "a" * 64,
+            "model_id": "synthetic.observe.v1",
+            "revision_kind": "immutable",
+            "revision_id": "synthetic.observe.weights.v1",
+            "dimensions": 4,
+            "query_preprocessing_id": "identity.v1",
+            "document_preprocessing_id": "identity.v1",
+            "encoding": "base64-f32le",
+            "normalization": "none",
+            "distance_metric": "cosine",
+        }})
+    )
+    values = embedding.float_vectors[0] if embedding is not None else (1.0, 0.0, 0.0, 0.0)
+    receipt = database.reserve()
+    return database.retain(
+        generation=MemoryCorpusGeneration("fixture.observe.generation.v1", space, "fixture.v1"),
+        items=(MemoryRetainedItem(
+            receipt.identity.observation_id, 1, request.text_inputs[0],
+            struct.pack("<ffff", *values),
+        ),),
+    )
+
+
+def write_observation(context, request, disposition, embedding=None):
 
     def work(database):
-        database.execute(
-            "INSERT INTO observed_items(observation_id, disposition, payload_text) "
-            "VALUES (?, ?, ?)",
-            (context.observation_id, disposition, payload_text),
-        )
+        if disposition == "retained":
+            retain_observation(database, request, embedding)
+        else:
+            database.reserve()
+            database.decline()
 
     context.provider_database.with_transaction(work)
 
@@ -533,11 +561,7 @@ def handle_observe(request, context):
         return {{"schema_version": 1, "disposition": "retained"}}
     if mode == "database_to_model_overlap_caught":
         def overlap_work(database):
-            database.execute(
-                "INSERT INTO observed_items(observation_id, disposition, payload_text) "
-                "VALUES (?, ?, ?)",
-                (context.observation_id, "retained", request.text_inputs[0]),
-            )
+            retain_observation(database, request)
             try:
                 context.embed_documents(text_inputs=({_DOCUMENT_SENTINEL!r},))
             except Exception:
@@ -562,11 +586,7 @@ def handle_observe(request, context):
         return {{"schema_version": 1, "disposition": "retained"}}
     if mode == "database_base_exception_caught":
         def interrupted_work(database):
-            database.execute(
-                "INSERT INTO observed_items(observation_id, disposition, payload_text) "
-                "VALUES (?, ?, ?)",
-                (context.observation_id, "retained", request.text_inputs[0]),
-            )
+            retain_observation(database, request)
             raise FixtureDatabaseInterrupt("private database interrupt 77d2")
 
         try:
@@ -643,7 +663,7 @@ def handle_observe(request, context):
     embedding = context.embed_documents(text_inputs=({_DOCUMENT_SENTINEL!r},))
     if inference.text_outputs != ("retain",) or len(embedding.float_vectors) != 1:
         raise RuntimeError("unexpected sealed child response")
-    write_observation(context, request, "retained")
+    write_observation(context, request, "retained", embedding)
     return {{"schema_version": 1, "disposition": "retained"}}
 
 

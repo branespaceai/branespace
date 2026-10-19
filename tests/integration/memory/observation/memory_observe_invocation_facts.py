@@ -9,10 +9,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugins.migrations import (
-    connect_plugin_database,
-    plugin_database_path,
-)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_EVENT_SOURCE,
@@ -125,28 +121,26 @@ def _json_lines(path: Path) -> tuple[dict[str, object], ...]:
     return tuple(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
 
 
-def _private_rows(fixture: _Fixture) -> tuple[tuple[str], ...]:
-    database_file = plugin_database_path(
-        fixture.app_home,
-        plugin_id=PROVIDER_ONE_PLUGIN_ID,
-    )
-    if not database_file.exists():
-        return ()
-    with closing(connect_plugin_database(database_file)) as connection:
+def _corpus_rows(fixture: _Fixture) -> tuple[tuple[str], ...]:
+    if (fixture.app_home / "data" / "plugins").exists():
+        raise AssertionError("Memory observation created a private database")
+    with closing(connect_database(database_path(fixture.app_home))) as connection:
         rows = connection.execute(
-            "SELECT disposition FROM observed_items ORDER BY observation_id"
+            "SELECT o.disposition FROM memory_corpus_observations o "
+            "JOIN memory_corpus_scopes s ON s.scope_key=o.scope_key "
+            "WHERE s.plugin_id=? ORDER BY o.observation_id",
+            (PROVIDER_ONE_PLUGIN_ID,),
         ).fetchall()
     return tuple((row[0],) for row in rows)
 
 
-def _private_payloads(fixture: _Fixture) -> tuple[tuple[str], ...]:
-    database_file = plugin_database_path(
-        fixture.app_home,
-        plugin_id=PROVIDER_ONE_PLUGIN_ID,
-    )
-    with closing(connect_plugin_database(database_file)) as connection:
+def _corpus_payloads(fixture: _Fixture) -> tuple[tuple[str], ...]:
+    with closing(connect_database(database_path(fixture.app_home))) as connection:
         rows = connection.execute(
-            "SELECT payload_text FROM observed_items ORDER BY observation_id"
+            "SELECT r.proposition_text FROM memory_corpus_revisions r "
+            "JOIN memory_corpus_scopes s ON s.scope_key=r.scope_key "
+            "WHERE s.plugin_id=? ORDER BY r.observation_id,r.proposition_ordinal",
+            (PROVIDER_ONE_PLUGIN_ID,),
         ).fetchall()
     return tuple((row[0],) for row in rows)
 

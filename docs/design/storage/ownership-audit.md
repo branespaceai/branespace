@@ -1319,3 +1319,41 @@ pass checked precise generation/version comparisons, real selected-store receipt
 readback, valid idle evidence and preservation of revoked/unknown outcomes.
 No compatibility import, performance measurement, artifact rebuild, native
 multi-engine run or live-home change was part of this fixture correction.
+
+## Observation transactions use the selected corpus — 2026-10-19
+
+The Memory Observe invocation fixture now activates without private SQL and uses
+the public scoped reserve/retain/decline interface. Its ordinary retained path
+stores the deterministic embedding response's exact descriptor and float32 bytes;
+fault modes use explicit synthetic vectors without adding model calls. Selected
+observation and proposition rows replace assertions against `observed_items` in a
+second database. Every inspected outcome rejects a private plugin directory.
+
+All 22 invocation cases pass, preserving denied persistence, callback revocation,
+cross-thread and recursive-use rejection, rollback, sticky child failures,
+uncertain committed outcomes, exact child inputs and content-free audit facts.
+Retained proposition text is deliberately present in the selected corpus; system
+instructions, retention candidates and embedding request text are still absent
+from durable host facts and unretained database content. This removes one more
+private-migration backend importer; eight test/support modules still import it.
+
+The focused reproduction failed before handler dispatch because activation
+rejected its old migration declaration. Three initial selected-store cases then
+passed in 8.167 seconds, followed by all 22 in 38.730 seconds. Those runs exposed
+fixture reader-lifetime warnings. A forced-GC allocation trace located retained
+mounted-currentness readers, and the fixture now stops its mounted runtime before
+its temporary directory closes. The final runner loaded
+`tests.integration.memory.observation.test_memory_observe_invocation` through
+`unittest.defaultTestLoader` using the project Python 3.14 with `-B`, captured
+`ResourceWarning`, and forced GC after completion: **22 passed in 38.773 seconds,
+zero resource warnings**. Logs are `/private/tmp/brane-observe-selected-before.log`,
+`/private/tmp/brane-observe-selected-first.log`,
+`/private/tmp/brane-observe-selected-all.log`,
+`/private/tmp/brane-observe-connection-origin-gc.log`, and
+`/private/tmp/brane-observe-selected-final.log`.
+
+Scoped Ruff lint/format, diff whitespace and the unchanged structure checker pass.
+The challenge pass checked that uncertain effects are not retried, aborted writes
+leave no corpus rows, retained callbacks fail before runtime teardown, and audit
+privacy is distinguished from legitimate selected-corpus retention. No production
+code, release evidence, benchmark, package, live home or public deployment changed.
