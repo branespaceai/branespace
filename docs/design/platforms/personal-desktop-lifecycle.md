@@ -11559,3 +11559,36 @@ Candidate preflight, held same-user preparation and settlement, dormant-consumer
 reconciliation, complete APT/DNF hooks and a disposable integrated package update
 remain unfinished. This inspection is a prerequisite, not a successful update or
 release qualification. No live instance, release pin or public deployment changed.
+
+## R&D checkpoint: APT candidate and removal hook (2026-10-19)
+
+The next integration point has been exercised with actual APT 3.0.3 in a fresh,
+offline container. Its version-3 `DPkg::Pre-Install-Pkgs` protocol exposes the
+candidate's local file before `preinst` and unpack, and exposes a removal before
+`prerm` and deletion. This matches the documented
+[APT hook interface](https://manpages.debian.org/trixie/apt/apt.conf.5.en.html).
+The application can therefore inspect the already-downloaded package without
+adding a user-visible preparation command or depending on an archive path being
+available inside a package's later maintainer script.
+
+The committed native-manager experiment builds two tiny inert DEBs, installs
+version 1, observes the exact version-2 archive and its digest while version 1 is
+still installed, then rejects the transaction. Both the old file and package
+database version remain unchanged, and `preinst` has not run. A subsequent allowed
+transaction reaches version 2. The same hook rejects removal before `prerm`, then
+permits removal on a separate explicit invocation. Nothing starts a Branespace
+instance or inspects private data.
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_apt_candidate.py
+```
+
+The grouped scenario passed in under one second; Ruff, formatting, diff and test
+directory structure checks passed. The container had no networking or writable
+host mounts and was removed afterward. This is an unsigned local-package
+experiment, not repository authentication, installed Branespace coordination or
+release qualification. The hook is not shipped/enabled in a package yet. Its
+native coordinator must still bind candidate verification, per-user preparation,
+the application hold and exact completion. DNF's corresponding interface and
+the complete update/uninstall workflow remain to be exercised.
