@@ -11194,3 +11194,91 @@ the credential profile are in the companion deployment runbook; remote failure
 and reconciliation records are under
 `/private/tmp/branespace-large-delivery-20261019`. No public release, new hosted
 upload service, application rebuild, repin, exhaustive suite or qualification ran.
+
+### Direct R2 transport and Linux consumer inventory R&D (2026-10-19)
+
+The owner supplied the staging access keys locally. The scoped private profile
+was configured without displaying its values. The direct SDK uploader then
+passed real remote checks with separate 1 MiB-plus-17-byte and
+300 MiB-plus-17-byte synthetic inputs: acknowledged conditional PUT, stored
+SHA-256/length, full streamed GET and rejection of changed bytes at the same key.
+The larger upload completed in 112.6 seconds; its full check completed in 130.0
+seconds. These are fixture observations, not a performance guarantee.
+
+Workers' native R2 binding independently observed the exact checksums and byte
+ranges required by Site delivery. Native `BadDigest` rejection created no object;
+already-present input was reused without another PUT and the receipt inspection
+remained read-only. Both uploaded objects were deleted and independently checked
+absent through S3, together with the rejected key. This second check reconciled
+Wrangler's cleanup connection-loss diagnostics. The local generated payloads
+were removed and reports/scripts retained under
+`/private/tmp/branespace-large-delivery-20261019`. The staging Site map remained
+empty at version `77f0f54b-8361-447f-8c7a-fb403ea7f24c`; asset hashes and production
+deployment were unchanged. No application or catalog was published. Reusable
+publication composition and real release-key custody remain separate work.
+
+The next Linux package-update slice adds a native content-free consumer inventory
+under `tools/web_shell/package_linux`. This implements ADR-162's accepted shared
+consumer boundary without a privileged resident service or a kernel abstraction.
+The package owner initializes one root-owned sticky directory beside its fixed
+application. Ordinary users publish private records under their actual OS UID;
+file ownership, canonical closed records and sticky-directory protection prevent
+one ordinary user from altering or retiring another's entry. Records carry only
+UID, registration/installation identity, exact selection/startup-definition hashes
+and preparation/active/retirement state. They survive process exit and logout.
+
+An exact compare-and-set transition retains interrupted publication for explicit
+owner inspection. A root-only snapshot holds the directory's exclusive lease,
+checks bounded records and returns a deterministic digest. Incomplete records,
+unsettled registration/retirement, changed custody or an existing native update
+marker postpone. The owner can hand that lease into the existing native
+application guard; the durable marker then excludes registration changes and
+new application leases across hook gaps. Snapshot currentness is rechecked before
+acting. This inventory does not authenticate candidate bytes, prove work
+settlement, inspect homes, or authorize private storage maintenance. The normal
+coordinator must still compose those owners.
+
+The registry is cooperative same-user operational state. Host-native code can
+ignore advisory locks or damage its own records; other-user spoofed/malformed
+entries cause postponement, never silently disappearing from an inventory.
+The separate application lease prevents active code from being replaced. Host
+administrators and hostile same-user code retain the existing trust exclusions;
+this is not a denial-of-service containment claim.
+
+The exact focused commands were:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_tests.py \
+  tests.system.package_lifecycle.test_consumer_registry
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_sanitized_tests.py \
+  tests.system.package_lifecycle.test_consumer_registry
+```
+
+The first passed **15 cases in 0.371 seconds** in a disposable offline Linux
+container, with root and two distinct ordinary UIDs. Checks cover actual native
+file ownership, competing writers, dormant records, bounded parsing, stale
+compare-and-set, link/special-file rejection, partial writes, namespace-flush
+failure, the 4,096-record bound and native application-guard handoff. Two active
+users each independently prevented the guard; after both exited, its persisted
+marker continued to reject starts and registration changes after the guard
+process exited. These are composed native primitives with inert fixture images,
+not an installed systemd/apt/dnf workflow. The same 15 cases passed with address
+and undefined-behavior sanitizers (leak checking disabled; address
+or undefined-behavior findings terminate the test process). The checks now reside
+under system/package_lifecycle, matching their actual UID/native scope and keeping
+the release-test directory within its existing structural limit.
+
+Review checked the snapshot/marker handoff, same-user advisory-lock limitation,
+record parsing and failure durability. It added the snapshot namespace flush and
+the composed two-user guard scenario. Scoped Ruff, final diff checks and the
+complete affected `tools/web_shell`, `tests/system` and `tests/unit/release`
+structure checks passed. The final sanitized invocation passed in 0.964 seconds.
+
+The product startup/registration integration, per-user package coordinator,
+explicit interrupted-record repair and APT/DNF hook wiring remain unfinished.
+No privileged helper was installed, private home or database was opened, native
+package was changed, release artifact rebuilt or compatibility repository repinned.
+Full integrated rehearsal and release qualification remain open.

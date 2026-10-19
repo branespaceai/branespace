@@ -1,0 +1,56 @@
+#ifndef BRANESPACE_LINUX_CONSUMER_REGISTRY_H
+#define BRANESPACE_LINUX_CONSUMER_REGISTRY_H
+#include <stddef.h>
+#include <sys/types.h>
+
+/* Content-free package custody, not instance or storage authority. The native
+ * installation owner supplies the fixed package application path. No operation
+ * opens a home, interprets a command or proves that private startup state settled.
+ * Same-user registration workflows must prove that before changing these facts. */
+#define BRANE_CONSUMER_LIMIT 4096
+#define BRANE_CONSUMER_RECORD_LIMIT 512
+enum brane_consumer_result {
+    BRANE_CONSUMERS_OK = 1,
+    BRANE_CONSUMERS_UNAVAILABLE = -1,
+    BRANE_CONSUMERS_BUSY = -2,
+    BRANE_CONSUMERS_CHANGED = -3,
+    BRANE_CONSUMERS_UPDATE_PENDING = -4,
+    BRANE_CONSUMERS_UNSETTLED = -5
+};
+
+struct brane_package_consumer {
+    uid_t uid;
+    char registration[47]; /* ai.branespace.desktop. + 24 lowercase hex */
+    char installation[37];
+    char selection_sha256[65];
+    char definition_sha256[65];
+    char state[12]; /* preparing, active, retiring */
+};
+
+struct brane_consumer_snapshot {
+    int parent;
+    int directory;
+    char directory_name[256];
+    struct brane_package_consumer *records;
+    size_t count;
+    char sha256[65];
+};
+
+/* Root creates a dedicated sticky registry next to the package. Ordinary users
+ * need no elevation to manage their own private records. Native file ownership
+ * proves UID; other-user files cannot be replaced or retired by a caller. */
+int branespace_consumer_registry_initialize(const char *application);
+/* Exact compare-and-set; NULL before creates preparing, NULL after removes
+ * retiring. Interrupted writes remain visible and block package coordination.
+ * This never repairs, retries, or removes an unrecognized/unfinished record. */
+int branespace_consumer_registry_change(const char *application,
+    const struct brane_package_consumer *before, const struct brane_package_consumer *after);
+/* Root-only stable inventory. Keep its exclusive directory lease through
+ * publishing the native pending guard; no package replacement is authorized by
+ * an inventory alone. Pending updates, partial records and non-active consumers
+ * postpone. The application guard separately excludes live entrypoints. */
+int branespace_consumer_registry_freeze(const char *application,
+    struct brane_consumer_snapshot *snapshot);
+int branespace_consumer_registry_current(const struct brane_consumer_snapshot *snapshot);
+void branespace_consumer_registry_release(struct brane_consumer_snapshot *snapshot);
+#endif
