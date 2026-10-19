@@ -11119,3 +11119,43 @@ were removed, the temporary Fedora consumer was removed, and the two reused fixt
 containers were returned to their stopped state. The live development home and
 database services were untouched. No production key, public endpoint, Cloudflare
 upload or canonical release evidence was created.
+
+## R&D checkpoint: Linux delivery through the staging Site (2026-10-19)
+
+The companion `branespace_web` change `1d61ad7` on
+`codex/linux-application-staging` adds the Linux application-repository URL space
+to the existing read-only Site download handler. It uses the separate staging
+application R2 bucket and an explicit staging channel. Package and index digest
+paths must match their mapped object hashes. Immutable objects retain long-lived
+caching; public keys, signed catalogs and APT index aliases use `no-store` so a
+native refresh receives current catalog bytes. Signing keys remain outside the
+Worker. These are delivery rules under the accepted acquisition amendment, not
+new application or repository signing authority.
+
+The 23 focused Site tests, strict Worker typecheck and disposable local R2 checks
+passed. A Worker-only staging deployment retained existing site assets. Fourteen
+paths backed by twelve unique R2 objects were rehearsed with freshly signed inert
+DEB/RPM fixtures, containing only test text and no Branespace application. Uploads
+used SHA-256 and absent-key conditions, followed by stored checksum/size checks.
+All fourteen HTTP GET/HEAD probes matched exact bytes and cache behavior. Native
+APT 3.0.3 and DNF5 5.4.6 authenticated the staging HTTPS metadata and downloaded
+the exact packages; the RPM signature also passed independent native verification.
+Neither client installed the fixture. This supplements the previous full-package
+local repository rehearsal; it does not qualify or publish those application bytes.
+
+The final staging version is `77f0f54b-8361-447f-8c7a-fb403ea7f24c`, with an empty
+download map. All fixture mappings and owned objects were removed and checked.
+Staging homepage/OAuth metadata and production homepage hashes stayed identical;
+production's deployment did not change. The temporary signing key and Fedora
+consumer were removed, and the Debian fixture was disconnected and stopped again.
+The current development home, database containers and private application packages
+were untouched. Reports and one-use harnesses are retained privately under
+`/private/tmp/branespace-linux-delivery-20261019`; detailed commands and limitations
+are in the companion repository's `docs/CLOUDFLARE_DEPLOYMENT.md`.
+
+Scoped source/test/script structure checks and diff review passed. The web
+repository's existing parent layout violations remain documented and unchanged.
+No exhaustive suite, dependency repin, application rebuild or release qualification
+ran. Full-size upload transport, reusable publication tooling, real channel-key
+custody, native coordinated updates and the remaining five-part lifecycle work
+remain open. The active goal is not complete.
