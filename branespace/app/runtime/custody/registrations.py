@@ -195,6 +195,32 @@ class SharedPackageRegistration:
         if phase != "active":
             raise DesktopServiceError("package_registration_incomplete")
 
+    def publish_replacement(self, replacement: SharedPackageRegistration) -> None:
+        """One same-user CAS after the owning update verifies file completion.
+
+        The caller retains private registration/storage custody and the selected
+        update journal. Only release selection may change here. A later explicit
+        continuation can observe an already committed result after a lost reply;
+        this call never repairs a partial write or retries an uncertain mutation.
+        """
+        if (
+            type(replacement) is not SharedPackageRegistration
+            or self._command != replacement._command
+            or self._facts[:4] != replacement._facts[:4]
+            or self._facts[5:] != replacement._facts[5:]
+            or self._facts[1] != str(os.getuid())
+            or self._facts[4] == replacement._facts[4]
+        ):
+            raise DesktopServiceError("registration_changed")
+        old, new = self._record("active"), replacement._record("active")
+        current = self._request("observe", self._registration)
+        if current == (1, old):
+            if self._request("change", str(len(old)), str(len(new)), payload=old + new) != (1, b""):
+                raise DesktopServiceError("service_operation_unverified")
+        elif current != (1, new):
+            raise DesktopServiceError("registration_changed")
+        replacement.require_active()
+
     def retire(self) -> None:
         current = self._observe_for_explicit_retry()
         if current is None:
@@ -337,6 +363,72 @@ class RegistrationSnapshot:
             raise DesktopServiceError("registration_inventory_unavailable")
         if self._fingerprint(_capture(self._anchor, self._application)) != self._fingerprint(
             self._current_consumers
+        ):
+            raise DesktopServiceError("registration_changed")
+
+    def require_package_intent(self, intent, records: tuple[bytes, ...]) -> None:
+        """Bind this private inventory to the installer's original public digest.
+
+        Records contain no other user's home or data. The full native inventory
+        binds the shared intent; its current-UID subset must exactly describe our
+        original selections, even after our own private publication advances.
+        This check grants no settlement, replacement or completion authority.
+        """
+        from .application_guard import ApplicationUpdateIntent
+
+        self.require_current()
+        if (
+            sys.platform != "linux"
+            or self._anchor.platform != "linux"
+            or os.getuid() == 0
+            or type(intent) is not ApplicationUpdateIntent
+            or intent.owner not in {"apt", "dnf"}
+            or intent.application != self._application
+            or self._application.lstat().st_uid != 0
+            or type(records) is not tuple
+            or not 1 <= len(records) <= 4096
+        ):
+            raise DesktopServiceError("invalid_update_registration")
+        ordered, owned = {}, []
+        for raw in records:
+            if type(raw) is not bytes or not 0 < len(raw) < 512:
+                raise DesktopServiceError("registration_changed")
+            fields = raw.split(b"\n")
+            if (
+                len(fields) != 8
+                or fields[-1] != b""
+                or fields[0] != b"branespace.package_consumer.v1"
+                or re.fullmatch(rb"[1-9][0-9]{0,9}", fields[1]) is None
+                or not 0 < int(fields[1]) < 2**32 - 1
+                or re.fullmatch(rb"ai\.branespace\.desktop\.[0-9a-f]{24}", fields[2]) is None
+                or re.fullmatch(
+                    rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    fields[3],
+                )
+                is None
+                or any(re.fullmatch(rb"[0-9a-f]{64}", fields[index]) is None for index in (4, 5))
+                or fields[6] != b"active"
+            ):
+                raise DesktopServiceError("registration_changed")
+            key = int(fields[1]), fields[2]
+            if key in ordered:
+                raise DesktopServiceError("registration_changed")
+            ordered[key] = raw
+            if key[0] == os.getuid():
+                owned.append(raw)
+        digest = _digest(
+            b"branespace.package_consumers.v1\n" + b"".join(ordered[key] for key in sorted(ordered))
+        )
+        expected = []
+        for consumer in self.consumers:
+            shared = SharedPackageRegistration.for_selection(consumer.paths, consumer.selection)
+            if shared is None or shared._command != self._application / "bin/branespace":
+                raise DesktopServiceError("registration_changed")
+            expected.append(shared._record("active"))
+        if (
+            digest != intent.registrations_sha256
+            or not expected
+            or sorted(owned) != sorted(expected)
         ):
             raise DesktopServiceError("registration_changed")
 

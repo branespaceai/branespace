@@ -328,6 +328,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   receipt and installed bytes, but cannot begin, resume or complete the package
   guard. A pending marker invalidates completion readback. This file-custody
   proof grants no database, private-registration or service-restart authority.
+  A same-user package completion also binds the original full public inventory
+  and its exact private subset, admitted storage, and selected private journal.
+  After native file completion it advances only that owner's release digest
+  through the existing native compare-and-swap. Unknown or partial publication
+  retains the private hold; an exact already-committed publication is only read back.
+  Native service continuation requires the advanced public registration before
+  it may report the private update complete.
   Exact compatible admission for the selected provider/store is delegated by
   the update action, using existing exclusion and canonical receipts after known
   forward-maintenance and backup/recovery prerequisites. Other maintenance,

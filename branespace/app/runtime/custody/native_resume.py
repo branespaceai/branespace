@@ -34,6 +34,7 @@ from branespace.bootstrap.storage.runtime import borrow_native_storage_maintenan
 from .adoption import InheritedServiceCustody
 from .application import application_child
 from .registration_update import _FILENAME, _read, _sha256
+from .registrations import SharedPackageRegistration
 
 _ROLES = ("directory_fd", "runtime_fd", "storage_fd", "control_fd", "core_fd", "shell_fd")
 
@@ -148,6 +149,12 @@ def _selected(paths, value):
         raise DesktopServiceError("update_registration_changed")
     selection.require_runtime()
     manager(paths).require_definition(selection)
+    shared = SharedPackageRegistration.for_selection(paths, selection)
+    package = value["application_intent"]["owner"] in {"apt", "dnf"}
+    if (shared is not None) != package:
+        raise DesktopServiceError("update_registration_changed")
+    if shared is not None:
+        shared.require_active()
     return selection, current
 
 

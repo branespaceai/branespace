@@ -31,7 +31,7 @@ from branespace.bootstrap.storage.runtime import (
     require_storage_maintenance,
 )
 
-from .registrations import _RELEASE_PATHS, RegistrationSnapshot
+from .registrations import _RELEASE_PATHS, RegistrationSnapshot, SharedPackageRegistration
 
 _SCHEMA = "branespace.desktop_registration_update.v1"
 _FILENAME = "registration-update.json"
@@ -268,6 +268,68 @@ def publish_registration_update(
     return "selected"
 
 
+def publish_package_registration_update(
+    snapshot: RegistrationSnapshot,
+    plan: RegistrationUpdatePlan,
+    *,
+    custody: StorageMaintenanceCustody,
+    application_guard,
+    package_records: tuple[bytes, ...],
+    vault=None,
+) -> str:
+    """Advance only this owner's public record after exact package completion.
+
+    Private selection and storage have already been admitted under live custody.
+    The installer must release its public inventory lease before this phase. The
+    private selected journal remains a startup fence on every failure, including
+    a committed native CAS whose reply was lost. This neither clears that journal
+    nor starts a service; the stopped/running completion paths remain separate.
+    """
+    from .application_guard import NativeApplicationGuard
+
+    if (
+        type(snapshot) is not RegistrationSnapshot
+        or type(plan) is not RegistrationUpdatePlan
+        or type(application_guard) is not NativeApplicationGuard
+        or application_guard.intent.update_id != plan.update_id
+    ):
+        raise DesktopServiceError("invalid_update_registration")
+    snapshot.require_package_intent(application_guard.intent, package_records)
+    home = plan.after.spec.app_home
+    consumer = next((item for item in snapshot._current_consumers if item.paths.home == home), None)
+    original = next((item for item in snapshot.consumers if item.paths.home == home), None)
+    if (
+        consumer is None
+        or original is None
+        or consumer.selection != plan.after
+        or original.selection != plan.before
+    ):
+        raise DesktopServiceError("registration_changed")
+    paths, evidence = consumer.paths, plan.evidence()
+    require_storage_maintenance(custody, home)
+    current = _read(paths)
+    if (
+        current is None
+        or current["phase"] not in ("selected", "completed")
+        or {key: current[key] for key in evidence} != evidence
+        or capture_settled_binding(home) != plan.storage_after
+        or select_core_storage(home, vault=vault).binding != plan.storage_after
+    ):
+        raise DesktopServiceError("update_registration_changed")
+    before = SharedPackageRegistration.for_selection(paths, plan.before)
+    after = SharedPackageRegistration.for_selection(paths, plan.after)
+    if before is None or after is None:
+        raise DesktopServiceError("invalid_update_registration")
+    application_guard.require_completed()
+    before.publish_replacement(after)
+    application_guard.require_completed()
+    snapshot.require_current()
+    require_storage_maintenance(custody, home)
+    if _read(paths) != current or capture_settled_binding(home) != plan.storage_after:
+        raise DesktopServiceError("update_registration_changed")
+    return "active"
+
+
 def complete_stopped_registration_update(
     snapshot: RegistrationSnapshot,
     plan: RegistrationUpdatePlan,
@@ -275,6 +337,7 @@ def complete_stopped_registration_update(
     custody: StorageMaintenanceCustody,
     runtime_custody,
     application_guard,
+    package_records: tuple[bytes, ...] | None = None,
     vault=None,
 ) -> str:
     """Complete an originally stopped consumer without starting or clearing it.
@@ -300,7 +363,15 @@ def complete_stopped_registration_update(
         or type(runtime_custody) is not InstalledRuntimeCustody
         or type(application_guard) is not NativeApplicationGuard
         or application_guard.intent.update_id != plan.update_id
-        or application_guard.intent.registrations_sha256 != snapshot.sha256
+    ):
+        raise DesktopServiceError("invalid_update_registration")
+    package = application_guard.intent.owner in {"apt", "dnf"}
+    if (package and package_records is None) or (
+        not package
+        and (
+            package_records is not None
+            or application_guard.intent.registrations_sha256 != snapshot.sha256
+        )
     ):
         raise DesktopServiceError("invalid_update_registration")
     snapshot.require_current()
@@ -331,6 +402,15 @@ def complete_stopped_registration_update(
             ):
                 raise DesktopServiceError("update_registration_changed")
             application_guard.require_completed()
+            if package:
+                publish_package_registration_update(
+                    snapshot,
+                    plan,
+                    custody=custody,
+                    application_guard=application_guard,
+                    package_records=package_records,
+                    vault=vault,
+                )
             snapshot.require_current()
             require_storage_maintenance(custody, home)
             if _read(paths) != current or capture_settled_binding(home) != plan.storage_after:

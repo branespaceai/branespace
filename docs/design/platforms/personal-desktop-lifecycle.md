@@ -11765,3 +11765,67 @@ public feed was changed by these tests. The remaining integration must retain
 same-user runtime/storage custody and exact private plans, reconcile the shared
 registration records, and release/restart consumers only after all package and
 private phases complete. This is not a complete package update or qualification.
+
+## R&D checkpoint: private completion of a shared-package update (2026-10-19)
+
+An ordinary instance owner can now finish its private registration after the
+native APT/DNF file owner completes the exact replacement. Its held private
+snapshot must reproduce the current UID's original public records and the full
+native inventory digest, including other owners' inert records. The selected
+private journal, admitted database identity, unchanged service definition and
+exact root completion receipt remain separate requirements. No cross-user home,
+database or credential is returned to the installer.
+
+The existing native active-to-active compare-and-swap advances only the release
+selection hash. A lost reply leaves the private journal selected; a later explicit
+continuation recognizes the exact already-published record without repeating the
+mutation. Another release, incomplete `.next` file, pending application hold or
+busy public inventory cannot clear private completion. A stopped consumer retains
+its stopped/attention state, retry history, database and pairing metadata. A
+running native continuation now requires the advanced public registration before
+it can proceed to Core/Shell readiness and clear its private journal.
+
+The disposable test uses actual native root/non-root file custody and SQLite
+with separate instance/runtime/storage locks. Root replaces inert application
+files and observes only public records; the ordinary account owns all private
+publication. It also verifies that another UID's registration is unchanged and
+that the root inventory lease must end before ordinary-account publication.
+Release authentication is explicitly substituted. The running case checks the
+native continuation's private admission; it does not start a package-managed
+service or exercise systemd in this fixture.
+
+Focused commands:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_package_completion
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_owner_sanitized_tests.py \
+  tests.system.package_lifecycle.test_package_completion.PackageInstanceCompletionTests.test_partial_publication_is_retained_for_explicit_repair
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.release.web_shell_delivery.test_native_custody_restart.NativeStoppedRegistrationTests \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_and_stopped_consumers_complete_in_one_operation \
+  tests.architecture.application.test_desktop_service_boundary
+```
+
+The first sanitizer run passed nine scenarios; the partial-write fault fixture
+incorrectly used the private-file writer in the shared sticky registry and was
+rejected by that writer's ownership checks. The fixture now creates only its own
+partial public file directly, and the corrected scenario passed with ASan/UBSan.
+All ten package scenarios therefore passed across those runs. The original
+fixture failure and corrected result are retained under
+`/private/tmp/branespace-linux-consumers-20261019/` in
+`package-completion-fixture-failure.log` and
+`package-completion-partial-sanitized.log`.
+All **22** macOS completion/restart and architecture regressions passed. Scoped
+Ruff, formatting, diff and the affected directory structure checks passed. Final
+review retained the distinction between root file completion, same-user public
+publication and private service completion; none substitutes for the others.
+
+The complete per-user coordinator, durable interrupted-package continuation,
+partial-publication repair, dormant-instance reconciliation and native APT/DNF
+transaction wiring remain unfinished. No actual package-managed service update,
+release qualification, public publication or compatibility repin is claimed.
