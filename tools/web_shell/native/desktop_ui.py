@@ -65,6 +65,10 @@ MESSAGES = {
     ),
     "update_selection_changed": "The app or registration changed. Review the current app update again.",
     "update_review_required": "Finish the storage review, then explicitly resume background startup.",
+    "update_incomplete": "Complete or repair the interrupted application update before starting Branespace.",
+    "invalid_update_registration": (
+        "The saved update record could not be verified. Repair the update before starting Branespace."
+    ),
     "invalid_app_bundle": "This app is incomplete. Restore or reinstall the complete Branespace application.",
     "app_runtime_unavailable": (
         "The bundled Python runtime is unavailable. Restore or reinstall the complete application."

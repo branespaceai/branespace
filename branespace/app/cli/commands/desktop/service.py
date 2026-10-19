@@ -48,6 +48,10 @@ _MESSAGES = {
         "App-update review is unfinished. Open the installed app, review storage, "
         "then explicitly resume background startup."
     ),
+    "update_incomplete": "Complete or repair the interrupted application update before starting Branespace.",
+    "invalid_update_registration": (
+        "The saved application-update record could not be verified. Repair the update before starting Branespace."
+    ),
     "service_operation_unverified": (
         "The OS did not confirm the operation. Check shell service status before retrying."
     ),

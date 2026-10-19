@@ -204,6 +204,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "The app or its registration changed after the update was shown. Review the current app update again. No different selection was accepted."
         case "update_review_required":
             return "Finish the storage review, then explicitly resume background startup. Your workspace has been retained."
+        case "update_incomplete", "invalid_update_registration":
+            return "The application update has not finished. Complete or repair that update before starting Branespace. Your workspace has been retained."
         case "replacement_shared_app":
             return "Another instance also uses this installed app. This updater currently handles one registered personal instance. The app and all instance data have been retained."
         case "replacement_changed":

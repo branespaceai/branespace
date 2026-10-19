@@ -1,0 +1,97 @@
+"""Disposable selected-database admission followed by native registration publication."""
+
+import json
+import unittest
+from contextlib import closing
+
+from branespace.bootstrap.storage.files import read_bindings
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from tests.integration.substrate.runtime import test_core_storage_maintenance as maintenance
+
+
+class SelectedDatabaseRegistrationUpdateTests(unittest.TestCase):
+    setUp = maintenance.CoreStorageMaintenanceTests.setUp
+    cli = maintenance.CoreStorageMaintenanceTests.cli
+    python = maintenance.CoreStorageMaintenanceTests.python
+    upgrade = maintenance.CoreStorageMaintenanceTests.upgrade
+
+    def test_exact_admission_and_registration_reconcile_without_replaying_either(self):
+        self.upgrade(migration=False)
+        result = self.python(
+            """
+import json, sys
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+from branespace.app.runtime.custody.registration_update import (
+    RegistrationUpdatePlan, publish_registration_update, registration_update_pending,
+)
+from branespace.app.runtime.custody.registrations import registered_consumers
+from branespace.app.runtime.custody.storage import inspect_selected_core_update, admit_selected_core_update
+from branespace.app.runtime.desktop.files import write_bytes
+from branespace.app.runtime.desktop.launchd import definition
+from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save, load
+from branespace.app.runtime.storage.selection import _binding_descriptor
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadata, persist_installed_runtime_metadata
+from branespace.bootstrap.storage.files import read_bindings
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+home = Path(sys.argv[1]).resolve()
+before = read_bindings(home)[1]
+after = replace(before, artifact_digest=_binding_descriptor(before, home).artifact_digest,
+                selection_revision=before.selection_revision + 1)
+scope = inspect_selected_core_update(home, before=before, after=after)
+user = home.parent / 'user'
+user.mkdir(mode=0o700)
+paths = ServicePaths(home, user)
+paths.prepare()
+app = user / 'Applications/Branespace.app'
+resources = app / 'Contents/Resources'
+resources.mkdir(parents=True)
+metadata = persist_installed_runtime_metadata(home, InstalledRuntimeMetadata.create(
+    shell_port=49152).mark_initial_pairing_issued())
+selected = DesktopSelection(WebShellLaunchSpec(
+    compatibility_record_path=resources / 'release/record.json',
+    expected_compatibility_record_sha256='sha256:' + 'a' * 64,
+    compatibility_lock_path=resources / 'release/lock.json',
+    shell_archive_path=resources / 'release/shell.tar.gz',
+    core_wheel_path=resources / 'release/core.whl',
+    integration_contract_path=resources / 'release/contract.md', app_home=home,
+), metadata.installation_id, resources / 'runtime/bin/python3.14')
+save(paths, selected)
+write_bytes(paths.plist, definition(paths, selected))
+replacement = replace(selected, spec=replace(selected.spec,
+    expected_compatibility_record_sha256='sha256:' + 'b' * 64))
+plan = RegistrationUpdatePlan(str(uuid4()), selected, replacement, before, after, False)
+original_definition = paths.plist.read_bytes()
+# Synthetic release coordinates isolate this real DB/registration composition;
+# application authenticity and bundled-runtime verification are separate tests.
+with patch('branespace.app.runtime.custody.registration_update.verify_web_shell_release'):
+    with registered_consumers(paths, app) as inventory, personal_storage_maintenance(home) as custody:
+        admitted = admit_selected_core_update(home, custody=custody, expected=scope)
+        assert admitted.applied_count == 0
+        assert publish_registration_update(inventory, plan, custody=custody) == 'selected'
+        inventory.require_current()
+    times = (paths.selection.stat().st_mtime_ns,
+             (paths.directory / 'registration-update.json').stat().st_mtime_ns)
+    with registered_consumers(paths, app) as inventory, personal_storage_maintenance(home) as custody:
+        assert publish_registration_update(inventory, plan, custody=custody) == 'selected'
+    assert times == (paths.selection.stat().st_mtime_ns,
+                     (paths.directory / 'registration-update.json').stat().st_mtime_ns)
+assert paths.plist.read_bytes() == original_definition
+assert load(paths) == replacement and registration_update_pending(paths)
+assert read_bindings(home)[1] == after
+print(json.dumps({'state': 'selected', 'revision': after.selection_revision,
+                  'installation_id': metadata.installation_id}))
+"""
+        )
+        self.assertEqual(json.loads(result.stdout)["state"], "selected")
+        self.assertEqual(read_bindings(self.home)[1].identity, self.before.identity)
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT count(*) FROM events WHERE event_type='kernel.storage.provider_admitted.v1'"
+                ).fetchone()[0],
+                1,
+            )

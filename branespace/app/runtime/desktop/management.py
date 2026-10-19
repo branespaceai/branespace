@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from branespace.app.runtime.custody.registration_update import registration_update_pending
 from branespace.app.runtime.web_shell.control import (
     WebShellControlRequest,
     WebShellControlUnavailableError,
@@ -63,6 +64,8 @@ def start(paths: ServicePaths) -> dict[str, object]:
 def _start(
     paths: ServicePaths, agent: LaunchAgent | SystemdUserService | WindowsUserTask
 ) -> dict[str, object]:
+    if registration_update_pending(paths):
+        raise DesktopServiceError("update_incomplete")
     selection = load(paths)
     selection.verify_release()
     agent.require_definition(selection)
@@ -110,6 +113,8 @@ def status(paths: ServicePaths) -> dict[str, object]:
     reason = observation["reason"] if state == "needs_attention" else ""
     if not active and observation["state"] in {"starting", "running"}:
         state, reason = "needs_attention", "interrupted_start"
+    if registration_update_pending(paths):
+        state, reason, origin = "needs_attention", "update_incomplete", None
     return {
         "state": state,
         "registered": registered,

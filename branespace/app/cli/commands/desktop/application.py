@@ -32,6 +32,8 @@ _REASONS = frozenset(
         "service_registration_required",
         "update_selection_changed",
         "update_review_required",
+        "update_incomplete",
+        "invalid_update_registration",
         "replacement_changed",
         "replacement_shared_app",
         "replacement_unverified",

@@ -81,9 +81,13 @@ def _terminate(_signal: int, _frame: object) -> None:
 
 def run(paths: ServicePaths) -> int:
     """Known failures exit cleanly so OS recovery cannot reset the child retry budget."""
+    from branespace.app.runtime.custody.registration_update import registration_update_pending
+
     previous = signal.signal(signal.SIGTERM, _terminate)
     try:
         with locked(paths.directory / "runner.lock"):
+            if registration_update_pending(paths):
+                return 0
             return _run_owned(paths)
     except Exception, KeyboardInterrupt:
         # No exception text or launch material reaches service-manager diagnostics.

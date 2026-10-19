@@ -1974,3 +1974,70 @@ formatting, whitespace and six-parent structure checks pass. Full candidate
 worker orchestration, selected-database schema-changing update prerequisites,
 OS service/package-manager integration and the unavailable native Windows check
 remain outstanding. No performance benchmark or canonical release gate ran.
+
+### Exact registration publication within a normal update — 2026-10-19
+
+The same-user update owner can now publish an in-place replacement's saved
+startup selection after verifying its release and exact admitted selected-store
+binding. The existing registration/operator locks and exclusive storage custody
+remain required. The plan binds old/new release selections, old/new storage
+revisions, update and installation identities, and the inspected prior running
+state. It cannot change the home, interpreter path, plugin roots, pairing/setup
+options, provider, database destination or history. A Shell-only update may keep
+the same admitted storage revision. No database routines or SQL moved outside
+the selected storage interfaces.
+
+The native startup definition, paired installation metadata and existing service
+failure/retry state remain unchanged. A private bounded operational record is
+published before the selection write. It contains hashes and identifiers, not
+conversation data, credentials, database destinations or executable commands.
+Ordinary login and explicit Start retain its hold; status reports an incomplete
+update. A lost selection-write acknowledgement reconciles the exact saved bytes,
+and a lost phase-write acknowledgement becomes readback without either write
+being repeated. The inventory retains its original inspected digest while
+tracking only the exact selections published under its locks, permitting more
+than one saved consumer without accepting unrelated inventory drift. Inventory
+custody also rejects a forked process, an expired scope and a foreign thread.
+
+The challenge review caught an integration mismatch: ordinary login requires
+the registered interpreter path, whereas the verified update worker must run
+outside replaceable application files. Registration publication now calls the
+existing release verifier directly after checking the paired home; that verifier
+still checks the worker's installed Core/runtime against the exact release.
+The installation owner remains responsible for candidate authentication and the
+native guard over the replacement bundle. Ordinary login's path check is intact.
+
+Using `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v`:
+
+- The final `tests.unit.app.desktop.test_selection` and
+  `tests.architecture.application.test_desktop_service_boundary` run passed
+  **51 checks in 1.070 seconds**; log:
+  `/private/tmp/brane-registration-update-final.log`.
+- `tests.integration.substrate.restore.sqlite.test_registration_update.SelectedDatabaseRegistrationUpdateTests`
+  passed **one disposable integrated check in 5.275 seconds**. It uses actual
+  selected SQLite inspection/admission, canonical admission receipts and saved
+  registrations, including read-only reconciliation from a new inventory scope.
+  Release coordinates/verifier are synthetic fixtures; this is not application
+  authenticity or release qualification evidence. Log:
+  `/private/tmp/brane-registration-update-integrated-final.log`.
+- The earlier affected-module run selected `test_selection`, `test_runner`,
+  `test_management` and `test_cli` under `tests.unit.app.desktop`, plus
+  `tests.unit.release.web_shell_distribution.test_desktop_app`: **87 of 89 passed**,
+  with two local socket cases denied by the sandbox. Both exact cases passed
+  outside the sandbox in **6.226 seconds**: `DesktopCommandLauncherTests.test_failed_native_exec_keeps_original_gates_and_does_not_repeat`
+  and `DesktopCommandLauncherTests.test_stopped_real_core_execs_native_holder_and_preserves_instance_custody`.
+  Logs: `/private/tmp/brane-registration-update-regression.log` and
+  `/private/tmp/brane-registration-native-regression.log`.
+- The initial integration invocation also discovered eleven imported maintenance
+  tests; all twelve passed in 119.940 seconds. The fixture import was changed to
+  a module alias to keep future runs bounded to the intended single test. Original
+  log: `/private/tmp/brane-registration-update-integrated.log`.
+
+Scoped Ruff, format, whitespace and seven affected-parent structure checks pass.
+`xcrun swiftc -parse tools/web_shell/distribution/DesktopApp.swift` passes. No
+release artifact was rebuilt, no compatibility inputs were repinned, and no
+performance benchmark ran. The new publication phase deliberately keeps the
+hold until the owning updater can prove complete package completion and managed
+restart or explicit repair. That final coordinator, schema-changing update
+backup prerequisites and native Windows checks remain outstanding. The dev home
+and main checkout were not changed.

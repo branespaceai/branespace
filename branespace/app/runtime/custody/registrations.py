@@ -23,6 +23,7 @@ from branespace.app.runtime.desktop.files import (
     read_bytes,
     read_json,
     registration_locked,
+    write_bytes,
 )
 from branespace.app.runtime.desktop.inputs import directory as application_directory
 from branespace.app.runtime.desktop.launchd import definition
@@ -130,7 +131,8 @@ def _capture(anchor: ServicePaths, application: Path) -> tuple[RegisteredConsume
 class RegistrationSnapshot:
     def __init__(self, anchor, application, consumers):
         self._anchor, self._application, self._consumers = anchor, application, consumers
-        self._owner = threading.current_thread()
+        self._current_consumers = consumers
+        self._owner = (os.getpid(), threading.current_thread())
         self._active = True
         self._digest = self._fingerprint(consumers)
 
@@ -155,10 +157,44 @@ class RegistrationSnapshot:
         return self._digest
 
     def require_current(self) -> None:
-        if not self._active or threading.current_thread() is not self._owner:
+        if not self._active or (os.getpid(), threading.current_thread()) != self._owner:
             raise DesktopServiceError("registration_inventory_unavailable")
-        if self._fingerprint(_capture(self._anchor, self._application)) != self._digest:
+        if self._fingerprint(_capture(self._anchor, self._application)) != self._fingerprint(
+            self._current_consumers
+        ):
             raise DesktopServiceError("registration_changed")
+
+    def _publish_selection(self, consumer, replacement):
+        """Only the normal-update owner calls this after release/storage checks.
+
+        Keep the inspected inventory digest immutable. Advance the live expected
+        selections after each exact write so a multi-instance operation retains
+        registration exclusion without accepting unrelated inventory drift.
+        """
+        self.require_current()
+        if consumer not in self._current_consumers or (
+            _digest(definition(consumer.paths, replacement)) != consumer.definition_sha256
+        ):
+            raise DesktopServiceError("registration_changed")
+        expected = tuple(
+            RegisteredConsumer(item.paths, replacement, item.definition_sha256)
+            if item == consumer
+            else item
+            for item in self._current_consumers
+        )
+        try:
+            write_bytes(consumer.paths.selection, json_bytes(replacement.payload()), replace=True)
+        finally:
+            # An fsync/acknowledgement failure can follow an atomic replacement.
+            # Recognize only these exact bytes; never replay an uncertain write
+            # or accept an unrelated consumer change as our own publication.
+            if self._capture_matches(expected):
+                self._current_consumers = expected
+
+    def _capture_matches(self, consumers):
+        return self._fingerprint(_capture(self._anchor, self._application)) == self._fingerprint(
+            consumers
+        )
 
 
 @contextmanager

@@ -3,9 +3,10 @@ import os
 import plistlib
 import unittest
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.app.runtime.custody import registration_update, registrations
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     is_locked,
@@ -21,6 +22,8 @@ from branespace.bootstrap.home.installed_runtime import (
     load_installed_runtime_metadata,
     replace_installed_runtime_metadata,
 )
+from branespace.bootstrap.storage.binding import CoreStorageBinding
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from tests.unit.app.desktop.fixtures import prepared
 
 
@@ -414,6 +417,19 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
                 executor.submit(snapshot.require_current).exception(timeout=1), DesktopServiceError
             )
 
+    def test_forked_process_cannot_reuse_inventory_custody(self):
+        with self.snapshot() as snapshot:
+            child = os.fork()
+            if child == 0:
+                try:
+                    snapshot.require_current()
+                except DesktopServiceError:
+                    os._exit(0)
+                os._exit(1)
+            _, result = os.waitpid(child, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(result), 0)
+            snapshot.require_current()
+
     def test_symlink_reference_cannot_hide_a_consumer(self):
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
         from branespace.app.runtime.desktop.launchd import definition
@@ -491,3 +507,318 @@ class RegisteredConsumerInventoryTests(unittest.TestCase):
             snapshot.require_current()
         result = attempt()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class NormalUpdateRegistrationTests(unittest.TestCase):
+    snapshot = RegisteredConsumerInventoryTests.snapshot
+    add_consumer = RegisteredConsumerInventoryTests.add_consumer
+
+    def setUp(self):
+        RegisteredConsumerInventoryTests.setUp(self)
+        self.binding = CoreStorageBinding(
+            provider_id="storage.sqlite",
+            profile="personal",
+            contract_id="core.storage.v1",
+            artifact_digest="a" * 64,
+            destination="instance.sqlite3",
+            store_id=str(uuid4()),
+            history_id=str(uuid4()),
+            initialization_id=str(uuid4()),
+            initial_artifact_digest="a" * 64,
+        )
+        self.plan = self.plan_for(self.selection)
+        self.verify = self.enterContext(
+            patch.object(registration_update, "verify_web_shell_release")
+        )
+        self.capture = self.enterContext(
+            patch.object(
+                registration_update,
+                "capture_settled_binding",
+                return_value=self.plan.storage_after,
+            )
+        )
+        self.select = self.enterContext(
+            patch.object(
+                registration_update,
+                "select_core_storage",
+                return_value=Mock(binding=self.plan.storage_after),
+            )
+        )
+
+    def plan_for(self, selection):
+        return registration_update.RegistrationUpdatePlan(
+            str(uuid4()),
+            selection,
+            replace(
+                selection,
+                spec=replace(
+                    selection.spec,
+                    expected_compatibility_record_sha256="sha256:" + "b" * 64,
+                ),
+            ),
+            self.binding,
+            replace(self.binding, artifact_digest="b" * 64, selection_revision=2),
+            False,
+        )
+
+    def publish(self, snapshot, custody, plan=None):
+        return registration_update.publish_registration_update(
+            snapshot, plan or self.plan, custody=custody
+        )
+
+    def journal(self):
+        return read_json(self.paths.directory / "registration-update.json")
+
+    def test_selection_publication_preserves_identity_state_and_startup_definition(self):
+        from branespace.app.runtime.desktop import runner
+
+        runner.record(self.paths, "needs_attention", attempts=[1, 2], reason="backup_failed")
+        original = (
+            self.paths.plist.read_bytes(),
+            self.paths.state.read_bytes(),
+            load_installed_runtime_metadata(self.paths.home),
+        )
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            digest = snapshot.sha256
+            self.assertEqual(self.publish(snapshot, custody), "selected")
+            snapshot.require_current()
+            self.assertEqual(snapshot.sha256, digest)
+            self.assertEqual(snapshot.consumers[0].selection, self.plan.before)
+            self.assertEqual(load(self.paths), self.plan.after)
+            with (
+                patch.object(registration_update, "write_bytes") as write,
+                patch.object(registrations, "write_bytes") as selection_write,
+            ):
+                self.assertEqual(self.publish(snapshot, custody), "selected")
+                write.assert_not_called()
+                selection_write.assert_not_called()
+        self.assertEqual(
+            original,
+            (
+                self.paths.plist.read_bytes(),
+                self.paths.state.read_bytes(),
+                load_installed_runtime_metadata(self.paths.home),
+            ),
+        )
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+        self.assertFalse(self.journal()["was_running"])
+        raw = json.dumps(self.journal())
+        self.assertNotIn(str(self.paths.home), raw)
+        self.assertNotIn(self.binding.destination, raw)
+        self.assertEqual(
+            (self.paths.directory / "registration-update.json").stat().st_mode & 0o777, 0o600
+        )
+
+    def test_multiple_saved_consumers_publish_without_releasing_inventory_locks(self):
+        other_paths, other = self.add_consumer()
+        with self.snapshot() as snapshot:
+            digest = snapshot.sha256
+            for paths, plan in ((self.paths, self.plan), (other_paths, self.plan_for(other))):
+                with personal_storage_maintenance(paths.home) as custody:
+                    self.assertEqual(self.publish(snapshot, custody, plan), "selected")
+                snapshot.require_current()
+            self.assertEqual(snapshot.sha256, digest)
+        self.assertEqual(
+            load(other_paths).spec.expected_compatibility_record_sha256, "sha256:" + "b" * 64
+        )
+
+    def test_same_storage_revision_is_allowed_for_a_shell_only_update(self):
+        plan = replace(self.plan, storage_before=self.plan.storage_after)
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            self.assertEqual(self.publish(snapshot, custody, plan), "selected")
+
+    def test_candidate_worker_can_run_outside_the_registered_interpreter_path(self):
+        with self.assertRaisesRegex(DesktopServiceError, "interpreter_changed"):
+            self.plan.after.require_runtime()
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            self.assertEqual(self.publish(snapshot, custody), "selected")
+        self.assertEqual(
+            self.verify.call_args.kwargs["expected_compatibility_record_sha256"],
+            self.plan.after.spec.expected_compatibility_record_sha256,
+        )
+        self.assertEqual(
+            self.verify.call_args.kwargs["core_wheel_path"], self.plan.after.spec.core_wheel_path
+        )
+
+    def test_registration_cannot_change_home_paths_pairing_or_database(self):
+        changes = (
+            {"after": self.plan.before},
+            {"after": replace(self.plan.after, installation_id=str(uuid4()))},
+            {"after": replace(self.plan.after, interpreter=self.paths.home / "python")},
+            {
+                "after": replace(
+                    self.plan.after, spec=replace(self.plan.after.spec, storage_setup=True)
+                )
+            },
+            {
+                "after": replace(
+                    self.plan.after,
+                    spec=replace(self.plan.after.spec, core_wheel_path=self.paths.home / "other"),
+                )
+            },
+            {"storage_after": replace(self.plan.storage_after, destination="another.sqlite3")},
+            {"storage_after": replace(self.plan.storage_after, history_id=str(uuid4()))},
+            {"storage_after": replace(self.plan.storage_after, selection_revision=3)},
+            {"was_running": 1},
+            {"update_id": "not-an-update"},
+        )
+        for change in changes:
+            with self.subTest(change=tuple(change)), self.assertRaises(DesktopServiceError):
+                replace(self.plan, **change)
+        self.assertFalse(registration_update.registration_update_pending(self.paths))
+
+    def test_failed_release_or_selected_storage_validation_writes_nothing(self):
+        from branespace.app.runtime.web_shell.release_custody import WebShellReleaseError
+
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            self.verify.side_effect = WebShellReleaseError("candidate mismatch")
+            with self.assertRaises(WebShellReleaseError):
+                self.publish(snapshot, custody)
+            self.verify.side_effect = None
+            self.capture.return_value = self.binding
+            with self.assertRaisesRegex(DesktopServiceError, "storage_selection_changed"):
+                self.publish(snapshot, custody)
+            self.capture.return_value = self.plan.storage_after
+            self.select.return_value.binding = self.binding
+            with self.assertRaisesRegex(DesktopServiceError, "storage_selection_changed"):
+                self.publish(snapshot, custody)
+        self.assertFalse(registration_update.registration_update_pending(self.paths))
+        self.assertEqual(load(self.paths), self.selection)
+
+    def test_live_storage_and_registration_custody_are_required(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with self.snapshot() as snapshot:
+            with personal_storage_maintenance(self.paths.home) as custody:
+                pass
+            with self.assertRaises(CoreStorageUnavailable):
+                self.publish(snapshot, custody)
+        with (
+            personal_storage_maintenance(self.paths.home) as custody,
+            self.assertRaises(DesktopServiceError),
+        ):
+            self.publish(snapshot, custody)
+        self.verify.assert_not_called()
+        self.assertFalse(registration_update.registration_update_pending(self.paths))
+
+    def test_lost_selection_acknowledgement_reconciles_without_rewriting_selection(self):
+        original = registrations.write_bytes
+
+        def lost_ack(*args, **kwargs):
+            original(*args, **kwargs)
+            raise OSError("selection fsync acknowledgement lost")
+
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            with (
+                patch.object(registrations, "write_bytes", side_effect=lost_ack),
+                self.assertRaises(OSError),
+            ):
+                self.publish(snapshot, custody)
+            self.assertEqual(self.journal()["phase"], "pending")
+            self.assertEqual(load(self.paths), self.plan.after)
+            snapshot.require_current()
+        # Reconcile from a new coordinator lifetime with the same exact plan.
+        with (
+            self.snapshot() as snapshot,
+            personal_storage_maintenance(self.paths.home) as custody,
+            patch.object(registrations, "write_bytes") as write,
+        ):
+            self.assertEqual(self.publish(snapshot, custody), "selected")
+            write.assert_not_called()
+
+    def test_failure_before_selection_write_preserves_old_selection_and_pending_hold(self):
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            with (
+                patch.object(registrations, "write_bytes", side_effect=OSError("write failed")),
+                self.assertRaises(OSError),
+            ):
+                self.publish(snapshot, custody)
+            self.assertEqual(self.journal()["phase"], "pending")
+            self.assertEqual(load(self.paths), self.plan.before)
+            snapshot.require_current()
+            self.assertEqual(self.publish(snapshot, custody), "selected")
+
+    def test_lost_selected_phase_acknowledgement_only_reads_back_exact_completion(self):
+        original = registration_update.write_bytes
+
+        def lost_ack(path, raw, **kwargs):
+            original(path, raw, **kwargs)
+            if json.loads(raw)["phase"] == "selected":
+                raise OSError("phase publication acknowledgement lost")
+
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            with (
+                patch.object(registration_update, "write_bytes", side_effect=lost_ack),
+                self.assertRaises(OSError),
+            ):
+                self.publish(snapshot, custody)
+            with patch.object(registration_update, "write_bytes") as write:
+                self.assertEqual(self.publish(snapshot, custody), "selected")
+                write.assert_not_called()
+
+    def test_known_publication_does_not_accept_unrelated_inventory_drift(self):
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            self.publish(snapshot, custody)
+            self.add_consumer()
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                self.publish(snapshot, custody)
+
+    def test_binding_drift_during_verification_is_rejected_before_registration_write(self):
+        self.capture.side_effect = [self.plan.storage_after, self.binding]
+        with (
+            self.snapshot() as snapshot,
+            personal_storage_maintenance(self.paths.home) as custody,
+            self.assertRaisesRegex(DesktopServiceError, "storage_selection_changed"),
+        ):
+            self.publish(snapshot, custody)
+        self.assertEqual(load(self.paths), self.plan.before)
+        self.assertFalse(registration_update.registration_update_pending(self.paths))
+
+    def test_changed_update_identity_cannot_reuse_or_replace_existing_journal(self):
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            self.publish(snapshot, custody)
+            contents = (self.paths.directory / "registration-update.json").read_bytes()
+            for plan in (
+                replace(self.plan, update_id=str(uuid4())),
+                replace(self.plan, was_running=True),
+            ):
+                with self.assertRaisesRegex(DesktopServiceError, "update_registration_changed"):
+                    self.publish(snapshot, custody, plan)
+            self.assertEqual(
+                (self.paths.directory / "registration-update.json").read_bytes(), contents
+            )
+
+    def test_ordinary_start_and_login_preserve_update_hold_and_existing_state(self):
+        from branespace.app.runtime.desktop import management, runner
+
+        runner.record(self.paths, "stopped", attempts=[1, 2])
+        state = self.paths.state.read_bytes()
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            self.publish(snapshot, custody)
+        with patch.object(runner, "start_web_shell") as launch:
+            self.assertEqual(runner.run(self.paths), 0)
+            launch.assert_not_called()
+        agent = Mock()
+        with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+            management._start(self.paths, agent)
+        agent.start.assert_not_called()
+        with (
+            patch.object(management, "manager", return_value=agent),
+            patch.object(management, "_runner_active", return_value=False),
+        ):
+            status = management.status(self.paths)
+        self.assertEqual(
+            (status["state"], status["reason"]), ("needs_attention", "update_incomplete")
+        )
+        self.assertEqual(self.paths.state.read_bytes(), state)
+
+    def test_malformed_journal_cannot_be_ignored_by_automatic_or_explicit_start(self):
+        from branespace.app.runtime.desktop import management, runner
+
+        write_bytes(self.paths.directory / "registration-update.json", b'{"phase":"done"}')
+        with patch.object(runner, "start_web_shell") as launch:
+            self.assertEqual(runner.run(self.paths), 0)
+            launch.assert_not_called()
+        with self.assertRaisesRegex(DesktopServiceError, "invalid_update_registration"):
+            management._start(self.paths, Mock())
+        self.assertFalse(self.paths.state.exists())
