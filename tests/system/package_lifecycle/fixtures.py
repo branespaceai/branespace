@@ -29,7 +29,7 @@ class NativePackageFixture(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.root.chmod(0o755)
-        self.application = self.root / "branespace-rd"
+        self.application = self.application_location()
         self.application.mkdir(mode=0o755)
         binary = self.application / "bin"
         binary.mkdir(mode=0o755)
@@ -37,11 +37,14 @@ class NativePackageFixture(unittest.TestCase):
             shutil.copyfile(self.binary, binary / name)
             (binary / name).chmod(0o755)
         self.command = binary / "branespace"
-        self.registry = self.root / ".branespace-rd.branespace-consumers"
-        self.pending = self.root / ".branespace-rd.branespace-update-pending"
+        self.registry = self.application.parent / ".branespace-rd.branespace-consumers"
+        self.pending = self.application.parent / ".branespace-rd.branespace-update-pending"
         self.registration = "ai.branespace.desktop." + "a" * 24
         self.installation = "00000000-0000-0000-0000-000000000001"
         self.assertEqual(self.native("initialize", uid=0), b"1\n")
+
+    def application_location(self):
+        return self.root / "branespace-rd"
 
     @staticmethod
     def as_user(uid):

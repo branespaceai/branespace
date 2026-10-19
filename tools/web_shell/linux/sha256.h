@@ -59,11 +59,11 @@ static void brane_sha256_init(brane_sha256 *hash) {
     *hash = (brane_sha256){ .words = {
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-    }};
+    }, .bytes = 0, .block = {0}, .used = 0};
 }
 
 static void brane_sha256_update(brane_sha256 *hash, const void *bytes, size_t count) {
-    const unsigned char *cursor = bytes;
+    const unsigned char *cursor = (const unsigned char *)bytes;
     hash->bytes += count; /* Callers bound file/tree inputs well below 2^61 bytes. */
     while (count) {
         size_t take = count < 64 - hash->used ? count : 64 - hash->used;

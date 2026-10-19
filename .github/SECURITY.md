@@ -334,6 +334,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   invalidates the live transaction and preserves its progress; retained records do
   not imply implemented recovery or authorize an automatic retry. The coordinator itself
   is a private native helper outside the replaced application, never root Python.
+  The native RPM staging adapter copies the manager-selected package into a new
+  protected workspace, checks its complete digest and exact package identity,
+  and uses RPM's native reader to verify and extract the application without
+  executing package scripts. It rejects unrelated paths, hard links, privileged
+  modes and escaping links; failed staging remains private. The caller must
+  authenticate that digest through the package manager's configured trust.
+  This adapter alone grants no repository, release or ordinary-user execution
+  authority and is not yet an installed DNF hook.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact

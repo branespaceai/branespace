@@ -18,6 +18,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef BRANE_STAGE_RPM
+#include "../../../tools/web_shell/package_linux/rpm_stage.hpp"
+#endif
 
 namespace {
 const std::filesystem::path root{FIXTURE_ROOT};
@@ -77,13 +80,17 @@ public:
     NativeUpdate &operator=(const NativeUpdate &) = delete;
     ~NativeUpdate() { close(); }
 
-    void begin() {
+    void begin(const std::string &candidate = "", const std::string &digest = "") {
         std::ifstream request(root / "transaction-arguments");
         std::vector<std::string> arguments;
         std::string value;
         while (std::getline(request, value)) arguments.push_back(value);
         if (arguments.size() != 8 || arguments[1] != "--branespace-package-transaction")
             throw Rejected("Unexpected native fixture request");
+        if (!candidate.empty()) {
+            if (arguments[7] != digest) throw Rejected("Staged bytes differ from the fixture selection");
+            arguments[3] = candidate;
+        }
         std::vector<char *> argv;
         for (auto &argument : arguments) argv.push_back(argument.data());
         argv.push_back(nullptr);
@@ -161,12 +168,16 @@ public:
     void pre_transaction(const libdnf5::base::Transaction &transaction) override {
         bool inbound = false, found = false;
         const bool coordinated = std::filesystem::exists(root / "transaction-arguments");
+        std::string selected_package = "branespace-hook-test", candidate_path, candidate_digest;
         if (coordinated) {
             std::ifstream selected(root / "installed-application");
             std::string path;
             std::getline(selected, path);
             if (!selected || path.empty()) throw Rejected("Missing fixture application");
             application = path;
+            std::ifstream name(root / "package-name");
+            std::getline(name, selected_package);
+            if (!name) throw Rejected("Missing fixture package");
         }
         std::ifstream installed(application / "version");
         std::string before;
@@ -175,7 +186,7 @@ public:
         observed << before << '\n';
         for (const auto &item : transaction.get_transaction_packages()) {
             const auto package = item.get_package();
-            if (package.get_name() != "branespace-hook-test") continue;
+            if (package.get_name() != selected_package) continue;
             found = true;
             if (libdnf5::transaction::transaction_item_action_is_inbound(item.get_action())) {
                 if (inbound || before != "1" || package.get_version() != "2")
@@ -189,6 +200,25 @@ public:
                 copy << candidate.rdbuf();
                 copy.flush();
                 if (!copy) throw Rejected("Unreadable fixture candidate");
+#ifdef BRANE_STAGE_RPM
+                if (coordinated) {
+                    auto checksum = package.get_checksum();
+                    if (checksum.get_type() != libdnf5::rpm::Checksum::Type::SHA256)
+                        throw Rejected("Fixture requires DNF's full SHA-256 package digest");
+                    std::ifstream request(root / "transaction-arguments");
+                    std::string id;
+                    for (int i = 0; i <= 5; i++) std::getline(request, id);
+                    if (!request || id.size() != 36) throw Rejected("Missing fixture transaction identity");
+                    auto staged = branespace::package_linux::stage_rpm({
+                        path, root / ("candidate-" + id), checksum.get_checksum(), package.get_name(),
+                        package.get_version(), package.get_release(), package.get_arch(),
+                        static_cast<std::uint32_t>(std::stoul(package.get_epoch()))});
+                    candidate_path = staged.application;
+                    candidate_digest = staged.application_sha256;
+                    std::ofstream selected(root / "staged-application");
+                    selected << candidate_path << '\n';
+                }
+#endif
             }
         }
         observed.close();
@@ -197,7 +227,7 @@ public:
         if (coordinated) {
             if (!inbound) throw Rejected("Coordinated fixture does not implement removal");
             update = std::make_unique<NativeUpdate>();
-            update->begin();
+            update->begin(candidate_path, candidate_digest);
         }
         std::ofstream ready(root / (inbound ? "prepared" : "removal-prepared"));
         ready << "ready\n";

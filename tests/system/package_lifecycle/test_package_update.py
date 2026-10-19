@@ -365,11 +365,6 @@ class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
     def setUp(self):
         super().setUp()
         self.probe("prepare", uid=10001)
-        self.addCleanup(
-            shutil.rmtree,
-            Path("/brane-second-user") / ("candidate-instance-" + self.root.name),
-            True,
-        )
         (self.candidate / "version").write_text("candidate")
         self.original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
         self.assertEqual(len(self.original), 2)
@@ -423,7 +418,7 @@ class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
     @property
     def journal(self):
         return (
-            self.root
+            self.application.parent
             / ("." + self.application.name + ".branespace-package-updates")
             / self.intent.update_id
         )

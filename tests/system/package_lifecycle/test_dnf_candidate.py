@@ -223,6 +223,8 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
     """
 
     run_command = DnfCandidateTests.run_command
+    package_name = "branespace-hook-test"
+    stage_package = False
 
     def package(self, source, version):
         top = self.workspace / ("rpm-" + version)
@@ -240,7 +242,7 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         spec.write_text(
             "%global debug_package %{nil}\n%global __os_install_post %{nil}\n"
             "%global _build_id_links none\n"
-            "Name: branespace-hook-test\n"
+            f"Name: {self.package_name}\n"
             f"Version: {version}\n"
             "Release: 1\nSummary: Disposable native update fixture\n"
             "License: AGPL-3.0-only\nAutoReqProv: no\n"
@@ -278,8 +280,9 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         self.workspace = Path(tempfile.mkdtemp(prefix="brane-dnf-transaction-", dir="/var/tmp"))
         self.log = self.workspace / "native.log"
         self.log.touch()
+        self.workspace.chmod(0o755)
         print(f"Disposable DNF transaction: {self.workspace}", flush=True)
-        self.run_command("rpm", "-q", "branespace-hook-test", success=False)
+        self.run_command("rpm", "-q", self.package_name, success=False)
         (self.application / "version").write_text("1")
         (self.candidate / "version").write_text("2")
         before, after = self.package(self.application, "1"), self.package(self.candidate, "2")
@@ -287,6 +290,27 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         binary.mkdir()
         config.mkdir()
         flags = shlex.split(self.run_command("pkg-config", "--cflags", "--libs", "libdnf5"))
+        staging = []
+        if self.stage_package:
+            source = Path(__file__).resolve().parents[3]
+            object_file = self.workspace / "fingerprint.o"
+            self.run_command(
+                "cc",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-fPIC",
+                "-c",
+                str(source / "tools/web_shell/linux/fingerprint.c"),
+                "-o",
+                str(object_file),
+            )
+            staging = [
+                "-DBRANE_STAGE_RPM",
+                str(source / "tools/web_shell/package_linux/rpm_stage.cpp"),
+                str(object_file),
+            ]
         self.run_command(
             "g++",
             "-std=c++20",
@@ -297,18 +321,24 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
             "-Werror",
             f"-DFIXTURE_ROOT={json.dumps(str(self.workspace))}",
             str(Path(__file__).with_name("dnf_inspection.cpp")),
+            *staging,
             "-o",
             str(binary / "brane_fixture.so"),
             *flags,
         )
         (config / "brane_fixture.conf").write_text("[main]\nname=brane_fixture\nenabled=yes\n")
         (self.workspace / "installed-application").write_text(str(self.application) + "\n")
-        dnf = ("dnf5", "-y", "--disable-repo=*", "--setopt=localpkg_gpgcheck=0")
-        self.run_command(*dnf, "install", str(before))
+        (self.workspace / "package-name").write_text(self.package_name + "\n")
+        dnf = ("dnf5", "-y", "--setopt=localpkg_gpgcheck=0")
+        self.run_command(*dnf, "--disable-repo=*", "install", str(before))
         # Removal below is test cleanup of the exact inert package, not the
         # as-yet unfinished consumer-retiring uninstall path.
-        self.addCleanup(self.run_command, "rpm", "-e", "--noscripts", "branespace-hook-test")
+        self.addCleanup(self.run_command, "rpm", "-e", "--noscripts", self.package_name)
         hooked = (*dnf, f"--setopt=pluginpath={binary}", f"--setopt=pluginconfpath={config}")
+        if self.stage_package:
+            hooked = (*hooked, *DnfCandidateTests.repository(self, after))
+            return hooked, f"{self.package_name}-2-1.{os.uname().machine}"
+        hooked = (*hooked, "--disable-repo=*")
         return hooked, after
 
     def test_dnf_postpones_busy_owner_then_completes_both_accounts(self):
@@ -335,7 +365,7 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
             (self.workspace / "native-phases").read_text(), "0 -1\n1 1\n1 2\n1 3\n1 4\n1 5\n"
         )
         self.assertEqual(
-            self.run_command("rpm", "-q", "--qf", "%{VERSION}", "branespace-hook-test"), "2"
+            self.run_command("rpm", "-q", "--qf", "%{VERSION}", self.package_name), "2"
         )
         for uid in (10001, 65534):
             self.probe("verify:" + self.intent.update_id + ":completed", uid=uid)
@@ -351,7 +381,7 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         self.assertIn((self.journal / "state").read_text(), {"held\n", "admitting\n"})
         self.assertNotIn("1 5", (self.workspace / "native-phases").read_text())
         self.assertEqual(
-            self.run_command("rpm", "-q", "--qf", "%{VERSION}", "branespace-hook-test"), "1"
+            self.run_command("rpm", "-q", "--qf", "%{VERSION}", self.package_name), "1"
         )
         for uid in (10001, 65534):
             self.probe("verify:" + self.intent.update_id + ":stopped", uid=uid)
@@ -365,3 +395,277 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         self.assertEqual(refused.returncode, 126)
         self.assertEqual(refused.stdout, b"")
         self.assertIn(b"update", refused.stderr.lower())
+
+
+class DnfStagedTransactionTests(DnfTransactionTests):
+    """Same DNF scenarios, with native staging from DNF's exact selected RPM."""
+
+    package_name = "branespace-rd"
+    stage_package = True
+
+    def application_location(self):
+        return Path("/opt/branespace-rd")
+
+    def setUp(self):
+        self.assertTrue(Path("/.dockerenv").exists(), "Disposable container only")
+        self.assertFalse(self.application_location().exists())
+        self.assertFalse(list(Path("/opt").glob(".branespace-rd.*")))
+
+        def remove_fixture():
+            paths = [self.application_location(), *Path("/opt").glob(".branespace-rd.*")]
+            for path in paths:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+
+        self.addCleanup(remove_fixture)
+        super().setUp()
+
+    def tearDown(self):
+        staged = self.workspace / "staged-application" if hasattr(self, "workspace") else None
+        if staged and staged.exists():
+            candidate = Path(staged.read_text().strip())
+            self.assertNotEqual(candidate, self.candidate)
+            self.assertTrue(candidate.is_relative_to(self.workspace))
+            self.assertTrue((candidate.parent / "package.rpm").is_file())
+        super().tearDown()
+
+
+@unittest.skipUnless(
+    sys.platform == "linux"
+    and os.getuid() == 0
+    and os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"
+    and all(shutil.which(name) for name in ("rpmbuild", "g++", "cc"))
+    and Path("/usr/include/rpm/rpmarchive.h").exists(),
+    "explicit disposable native RPM staging fixture only",
+)
+class RpmStageTests(unittest.TestCase):
+    run_command = DnfCandidateTests.run_command
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build = Path(tempfile.mkdtemp(prefix="brane-rpm-stage-build-", dir="/var/tmp"))
+        cls.source = Path(__file__).resolve().parents[3]
+        cls.probe = cls.build / "stage-probe"
+        driver = cls.build / "probe.cpp"
+        driver.write_text(
+            '#include "tools/web_shell/package_linux/rpm_stage.hpp"\n'
+            "#include <rpm/rpmlib.h>\n#include <iostream>\n"
+            "int main(int argc,char **argv) {\n"
+            " if(argc!=6) return 2;\n"
+            " try {\n"
+            "  if(rpmReadConfigFiles(nullptr,nullptr)) return 3;\n"
+            "  branespace::package_linux::RpmStageRequest request{\n"
+            '   argv[1],argv[2],argv[3],"branespace-rd",argv[4],"1",argv[5],0};\n'
+            "  auto result=branespace::package_linux::stage_rpm(request);\n"
+            '  std::cout << result.application_sha256 << "\\n"; return 0;\n'
+            ' } catch(const std::exception &error) { std::cerr << error.what() << "\\n"; return 75; }\n'
+            "}\n"
+        )
+        commands = (
+            [
+                "cc",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-c",
+                str(cls.source / "tools/web_shell/linux/fingerprint.c"),
+                "-o",
+                str(cls.build / "fingerprint.o"),
+            ],
+            [
+                "g++",
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-I",
+                str(cls.source),
+                str(driver),
+                str(cls.source / "tools/web_shell/package_linux/rpm_stage.cpp"),
+                str(cls.build / "fingerprint.o"),
+                "-lrpm",
+                "-lrpmio",
+                "-o",
+                str(cls.probe),
+            ],
+        )
+        for command in commands:
+            result = subprocess.run(command, capture_output=True, timeout=30)
+            with (cls.build / "build.log").open("ab") as stream:
+                stream.write(result.stdout + result.stderr)
+            if result.returncode:
+                raise AssertionError((result.stdout + result.stderr).decode())
+
+    def setUp(self):
+        self.workspace = Path(tempfile.mkdtemp(prefix="brane-rpm-stage-", dir="/var/tmp"))
+        self.workspace.chmod(0o755)
+        self.log = self.workspace / "native.log"
+        self.log.touch()
+        self.marker = self.workspace / "script-executed"
+        self.assertFalse(Path("/opt/branespace-rd").exists())
+
+    def package(self, *, defect="", compression="gzdio"):
+        top = self.workspace / "rpm"
+        for directory in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
+            (top / directory).mkdir(parents=True)
+        payload = top / "SOURCES/payload"
+        (payload / "bin").mkdir(parents=True)
+        for name in ("branespace", "branespace-desktop"):
+            (payload / "bin" / name).write_text("inert native fixture: " + name)
+            (payload / "bin" / name).chmod(0o755)
+        (payload / "empty").write_bytes(b"")
+        (payload / "data").write_bytes(b"streamed content\n" * 100000)
+        (payload / "data-link").symlink_to("data" if defect != "escape" else "../outside")
+        if defect == "hardlink":
+            os.link(payload / "data", payload / "hardlink")
+        if defect == "setuid":
+            (payload / "bin/branespace").chmod(0o4755)
+        extra = ""
+        if defect == "outside":
+            extra = (
+                "mkdir -p %{buildroot}/etc\nprintf bad > %{buildroot}/etc/brane-staging-outside\n"
+            )
+        spec = top / "SPECS/fixture.spec"
+        spec.write_text(
+            "%global debug_package %{nil}\n%global __os_install_post %{nil}\n"
+            "%global _build_id_links none\n"
+            f"%global _binary_payload w1.{compression}\n"
+            "Name: branespace-rd\nVersion: 1\nRelease: 1\nSummary: Native staging fixture\n"
+            "License: AGPL-3.0-only\nAutoReqProv: no\n"
+            "%description\nInert RPM bytes; never installed.\n"
+            "%install\nmkdir -p %{buildroot}/opt %{buildroot}/usr/bin %{buildroot}/usr/share/applications\n"
+            f"cp -a '{payload}' %{{buildroot}}/opt/branespace-rd\n"
+            "ln -s /opt/branespace-rd/bin/branespace %{buildroot}/usr/bin/branespace-rd\n"
+            "printf desktop > %{buildroot}/usr/share/applications/branespace-rd.desktop\n"
+            + extra
+            + f"%pre\ntouch '{self.marker}'\n%post\ntouch '{self.marker}'\n"
+            "%files\n%defattr(-,root,root,-)\n/opt/branespace-rd\n/usr/bin/branespace-rd\n"
+            "/usr/share/applications/branespace-rd.desktop\n"
+            + ("/etc/brane-staging-outside\n" if defect == "outside" else "")
+        )
+        self.run_command("rpmbuild", "-bb", "--define", f"_topdir {top}", str(spec))
+        packages = list((top / "RPMS").rglob("*.rpm"))
+        self.assertEqual(len(packages), 1)
+        return packages[0], payload
+
+    def stage(self, package, *, expected=None, version="1", stage="stage", success=True, uid=None):
+        digest = expected or hashlib.sha256(package.read_bytes()).hexdigest()
+        probe = self.probe
+        if uid is not None:
+            probe = self.workspace / "public-probe"
+            shutil.copyfile(self.probe, probe)
+            probe.chmod(0o755)
+        result = subprocess.run(
+            [
+                str(probe),
+                str(package),
+                str(self.workspace / stage),
+                digest,
+                version,
+                os.uname().machine,
+            ],
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            capture_output=True,
+            timeout=15,
+            preexec_fn=native_update.PackageTransactionFixture.as_user(uid)
+            if uid is not None
+            else None,
+        )
+        with self.log.open("ab") as stream:
+            stream.write(result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0 if success else 75, result.stderr.decode())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(Path("/opt/branespace-rd").exists())
+        return result
+
+    def test_verified_payload_is_streamed_without_installation_or_scripts(self):
+        from branespace.app.runtime.desktop import bundles
+
+        package, payload = self.package()
+        result = self.stage(package)
+        staged = self.workspace / "stage/application"
+        self.assertEqual(result.stdout.decode().strip(), bundles.fingerprint(payload))
+        self.assertEqual(bundles.fingerprint(staged), bundles.fingerprint(payload))
+        self.assertEqual((staged / "data").read_bytes(), (payload / "data").read_bytes())
+        self.assertEqual(os.readlink(staged / "data-link"), "data")
+        self.assertEqual((self.workspace / "stage/package.rpm").stat().st_mode & 0o777, 0o400)
+        self.assertEqual((self.workspace / "stage").stat().st_mode & 0o777, 0o755)
+        self.stage(package, success=False)
+
+    def test_wrong_bytes_and_identity_are_rejected_before_extraction(self):
+        package, _ = self.package()
+        self.stage(package, expected="0" * 64, stage="wrong-bytes", success=False)
+        self.stage(package, version="2", stage="wrong-version", success=False)
+        for name in ("wrong-bytes", "wrong-version"):
+            self.assertFalse((self.workspace / name / "application").exists())
+            self.assertEqual((self.workspace / name).stat().st_mode & 0o777, 0o700)
+
+    def test_xz_and_zstd_payloads_preserve_the_exact_application(self):
+        from branespace.app.runtime.desktop import bundles
+
+        original = self.workspace
+        try:
+            for compression in ("xzdio", "zstdio"):
+                with self.subTest(compression=compression):
+                    self.workspace = original / compression
+                    self.workspace.mkdir(mode=0o755)
+                    package, payload = self.package(compression=compression)
+                    result = self.stage(package)
+                    self.assertEqual(result.stdout.decode().strip(), bundles.fingerprint(payload))
+        finally:
+            self.workspace = original
+
+    def test_corrupt_or_truncated_payload_is_never_published(self):
+        package, _ = self.package()
+        raw = package.read_bytes()
+        for name, content in (
+            ("truncated", raw[:-32]),
+            ("corrupt", raw[:-64] + bytes([raw[-64] ^ 0xFF]) + raw[-63:]),
+        ):
+            with self.subTest(defect=name):
+                damaged = self.workspace / (name + ".rpm")
+                damaged.write_bytes(content)
+                # Even an exact caller digest cannot replace RPM's independent
+                # header/payload validation of these malformed package bytes.
+                self.stage(damaged, stage=name, success=False)
+                self.assertEqual((self.workspace / name).stat().st_mode & 0o777, 0o700)
+
+    def test_unsafe_or_inaccessible_staging_ancestry_is_rejected(self):
+        package, _ = self.package()
+        for name, mode in (("mutable", 0o777), ("private", 0o700)):
+            parent = self.workspace / name
+            parent.mkdir()
+            parent.chmod(mode)
+            self.stage(package, stage=name + "/stage", success=False)
+            self.assertFalse((parent / "stage").exists())
+        (self.workspace / "alias").symlink_to(self.workspace, target_is_directory=True)
+        self.stage(package, stage="alias/stage", success=False)
+        self.assertFalse((self.workspace / "stage").exists())
+
+    def test_unrelated_installation_paths_are_rejected(self):
+        package, _ = self.package(defect="outside")
+        self.stage(package, success=False)
+        self.assertFalse((self.workspace / "stage/application").exists())
+        self.assertFalse(Path("/etc/brane-staging-outside").exists())
+
+    def test_escaping_links_are_rejected_before_extraction(self):
+        package, _ = self.package(defect="escape")
+        self.stage(package, success=False)
+        self.assertFalse((self.workspace / "stage/application").exists())
+
+    def test_hardlinked_payloads_are_rejected(self):
+        package, _ = self.package(defect="hardlink")
+        self.stage(package, success=False)
+
+    def test_privileged_payload_modes_are_rejected(self):
+        package, _ = self.package(defect="setuid")
+        self.stage(package, success=False)
+
+    def test_ordinary_accounts_cannot_stage_a_shared_package(self):
+        package, _ = self.package()
+        result = self.stage(package, success=False, uid=10001)
+        self.assertIn(b"requires its native installation owner", result.stderr)
+        self.assertFalse((self.workspace / "stage").exists())

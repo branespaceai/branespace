@@ -12173,3 +12173,71 @@ the fixed DNF/APT hooks, followed by explicit interrupted-update recovery and
 the previously listed dormant-consumer, uninstall, backup and running-service
 work. This checkpoint changes test integration evidence, not release artifacts
 or public distribution eligibility.
+
+## R&D checkpoint: native RPM candidate staging (2026-10-19)
+
+`tools/web_shell/package_linux/rpm_stage.cpp` stages the application from the
+exact RPM selected by the native manager. It retains a streaming copy, compares
+the caller's authenticated whole-package SHA-256 and exact package coordinates,
+then uses the native RPM library for header and payload verification. Extraction
+does not install files, execute RPM scripts or load Python. Only the expected
+application tree and fixed command/desktop entry locations are admitted. The
+stager rejects hard links, special or privileged files, unrelated paths and
+escaping links. Ordinary owners receive read access to the candidate only after
+the complete native tree fingerprint succeeds; failed workspaces stay private.
+
+The disposable DNF integration now downloads its candidate from a loopback
+repository and stages those exact bytes before starting the existing all-account
+coordinator. A busy second owner postpones replacement; a fresh settled attempt
+updates both ordinary accounts and the RPM database. A failing RPM pre-install
+script retains both private holds and the native startup guard. Staging and
+installed application paths are distinct throughout these scenarios.
+
+An initial raw-local-RPM rehearsal found that DNF did not expose its complete
+SHA-256 through the repository metadata API. That path remains unimplemented;
+the test now exercises the repository path rather than weakening the digest
+contract. Another failure was stale synthetic startup records from earlier
+failed rehearsals at the fixed `/opt/branespace-rd` location. Test cleanup now
+removes each fixture's private registration and unit as well as its disposable
+home. The real missing-consumer refusal remains unchanged. Failure logs and
+temporary fixture diagnostics were retained before cleanup.
+
+Focused verification (17 distinct methods):
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_rpm_stage_sanitized.py
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_lifecycle.test_dnf_candidate.DnfStagedTransactionTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-linux-entry-builder-20261019/run_tests.py \
+  tests.unit.release.linux_runtime.test_native_guard_client.LinuxNativeGuardClientTests.test_sha256_known_answers_and_stream_boundaries \
+  tests.unit.release.linux_runtime.test_native_guard_client.LinuxNativeGuardClientTests.test_fingerprint_matches_python_and_rejects_unsafe_nodes
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-linux-consumers-20261019/run_transaction_tests.py \
+  tests.system.package_lifecycle.test_candidate_preflight.PackageCandidatePreflightTests.test_candidate_checks_real_selected_sqlite_without_mutating_the_instance \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_one_transaction_completes_two_ordinary_accounts \
+  tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_cancellation_closes_every_prepared_participant
+```
+
+All passed. The two staged-DNF methods were run separately. Ten extraction
+methods and three native owner regressions ran with ASan/UBSan; extraction also
+covered gzip, xz and zstd, corrupted/truncated payloads, unsafe ancestry, ordinary
+account rejection, exact fingerprint matching and absence of script effects.
+The shared C/C++ SHA/fingerprint headers passed the two existing digest checks.
+Scoped Ruff, formatting, structure and diff checks passed. Logs remain under
+`/private/tmp/branespace-linux-consumers-20261019/`, including
+`rpm-stage-sanitized.log`, `rpm-stage-dnf-two-accounts.log`,
+`rpm-stage-dnf-rpm-failure-hold.log` and `rpm-stage-native-regressions-sanitized.log`.
+
+These RPMs and repository metadata are unsigned disposable fixtures; native
+release admission and loaded systemd readback are still substituted. This proves
+staging/lifecycle composition, not authenticated repository acquisition or
+release qualification. Shipping DNF/APT hooks, signed acquisition integration,
+raw local RPM admission, interrupted-update repair and the previously recorded
+remaining lifecycle work still follow. No release artifacts were rebuilt or
+production routes changed.

@@ -37,7 +37,8 @@ def candidate_fixture(resources, operation):
 
     assert os.getuid() == os.geteuid() and os.getuid() in {65534, 10001}
     user = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    home = user / ("candidate-instance-" + resources.parent.name)
+    suffix = (resources / "fixture-instance").read_text()
+    home = user / ("candidate-instance-" + suffix)
 
     def spec(root, selected_home, digest):
         return WebShellLaunchSpec(
@@ -191,7 +192,6 @@ class PackageCandidateFixture(NativePackageFixture):
         self.candidate = self.root / "candidate"
         shutil.copytree(self.application, self.candidate)
         self.home = Path("/nonexistent") / ("candidate-instance-" + self.root.name)
-        self.addCleanup(shutil.rmtree, self.home, True)
         for resources in (self.application, self.candidate):
             runtime = resources / "runtime/bin"
             runtime.mkdir(parents=True, mode=0o755)
@@ -205,9 +205,27 @@ class PackageCandidateFixture(NativePackageFixture):
             )
             wrapper.chmod(0o755)
             (resources / "fixture-mode").write_text("accept")
+            (resources / "fixture-instance").write_text(self.root.name)
         self.probe("prepare")
 
+    def cleanup_instance(self, uid):
+        import pwd
+
+        from branespace.app.runtime.desktop.selection import ServicePaths
+
+        # Only synthetic fixture state: removing the home alone leaves a saved
+        # startup consumer that correctly prevents later updates at the same path.
+        user = Path(pwd.getpwuid(uid).pw_dir)
+        self.assertEqual(user, Path({65534: "/nonexistent", 10001: "/brane-second-user"}[uid]))
+        home = user / ("candidate-instance-" + self.root.name)
+        paths = ServicePaths(home, user, "linux")
+        paths.unit.unlink(missing_ok=True)
+        shutil.rmtree(paths.directory, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
+
     def probe(self, operation, *, uid=65534):
+        if operation == "prepare":
+            self.addCleanup(self.cleanup_instance, uid)
         result = subprocess.run(
             [
                 sys.executable,

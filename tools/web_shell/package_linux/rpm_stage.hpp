@@ -1,0 +1,30 @@
+#ifndef BRANESPACE_RPM_STAGE_HPP
+#define BRANESPACE_RPM_STAGE_HPP
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+namespace branespace::package_linux {
+
+struct RpmStageRequest {
+    std::filesystem::path package, workspace;
+    std::string sha256, name, version, release, architecture;
+    std::uint32_t epoch{};
+};
+
+struct RpmStageResult {
+    std::filesystem::path application;
+    std::string application_sha256;
+};
+
+// Root installer only, before owner preparation. The native manager must supply
+// the authenticated package digest and exact coordinates from its transaction;
+// a checksum supplied beside an arbitrary download is not authentication.
+// Creates a NEW workspace under root-owned protected ancestry. Retains failed
+// attempts, never overwrites installed files, executes scripts or loads Python.
+// RPM's existing native library verifies header/payload integrity; this function
+// does not supply channel/key trust, freshness or application release admission.
+RpmStageResult stage_rpm(const RpmStageRequest &request);
+
+}
+#endif
