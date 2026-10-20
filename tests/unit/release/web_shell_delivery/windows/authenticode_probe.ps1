@@ -17,10 +17,14 @@ $catalog = Join-Path $inputs 'payload.cat'
 $archive = Join-Path $inputs 'application.zip'
 $installer = Join-Path $inputs 'BranespaceInstaller.exe'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-$result = [ordered]@{ qualified=$false; passed=$false; checks=@(); certificate_removed=$false }
+$result = [ordered]@{ qualified=$false; passed=$false; stage='starting'; checks=@(); certificate_removed=$false }
 $certificate = $null
 $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'CurrentUser')
 $store.Open('ReadWrite')
+function Stage([string]$name) {
+    $script:result.stage = $name
+    Write-Host ("stage: " + $name)
+}
 function Record([string]$name) {
     $script:result.checks += $name
     Write-Host $name
@@ -51,14 +55,17 @@ function SignCatalog {
     $null = Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $catalog -Certificate $certificate -HashAlgorithm SHA256
 }
 try {
+    Stage 'compile-inert-fixture'
     $source = Join-Path $work 'Inert.cs'
     [IO.File]::WriteAllText($source, 'public class Inert { public static int Main() { return 91; } }', $utf8)
     $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
     & $compiler /nologo /target:exe /platform:x64 "/out:$installer" $source
     if ($LASTEXITCODE -ne 0) { throw 'Inert fixture compiler failed.' }
     $unsignedInstaller = [IO.File]::ReadAllBytes($installer)
+    Stage 'create-disposable-signing-key'
     $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=Branespace disposable ' + [Guid]::NewGuid()) `
         -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -HashAlgorithm SHA256
+    Stage 'sign-inert-installer'
     $null = Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $installer -Certificate $certificate -HashAlgorithm SHA256
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $pin = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-', '').ToLowerInvariant() }
@@ -75,10 +82,15 @@ try {
         ExpectedArchiveBytes=$document.archive_bytes; AllowedSignerSha256=@($pin)
     }
     $null = Microsoft.PowerShell.Security\New-FileCatalog -Path $manifest -CatalogFilePath $catalog -CatalogVersion 2
+    Stage 'verify-unsigned-catalog'
     Reject 'unsigned-catalog-rejected' { & $verify @selected } 'Native Authenticode verification failed'
+    Stage 'sign-disposable-catalog'
     SignCatalog
+    Stage 'verify-untrusted-signature'
     Reject 'pinned-but-untrusted-signer-rejected' { & $verify @selected } 'Native Authenticode verification failed'
+    Stage 'trust-disposable-certificate'
     $store.Add($certificate)
+    Stage 'verify-trusted-fixture'
     $observed = & $verify @selected
     if ($observed.verified -ne $true -or $observed.qualified -ne $false -or
         $observed.archive_sha256 -cne $document.archive_sha256 -or
@@ -137,6 +149,7 @@ try {
     throw
 } finally {
     if ($null -ne $certificate) {
+        Stage 'remove-disposable-certificate'
         $store.Remove($certificate)
         Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $certificate.Thumbprint) -DeleteKey -Force -Confirm:$false
         $result.certificate_removed = $true
