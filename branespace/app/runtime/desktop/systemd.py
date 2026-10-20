@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import time
 from pathlib import Path
 
-from .files import DesktopServiceError, read_bytes, write_bytes
+from .files import DesktopServiceError, directory, read_bytes, write_bytes
 from .inputs import native_executable
 from .selection import DesktopSelection, ServicePaths, load
 
@@ -86,6 +87,7 @@ def definition(paths: ServicePaths, selection: DesktopSelection) -> bytes:
                 "Restart=on-failure",
                 "RestartSec=10",
                 "TimeoutStopSec=240",
+                "TimeoutStopFailureMode=terminate",
                 "KillMode=mixed",
                 "SendSIGKILL=no",
                 "UMask=0077",
@@ -105,6 +107,35 @@ class SystemdUserService:
     def __init__(self, paths: ServicePaths):
         self.paths = paths
         self.target = paths.unit.name
+
+    def _timeout_mask(self) -> Path:
+        return self.paths.unit.with_name(self.target + ".d") / "10-timeout-abort.conf"
+
+    def _inspect_timeout_mask(self) -> bool:
+        """The sole owned drop-in is empty; it grants no extra command or setting."""
+        mask = self._timeout_mask()
+        try:
+            directory(mask.parent, private=True)
+        except FileNotFoundError:
+            return False
+        if any(path.name != mask.name for path in mask.parent.iterdir()):
+            raise DesktopServiceError("registration_changed")
+        try:
+            raw = read_bytes(mask)
+        except FileNotFoundError:
+            return False
+        if raw:
+            raise DesktopServiceError("registration_changed")
+        return True
+
+    def _require_dropins(self, value: str) -> None:
+        present = self._inspect_timeout_mask()
+        try:
+            paths = shlex.split(value)
+        except ValueError as error:
+            raise DesktopServiceError("registration_changed") from error
+        if paths and (not present or paths != [str(self._timeout_mask())]):
+            raise DesktopServiceError("registration_changed")
 
     def _command(self, program: str, *arguments: str) -> subprocess.CompletedProcess[str]:
         # Connect only to this user's local manager, never an ambient remote bus.
@@ -174,10 +205,10 @@ class SystemdUserService:
         if read_bytes(self.paths.unit) != definition(self.paths, selection):
             raise DesktopServiceError("registration_changed")
         state = self._state()
+        self._require_dropins(state["DropInPaths"])
         if (
             state["LoadState"] != "loaded"
             or state["FragmentPath"] != str(self.paths.unit)
-            or state["DropInPaths"]
             or state["NeedDaemonReload"] != "no"
         ):
             raise DesktopServiceError("registration_changed")
@@ -185,6 +216,13 @@ class SystemdUserService:
     def publish(self, selection: DesktopSelection) -> None:
         _require_launch_inputs(selection)
         self.require_login_profile()
+        # Fedora supplies a global abort-on-timeout drop-in. Mask only that
+        # basename for this instance, preserving our existing shutdown policy.
+        # Other inherited or per-instance drop-ins still fail exact readback.
+        mask = self._timeout_mask()
+        self._inspect_timeout_mask()
+        directory(mask.parent, private=True, create=True)
+        write_bytes(mask, b"")
         write_bytes(self.paths.unit, definition(self.paths, selection))
         self._checked("daemon-reload")
         self.require_definition(selection)
@@ -235,6 +273,7 @@ class SystemdUserService:
             time.sleep(0.1)
 
     def remove(self) -> None:
+        self._inspect_timeout_mask()
         try:
             read_bytes(self.paths.unit)
         except FileNotFoundError:
@@ -248,6 +287,11 @@ class SystemdUserService:
         self._require_disabled()
         if present:
             self.paths.unit.unlink()
+        mask = self._timeout_mask()
+        if self._inspect_timeout_mask():
+            mask.unlink()
+        if mask.parent.exists():
+            mask.parent.rmdir()
         self._checked("daemon-reload")
         self.require_stopped_without_file()
         state = self._state()
@@ -287,11 +331,11 @@ class SystemdUserService:
         else:
             raise DesktopServiceError("registration_changed")
         state = self._state()
-        if (
-            state["LoadState"] not in {"loaded", "not-found"}
-            or state["FragmentPath"] not in {"", str(self.paths.unit)}
-            or state["DropInPaths"]
-        ):
+        self._require_dropins(state["DropInPaths"])
+        if state["LoadState"] not in {"loaded", "not-found"} or state["FragmentPath"] not in {
+            "",
+            str(self.paths.unit),
+        }:
             raise DesktopServiceError("registration_changed")
         if (
             state["ActiveState"] not in {"inactive", "failed"}

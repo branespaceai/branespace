@@ -1,8 +1,8 @@
-"""Native APT update/removal with a running systemd-managed Core/Shell.
+"""Native APT/DNF update/removal with a running systemd-managed Core/Shell.
 
-Run only in a disposable Debian container with systemd as PID 1, UID 10001's
+Run only in a disposable Debian or Fedora container with systemd as PID 1, UID 10001's
 login/user manager, the source at /core and writable /fixture output. Requires
-Python 3.14 with Core dependencies, native build tools, APT and Git templates.
+Python 3.14 with Core dependencies, native build tools, the selected package manager and Git templates.
 The container needs its own writable cgroup namespace and native proc inspection;
 it must have no host mounts, credentials or external network.
 
@@ -13,6 +13,7 @@ The package signature, native hooks, selected SQLite store and systemd are real.
 import base64
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,45 +27,26 @@ if (
     or not Path("/.dockerenv").is_file()
     or os.environ.get("BRANESPACE_DISPOSABLE_SYSTEMD_PACKAGE_TEST") != "1"
 ):
-    raise SystemExit("Use the explicit disposable systemd/APT runner.")
+    raise SystemExit("Use the explicit disposable systemd package runner.")
 
 from tests.system.package_lifecycle.fixtures import NativePackageFixture
 from tests.system.package_managers.test_apt_installed import AptInstalledTransactionTests
+from tests.system.package_managers.test_dnf_installed import DnfInstalledTransactionTests
 from tests.unit.release.web_shell_delivery.test_native_custody_restart import (
     NativeCustodyRestartTests,
 )
 
 
-class Scenario(AptInstalledTransactionTests):
+class ServiceScenario:
     def setUp(self):
         NativePackageFixture.setUp(self)
-        self.workspace = self.root / "apt"
-        self.workspace.mkdir(mode=0o755)
-        self.log = self.workspace / "native.log"
-        self.log.touch()
-        self.arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
-        self.sources = self.workspace / "sources.list"
-        self.sources.touch()
-        for name in ("sources.d", "lists", "cache"):
-            (self.workspace / name).mkdir()
-        self.config = self.workspace / "apt.conf"
-        self.config.write_text(
-            f'Dir::Etc::sourcelist "{self.sources}";\n'
-            f'Dir::Etc::sourceparts "{self.workspace}/sources.d";\n'
-            f'Dir::State::lists "{self.workspace}/lists";\n'
-            f'Dir::Cache "{self.workspace}/cache";\n'
-            'Dir::Cache::pkgcache "";\nDir::Cache::srcpkgcache "";\n'
-            'Acquire::Languages "none";\nAPT::Update::Error-Mode "any";\n'
-            "#clear DPkg::Options;\n"
-        )
-        self.apt = ("apt-get", "-c", str(self.config), "-y")
         for name in ("runtime/bin", "release", "plugins"):
             (self.application / name).mkdir(parents=True)
         wrapper = self.application / "runtime/bin/python3.14"
         wrapper.write_text(
-            "#!/bin/sh\nexec /usr/local/bin/python3.14 -I -B -c '"
+            f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -B -c '"
             'import sys;sys.path.insert(0,"/core");'
-            "from tests.system.package_managers.apt_service_probe import entry;"
+            "from tests.system.package_managers.service_probe import entry;"
             "entry(sys.argv[1],sys.argv[2:])"
             '\' "$0" "$@"\n'
         )
@@ -89,12 +71,12 @@ class Scenario(AptInstalledTransactionTests):
     def owner(self, operation):
         result = subprocess.run(
             [
-                "/usr/local/bin/python3.14",
+                sys.executable,
                 "-I",
                 "-B",
                 "-c",
                 "import sys;sys.path.insert(0,'/core');"
-                "from tests.system.package_managers.apt_service_probe import owner;"
+                "from tests.system.package_managers.service_probe import owner;"
                 "owner(sys.argv[1])",
                 operation,
             ],
@@ -109,9 +91,48 @@ class Scenario(AptInstalledTransactionTests):
         return json.loads(result.stdout) if result.stdout else None
 
 
+class AptScenario(ServiceScenario, AptInstalledTransactionTests):
+    def setUp(self):
+        super().setUp()
+        self.workspace = self.root / "apt"
+        self.workspace.mkdir(mode=0o755)
+        self.log = self.workspace / "native.log"
+        self.log.touch()
+        self.arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+        self.sources = self.workspace / "sources.list"
+        self.sources.touch()
+        for name in ("sources.d", "lists", "cache"):
+            (self.workspace / name).mkdir()
+        self.config = self.workspace / "apt.conf"
+        self.config.write_text(
+            f'Dir::Etc::sourcelist "{self.sources}";\n'
+            f'Dir::Etc::sourceparts "{self.workspace}/sources.d";\n'
+            f'Dir::State::lists "{self.workspace}/lists";\n'
+            f'Dir::Cache "{self.workspace}/cache";\n'
+            'Dir::Cache::pkgcache "";\nDir::Cache::srcpkgcache "";\n'
+            'Acquire::Languages "none";\nAPT::Update::Error-Mode "any";\n'
+            "#clear DPkg::Options;\n"
+        )
+        self.apt = ("apt-get", "-c", str(self.config), "-y")
+
+    def prepare_transaction(self):
+        super().prepare_transaction()
+        return self.apt, "branespace-rd=2"
+
+
+class DnfScenario(ServiceScenario, DnfInstalledTransactionTests):
+    pass
+
+
+if sys.argv[1:] not in (["apt"], ["dnf"]):
+    raise SystemExit("Choose exactly one native package manager: apt or dnf.")
+manager = sys.argv[1]
+Scenario = AptScenario if manager == "apt" else DnfScenario
+
+
 os.umask(0o022)
 case = Scenario()
-report = {"qualified": False, "checks": []}
+report = {"qualified": False, "manager": manager, "checks": []}
 out = Path("/fixture/result.json")
 
 
@@ -126,17 +147,17 @@ try:
     assert os.statvfs("/run").f_flag & os.ST_NOEXEC, "This rehearsal requires noexec /run"
     Scenario.setUpClass()
     case.setUp()
-    case.prepare_transaction()
+    command, candidate = case.prepare_transaction()
     before = case.owner("prepare")
     record("running-native-service", **before)
-    case.run_command(*case.apt, "install", "branespace-rd=2")
+    case.run_command(*command, "install", candidate)
     after = case.owner("verify")
     for field in ("supervisor_pid", "origin", "installation", "control"):
         assert after[field] == before[field], (field, before, after)
     for role, pid in before["children"].items():
         assert after["children"][role] != pid and not Path(f"/proc/{pid}").exists()
     assert not case.pending.exists()
-    record("signed-apt-update-completed", **after)
+    record(f"signed-{manager}-update-completed", **after)
     restarted = case.owner("restart")
     assert (
         restarted["supervisor_pid"] != before["supervisor_pid"]
@@ -146,7 +167,7 @@ try:
     for role, pid in after["children"].items():
         assert restarted["children"][role] != pid and not Path(f"/proc/{pid}").exists()
     record("updated-native-service-restarted", **restarted)
-    case.run_command(*case.apt, "remove", "branespace-rd")
+    case.run_command(*command, "remove", "branespace-rd")
     removed = case.owner("removed")
     assert not case.pending.exists()
     for pid in [restarted["supervisor_pid"], *restarted["children"].values()]:

@@ -301,6 +301,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Known failures and exhausted recovery stop for explicit attention. Registration,
   retry accounting and bounded status are private local operational files, never
   credentials or canonical domain truth. Removing the service retains user data.
+  Linux registration owns one empty, private per-unit `10-timeout-abort.conf`
+  mask so Fedora's global abort-on-stop-timeout override cannot replace the
+  unit's explicit terminate policy. It adds no command or setting and changes no
+  global OS file. Exact native readback admits only that owned empty mask;
+  other drop-ins, unsafe files and changed bytes remain refused. Unregistration
+  removes the owned mask along with the stopped unit.
   Standalone re-registration binds old/new selections at unchanged paths and
   retains storage-checked review; it grants no file replacement or download trust.
   The accepted normal update boundary below coordinates these existing owners

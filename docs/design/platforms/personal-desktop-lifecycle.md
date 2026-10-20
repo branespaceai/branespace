@@ -13557,7 +13557,8 @@ Existing identity, permissions, live-manager and exact-completion checks remain.
 The native stager and package configuration agree on the new fixed path.
 
 The repeatable source scenario is
-`tests/system/package_managers/rehearse_apt_service.py`, with its explicit
+`tests/system/package_managers/rehearse_package_service.py apt` (originally
+`rehearse_apt_service.py`), with its explicit
 release/source probe alongside it. It refuses execution outside an explicitly
 enabled disposable Linux container. The runner uses Debian 13, Python 3.14,
 systemd as PID 1, UID 10001's actual user manager, an isolated writable cgroup
@@ -13567,7 +13568,7 @@ credentials. It asserts `noexec` on `/run`. In that prepared environment:
 ```text
 BRANESPACE_DISPOSABLE_PACKAGE_TEST=1 \
 BRANESPACE_DISPOSABLE_SYSTEMD_PACKAGE_TEST=1 \
-/usr/local/bin/python3.14 -I -B /core/tests/system/package_managers/rehearse_apt_service.py
+/usr/local/bin/python3.14 -I -B /core/tests/system/package_managers/rehearse_package_service.py apt
 ```
 
 The exact host invocation was
@@ -13596,3 +13597,62 @@ lifecycle; it does not qualify a distributed release, browser pairing, actual
 login/reboot, multi-account live-service operation or the other package managers.
 Those integrated workflows and release qualification remain open. No live home,
 compatibility lock, canonical release artifact or public deployment changed.
+
+### R&D checkpoint: live DNF lifecycle and Fedora startup, 2026-10-20
+
+The same source rehearsal now accepts `apt` or `dnf`. Fedora 44's actual systemd
+user manager, libdnf5 plugin and signed repository/RPM completed the running
+instance workflow: update, HTTP readiness, explicit stop/start, then package
+removal. Update retained the supervisor, control socket, installation identity
+and browser origin while replacing both Core and Shell children. Restart used
+the updated installation at that same origin. Removal retired startup and every
+observed process, removed the application and left no pending package hold; the
+selected SQLite identity, seeded canonical event and physical file survived.
+Debian's APT path passed again with the same final source.
+
+The first running Fedora attempt exposed a real startup defect. Its global
+`service.d/10-timeout-abort.conf` changes the stop-timeout action to `abort`, and
+our exact unit inspection rejected that inherited override. Registration now
+owns an empty private file of the same name in the instance unit's drop-in
+directory, masking that one inherited file. The primary unit states
+`TimeoutStopFailureMode=terminate` explicitly and retains `SendSIGKILL=no`.
+No global systemd setting changes. Both real managers reported `terminate` at
+initial startup, after update and after restart. This uses systemd's documented
+[per-unit drop-in precedence](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html).
+
+Only the exact owned empty mask is admitted by native readback. Nonempty,
+foreign, duplicate or malformed drop-in listings, symlinks, mutable files and
+extra directory entries remain refused. Removal deletes only that verified mask
+and its directory, including a retry after the primary unit has already gone.
+The existing current-user service boundary remains unchanged. The shared source
+probe still substitutes release admission, source execution and initial pairing;
+it does not mock systemd, package signatures/hooks, process settlement or storage.
+
+Exact host commands:
+
+```text
+python3 /private/tmp/brane-dnf-running-service-20261020/run.py 6
+python3 /private/tmp/brane-apt-running-service-20261020/run.py 15
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_systemd.SystemdUserServiceTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+The passing reports are `6-result.json` and `15-result.json` in their respective
+temporary directories. Fedora's startup failure remains in `4-result.json` and
+`attempt-4.log`; the earlier PAM failure was a disposable fixture account problem,
+corrected by native account creation before the product check. Both runners used
+isolated containers with no host mounts, credentials or external network, actual
+ordinary-user managers and `noexec` `/run`; both removed their owned containers.
+The focused service class passed 23 tests and the two architecture checks passed.
+Ruff, formatting, affected structural checks and diff validation passed. Review
+covered mask ownership, exact loaded paths, interrupted removal and preservation
+of foreign files. No exhaustive suite ran.
+
+This closes the idle single-account APT and DNF service/package composition
+rehearsal. Actual login/reboot, multi-account live-service and busy-work workflows,
+distributed release inputs and the other platform rehearsals remain unqualified.
+No live home, compatibility lock, canonical release artifact or public deployment
+changed. The overall installation/lifecycle goal remains active in R&D.

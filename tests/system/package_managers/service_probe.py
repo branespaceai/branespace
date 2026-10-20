@@ -1,6 +1,6 @@
 """Release/source fixture seam around real native package and service custody.
 
-Only the dedicated disposable systemd/APT rehearsal imports these entrypoints.
+Only the dedicated disposable systemd package rehearsal imports these entrypoints.
 No service-manager result, runtime settlement or database operation is mocked.
 """
 
@@ -15,7 +15,7 @@ def entry(runtime, args):
 
     sys.path.insert(0, "/core")
     resources = Path(runtime).parents[2]
-    real_python = "/usr/local/bin/python3.14"
+    real_python = sys.executable
     if args[:3] != ["-I", "-B", "-m"]:
         os.execv(real_python, [real_python, *args])
     from branespace.app.runtime.custody import (
@@ -86,7 +86,7 @@ def entry(runtime, args):
                 "-B",
                 "-c",
                 "import sys;sys.path.insert(0,'/core');"
-                "from tests.system.package_managers.apt_service_probe import core;"
+                "from tests.system.package_managers.service_probe import core;"
                 "core(sys.argv[1:])",
                 *command[command.index("--core-child") + 1 :],
             ]
@@ -224,6 +224,7 @@ def owner(operation):
         assert not paths.unit.exists() and not paths.selection.exists() and not paths.state.exists()
         manager = management.manager(paths)
         manager.require_stopped_without_file()
+        assert not manager._timeout_mask().parent.exists()
         manager._require_disabled()
         assert manager._state()["LoadState"] == "not-found"
         selected = select_core_storage(home)
@@ -247,6 +248,10 @@ def owner(operation):
         raise SystemExit("unknown fixture operation")
     metadata = load_installed_runtime_metadata(home)
     manager = management.manager(paths)
+    timeout_mode = manager.command(
+        "show", "--property=TimeoutStopFailureMode", "--value", "--", manager.target
+    )
+    assert timeout_mode.returncode == 0 and timeout_mode.stdout.strip() == "terminate"
     connection = http.client.HTTPConnection("127.0.0.1", metadata.shell_port, timeout=5)
     connection.request("GET", "/api/v1/status")
     reply = connection.getresponse()
@@ -272,6 +277,7 @@ def owner(operation):
                 "control": [control.st_dev, control.st_ino],
                 "http": reply.status,
                 "enabled": True,
+                "stop_timeout_mode": timeout_mode.stdout.strip(),
                 "selected": load(paths).spec.expected_compatibility_record_sha256,
             }
         ),

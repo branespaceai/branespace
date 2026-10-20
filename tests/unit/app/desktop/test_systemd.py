@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import sys
 import unittest
@@ -94,6 +95,107 @@ class RunningRetirementTests(NormalDirectUpdateFixture, unittest.TestCase):
 
 
 class SystemdUserServiceTests(unittest.TestCase):
+    def test_registration_owns_and_retires_its_empty_timeout_mask(self):
+        paths, selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        mask = agent._timeout_mask()
+
+        def native_state():
+            return (
+                state(paths, DropInPaths=shlex.quote(str(mask)))
+                if paths.unit.exists()
+                else state(paths, LoadState="not-found", FragmentPath="")
+            )
+
+        with (
+            patch.object(agent, "require_login_profile"),
+            patch.object(agent, "_state", side_effect=native_state),
+            patch.object(agent, "_checked"),
+            patch.object(agent, "enabled", return_value=True),
+            patch.object(agent, "_require_disabled"),
+        ):
+            agent.publish(selected)
+            self.assertEqual(mask.read_bytes(), b"")
+            self.assertEqual(mask.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(mask.parent.stat().st_mode & 0o777, 0o700)
+            agent.require_definition(selected)
+            agent.remove()
+        self.assertFalse(paths.unit.exists())
+        self.assertFalse(mask.parent.exists())
+
+    def test_only_exact_owned_empty_dropin_is_admitted(self):
+        paths, selected = prepared(self, platform="linux")
+        paths = replace(paths, user_home=paths.user_home / "space user")
+        paths.user_home.mkdir(mode=0o700)
+        paths.prepare()
+        agent = SystemdUserService(paths)
+        mask = agent._timeout_mask()
+        mask.parent.mkdir(mode=0o700)
+        write_bytes(mask, b"")
+        write_bytes(paths.unit, definition(paths, selected))
+        quoted = shlex.quote(str(mask))
+        with patch.object(agent, "_state", return_value=state(paths, DropInPaths=quoted)):
+            agent.require_definition(selected)
+        for value in (
+            quoted + " " + quoted,
+            quoted + " /another/override.conf",
+            "/usr/lib/systemd/user/service.d/10-timeout-abort.conf",
+            '"unterminated',
+        ):
+            with (
+                self.subTest(value=value),
+                patch.object(agent, "_state", return_value=state(paths, DropInPaths=value)),
+                self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+            ):
+                agent.require_definition(selected)
+        write_bytes(mask, b"[Service]\nExecStart=/unreviewed/command\n", replace=True)
+        with (
+            patch.object(agent, "_state", return_value=state(paths, DropInPaths=quoted)),
+            self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+        ):
+            agent.require_definition(selected)
+        mask.unlink()
+        with (
+            patch.object(agent, "_state", return_value=state(paths, DropInPaths=quoted)),
+            self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+        ):
+            agent.require_definition(selected)
+
+    def test_foreign_dropin_files_are_preserved_before_native_mutation(self):
+        paths, selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        mask = agent._timeout_mask()
+        mask.parent.mkdir(mode=0o700)
+        foreign = mask.parent / "other.conf"
+        write_bytes(foreign, b"")
+        for operation in (lambda: agent.publish(selected), agent.remove):
+            with (
+                patch.object(agent, "require_login_profile"),
+                patch.object(agent, "_checked") as changed,
+                self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+            ):
+                operation()
+            changed.assert_not_called()
+            self.assertTrue(foreign.exists())
+        self.assertFalse(paths.unit.exists())
+
+    def test_unsafe_timeout_mask_cannot_be_read_as_owned_empty_data(self):
+        paths, _selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        mask = agent._timeout_mask()
+        mask.parent.mkdir(mode=0o700)
+        outside = paths.directory / "outside-mask"
+        write_bytes(outside, b"")
+        mask.symlink_to(outside)
+        with self.assertRaises((OSError, DesktopServiceError)):
+            agent._require_dropins(shlex.quote(str(mask)))
+        self.assertTrue(outside.exists())
+        mask.unlink()
+        write_bytes(mask, b"")
+        mask.chmod(0o666)
+        with self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"):
+            agent._require_dropins(shlex.quote(str(mask)))
+
     def test_retirement_readiness_never_signals_active_or_foreign_services(self):
         paths, selected = prepared(self, platform="linux")
         write_bytes(paths.unit, definition(paths, selected))
@@ -126,9 +228,20 @@ class SystemdUserServiceTests(unittest.TestCase):
     def test_absent_unit_retirement_retries_disable_and_requires_loaded_state_to_clear(self):
         paths, _selected = prepared(self, platform="linux")
         agent = SystemdUserService(paths)
+        mask = agent._timeout_mask()
+        mask.parent.mkdir(mode=0o700)
+        write_bytes(mask, b"")
         removed = state(paths, LoadState="not-found", FragmentPath="")
         with (
-            patch.object(agent, "_state", side_effect=[state(paths), removed, removed]),
+            patch.object(
+                agent,
+                "_state",
+                side_effect=[
+                    state(paths, DropInPaths=shlex.quote(str(mask))),
+                    removed,
+                    removed,
+                ],
+            ),
             patch.object(
                 agent,
                 "command",
@@ -150,6 +263,7 @@ class SystemdUserServiceTests(unittest.TestCase):
                 call("is-enabled", "--", agent.target),
             ],
         )
+        self.assertFalse(mask.parent.exists())
 
     def test_missing_unit_does_not_allow_cleanup_of_an_active_or_foreign_job(self):
         paths, _selected = prepared(self, platform="linux")
@@ -334,6 +448,7 @@ class SystemdUserServiceTests(unittest.TestCase):
             "StartLimitBurst=3",
             "KillMode=mixed",
             "SendSIGKILL=no",
+            "TimeoutStopFailureMode=terminate",
         ):
             self.assertIn(value, raw)
         for forbidden in ("/bin/sh", "User=", "pair", "storage-setup", "multi-user.target"):
