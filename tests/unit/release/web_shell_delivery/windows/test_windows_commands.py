@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.windows import commands
+from tools.web_shell.windows.preparation import commands
 
 
 class FakeApi:

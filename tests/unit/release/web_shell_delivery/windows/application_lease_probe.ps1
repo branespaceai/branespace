@@ -31,8 +31,11 @@ public static class BranespaceLeaseTestNative {
 }
 '@
 $guardProcess = $null
+$consumerHold = $null
+$consumerAccounts = @()
 $guardShared = Join-Path $env:ProgramFiles ('Branespace guard fixture ' + [guid]::NewGuid().ToString('N'))
 $guardMarker = Join-Path $env:ProgramFiles ('.' + [IO.Path]::GetFileName($guardShared) + '.branespace-update-pending')
+$consumerRegistry = Join-Path $env:ProgramFiles ('.' + [IO.Path]::GetFileName($guardShared) + '.branespace-consumers')
 $guardRetained = $guardShared + '.retained'
 $guardAlias = $guardShared + '.junction'
 function Record([string]$check) {
@@ -85,6 +88,34 @@ function ReadGuardRequest {
         $reader = New-Object IO.StreamReader($stream)
         try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
     } finally { $stream.Dispose() }
+}
+function RunConsumer([string]$operation, [string]$expected, [int]$account=-1, [string]$extra='') {
+    $prefix = Join-Path $work ('consumer-' + [guid]::NewGuid().ToString('N'))
+    $arguments = '{0} "{1}"' -f $operation,$guardShared
+    if ($extra) { $arguments += ' "' + $extra + '"' }
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $consumerExe; $start.Arguments = $arguments
+    $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    if ($account -ge 0) {
+        $start.Domain = '.'; $start.UserName = $consumerAccounts[$account].Name
+        $start.Password = $consumerAccounts[$account].Credential.Password
+        $start.LoadUserProfile = $true
+    }
+    $child = [Diagnostics.Process]::Start($start)
+    $readOutput = $child.StandardOutput.ReadToEndAsync()
+    $readError = $child.StandardError.ReadToEndAsync()
+    try {
+        if (-not $child.WaitForExit(20000)) { $child.Kill(); $null = $child.WaitForExit(5000); throw 'Disposable inventory actor timed out.' }
+        if (-not $readOutput.Wait(2000) -or -not $readError.Wait(2000)) { throw 'Inventory actor output did not settle.' }
+        $output = $readOutput.Result.Trim(); $errors = $readError.Result
+        [IO.File]::WriteAllText($prefix+'.out', $output)
+        [IO.File]::WriteAllText($prefix+'.err', $errors)
+        if ($child.ExitCode -ne 0 -or $output -cnotmatch $expected) {
+            throw ('Inventory {0} actor {1}: exit={2}; reply={3}; diagnostics={4}' -f $operation,$account,$child.ExitCode,$output,$errors)
+        }
+        return $output
+    } finally { $child.Dispose() }
 }
 function StartGuard([string]$application, [string]$intent, [string]$mode='begin') {
     $null = $stopEvent.Reset()
@@ -145,7 +176,8 @@ try {
     $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if ($LASTEXITCODE -ne 0 -or -not $installation -or $installation -is [array]) { throw 'A single native compiler installation is required.' }
     $vcvars = Join-Path $installation 'VC\Auxiliary\Build\vcvars64.bat'
-    $source = (Resolve-Path 'tools/web_shell/windows').Path
+    $source = (Resolve-Path 'tools/web_shell/windows/launchers').Path
+    $custody = (Resolve-Path 'tools/web_shell/windows/custody').Path
     $probe = (Resolve-Path 'tests/unit/release/web_shell_delivery/windows/application_lease_probe.c').Path
     $compile = Join-Path $work 'compile.cmd'
     $bundle = Join-Path $work 'launchers'
@@ -155,14 +187,16 @@ try {
     # deprecation warning is suppressed, not compiler diagnostics in general.
     $commands = @(
         ('@call "{0}" >nul' -f $vcvars),
-        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"{0}" "{1}" "{0}\application_lease.c" advapi32.lib /Fe:"{2}\BranespaceService.exe" /Fo:"{2}\\"' -f $source,$probe,$work),
-        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" "{1}\application_guard_probe.c" "{0}\application_lease.c" advapi32.lib /Fe:"{2}\GuardProbe.exe" /Fo:"{2}\\"' -f $source,$tests,$work),
+        ('@set "BRANESPACE_CUSTODY_SOURCE={0}"' -f $custody),
+        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{1}" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" advapi32.lib /Fe:"{2}\BranespaceService.exe" /Fo:"{2}\\"' -f $source,$probe,$work),
+        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{1}\application_guard_probe.c" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" advapi32.lib /Fe:"{2}\GuardProbe.exe" /Fo:"{2}\\"' -f $source,$tests,$work),
+        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"%BRANESPACE_CUSTODY_SOURCE%" "{0}\consumer_registry_probe.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_registry.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_record.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" advapi32.lib bcrypt.lib /Fe:"{1}\ConsumerProbe.exe" /Fo:"{1}\\"' -f $tests,$work),
         ('@rc /nologo /i"{0}" /fo"{1}\service.res" "{0}\BranespaceService.rc"' -f $source,$bundle),
-        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{0}\BranespaceService.c" "{0}\application_lease.c" "{1}\service.res" advapi32.lib shell32.lib /Fe:"{1}\BranespaceService.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{0}\BranespaceService.c" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" "{1}\service.res" advapi32.lib shell32.lib /Fe:"{1}\BranespaceService.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
         ('@rc /nologo /i"{0}" /fo"{1}\desktop.res" "{0}\Branespace.rc"' -f $source,$bundle),
-        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{0}\Branespace.c" "{0}\application_lease.c" "{1}\desktop.res" advapi32.lib shell32.lib user32.lib /Fe:"{1}\Branespace.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
-        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{1}\quiet_probe.c" user32.lib /Fe:"{2}\QuietProbe.exe" /Fo:"{2}\\"' -f $source,$tests,$bundle),
-        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{1}\quiet_arguments.c" shell32.lib /Fe:"{2}\QuietArguments.exe" /Fo:"{2}\\"' -f $source,$tests,$bundle)
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{0}\Branespace.c" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" "{1}\desktop.res" advapi32.lib shell32.lib user32.lib /Fe:"{1}\Branespace.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{1}\quiet_probe.c" user32.lib /Fe:"{2}\QuietProbe.exe" /Fo:"{2}\\"' -f $source,$tests,$bundle),
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{1}\quiet_arguments.c" shell32.lib /Fe:"{2}\QuietArguments.exe" /Fo:"{2}\\"' -f $source,$tests,$bundle)
     )
     [IO.File]::WriteAllText($compile, (($commands | ForEach-Object {$_ + "`r`n@if errorlevel 1 exit /b 1`r`n"}) -join ''))
     & $env:ComSpec /d /c $compile
@@ -414,6 +448,95 @@ try {
     if ((Get-Item -LiteralPath $guardMarker).Length -ne 0) { throw 'Recovery rewrote a partial record.' }
     Record 'partial-pending-record-remains-held-for-explicit-repair'
 
+    $result.stage = 'shared-consumer-inventory'
+    # The probe remains read/execute-only to the two ordinary test accounts.
+    # They exist only on this explicitly disposable hosted Windows runner.
+    $consumerExe = Join-Path $guardShared 'bin\ConsumerProbe.exe'
+    Copy-Item -LiteralPath (Join-Path $work 'ConsumerProbe.exe') -Destination $consumerExe
+    SetFixtureAccess $consumerExe $true $false
+    # Clear only the partial marker deliberately left by the preceding fixture.
+    Remove-Item -LiteralPath $guardMarker
+    $null = RunConsumer 'codec' '^1$'
+    $null = RunConsumer 'init' '^1$'
+    $null = RunConsumer 'init' '^1$'
+    $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
+    Record 'native-consumer-registry-initializes-with-empty-exact-snapshot'
+    for ($i = 0; $i -lt 2; $i++) {
+        $accountName = 'brn' + [guid]::NewGuid().ToString('N').Substring(0,12)
+        $random = New-Object byte[] 32
+        $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $generator.GetBytes($random) } finally { $generator.Dispose() }
+        $password = ConvertTo-SecureString ('Aa1!' + [Convert]::ToBase64String($random)) -AsPlainText -Force
+        $account = New-LocalUser -Name $accountName -Password $password -AccountNeverExpires -PasswordNeverExpires -Description 'Disposable Branespace inventory R&D'
+        $consumerAccounts += @{
+            Name=$accountName; Sid=$account.SID
+            Credential=(New-Object Management.Automation.PSCredential(('.\'+$accountName),$password))
+        }
+        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account.SID
+    }
+    $null = RunConsumer 'init' '^-1$' 0
+    $null = RunConsumer 'freeze' '^-1$' 0
+    $null = RunConsumer 'create' '^1$' 0
+    $null = RunConsumer 'observe' '^1 preparing$' 0
+    $null = RunConsumer 'freeze' '^-5$'
+    $null = RunConsumer 'create' '^-3$' 0
+    $null = RunConsumer 'activate' '^1$' 0
+    $one = RunConsumer 'freeze' '^1 1 [0-9a-f]{64}$'
+    $null = RunConsumer 'create' '^1$' 1
+    $null = RunConsumer 'activate' '^1$' 1
+    $two = RunConsumer 'freeze' '^1 2 [0-9a-f]{64}$'
+    if ($one.Split(' ')[2] -ceq $two.Split(' ')[2]) { throw 'Inventory digest ignored the second account.' }
+    Record 'two-ordinary-accounts-publish-own-exact-registration-transitions'
+    $null = RunConsumer 'wrong-owner' '^-1$' 1 $consumerAccounts[0].Sid.Value
+    $null = RunConsumer 'other-denied' '^1$' 1 $consumerAccounts[0].Sid.Value
+    $null = RunConsumer 'other-denied' '^1$' 0 $consumerAccounts[1].Sid.Value
+    $null = RunConsumer 'wrong-selection' '^-3$' 0
+    $null = RunConsumer 'observe' '^1 active$' 0
+    $null = RunConsumer 'observe' '^1 active$' 1
+    Record 'native-acls-and-owner-checks-refuse-cross-account-record-access'
+    $null = $stopEvent.Reset()
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $consumerExe
+    $start.Arguments = 'freeze "{0}" "{1}"' -f $guardShared,$eventName
+    $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    $consumerHold = [Diagnostics.Process]::Start($start)
+    $line = $consumerHold.StandardOutput.ReadLineAsync()
+    if (-not $line.Wait(5000) -or $line.Result -cne $two) { throw 'Native inventory freeze did not retain the exact snapshot.' }
+    $null = RunConsumer 'observe' '^-2$' 0
+    $null = RunConsumer 'retire' '^-2$' 1
+    $null = $stopEvent.Set()
+    if (-not $consumerHold.WaitForExit(5000) -or $consumerHold.ExitCode -ne 0) { throw 'Frozen inventory changed before release.' }
+    $consumerHold.Dispose(); $consumerHold = $null
+    Record 'installer-freeze-excludes-registration-changes-until-release'
+    [IO.File]::WriteAllText($guardMarker, 'fixture-pending')
+    SetFixtureAccess $guardMarker $true $false
+    $null = RunConsumer 'observe' '^-4$' 0
+    $null = RunConsumer 'freeze' '^-4$'
+    $null = RunConsumer 'resume' '^1 2 [0-9a-f]{64}$'
+    Remove-Item -LiteralPath $guardMarker
+    Record 'pending-update-blocks-ordinary-inventory-operations'
+    $recordName = $consumerAccounts[0].Sid.Value + '-ai.branespace.desktop.000000000000000000000001'
+    $recordPath = Join-Path $consumerRegistry $recordName
+    [IO.File]::WriteAllText(($recordPath+'.next'), 'partial fixture')
+    $null = RunConsumer 'observe' '^-5$' 0
+    $null = RunConsumer 'freeze' '^-1$'
+    Remove-Item -LiteralPath ($recordPath+'.next')
+    Set-Content -LiteralPath $recordPath -Stream extra -Value 'fixture'
+    $null = RunConsumer 'observe' '^-3$' 0
+    $null = RunConsumer 'freeze' '^-1$'
+    Remove-Item -LiteralPath $recordPath -Stream extra
+    Record 'partial-or-stream-bearing-records-block-inventory-without-repair'
+    $null = RunConsumer 'retire' '^1$' 0
+    $null = RunConsumer 'freeze' '^-5$'
+    $null = RunConsumer 'remove' '^1$' 0
+    $null = RunConsumer 'observe' '^2$' 0
+    $null = RunConsumer 'observe' '^1 active$' 1
+    $null = RunConsumer 'retire' '^1$' 1
+    $null = RunConsumer 'remove' '^1$' 1
+    $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
+    Record 'exact-owner-retirement-preserves-other-account-and-restores-empty-inventory'
+
     $result.stage = 'actual-service-launcher'
     $files = [ordered]@{}
     foreach ($name in @('BranespaceService.exe','QuietProbe.exe','QuietArguments.exe')) {
@@ -463,6 +586,16 @@ try {
         $process.Dispose()
     }
     if ($duplicate -ne [IntPtr]::Zero) { $null = [BranespaceLeaseTestNative]::CloseHandle($duplicate) }
+    if ($null -ne $consumerHold) {
+        if (-not $consumerHold.HasExited) { $consumerHold.Kill(); $null = $consumerHold.WaitForExit(5000) }
+        $consumerHold.Dispose()
+    }
+    foreach ($account in $consumerAccounts) {
+        $actual = Get-LocalUser -SID $account.Sid -ErrorAction SilentlyContinue
+        if ($null -ne $actual -and $actual.Name -ceq $account.Name) { Remove-LocalUser -SID $account.Sid }
+        $account.Credential.Password.Dispose()
+    }
+    if ([IO.Directory]::Exists($consumerRegistry)) { Remove-Item -LiteralPath $consumerRegistry -Recurse -Force }
     $stopEvent.Dispose()
     if ($null -ne $guardProcess) {
         if (-not $guardProcess.HasExited) { $guardProcess.Kill(); $null = $guardProcess.WaitForExit(5000) }

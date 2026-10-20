@@ -1,0 +1,35 @@
+#ifndef BRANESPACE_WINDOWS_CONSUMER_REGISTRY_H
+#define BRANESPACE_WINDOWS_CONSUMER_REGISTRY_H
+#include <windows.h>
+#include <stddef.h>
+
+/* Inert shared package inventory. These facts authorize no instance operation.
+ * Native Windows account ownership proves SID; private homes stay with users. */
+#define BW_CONSUMER_LIMIT 4096
+#define BW_CONSUMER_RECORD_LIMIT 512
+enum bw_consumer_result {
+    BW_CONSUMERS_OK = 1, BW_CONSUMERS_ABSENT = 2,
+    BW_CONSUMERS_UNAVAILABLE = -1, BW_CONSUMERS_BUSY = -2,
+    BW_CONSUMERS_CHANGED = -3, BW_CONSUMERS_UPDATE_PENDING = -4,
+    BW_CONSUMERS_UNSETTLED = -5
+};
+struct bw_consumer {
+    char sid[184], registration[47], installation[37];
+    char selection_sha256[65], definition_sha256[65], state[12];
+};
+typedef struct bw_consumer_snapshot BwConsumerSnapshot;
+int bw_consumer_encode(const struct bw_consumer *record, char raw[BW_CONSUMER_RECORD_LIMIT]);
+int bw_consumer_decode(const char *raw, size_t length, struct bw_consumer *record);
+int bw_consumer_name(const struct bw_consumer *record, wchar_t name[256]);
+int bw_consumer_initialize(const wchar_t *application);
+int bw_consumer_observe(const wchar_t *application, const char *registration, struct bw_consumer *record);
+int bw_consumer_change(const wchar_t *application,
+    const struct bw_consumer *before, const struct bw_consumer *after);
+/* Elevated installer freezes a bounded inventory. Hold it through native update
+ * admission; a snapshot is not proof of settlement and never runs a command. */
+int bw_consumers_freeze(const wchar_t *application, int resume, BwConsumerSnapshot **snapshot);
+const struct bw_consumer *bw_consumers_records(const BwConsumerSnapshot *snapshot, size_t *count);
+const char *bw_consumers_digest(const BwConsumerSnapshot *snapshot);
+int bw_consumers_current(const BwConsumerSnapshot *snapshot);
+void bw_consumers_release(BwConsumerSnapshot *snapshot);
+#endif

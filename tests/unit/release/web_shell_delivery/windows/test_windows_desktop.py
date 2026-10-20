@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from branespace.app.runtime.desktop import files
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.native import desktop_ui as ui
-from tools.web_shell.windows import desktop_entry as entry
+from tools.web_shell.windows.preparation import desktop_entry as entry
 
 
 class WindowsDesktopTests(unittest.TestCase):

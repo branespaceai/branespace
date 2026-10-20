@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
-SOURCE = ROOT / "tools/web_shell/windows"
+SOURCE = ROOT / "tools/web_shell/windows/launchers"
 
 
 class WindowsArgumentEncodingTests(unittest.TestCase):

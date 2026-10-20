@@ -31,7 +31,7 @@ def prepare_desktop(application: Path) -> dict:
         if not raw.startswith(b"MZ"):
             raise ReleaseValidationError("The prepared app is missing a Windows interpreter")
         images[name] = hashlib.sha256(raw).hexdigest()
-    source = Path(__file__).parents[1] / "native/desktop_ui.py"
+    source = Path(__file__).parents[2] / "native/desktop_ui.py"
     contents = read_regular_input(source, label="shared desktop window source")
     text = read_regular_input(source.with_name("desktop_text.json"), label="shared desktop text")
     if not 0 < len(contents) <= 64 * 1024 or not 0 < len(text) <= 64 * 1024:

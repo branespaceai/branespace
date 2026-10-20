@@ -26,6 +26,8 @@ _SOURCES = (
     "BranespaceService.c",
     "application_lease.c",
     "application_lease.h",
+    "application_files.c",
+    "application_files.h",
     "arguments.h",
     "BranespaceService.rc",
     "BranespaceService.manifest",
@@ -173,13 +175,15 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
             "Branespace.c",
             "application_lease.c",
             "application_lease.h",
+            "application_files.c",
+            "application_files.h",
             "arguments.h",
             "desktop_arguments.h",
             "Branespace.rc",
             "Branespace.manifest",
         )
     )
-    source = Path(__file__).resolve().parent
+    source = Path(__file__).resolve().parents[1]
     for path in (workspace, output):
         if path != canonical_absent_output(path, forbidden_roots=(source,)):
             raise ReleaseValidationError(
@@ -188,7 +192,19 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
     if output.is_relative_to(workspace) or workspace.is_relative_to(output):
         raise ReleaseValidationError("Launcher workspace and output must be separate")
     captured = {
-        name: read_regular_input(source / name, label="launcher source") for name in source_names
+        name: read_regular_input(
+            source
+            / (
+                "preparation"
+                if name.endswith(".py")
+                else "custody"
+                if name.startswith("application_")
+                else "launchers"
+            )
+            / name,
+            label="launcher source",
+        )
+        for name in source_names
     }
     if any(len(raw) > 65536 for raw in captured.values()):
         raise ReleaseValidationError("Launcher source exceeds its preparation bound")
@@ -227,6 +243,7 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
                 "-mwindows",
                 stem + ".c",
                 "application_lease.c",
+                "application_files.c",
                 "manifest.o",
                 "-lshell32",
                 "-ladvapi32",

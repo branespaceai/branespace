@@ -3,7 +3,7 @@
 ## Download verification and shared application files
 
 These are R&D components, not a complete PowerShell or Chocolatey installer.
-[Download verification](../delivery/verify_windows.ps1) accepts an explicit
+[Download verification](../../delivery/verify_windows.ps1) accepts an explicit
 version, architecture, compatibility digest, archive digest/size and allowed
 certificate fingerprints supplied by the trusted caller. Its four inputs are
 `payload.json`, `payload.cat`, `application.zip` and `BranespaceInstaller.exe`.
@@ -44,7 +44,7 @@ comes from the OS rather than copying the ambient environment. The complete
 native replacement coordinator remains open; this does not yet enable Windows
 package updates.
 
-The installer-only [native guard](application_guard.h) now acquires exclusive
+The installer-only [native guard](../custody/application_guard.h) now acquires exclusive
 write custody of both entry images before creating a protected pending record.
 Initial installation reserves an absent application path before publication.
 Explicit recovery can rejoin only the exact retained request, including the gap
@@ -75,7 +75,7 @@ exact test task and retained the instance data. Six native task regressions also
 passed, including hidden-task counting and rejection of a duplicate start or
 removal while running.
 
-The [login rehearsal checkpoint](../../../docs/design/platforms/personal-desktop-lifecycle.md#rd-checkpoint-ordinary-windows-sign-in-starts-core-and-shell-2026-10-20)
+The [login rehearsal checkpoint](../../../../docs/design/platforms/personal-desktop-lifecycle.md#rd-checkpoint-ordinary-windows-sign-in-starts-core-and-shell-2026-10-20)
 records the evidence and limits. The fixture used the corrected task script in
 its driver and retained synthetic application-admission and HTML inputs. It did
 not qualify a signed Windows package or exercise a server reboot. The older
@@ -195,7 +195,7 @@ directory. Run from the repository root on the Linux builder with the distributi
 
 ```sh
 mkdir -m 700 /tmp/branespace-launcher-rnd
-python -B -m tools.web_shell.windows.launcher \
+python -B -m tools.web_shell.windows.preparation.launcher \
   --workspace /tmp/branespace-launcher-rnd/build \
   --output /tmp/branespace-launcher-rnd/prepared
 ```
@@ -253,7 +253,7 @@ In a Windows source checkout, prepare a fresh `desktop` directory inside the
 already prepared **private, disposable** application:
 
 ```powershell
-python -B -m tools.web_shell.windows.desktop_entry --application C:\path\to\disposable-app
+python -B -m tools.web_shell.windows.preparation.desktop_entry --application C:\path\to\disposable-app
 & 'C:\path\to\disposable-app\runtime\pythonw.exe' -I -B 'C:\path\to\disposable-app\desktop\desktop_ui.py' --resources 'C:\path\to\disposable-app'
 ```
 
@@ -303,7 +303,7 @@ the window continue to use `python.exe`; startup/task selection is unchanged.
 Prepare this separate executable on the same Linux MinGW builder:
 
 ```sh
-python -B -m tools.web_shell.windows.launcher \
+python -B -m tools.web_shell.windows.preparation.launcher \
   --entrypoint desktop \
   --workspace /tmp/branespace-launcher-rnd/desktop-build \
   --output /tmp/branespace-launcher-rnd/desktop-prepared

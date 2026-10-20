@@ -12,12 +12,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.windows import launcher
+from tools.web_shell.windows.preparation import launcher
 
 IMPORTS = (
     b"DLL Name: KERNEL32.dll\nDLL Name: msvcrt.dll\nDLL Name: SHELL32.dll\nDLL Name: ADVAPI32.dll\n"
 )
-SOURCE = Path(launcher.__file__).parent
+SOURCE = Path(launcher.__file__).parents[1] / "launchers"
 MANIFEST = (SOURCE / "BranespaceService.manifest").read_bytes()
 
 
@@ -187,7 +187,18 @@ class WindowsLauncherPreparationTests(unittest.TestCase):
         self.assertEqual(record["image"]["sha256"], hashlib.sha256(image).hexdigest())
         for name, facts in record["sources"].items():
             captured = (self.workspace / name).read_bytes()
-            self.assertEqual(captured, (SOURCE / name).read_bytes())
+            source = (
+                SOURCE.parent
+                / (
+                    "preparation"
+                    if name.endswith(".py")
+                    else "custody"
+                    if name.startswith("application_")
+                    else "launchers"
+                )
+                / name
+            )
+            self.assertEqual(captured, source.read_bytes())
             self.assertEqual(
                 facts, {"sha256": hashlib.sha256(captured).hexdigest(), "bytes": len(captured)}
             )
