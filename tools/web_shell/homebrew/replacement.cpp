@@ -60,6 +60,17 @@ fs::path replacement_path(const fs::path &candidate, const std::string &update) 
     return candidate.parent_path() / "replacement.app";
 }
 
+void image(const fs::path &source, const fs::path &destination, const char *team,
+    const char *sha256, const std::string &size) {
+    require(destination.is_absolute() && destination.lexically_normal() == destination &&
+        destination.filename() == "release.dmg" && identifier(destination.parent_path().filename().string()) &&
+        branespace_removal_root_path(destination.parent_path().c_str()), "Image capture requires a protected coordinate");
+    require(!size.empty() && size.size() <= 10 && size.front() != '0' &&
+        size.find_first_not_of("0123456789") == std::string::npos, "An exact image size is required");
+    const files::ImagePins pins{team, sha256, std::stoull(size)};
+    files::capture_authenticated_image(source, destination, pins);
+}
+
 std::string stage(const fs::path &source, const fs::path &candidate, const files::ReleasePins &pins) {
     require(candidate.is_absolute() && candidate.lexically_normal() == candidate &&
         candidate.filename() == "application" && identifier(candidate.parent_path().filename().string()) &&
@@ -148,7 +159,11 @@ int branespace_macos_package_update_command(int argc, char **argv) {
         return 126;
     }
     try {
-        if (argc == 11 && std::string(argv[1]) == "--branespace-macos-package-stage") {
+        if (argc == 7 && std::string(argv[1]) == "--branespace-macos-package-image") {
+            image(argv[2], argv[3], argv[4], argv[5], argv[6]);
+            std::cout << "captured\n";
+            return 0;
+        } else if (argc == 11 && std::string(argv[1]) == "--branespace-macos-package-stage") {
             const files::ReleasePins pins{argv[4], argv[5], argv[6], argv[7], argv[8], argv[9], argv[10]};
             std::cout << stage(argv[2], argv[3], pins) << '\n';
             return 0;

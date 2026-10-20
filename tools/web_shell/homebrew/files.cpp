@@ -64,6 +64,14 @@ int copy_progress(int, int, copyfile_state_t, const char *, const char *, void *
 }
 }
 
+void validate_output_parent(const fs::path &path) {
+    require_canonical(path);
+    struct stat parent{};
+    require(!lstat(path.c_str(), &parent) && S_ISDIR(parent.st_mode) &&
+        parent.st_uid == getuid() && !(parent.st_mode & 0022) && no_acl(path.c_str()),
+        "Output directory is not protected");
+}
+
 std::string inspect_tree(const fs::path &path, bool flush) {
     require_canonical(path);
     char digest[65];
@@ -153,10 +161,8 @@ void copy_tree(const fs::path &source, const fs::path &destination, const std::s
     require_canonical(source); require_canonical(destination.parent_path()); separate(source, destination);
     require(destination.is_absolute() && destination.lexically_normal() == destination &&
         !destination.filename().empty(), "Replacement path is invalid");
-    struct stat parent{}, existing{};
-    require(!lstat(destination.parent_path().c_str(), &parent) && S_ISDIR(parent.st_mode) &&
-        parent.st_uid == getuid() && !(parent.st_mode & 0022) && no_acl(destination.parent_path().c_str()),
-        "Replacement directory is not protected");
+    validate_output_parent(destination.parent_path());
+    struct stat existing{};
     require(lstat(destination.c_str(), &existing) && errno == ENOENT, "Replacement output must be new");
     require(!getenv(COPYFILE_DISABLE_VAR), "Native metadata copying must remain enabled");
     require(inspect_tree(source) == expected, "Candidate bytes changed before copying");

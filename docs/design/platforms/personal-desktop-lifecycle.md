@@ -14650,3 +14650,73 @@ missing and noninteractive sudo unavailable. Existing owner requests remain
 pending; no notary submission or privileged install was retried. The installer
 acquisition/capture bridge, Homebrew lifecycle integration and privileged
 rehearsals remain open. No release qualification or publication occurred.
+
+
+### R&D checkpoint — native macOS disk-image capture (2026-10-20)
+
+The native installation owner now accepts
+`--branespace-macos-package-image SOURCE DESTINATION TEAM SHA256 SIZE` for an
+already downloaded local image. `DESTINATION` must be a new `release.dmg` under
+a protected UUID coordinate. This fills the exact-image capture/authentication
+part of the Homebrew handoff; downloading, mounting, elevation and the full
+installer composition remain open. It does not create an instance, choose a
+database, execute candidate code, stop a service or replace an application.
+
+The caller's mutable file is never parsed as a disk image. Native code captures
+its selected size and SHA-256 in 128 KiB chunks into an exclusively created file,
+checks the source descriptor/path identity, flushes the file and parent, and
+makes the completed capture read-only to its owner. It then verifies the pinned
+Developer ID chain/team and `ai.branespace.desktop.diskimage` identifier,
+requires Gatekeeper's typed notarized verdict with platform checks enabled, and
+rechecks the captured bytes. The existing application-delivery bound remains
+2 GiB. The byte loop has a cooperative 120-second budget; it does not promise to
+interrupt an indefinitely blocked filesystem syscall. System verifier children
+retain their existing bounded waits and owned-process cleanup.
+
+A failed capture remains protected for inspection and cannot be silently reused
+or overwritten. No source tree, caller metadata or private instance data is
+copied beyond the explicitly selected image bytes. Output-parent validation is
+shared with the existing native application-copy routine rather than giving the
+image path different write/ACL admission rules. No new kernel API, datastore,
+release manifest, signer or architecture decision is introduced.
+
+Focused checks:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tools.web_shell.homebrew.test_image_capture.ImageCaptureTests \
+  tests.unit.app.desktop.test_bundles.PackageAuthenticationTests \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopWindowLocationTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_application_acquisition_cannot_borrow_plugin_or_installation_authority
+```
+
+Result: **39 passed**, 32.705 seconds, using normal macOS host inspection without
+sudo. The new nine image cases exercise a 16 MiB plus 17 byte stream, exact hashes
+and size, retained digest-failure output, two competing captures, refusal of
+existing entries/links/special inputs/writable or ACL-bearing parents, changed
+captured permissions/bytes and unsigned-image rejection. The complete native CLI
+and AppKit window compile. Existing application-copy and authentication cases
+passed after their shared helper changes.
+
+A separate data-free image rehearsal is retained at
+`/private/tmp/branespace-image-capture-20261020-m8cbm21n/`. The source was the
+previously signed native dummy app (`0.0.0a0`, build 9999, no Branespace runtime or
+private data). The 37,662-byte DMG was signed with the approved Developer ID.
+The exact Developer ID image requirement returned **0**; native capture returned
+**75** and Gatekeeper **3**, with typed verdict `false` and authority
+`Unnotarized Developer ID`. Original/captured hashes match. `intent.json`,
+`result.json`, source/probe hashes and protected per-step logs preserve this
+ordinary-account refusal evidence. No app was executed, image mounted, or
+notarization job submitted. This fixture is not an installable Branespace release
+and must not be published; it can serve the next positive notarization check
+once the existing Keychain-profile request is resolved.
+
+The substantive challenge pass checked caller-file mutability, output overwrite
+races, source type and ownership boundaries, post-verification bytes, failure
+retention, and the separation between image authentication and application or
+private-instance authority. The concurrent and signed-refusal scenarios passed;
+positive notarization and privileged capture remain unproven. Ruff check/format,
+diff and affected-directory structure checks passed. No release qualification,
+dependency repin, Branespace release rebuild or public publication occurred.

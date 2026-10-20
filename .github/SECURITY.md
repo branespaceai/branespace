@@ -626,7 +626,17 @@ Branespace is currently a local-first, same-user, trusted-host system:
   copies only into a new protected candidate coordinate, then verifies the copy
   again. System verifiers have a clean environment, closed inherited descriptors,
   bounded output/waits and owned-child cleanup; candidate code is never executed
-  by staging. Exact archive download/capture remains the installer's responsibility.
+  by staging. A separate native image entry captures a caller-supplied local DMG
+  into a new protected file, using streaming size/digest verification and source
+  identity checks before parsing the image. It flushes the captured bytes, then
+  requires the pinned Developer ID image identity and Gatekeeper notarization,
+  and verifies the retained bytes again. Existing outputs, links, special files,
+  writable/ACL-bearing output parents and changed inputs are refused. Failed or
+  uncertain captures remain private and are not silently reused or removed.
+  Downloading, read-only mounting and installer elevation remain to be composed;
+  image capture itself neither mounts nor executes the image. Ordinary-account
+  capture checks and a real signed-but-unnotarized image refusal have passed;
+  positive notarized-image and privileged capture rehearsals remain pending.
   A native first-install entry consumes that retained candidate, requires an
   absent application and no retained registration/update/removal state, and
   prepares the full replacement before initializing an empty consumer inventory.

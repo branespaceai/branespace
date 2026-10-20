@@ -1,0 +1,226 @@
+"""Native macOS image capture checks; no real app, mount or package installation."""
+
+import hashlib
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+
+
+@unittest.skipUnless(sys.platform == "darwin", "native macOS image capture")
+class ImageCaptureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        NativeApplicationGuardFixture.setUpClass.__func__(cls)
+        root = Path(cls.build.name)
+        source = root / "image-probe.cpp"
+        source.write_text(r"""
+#include "homebrew/authentication.cpp"
+#include <iostream>
+int main(int argc, char **argv) {
+    namespace image = branespace::package_macos;
+    if (argc != 7) return 126;
+    try {
+        const image::ImagePins pins{argv[4], argv[5], std::stoull(argv[6])};
+        if (std::string(argv[1]) == "capture") image::capture_image_bytes(argv[2], argv[3], pins);
+        else if (std::string(argv[1]) == "authenticate") image::capture_authenticated_image(argv[2], argv[3], pins);
+        else if (std::string(argv[1]) == "verify") image::verify_captured_image(argv[3], pins);
+        else return 126;
+        return 0;
+    } catch (const std::exception &) { return 75; }
+}
+""")
+        cls.probe = root / "image-probe"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "clang++",
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-framework",
+                "CoreFoundation",
+                "-I",
+                str(Path(__file__).resolve().parents[1]),
+                str(source),
+                str(root / "files.o"),
+                str(root / "fingerprint.o"),
+                "-o",
+                str(cls.probe),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.source = self.root / "download.dmg"
+        with self.source.open("wb") as stream:
+            for _ in range(16):
+                stream.write(bytes(range(256)) * 4096)
+            stream.write(b"capture boundary!")
+        self.source.chmod(0o600)
+        parent = self.root / "retained"
+        parent.mkdir(mode=0o700)
+        self.target = parent / "release.dmg"
+        self.size = self.source.stat().st_size
+        self.sha = self.digest(self.source)
+
+    @staticmethod
+    def digest(path):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    def arguments(self, mode="capture", *, source=None, sha=None, size=None, team="5CB3KJH4XF"):
+        return [
+            str(self.probe),
+            mode,
+            str(source or self.source),
+            str(self.target),
+            team,
+            sha if sha is not None else self.sha,
+            str(size if size is not None else self.size),
+        ]
+
+    def run_capture(self, mode="capture", *, success=True, **coordinates):
+        result = subprocess.run(
+            self.arguments(mode, **coordinates),
+            capture_output=True,
+            timeout=20,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr), (0 if success else 75, b"", b"")
+        )
+
+    def test_captures_complete_stream_as_a_new_read_only_file(self):
+        self.run_capture()
+        self.assertEqual(self.target.stat().st_size, self.size)
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o400)
+        self.assertEqual(self.target.stat().st_uid, os.getuid())
+        self.assertEqual(self.digest(self.target), self.sha)
+        self.assertEqual(self.digest(self.source), self.sha)
+        self.run_capture("verify")
+        self.assertEqual(
+            sorted(path.name for path in self.target.parent.iterdir()), ["release.dmg"]
+        )
+
+    def test_invalid_pins_and_wrong_size_fail_before_creating_output(self):
+        for values in (
+            {"size": 0},
+            {"size": 2 * 1024**3 + 1},
+            {"size": self.size + 1},
+            {"sha": self.sha.upper()},
+            {"sha": "invalid"},
+            {"team": "invalid"},
+        ):
+            with self.subTest(values=values):
+                self.run_capture(success=False, **values)
+                self.assertFalse(self.target.exists())
+
+    def test_digest_mismatch_retains_private_output_without_reuse(self):
+        self.run_capture(success=False, sha="0" * 64)
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
+        self.assertEqual(self.digest(self.target), self.sha)
+        before = self.target.stat()
+        self.run_capture(success=False)
+        self.assertEqual(self.target.stat().st_ino, before.st_ino)
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o600)
+
+    def test_existing_output_entries_are_never_replaced(self):
+        for kind in ("directory", "file", "dangling_link"):
+            with self.subTest(kind=kind):
+                if kind == "directory":
+                    self.target.mkdir()
+                elif kind == "file":
+                    self.target.write_bytes(b"retained")
+                else:
+                    self.target.symlink_to("missing")
+                inode = self.target.lstat().st_ino
+                self.run_capture(success=False)
+                self.assertEqual(self.target.lstat().st_ino, inode)
+                if kind == "directory":
+                    self.target.rmdir()
+                else:
+                    self.target.unlink()
+
+    def test_links_and_special_source_files_are_not_captured(self):
+        source = self.root / "other"
+        for kind in ("link", "hardlink", "fifo", "directory"):
+            with self.subTest(kind=kind):
+                if kind == "link":
+                    source.symlink_to(self.source)
+                elif kind == "hardlink":
+                    os.link(self.source, source)
+                elif kind == "fifo":
+                    os.mkfifo(source)
+                else:
+                    source.mkdir()
+                self.run_capture(source=source, success=False)
+                self.assertFalse(self.target.exists())
+                if kind == "directory":
+                    source.rmdir()
+                else:
+                    source.unlink()
+
+    def test_writable_or_acl_bearing_output_parent_is_refused(self):
+        self.target.parent.chmod(0o777)
+        try:
+            self.run_capture(success=False)
+            self.assertFalse(self.target.exists())
+        finally:
+            self.target.parent.chmod(0o700)
+        subprocess.run(
+            ["/bin/chmod", "+a", "everyone allow write", str(self.target.parent)],
+            check=True,
+            timeout=5,
+        )
+        try:
+            self.run_capture(success=False)
+            self.assertFalse(self.target.exists())
+        finally:
+            subprocess.run(["/bin/chmod", "-N", str(self.target.parent)], check=True, timeout=5)
+
+    def test_unsigned_image_is_retained_but_cannot_pass_authentication(self):
+        self.run_capture("authenticate", success=False)
+        self.assertEqual(self.digest(self.target), self.sha)
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o400)
+        self.assertEqual(self.digest(self.source), self.sha)
+
+    def test_modified_captured_bytes_or_permissions_fail_reverification(self):
+        self.run_capture()
+        self.target.chmod(0o600)
+        self.run_capture("verify", success=False)
+        with self.target.open("r+b") as stream:
+            stream.write(b"changed")
+        self.target.chmod(0o400)
+        self.run_capture("verify", success=False)
+
+    def test_competing_captures_keep_one_complete_output(self):
+        def settle(process):
+            if process.poll() is None:
+                process.kill()
+            process.communicate(timeout=5)
+
+        processes = []
+        for _ in range(2):
+            process = subprocess.Popen(
+                self.arguments(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env={"PATH": "/usr/bin:/bin"},
+            )
+            self.addCleanup(settle, process)
+            processes.append(process)
+        outcomes = [process.communicate(timeout=20) for process in processes]
+        self.assertEqual(sorted(process.returncode for process in processes), [0, 75], outcomes)
+        self.assertEqual(self.digest(self.target), self.sha)
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o400)
+        self.assertEqual(self.digest(self.source), self.sha)

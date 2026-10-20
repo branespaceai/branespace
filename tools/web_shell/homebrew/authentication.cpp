@@ -133,6 +133,89 @@ std::string read_file(const fs::path &path, std::size_t limit) {
     return result;
 }
 
+bool unchanged_image(const struct stat &left, const struct stat &right) {
+    return left.st_dev == right.st_dev && left.st_ino == right.st_ino && left.st_mode == right.st_mode &&
+        left.st_uid == right.st_uid && left.st_gid == right.st_gid && left.st_nlink == right.st_nlink &&
+        left.st_size == right.st_size && left.st_mtimespec.tv_sec == right.st_mtimespec.tv_sec &&
+        left.st_mtimespec.tv_nsec == right.st_mtimespec.tv_nsec &&
+        left.st_ctimespec.tv_sec == right.st_ctimespec.tv_sec && left.st_ctimespec.tv_nsec == right.st_ctimespec.tv_nsec;
+}
+void validate_image_pins(const ImagePins &pins) {
+    require(pins.team.size() == 10 && pins.team.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos &&
+        pins.sha256.size() == 64 && pins.sha256.find_first_not_of("0123456789abcdef") == std::string::npos &&
+        pins.size > 0 && pins.size <= 2ULL * 1024 * 1024 * 1024, "Exact image coordinates are required");
+}
+struct stat image_facts(int descriptor, const ImagePins &pins) {
+    struct stat value{};
+    require(!fstat(descriptor, &value) && S_ISREG(value.st_mode) && value.st_nlink == 1 &&
+        value.st_size > 0 && static_cast<std::uint64_t>(value.st_size) == pins.size,
+        "Image input differs from the selected size or file type");
+    return value;
+}
+void stream_image(int input, int output, const ImagePins &pins) {
+    brane_sha256 hash; brane_sha256_init(&hash);
+    std::array<char, 128 * 1024> buffer{};
+    std::uint64_t total = 0;
+    auto deadline = milliseconds() + 120000;
+    for (;;) {
+        require(milliseconds() < deadline, "Image capture timed out");
+        auto count = read(input, buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR) continue;
+        require(count >= 0, "Image bytes could not be read");
+        if (!count) break;
+        require(total + static_cast<std::uint64_t>(count) <= pins.size, "Image grew during capture");
+        brane_sha256_update(&hash, buffer.data(), static_cast<std::size_t>(count));
+        for (ssize_t used = 0; output >= 0 && used < count;) {
+            require(milliseconds() < deadline, "Image capture timed out");
+            auto written = write(output, buffer.data() + used, static_cast<std::size_t>(count - used));
+            if (written < 0 && errno == EINTR) continue;
+            require(written > 0, "Image bytes could not be retained");
+            used += written;
+        }
+        total += static_cast<std::uint64_t>(count);
+    }
+    char digest[65]; brane_sha256_hex(&hash, digest);
+    require(total == pins.size && pins.sha256 == digest, "Image bytes differ from the selected release");
+}
+void verify_image_snapshot(int input, const fs::path &path, const struct stat &before) {
+    struct stat after{}, named{};
+    require(!fstat(input, &after) && !lstat(path.c_str(), &named) &&
+        unchanged_image(before, after) && unchanged_image(before, named), "Image input changed during verification");
+}
+void capture_image_bytes(const fs::path &source, const fs::path &destination, const ImagePins &pins) {
+    validate_image_pins(pins);
+    require(source.is_absolute() && source.lexically_normal() == source &&
+        fs::canonical(source.parent_path()) == source.parent_path() && destination.is_absolute() &&
+        destination.lexically_normal() == destination && !destination.filename().empty(),
+        "Image capture requires canonical input and output paths");
+    validate_output_parent(destination.parent_path());
+    Descriptor input(open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    const auto before = image_facts(input.value, pins);
+    Descriptor parent(open(destination.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    Descriptor output(openat(parent.value, destination.filename().c_str(),
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+    // Failure retains a private partial output. Never reuse or remove an
+    // uncertain capture, and never parse the caller's mutable source as a DMG.
+    stream_image(input.value, output.value, pins);
+    verify_image_snapshot(input.value, source, before);
+    require(!fchmod(output.value, 0400) && !fsync(output.value) && !fcntl(output.value, F_FULLFSYNC) &&
+        !fsync(parent.value) && !fcntl(parent.value, F_FULLFSYNC), "Image capture durability is unconfirmed");
+}
+void verify_captured_image(const fs::path &image, const ImagePins &pins) {
+    validate_output_parent(image.parent_path());
+    Descriptor input(open(image.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    const auto before = image_facts(input.value, pins);
+    require(before.st_uid == getuid() && (before.st_mode & 07777) == 0400,
+        "Captured image ownership changed");
+    stream_image(input.value, -1, pins);
+    verify_image_snapshot(input.value, image, before);
+}
+std::string developer_requirement(const std::string &team, const char *identity) {
+    return "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+        "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"" + team +
+        "\" and identifier \"" + identity + "\"";
+}
+
 CFPropertyListRef plist(const std::string &bytes) {
     Property data(CFDataCreate(nullptr, reinterpret_cast<const UInt8 *>(bytes.data()), bytes.size()));
     auto value = CFPropertyListCreateWithData(nullptr, static_cast<CFDataRef>(data.value),
@@ -239,13 +322,21 @@ void assess(const fs::path &application) {
 }
 }
 
+void capture_authenticated_image(const fs::path &source, const fs::path &destination, const ImagePins &pins) {
+    capture_image_bytes(source, destination, pins);
+    const auto requirement = developer_requirement(pins.team, "ai.branespace.desktop.diskimage");
+    command({"/usr/bin/codesign", "--verify", "--strict", "-R", requirement, destination.string()});
+    require(command({"/usr/sbin/spctl", "--status"}) == "assessments enabled\n", "Gatekeeper must remain enabled");
+    notarized_result(command({"/usr/sbin/spctl", "--assess", "--ignore-cache", "--no-cache", "--raw",
+        "--type", "open", "--context", "context:primary-signature", destination.string()}));
+    verify_captured_image(destination, pins);
+}
+
 std::string authenticate_application(const fs::path &application, const ReleasePins &pins) {
     validate_pins(pins);
     host_support(pins);
     const auto before = inspect_tree(application);
-    std::string requirement = "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
-        "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"" + pins.team +
-        "\" and identifier \"ai.branespace.desktop\"";
+    const auto requirement = developer_requirement(pins.team, "ai.branespace.desktop");
     command({"/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", requirement, application.string()});
     coordinates(application, pins);
     assess(application);

@@ -7,6 +7,8 @@ namespace branespace::package_macos {
 // Native macOS byte operations. The caller authenticates the release and retains
 // ManagerSession's live all-owner hold before calling exchange. Neither copying
 // nor comparing bytes grants package or private-instance authority.
+// Output parents must be canonical, current-owner directories without write grants to others.
+void validate_output_parent(const std::filesystem::path &);
 std::string inspect_tree(const std::filesystem::path &path, bool flush = false);
 void validate_update_paths(const std::filesystem::path &application, const std::filesystem::path &candidate,
     const std::filesystem::path &replacement);
