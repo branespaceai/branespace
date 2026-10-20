@@ -16033,3 +16033,62 @@ contains the exact token setup and workflow commands. Homebrew's supported
 upgrade/uninstall gap, the proposed Windows distribution boundary, application
 release signing/delivery automation and final qualification remain separate open
 work. This checkpoint is implementation evidence, not release readiness.
+
+
+### Credentialed staging deployment checkpoint — R&D, 2026-10-20
+
+The owner supplied the separate GitHub staging credential. All four existing
+staging Workers now deploy successfully through the private workflow at Web
+source `d5354f1db1d278dedbc67d21420fc1773345452b`. The owner's landing-copy changes
+from `04e0294` are included; the main Web checkout remains untouched. This closes
+the credentialed hosted-deployment follow-up in the previous checkpoint.
+
+The first Site run,
+[39486172200](https://github.com/branespaceai/branespace_web/actions/runs/39486172200),
+uploaded and activated the new application, then failed when Wrangler 4.125.0's
+combined deployment command requested account-wide `workers/subdomain` metadata.
+The token was sufficient for the selected Worker but did not grant that wider
+operation. Read-only reconciliation confirmed the live HTML matched the prepared
+bundle and the previous/current version's download-catalog digests matched.
+The failed receipt and logs remain under
+`/private/tmp/brane-staging-live-site-failure-39486172200`; the reconciliation is
+`/private/tmp/brane-staging-site-reconciliation-20261020.json`. No blind retry or
+rollback was used, and the credential scope was not expanded.
+
+The corrected operator uses supported per-Worker version upload and activation.
+It records the returned UUID, validates that version's source tag and bindings,
+checks that the active deployment and download catalog stayed unchanged during
+upload, then activates that exact UUID at 100%. Postchecks verify the selected
+version and live page. Existing workers.dev access, disabled version previews
+and exact cron schedules are checked before and after; the operator does not
+replace those triggers. Receipts retain the prior deployment, known uploaded
+version and catalog digest, including after a failed or uncertain operation.
+
+Verification on that source:
+
+- `npm run test:staging`: **32 passed**, 0.176 seconds. Added coverage includes
+  exact version selection, concurrent deployment/catalog changes, source-tag
+  drift, lost upload/activation responses and refusal to enable previews or
+  change schedules.
+- Real portable `wrangler versions upload --dry-run` succeeded for Site, Docs,
+  Registry and ID. The first local Docs attempt lacked sandbox permission for
+  its worktree cache; the same dry-run passed with that filesystem access.
+- Full private Web regression
+  [39487499577](https://github.com/branespaceai/branespace_web/actions/runs/39487499577)
+  passed before deployment. YAML parsing, source syntax and `git diff --check`
+  also passed.
+- Hosted deployment and postchecks passed for
+  [Site 39488045326](https://github.com/branespaceai/branespace_web/actions/runs/39488045326),
+  [Docs 39488317977](https://github.com/branespaceai/branespace_web/actions/runs/39488317977),
+  [Registry 39488334849](https://github.com/branespaceai/branespace_web/actions/runs/39488334849)
+  and [ID 39488356974](https://github.com/branespaceai/branespace_web/actions/runs/39488356974).
+  The four receipts, exact active version IDs and public smoke checks are retained
+  under `/private/tmp/brane-staging-live-20261020`. Site's existing catalog was
+  preserved; ID discovery retained its staging issuer.
+
+These are private staging/R&D results. The operator supplies no application
+signing keys, performs no database migrations or application-package promotion,
+and does not deploy the Registry signer or production Workers. The broader goal
+remains open: the supported Homebrew upgrade/uninstall gap, proposed Windows
+application-distribution boundary, remaining application-release orchestration
+and explicit release qualification are not resolved by this web deployment.
