@@ -15798,3 +15798,37 @@ snapshot; other probe calls retain 15 seconds. No runtime deadline, permission,
 database admission or update behavior changed. The failed log is retained at
 `/private/tmp/branespace-macos-ci-39465847883-x64.log`; a subsequent hosted native
 run is needed to validate the revised fixture budget.
+
+
+### R&D checkpoint: current private CI state, 2026-10-20
+
+Core source `424094b19139d7eadb727f7231da935b45926af4`, run
+[39467287741](https://github.com/branespaceai/branespace/actions/runs/39467287741),
+passed source policy, four Shell shards, Windows native checks and both APT/DNF
+service-lifecycle jobs. The Intel job passed all 29 package/notarization/CLI
+checks in 2.604 seconds, then passed its first ten native lifecycle cases,
+including the previously timing-out fixture preparation. It was cancelled at the
+job-wide limit, not by a failed assertion. Runner setup consumed over five
+minutes before native tests began, including a recorded PyPI DNS resolution
+failure. Its complete log is retained at
+`/private/tmp/branespace-macos-ci-39467287741-x64.log`.
+
+The remaining Intel cases are not claimed as passed on this source. One attempt
+to rerun only that cancelled job was refused by GitHub because the containing
+workflow was still running with its Apple Silicon job queued. Do not repeatedly
+request that rerun while the workflow remains active. After it settles, the
+read-only state should be checked before one targeted retry on unchanged source.
+The earlier fully green native run `39460703347` is evidence for its own source,
+not a replacement for this outstanding check.
+
+Web source `772df9b55608d39067867cf14d758dce62789c8b` completed private run
+[39468092431](https://github.com/branespaceai/branespace_web/actions/runs/39468092431)
+successfully. It includes all four application typechecks/builds, Registry
+fixture checks, 12 catalog and four identity checks, 30 passing ID cases (nine
+PostgreSQL/Docker cases explicitly skipped), and 31 application-delivery cases.
+The restored-code proof passed before its actual original expiry; the longer
+recovery matrix passed within its unchanged 90-second limit when run separately
+from other Worker fixtures. The Web deployment runbook records exact details.
+These jobs carry no signing or deployment credentials. The production launch,
+full provider qualification and the current goal's remaining distribution work
+are still separate.
