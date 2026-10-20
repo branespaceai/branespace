@@ -16,8 +16,16 @@ from tests.integration.substrate.restore.custody import test_restore_intent as i
 @unittest.skipUnless(os.name == "nt", "requires native Windows NTFS custody")
 class WindowsHistoryAnchorTests(intents.RestoreIntentTests):
     restored = anchors.HistoryAnchorTests.restored
-    test_reader_excludes_restore = anchors.HistoryAnchorTests.test_shared_reader_blocks_restore_and_closed_anchor_blocks_old_handle
-    test_partial_publication_stays_closed = anchors.HistoryAnchorTests.test_home_publication_without_anchor_ack_stays_closed_then_settles_same_receipt
+
+    def test_reader_excludes_restore(self):
+        anchors.HistoryAnchorTests.test_shared_reader_blocks_restore_and_closed_anchor_blocks_old_handle(
+            self
+        )
+
+    def test_partial_publication_stays_closed(self):
+        anchors.HistoryAnchorTests.test_home_publication_without_anchor_ack_stays_closed_then_settles_same_receipt(
+            self
+        )
 
     def child(self, *, exclusive):
         code = """

@@ -47,10 +47,14 @@ class RememberedConsentHttpProjectionTests(unittest.TestCase):
             "presenter_session_id": OPAQUE,
         }
         endpoint.remembered_consents.return_value = {
-            "profile_id": ID, "approvals": [record], "next_cursor": None,
+            "profile_id": ID,
+            "approvals": [record],
+            "next_cursor": None,
         }
         endpoint.revoke_remembered_consent.return_value = {
-            **record, "state": "revoked", "revision": 2,
+            **record,
+            "state": "revoked",
+            "revision": 2,
         }
         app = create_asgi_app(services=replace(services(None), function_tool_web_endpoint=endpoint))
         return TestClient(app), endpoint
@@ -71,10 +75,14 @@ class RememberedConsentHttpProjectionTests(unittest.TestCase):
                         headers=HEADERS,
                     )
                     self.assertEqual(revoked.status_code, 200, revoked.text)
-                    self.assertEqual(revoked.json(), {**consent(digest), "state": "revoked", "revision": 2})
+                    self.assertEqual(
+                        revoked.json(), {**consent(digest), "state": "revoked", "revision": 2}
+                    )
                     endpoint.revoke_remembered_consent.assert_called_once_with(
                         **endpoint.require_surface.return_value,
-                        profile_id=ID, consent_id=OPAQUE, expected_revision=1,
+                        profile_id=ID,
+                        consent_id=OPAQUE,
+                        expected_revision=1,
                     )
 
     def test_nullable_does_not_admit_malformed_connection_commitments(self):
@@ -86,7 +94,8 @@ class RememberedConsentHttpProjectionTests(unittest.TestCase):
                     self.assertEqual(listed.status_code, 503, listed.text)
                     revoked = client.post(
                         ROOT + "/" + OPAQUE + "/revoke",
-                        json={"profile_id": ID, "expected_revision": 1}, headers=HEADERS,
+                        json={"profile_id": ID, "expected_revision": 1},
+                        headers=HEADERS,
                     )
                     self.assertEqual(revoked.status_code, 503, revoked.text)
                     self.assertNotIn("connection_binding_digest", revoked.text)

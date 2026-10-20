@@ -169,13 +169,22 @@ class PluginSettingsDocumentValidationTests(unittest.TestCase):
 
     def test_presentation_annotations_preserve_constraints_and_absent_defaults(self) -> None:
         schema = {
-            "type": "object", "title": "Example settings", "description": "Module settings",
-            "properties": {"guidance": {
-                "type": "string", "title": "Guidance", "description": "Optional custom text",
-                "minLength": 1, "maxLength": 40, "default": "Declared\ndefault",
-                "x-branespace-ui": "multiline",
-            }},
-            "required": [], "additionalProperties": False,
+            "type": "object",
+            "title": "Example settings",
+            "description": "Module settings",
+            "properties": {
+                "guidance": {
+                    "type": "string",
+                    "title": "Guidance",
+                    "description": "Optional custom text",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "default": "Declared\ndefault",
+                    "x-branespace-ui": "multiline",
+                }
+            },
+            "required": [],
+            "additionalProperties": False,
         }
         original = copy.deepcopy(schema)
         self.assertEqual(validate_plugin_settings_document({}, schema).settings, {})
@@ -206,15 +215,25 @@ class PluginSettingsDocumentValidationTests(unittest.TestCase):
             {"type": "string", "enum": ["a"], "x-branespace-ui": "multiline"},
             {"type": "array", "items": {"type": "string", "x-branespace-ui": "multiline"}},
         ):
-            schema = {"type": "object", "properties": {"value": field},
-                      "required": [], "additionalProperties": False}
+            schema = {
+                "type": "object",
+                "properties": {"value": field},
+                "required": [],
+                "additionalProperties": False,
+            }
             with self.subTest(field=field), self.assertRaises(PluginSettingsValidationError):
                 validate_plugin_settings_document({}, schema)
         with self.assertRaises(PluginSettingsValidationError):
-            validate_plugin_settings_document({}, {
-                "type": "object", "properties": {}, "required": [],
-                "additionalProperties": False, "x-branespace-ui": "multiline",
-            })
+            validate_plugin_settings_document(
+                {},
+                {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": False,
+                    "x-branespace-ui": "multiline",
+                },
+            )
 
     def test_model_selector_presentation_keeps_exact_selector_validation(self) -> None:
         schema = memory_settings_schema()
@@ -238,10 +257,12 @@ class PluginSettingsDocumentValidationTests(unittest.TestCase):
         from branespace.kernel.domain.extensions.plugin_settings import (
             PLUGIN_SETTINGS_INSTANCE_VALIDATION_BUDGET,
         )
+
         with self.assertRaises(CapabilityContractDeclarationValidationError):
             validate_capability_contract_instance(
                 {"type": "string", "title": "Text", "x-branespace-ui": "multiline"},
-                "value", budget=PLUGIN_SETTINGS_INSTANCE_VALIDATION_BUDGET,
+                "value",
+                budget=PLUGIN_SETTINGS_INSTANCE_VALIDATION_BUDGET,
             )
 
     def test_null_annotation_is_malformed_not_absent(self) -> None:

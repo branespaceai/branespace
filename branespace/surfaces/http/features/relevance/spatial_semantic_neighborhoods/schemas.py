@@ -183,7 +183,8 @@ class SpatialSemanticNeighborhoodPageResponse(BaseModel):
                     score=edge.score,
                     rank=edge.rank,
                     score_details=(
-                        None if edge.score_details is None
+                        None
+                        if edge.score_details is None
                         else RelevanceScoreDetailsResponse.model_validate(dict(edge.score_details))
                     ),
                 )

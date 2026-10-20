@@ -167,10 +167,12 @@ class RoutingProfileFields:
         if (
             event is None
             or event.source != ROUTING_PROFILE_EVENT_SOURCE
-            or event.event_type not in {
+            or event.event_type
+            not in {
                 ROUTING_PROFILE_EVENT_PREFIX + kind for kind in ("created", "replaced", "deleted")
             }
-            or set(payload) != {"family", "profile_id", "previous_revision", "command_origin", "record"}
+            or set(payload)
+            != {"family", "profile_id", "previous_revision", "command_origin", "record"}
             or payload["family"] != ROUTING_PROFILE_FAMILY
             or payload["profile_id"] != record.profile_id
             or payload["record"] != record.payload

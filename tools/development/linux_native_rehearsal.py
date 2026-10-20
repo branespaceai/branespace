@@ -60,14 +60,18 @@ def _relative_directory(root: Path, value: str) -> Path:
 def _plugin_data_file(root: Path, value: str) -> Path:
     relative = PurePosixPath(value)
     if (
-        relative.is_absolute() or not value or relative.as_posix() != value
+        relative.is_absolute()
+        or not value
+        or relative.as_posix() != value
         or any(part.startswith(".") for part in relative.parts)
         or not (
             relative.suffix in {".sql", ".mjs"}
             or relative.name in {"package.json", "package-lock.json", "pyproject.toml"}
         )
     ):
-        raise ValueError("plugin data must be an explicit SQL/JavaScript source or package manifest")
+        raise ValueError(
+            "plugin data must be an explicit SQL/JavaScript source or package manifest"
+        )
     source = root / value
     if source.resolve(strict=True) != source or not source.is_file():
         raise ValueError("plugin data source cannot traverse links or leave its selected root")
@@ -120,7 +124,11 @@ def container_command(args, *, docker: str, image_id: str, purelib: str, name: s
         mount(core / directory, f"/core/{directory}")
     # Repository-owned fixtures resolve their root through this exact source
     # helper and inert markers; do not mount the entire checkout or tools tree.
-    for source in ("tools/repository/repository_paths.py", "pyproject.toml", "docs/vision/VISION.md"):
+    for source in (
+        "tools/repository/repository_paths.py",
+        "pyproject.toml",
+        "docs/vision/VISION.md",
+    ):
         mount(core / source, f"/core/{source}")
     # Isolated Core workers ignore parent sys.path. This is a read-only source
     # rehearsal import, not an installed artifact or qualification claim.
@@ -187,7 +195,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plugin-root", type=Path)
     parser.add_argument("--plugin-import-root")
     parser.add_argument(
-        "--plugin-data-file", action="append", default=[],
+        "--plugin-data-file",
+        action="append",
+        default=[],
         help="explicit relative .sql/.mjs, package manifest or pyproject.toml source; at most 32 files",
     )
     parser.add_argument("--test-root")

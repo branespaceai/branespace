@@ -172,9 +172,7 @@ def _fixed_web_plan() -> SequentialComputerOperationApprovalPlan:
 
 class SequentialComputerOperationApprovalTests(unittest.TestCase):
     def test_per_operation_approval_accepts_the_42nd_exact_allowance(self) -> None:
-        scope = SequentialRunDelegationScope(
-            {**_delegation().scope.payload, "allowance_total": 42}
-        )
+        scope = SequentialRunDelegationScope({**_delegation().scope.payload, "allowance_total": 42})
         delegation = new_active_sequential_run_delegation(scope)
         for ordinal in range(1, 42):
             operation_id = _id(1000 + ordinal)
@@ -204,8 +202,11 @@ class SequentialComputerOperationApprovalTests(unittest.TestCase):
             transitioned_at="2026-07-26T12:02:00Z",
         )
         validate_sequential_computer_operation_approval_for_t1(
-            approved, packet=packet, delegation=delegation,
-            challenge_token=_TOKEN, observed_at="2026-07-26T12:03:00Z",
+            approved,
+            packet=packet,
+            delegation=delegation,
+            challenge_token=_TOKEN,
+            observed_at="2026-07-26T12:03:00Z",
         )
         consumed = consume_sequential_computer_operation_approval(
             approved, transitioned_at="2026-07-26T12:03:00Z"

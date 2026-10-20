@@ -140,7 +140,8 @@ def _surface_authority_scope(
             or surface.presenter_id != REMOTE_RUN_PRESENTER_ID
             or surface.approval_method != REMOTE_RUN_APPROVAL_METHOD
             or surface.presenter_session_id != surface.remote.session.presenter_session_id
-            or surface.presenter_registry is not None or surface.shell_origin is not None
+            or surface.presenter_registry is not None
+            or surface.shell_origin is not None
         ):
             raise ValueError("remote preparation surface is unavailable.")
         surface.remote.require_current()
@@ -165,7 +166,10 @@ def _resolve_presenter_session(
 ) -> WebShellPresenterSessionBinding | None:
     if surface.remote is not None:
         _surface_authority_scope(surface, app_home=surface.remote.home)
-        if surface.remote.route.host_generation != mounted_runtime.computer_resources.host_generation_id:
+        if (
+            surface.remote.route.host_generation
+            != mounted_runtime.computer_resources.host_generation_id
+        ):
             raise ValueError("remote presenter generation changed.")
         return surface.remote.require_current()
     if surface.presenter_session_id is None:

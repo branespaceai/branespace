@@ -32,4 +32,3 @@ def run_local_uvicorn(
         server.run()
     if not server.started:
         raise SystemExit(1)
-

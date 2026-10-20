@@ -40,22 +40,39 @@ class PluginRegistryCliTests(LocalCliTestCase):
             ("acquisition-probe", "probe_acquisition", []),
             ("trust", "trust_acquisition", ["--expected-root-sha256", "d" * 64]),
             ("install", "acquire_plugin", ["ai.branespace.skill.github", "--version", "0.1.0"]),
-            ("reconcile-install", "reconcile_install", ["ai.branespace.skill.github", "--version", "0.1.0"]),
+            (
+                "reconcile-install",
+                "reconcile_install",
+                ["ai.branespace.skill.github", "--version", "0.1.0"],
+            ),
         ):
-            with self.subTest(leaf=leaf), patch(
-                "branespace.app.services.extensions.registry_acquisition.commands." + operation,
-                return_value={"source_id": SOURCE_ID, "state": "installed"},
-            ) as command:
-                code, stdout, stderr = self.run_cli([
-                    "plugin-registries", leaf, SOURCE_ID, "--expected-revision", REVISION,
-                    "--home", "/tmp/explicit-acquisition-cli-home", *extra,
-                ])
+            with (
+                self.subTest(leaf=leaf),
+                patch(
+                    "branespace.app.services.extensions.registry_acquisition.commands." + operation,
+                    return_value={"source_id": SOURCE_ID, "state": "installed"},
+                ) as command,
+            ):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "plugin-registries",
+                        leaf,
+                        SOURCE_ID,
+                        "--expected-revision",
+                        REVISION,
+                        "--home",
+                        "/tmp/explicit-acquisition-cli-home",
+                        *extra,
+                    ]
+                )
                 self.assertEqual(code, 0, stderr)
                 self.assertIn(SOURCE_ID, stdout)
                 self.assertEqual(command.call_count, 1)
                 self.assertEqual(command.call_args.kwargs["command_origin"], "local.cli")
                 self.assertEqual(command.call_args.kwargs["expected_revision"], REVISION)
-                self.assertEqual(command.call_args.kwargs["home"], Path("/tmp/explicit-acquisition-cli-home"))
+                self.assertEqual(
+                    command.call_args.kwargs["home"], Path("/tmp/explicit-acquisition-cli-home")
+                )
 
     def test_real_list_reads_initialized_local_state_without_network_egress(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

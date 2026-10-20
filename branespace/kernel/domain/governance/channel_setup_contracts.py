@@ -33,7 +33,9 @@ CHANNEL_SETUP_RISKS = MappingProxyType(
 
 def _object(**properties):
     return {
-        "type": "object", "properties": properties, "required": list(properties),
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
         "additionalProperties": False,
     }
 
@@ -57,73 +59,115 @@ _COMMON = (
 
 def _package(name, request, response, semantics):
     return CapabilityContractPackage(
-        name + ".v1", name,
+        name + ".v1",
+        name,
         CapabilityContractSemanticProfile(
-            name + ".semantics.v1", CAPABILITY_CONTRACT_SEMANTIC_MEDIA_TYPE,
+            name + ".semantics.v1",
+            CAPABILITY_CONTRACT_SEMANTIC_MEDIA_TYPE,
             _COMMON + "\n\n" + semantics,
         ),
         CapabilityContractSchema(
-            name + ".request.v1", CAPABILITY_CONTRACT_SCHEMA_LANGUAGE, request,
+            name + ".request.v1",
+            CAPABILITY_CONTRACT_SCHEMA_LANGUAGE,
+            request,
         ),
         CapabilityContractSchema(
-            name + ".response.v1", CAPABILITY_CONTRACT_SCHEMA_LANGUAGE, response,
+            name + ".response.v1",
+            CAPABILITY_CONTRACT_SCHEMA_LANGUAGE,
+            response,
         ),
     )
 
 
-CHANNEL_SETUP_CONTRACTS = MappingProxyType({
-    CHANNEL_SETUP_INSPECT_CAPABILITY: _package(
-        CHANNEL_SETUP_INSPECT_CAPABILITY, _object(schema_version=_VERSION),
-        _object(
-            schema_version=_VERSION, supported={"type": "boolean"},
-            helper_state={"type": "string", "enum": [
-                "missing", "identified", "incompatible", "unavailable",
-            ]},
-            settings_json=_SETTINGS,
-            checks={"type": "array", "minItems": 0, "maxItems": 16, "items": _object(
-                id=_string(64), title=_string(128),
-                state={"type": "string", "enum": [
-                    "ready", "action_required", "unknown", "unavailable",
-                ]}, detail=_string(2048),
-            )},
-            actions={"type": "array", "minItems": 0, "maxItems": 16, "items": _object(
-                id=_string(64), title=_string(128), description=_string(2048),
-                available={"type": "boolean"},
-            )},
-            message=_string(2048),
+CHANNEL_SETUP_CONTRACTS = MappingProxyType(
+    {
+        CHANNEL_SETUP_INSPECT_CAPABILITY: _package(
+            CHANNEL_SETUP_INSPECT_CAPABILITY,
+            _object(schema_version=_VERSION),
+            _object(
+                schema_version=_VERSION,
+                supported={"type": "boolean"},
+                helper_state={
+                    "type": "string",
+                    "enum": [
+                        "missing",
+                        "identified",
+                        "incompatible",
+                        "unavailable",
+                    ],
+                },
+                settings_json=_SETTINGS,
+                checks={
+                    "type": "array",
+                    "minItems": 0,
+                    "maxItems": 16,
+                    "items": _object(
+                        id=_string(64),
+                        title=_string(128),
+                        state={
+                            "type": "string",
+                            "enum": [
+                                "ready",
+                                "action_required",
+                                "unknown",
+                                "unavailable",
+                            ],
+                        },
+                        detail=_string(2048),
+                    ),
+                },
+                actions={
+                    "type": "array",
+                    "minItems": 0,
+                    "maxItems": 16,
+                    "items": _object(
+                        id=_string(64),
+                        title=_string(128),
+                        description=_string(2048),
+                        available={"type": "boolean"},
+                    ),
+                },
+                message=_string(2048),
+            ),
+            "Low-risk inspection may identify platform, a helper file and its digest, and "
+            "non-prompting permission hints. It must not run the messaging helper, inspect "
+            "the inbox or chat metadata, prompt the OS, install software or send a message. "
+            "An identified helper is not proof of protocol compatibility or permission. "
+            "Actions describe the provider's finite fixed setup operations, not a command bus.",
         ),
-        "Low-risk inspection may identify platform, a helper file and its digest, and "
-        "non-prompting permission hints. It must not run the messaging helper, inspect "
-        "the inbox or chat metadata, prompt the OS, install software or send a message. "
-        "An identified helper is not proof of protocol compatibility or permission. "
-        "Actions describe the provider's finite fixed setup operations, not a command bus.",
-    ),
-    CHANNEL_SETUP_ACTION_CAPABILITY: _package(
-        CHANNEL_SETUP_ACTION_CAPABILITY,
-        _object(schema_version=_VERSION, action_id=_string(64), settings_json=_SETTINGS),
-        _object(
-            schema_version=_VERSION,
-            state={"type": "string", "enum": ["completed", "failed", "outcome_unknown"]},
-            reason_code=_string(128), message=_string(2048),
+        CHANNEL_SETUP_ACTION_CAPABILITY: _package(
+            CHANNEL_SETUP_ACTION_CAPABILITY,
+            _object(schema_version=_VERSION, action_id=_string(64), settings_json=_SETTINGS),
+            _object(
+                schema_version=_VERSION,
+                state={"type": "string", "enum": ["completed", "failed", "outcome_unknown"]},
+                reason_code=_string(128),
+                message=_string(2048),
+            ),
+            "Critical-risk native setup requires explicit local review of the exact fixed "
+            "action and current registered grant on every dispatch. The provider accepts only "
+            "its finite action IDs; no arbitrary path, URL, script, package, recipient or "
+            "arguments. Each action is bounded to at most 240 seconds with bounded output. "
+            "Installation is explicit and never silently updates or replaces a helper. "
+            "Opening OS settings or requesting permission does not grant Core authority. "
+            "No sudo, OS protection bypass, TCC database mutation, login service, listener "
+            "or message send is permitted. Uncertain effects remain outcome_unknown and "
+            "are never automatically retried. Raw subprocess output must not be returned.",
         ),
-        "Critical-risk native setup requires explicit local review of the exact fixed "
-        "action and current registered grant on every dispatch. The provider accepts only "
-        "its finite action IDs; no arbitrary path, URL, script, package, recipient or "
-        "arguments. Each action is bounded to at most 240 seconds with bounded output. "
-        "Installation is explicit and never silently updates or replaces a helper. "
-        "Opening OS settings or requesting permission does not grant Core authority. "
-        "No sudo, OS protection bypass, TCC database mutation, login service, listener "
-        "or message send is permitted. Uncertain effects remain outcome_unknown and "
-        "are never automatically retried. Raw subprocess output must not be returned.",
-    ),
-})
-CHANNEL_SETUP_CONTRACT_DIGESTS = MappingProxyType({
-    name: capability_contract_digest(steward_plugin_id=CHANNEL_CONTRACT_STEWARD, package=value)
-    for name, value in CHANNEL_SETUP_CONTRACTS.items()
-})
+    }
+)
+CHANNEL_SETUP_CONTRACT_DIGESTS = MappingProxyType(
+    {
+        name: capability_contract_digest(steward_plugin_id=CHANNEL_CONTRACT_STEWARD, package=value)
+        for name, value in CHANNEL_SETUP_CONTRACTS.items()
+    }
+)
 _BUDGET = CapabilityContractInstanceValidationBudget(
-    max_depth=6, max_nodes=512, max_string_utf8_bytes=100_000,
-    max_array_items=16, max_integer_bits=64,
+    max_depth=6,
+    max_nodes=512,
+    max_string_utf8_bytes=100_000,
+    max_array_items=16,
+    max_integer_bits=64,
 )
 
 

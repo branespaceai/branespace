@@ -112,7 +112,8 @@ class LocalSequentialComputerOperationApprovalPresenter:
 
 def render_sequential_computer_operation_approval(
     packet: SequentialComputerOperationApprovalPacket,
-    *, include_phrase=True,
+    *,
+    include_phrase=True,
 ) -> tuple[bytes, bytes]:
     """Render every safe plan scalar and the exact ``execute`` phrase."""
 
@@ -169,7 +170,9 @@ def render_sequential_computer_operation_approval(
         )
     )
     if include_phrase:
-        lines.append(render_trusted_presenter_field("approval_phrase", expected_phrase.decode("ascii")))
+        lines.append(
+            render_trusted_presenter_field("approval_phrase", expected_phrase.decode("ascii"))
+        )
     return b"\n".join(lines) + b"\n", expected_phrase
 
 

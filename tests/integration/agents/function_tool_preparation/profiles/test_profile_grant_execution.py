@@ -89,7 +89,9 @@ class FunctionToolProfileGrantExecutionTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertTrue(observed["requested"])
         self.assertTrue(observed["writer_available"])
-        self.assertTrue(all(item.grant_status == "active" for item in grants.inspect().requirements))
+        self.assertTrue(
+            all(item.grant_status == "active" for item in grants.inspect().requirements)
+        )
         self.assertEqual(harness.requests(), [])
 
     def test_explicit_empty_contextual_profile_requires_only_its_two_exact_disclosure_grants(self):

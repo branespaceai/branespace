@@ -291,7 +291,12 @@ def validate_sequential_run_computer_execution_intent_payload(value: Any) -> Map
         "run-delegated computer intent",
     )
     remote = payload["schema_id"] == REMOTE_RUN_COMPUTER_INTENT_SCHEMA_ID
-    schema(payload, REMOTE_RUN_COMPUTER_INTENT_SCHEMA_ID if remote else SEQUENTIAL_RUN_COMPUTER_INTENT_SCHEMA_ID)
+    schema(
+        payload,
+        REMOTE_RUN_COMPUTER_INTENT_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_RUN_COMPUTER_INTENT_SCHEMA_ID,
+    )
     for field_name in (
         "operation_id",
         "invocation_id",
@@ -304,9 +309,12 @@ def validate_sequential_run_computer_execution_intent_payload(value: Any) -> Map
     integer("move_sequence", payload["move_sequence"], minimum=1)
     integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=MAX_EXACT_INTEGER)
     policy = validate_sequential_run_computer_policy_payload(payload["policy"])
-    literal("actor_id", payload["actor_id"], policy["actor_id"] if remote else SEQUENTIAL_RUN_ACTOR_ID)
+    literal(
+        "actor_id", payload["actor_id"], policy["actor_id"] if remote else SEQUENTIAL_RUN_ACTOR_ID
+    )
     if (
-        payload["command_origin"] not in ({"remote.channel"} if remote else {"local.cli", "local.http"})
+        payload["command_origin"]
+        not in ({"remote.channel"} if remote else {"local.cli", "local.http"})
         or type(payload["command_origin"]) is not str
         or remote != (policy["allowed_origins"] == ("remote.channel",))
     ):

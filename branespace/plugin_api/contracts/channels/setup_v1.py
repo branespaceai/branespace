@@ -11,7 +11,11 @@ from branespace.kernel.domain.governance.channel_setup_contracts import (
 from branespace.kernel.domain.governance.channel_transport import CHANNEL_CONTRACT_STEWARD
 
 __all__ = (
-    "CHANNEL_CONTRACT_STEWARD", "CHANNEL_SETUP_ACTION_CAPABILITY", "CHANNEL_SETUP_CAPABILITIES",
-    "CHANNEL_SETUP_CONTRACT_DIGESTS", "CHANNEL_SETUP_INSPECT_CAPABILITY", "CHANNEL_SETUP_RISKS",
+    "CHANNEL_CONTRACT_STEWARD",
+    "CHANNEL_SETUP_ACTION_CAPABILITY",
+    "CHANNEL_SETUP_CAPABILITIES",
+    "CHANNEL_SETUP_CONTRACT_DIGESTS",
+    "CHANNEL_SETUP_INSPECT_CAPABILITY",
+    "CHANNEL_SETUP_RISKS",
     "validate_channel_setup_payload",
 )

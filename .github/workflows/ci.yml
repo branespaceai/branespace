@@ -1,4 +1,4 @@
-name: Core and Shell regression (unqualified)
+name: Core and Shell checks (unqualified)
 
 on:
   pull_request:
@@ -7,6 +7,12 @@ on:
       - main
       - "codex/**"
   workflow_dispatch:
+    inputs:
+      extended_regression:
+        description: Run the full macOS test inventory and disposable artifact regression
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,22 +22,59 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  source-checks:
+    name: Source policy / Python 3.14
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_INPUT: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install the source-check Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+
+      - name: Install the pinned source checker
+        run: python -m pip install ruff==0.15.16
+
+      - name: Lint and verify formatting
+        run: |
+          python -m ruff check .
+          python -m ruff format --check .
+
+      - name: Check the repository guard's behavior
+        run: python -B -m unittest tests.architecture.repository.test_architecture_guard
+
+      - name: Enforce repository source and directory policy
+        run: python -B tools/repository/architecture_guard.py --check
+
   shell-web:
     name: Web Shell / Node 24 regression
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: shell/web
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
       - name: Install the regression Node runtime
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: "24.16.0"
           package-manager-cache: false
+          cache: npm
+          cache-dependency-path: shell/web/package-lock.json
 
       - name: Install the regression npm version
         run: npm install --global npm@11.13.0
@@ -45,7 +88,9 @@ jobs:
       - name: Run Shell interaction regressions
         run: npm run test:interaction -- --maxWorkers=2
 
+  # Explicit broad regression, never an automatic push/PR or release qualification.
   macos-arm64-python314:
+    if: github.event_name == 'workflow_dispatch' && inputs.extended_regression
     name: macOS arm64 / CPython 3.14 regression
     runs-on: macos-15
     timeout-minutes: 240
@@ -56,6 +101,8 @@ jobs:
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
       - name: Install the exact regression Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0

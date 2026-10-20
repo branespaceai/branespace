@@ -705,24 +705,30 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self.registry._random_bytes = secrets.token_bytes
         self.coordinator._new_uuid = lambda: str(uuid4())
         for _ in range(31):  # Registration used the first challenge in this window.
-            self._renew(RenewalChallengeRequest(
-                binding_id=BINDING_ID,
-                page_instance_id=str(uuid4()),
-                renewal_request_id=str(uuid4()),
-            ))
+            self._renew(
+                RenewalChallengeRequest(
+                    binding_id=BINDING_ID,
+                    page_instance_id=str(uuid4()),
+                    renewal_request_id=str(uuid4()),
+                )
+            )
         with self.assertRaises(BrowserBindingProtocolError) as limited:
-            self._renew(RenewalChallengeRequest(
-                binding_id=BINDING_ID,
-                page_instance_id=str(uuid4()),
-                renewal_request_id=str(uuid4()),
-            ))
+            self._renew(
+                RenewalChallengeRequest(
+                    binding_id=BINDING_ID,
+                    page_instance_id=str(uuid4()),
+                    renewal_request_id=str(uuid4()),
+                )
+            )
         self.assertEqual(limited.exception.code, "quota_exceeded")
         self.monotonic += 61.0
-        renewed = self._renew(RenewalChallengeRequest(
-            binding_id=BINDING_ID,
-            page_instance_id=str(uuid4()),
-            renewal_request_id=str(uuid4()),
-        ))
+        renewed = self._renew(
+            RenewalChallengeRequest(
+                binding_id=BINDING_ID,
+                page_instance_id=str(uuid4()),
+                renewal_request_id=str(uuid4()),
+            )
+        )
         self.assertEqual(renewed.binding_id, BINDING_ID)
         self.assertEqual(len(self.registry._sessions), 32)
 

@@ -62,7 +62,9 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
         route = metadata(1).target_generation.maintenance_route_digest
         with self.assertRaises(_LaneUnavailable) as unavailable:
             self._resolve_projection(route)
-        self.assertIs(unavailable.exception.state, RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION)
+        self.assertIs(
+            unavailable.exception.state, RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION
+        )
         self.assertIsNone(self.store.get_build_for_route(route))
         self.assertIsNone(self.store.get_promoted_for_route(route))
 

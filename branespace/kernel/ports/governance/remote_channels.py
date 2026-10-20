@@ -17,7 +17,9 @@ class RemoteChannelRecords(Protocol):
 
     def profile_event(self, profile_id: str, revision: str) -> Event | None: ...
 
-    def enabled_destination(self, plugin_id: str, account_id: str, chat_id: str) -> Event | None: ...
+    def enabled_destination(
+        self, plugin_id: str, account_id: str, chat_id: str
+    ) -> Event | None: ...
 
 
 class ChannelReceiveContext(Protocol):

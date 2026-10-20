@@ -196,7 +196,9 @@ class RouterProfileContract:
                 actor_id=None,
             )
             self.assertEqual(store.get(profile.profile_id), result.record)
-            self.assertNotIn(profile.profile_id, {r.profile_id for r in store.list_records(limit=101)})
+            self.assertNotIn(
+                profile.profile_id, {r.profile_id for r in store.list_records(limit=101)}
+            )
             self.assertEqual(len(store._fields._candidates(profile.profile_id)), 2)
             events = [event for event in session.events.list_events() if event.id not in before]
             self.assertEqual(

@@ -17,9 +17,13 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
     def test_pending_inputs_amendment_preserves_turn_and_instruction_boundaries(self):
         from branespace.kernel.domain.agents.sessions.pending_inputs import TRANSITIONS
 
-        adr = (ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md").read_text()
+        adr = (
+            ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md"
+        ).read_text()
         tools = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
-        companion = (ADR_DIRECTORY / "companions/2026-09-06-profile-bound-agent-tools-v1-contract.md").read_text()
+        companion = (
+            ADR_DIRECTORY / "companions/2026-09-06-profile-bound-agent-tools-v1-contract.md"
+        ).read_text()
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(adr_status(tools), "Accepted")
         self.assertIn("2026-10-04", adr)
@@ -31,7 +35,9 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
         self.assertNotIn("pending", TRANSITIONS["applied"])
 
     def test_independent_sessions_have_bounded_consumers_and_unchanged_claim_authority(self):
-        adr = (ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md").read_text()
+        adr = (
+            ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md"
+        ).read_text()
         normalized = " ".join(adr.split())
         self.assertEqual(adr_status(adr), "Accepted")
         for rule in (
@@ -43,7 +49,11 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
             "A failed consumer fences new claims",
         ):
             self.assertIn(rule, normalized)
-        spine = " ".join(markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine").split())
+        spine = " ".join(
+            markdown_section(
+                (ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"
+            ).split()
+        )
         self.assertIn("bounded concurrent consumers across independent conversations", spine)
 
     def test_other_presenter_can_only_read_proven_approval_absence(self):

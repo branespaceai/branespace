@@ -93,9 +93,7 @@ class HttpChannelSetupTests(unittest.TestCase):
         endpoint = _Endpoint()
         for app in (_route_app(endpoint, scope=None), _route_app(None)):
             with self.subTest(app=app):
-                response = TestClient(app).post(
-                    COMMAND_PATH, headers=AUTHORIZATION, json=COMMAND
-                )
+                response = TestClient(app).post(COMMAND_PATH, headers=AUTHORIZATION, json=COMMAND)
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(endpoint.command_calls, [])
@@ -182,9 +180,7 @@ class HttpChannelSetupTests(unittest.TestCase):
         for result in ({"value": "x" * (1_024 * 1_024)}, {"value": object()}):
             with self.subTest(result_type=type(result["value"]).__name__):
                 endpoint = _Endpoint(result=result)
-                response = TestClient(_route_app(endpoint)).get(
-                    CATALOG_PATH, headers=AUTHORIZATION
-                )
+                response = TestClient(_route_app(endpoint)).get(CATALOG_PATH, headers=AUTHORIZATION)
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(response.json(), {"detail": "Channel setup is unavailable."})

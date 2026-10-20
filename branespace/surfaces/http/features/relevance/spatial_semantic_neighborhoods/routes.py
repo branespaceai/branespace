@@ -108,7 +108,8 @@ async def post_spatial_semantic_neighborhood_page_query(
         raise_http_error(409, "Spatial semantic-neighborhood cursor has expired.")
     except SpatialSemanticNeighborhoodEndpointSourceRefreshPending:
         raise HTTPException(
-            425, "relevance.source_refresh_pending",
+            425,
+            "relevance.source_refresh_pending",
             headers={**NO_STORE_HEADERS, "Retry-After": "2"},
         ) from None
     except SpatialSemanticNeighborhoodEndpointPending:

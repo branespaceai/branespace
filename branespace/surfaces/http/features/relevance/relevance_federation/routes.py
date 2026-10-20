@@ -292,15 +292,20 @@ async def post_relevance_federation_query(
             focus_turn_id=body.focus_turn_id,
             max_results=body.max_results,
             caller_coordinate=caller_coordinate,
-            **({} if body.source_plugin_ids is None else {
-                "source_plugin_ids": tuple(body.source_plugin_ids),
-            }),
+            **(
+                {}
+                if body.source_plugin_ids is None
+                else {
+                    "source_plugin_ids": tuple(body.source_plugin_ids),
+                }
+            ),
         )
     except RelevanceFederationEndpointNoEnabledRoutes:
         raise_http_error(409, "No relevance-federation routes are enabled.")
     except RelevanceFederationEndpointSourceRefreshPending:
         raise HTTPException(
-            425, "relevance.source_refresh_pending",
+            425,
+            "relevance.source_refresh_pending",
             headers={**NO_STORE_HEADERS, "Retry-After": "2"},
         ) from None
     except RelevanceFederationEndpointPending:

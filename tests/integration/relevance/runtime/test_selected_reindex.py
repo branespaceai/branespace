@@ -90,7 +90,9 @@ class SelectedReindexContract:
         )
         self.client = self.enterContext(TestClient(_route_app(endpoint)))
         if plugin_id == planner.VECTOR:
-            self.assertEqual(self.route()["reason_code"], "relevance.maintenance.settings_release_stale")
+            self.assertEqual(
+                self.route()["reason_code"], "relevance.maintenance.settings_release_stale"
+            )
             self.settings = planner.replace_plugin_settings(
                 home=self.home,
                 plugin_source_roots=(self.catalog,),
@@ -333,7 +335,9 @@ class SelectedReindexContract:
 
     def test_compatible_indexing_release_uses_fresh_job_and_grant_without_model_call(self):
         self.assert_compatible_participant_upgrade(
-            planner.VECTOR, "relevance.local_vector", runtime_path="relevance_local_vector/runtime.py"
+            planner.VECTOR,
+            "relevance.local_vector",
+            runtime_path="relevance_local_vector/runtime.py",
         )
 
     def test_revocation_after_review_prevents_job_creation(self):

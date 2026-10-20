@@ -433,8 +433,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["capabilities"]["requires"], [])
         self.assertEqual(
             [c["contract_id"] for c in manifest["capabilities"]["contracts"]],
-            ["channel.inspect.v1", "channel.receive_text.v1", "channel.send_text.v1",
-             "channel.setup.inspect.v1", "channel.setup.action.v1"],
+            [
+                "channel.inspect.v1",
+                "channel.receive_text.v1",
+                "channel.send_text.v1",
+                "channel.setup.inspect.v1",
+                "channel.setup.action.v1",
+            ],
         )
         self.assertEqual(
             manifest["brane_types"],

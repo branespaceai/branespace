@@ -27,7 +27,9 @@ class AcceptedContextualFeedbackAdrTests(unittest.TestCase):
             "Weaker feedback, neutral feedback and withdrawal do not suppress",
         ):
             self.assertIn(phrase, text)
-        self.assertIn("2026-09-28 presentation amendment", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn(
+            "2026-09-28 presentation amendment", (ADR_DIRECTORY / "README.md").read_text()
+        )
 
     def test_shared_fact_boundary_is_accepted_and_reciprocal(self):
         records = {number: contents for number, _, contents in adr_records()}

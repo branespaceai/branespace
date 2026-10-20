@@ -161,7 +161,9 @@ def create_operation_approval(
 
 def validate_operation_approval_for_t1(
     value: object,
-    *, transactions=None, scope=None,
+    *,
+    transactions=None,
+    scope=None,
     **kwargs: object,
 ) -> None:
     """Invoke the generalized seam or its CLI-only compatibility alias."""
@@ -173,8 +175,11 @@ def validate_operation_approval_for_t1(
         )
 
         require_remote_computer_approval(
-            value, transactions=transactions, scope=scope,
-            approval=kwargs["approval"], packet=kwargs["packet"],
+            value,
+            transactions=transactions,
+            scope=scope,
+            approval=kwargs["approval"],
+            packet=kwargs["packet"],
         )
     method = getattr(value, "validate_operation_approval_for_t1", None)
     if not callable(method):

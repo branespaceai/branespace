@@ -101,11 +101,13 @@ class SequentialRunDelegationScopeSeed:
         return SequentialRunDelegationScope(
             {
                 "schema_id": "computer.execute.run_delegation_scope.v1"
-                if self.remote_channel is None else REMOTE_DELEGATION_SCOPE_SCHEMA_ID,
+                if self.remote_channel is None
+                else REMOTE_DELEGATION_SCOPE_SCHEMA_ID,
                 "schema_version": 1,
                 "delegation_id": delegation_id,
                 "actor_id": SEQUENTIAL_RUN_ACTOR_ID
-                if self.remote_channel is None else remote_actor(self.remote_channel),
+                if self.remote_channel is None
+                else remote_actor(self.remote_channel),
                 **({} if self.remote_channel is None else {"remote_channel": self.remote_channel}),
                 "command_origin": self.command_origin,
                 "authority_scope": self.authority_scope,

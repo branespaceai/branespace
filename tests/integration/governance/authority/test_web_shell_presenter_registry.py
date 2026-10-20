@@ -348,13 +348,15 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
 
         # Expiry sweeping does not replace live, exact binding validation.
         validator.return_value = False
-        self.assertIsNone(registry.resolve_session(
-            presenter_session_id=survivor.presenter_session_id,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        ))
+        self.assertIsNone(
+            registry.resolve_session(
+                presenter_session_id=survivor.presenter_session_id,
+                shell_origin=SHELL_ORIGIN,
+                actor_id=ACTOR_ID,
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+            )
+        )
         validator.return_value = True
         registry.close()
         with self.assertRaises(WebShellPresenterUnavailableError):

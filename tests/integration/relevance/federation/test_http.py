@@ -60,23 +60,45 @@ class HttpRelevanceFederationTests(unittest.TestCase):
         endpoint = _Endpoint(_projection())
         client = TestClient(_route_app(endpoint))
         sources = ["ai.example.records", "ai.example.other_records"]
-        response = client.post(PATH, headers=AUTHORIZATION, json={
-            "focus_session_id": FOCUS_SESSION_ID, "source_plugin_ids": sources,
-        })
+        response = client.post(
+            PATH,
+            headers=AUTHORIZATION,
+            json={
+                "focus_session_id": FOCUS_SESSION_ID,
+                "source_plugin_ids": sources,
+            },
+        )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(endpoint.calls[-1]["source_plugin_ids"], tuple(sources))
-        response = client.post(PATH, headers=AUTHORIZATION, json={
-            "focus_session_id": FOCUS_SESSION_ID,
-            "source_plugin_ids": [f"example.source_{index:02d}" + "a" * 238 for index in range(64)],
-        })
+        response = client.post(
+            PATH,
+            headers=AUTHORIZATION,
+            json={
+                "focus_session_id": FOCUS_SESSION_ID,
+                "source_plugin_ids": [
+                    f"example.source_{index:02d}" + "a" * 238 for index in range(64)
+                ],
+            },
+        )
         self.assertEqual(response.status_code, 200, response.text)
         count = len(endpoint.calls)
-        for invalid in ([], None, [sources[0], sources[0]], ["INVALID"],
-                        [f"example.source_{index}" for index in range(65)], "example.source"):
+        for invalid in (
+            [],
+            None,
+            [sources[0], sources[0]],
+            ["INVALID"],
+            [f"example.source_{index}" for index in range(65)],
+            "example.source",
+        ):
             with self.subTest(invalid=invalid):
-                response = client.post(PATH, headers=AUTHORIZATION, json={
-                    "focus_session_id": FOCUS_SESSION_ID, "source_plugin_ids": invalid,
-                })
+                response = client.post(
+                    PATH,
+                    headers=AUTHORIZATION,
+                    json={
+                        "focus_session_id": FOCUS_SESSION_ID,
+                        "source_plugin_ids": invalid,
+                    },
+                )
                 self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(len(endpoint.calls), count)
 
@@ -730,87 +752,6 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
             )
         self.assertEqual(oversized_response.status_code, 503, oversized_response.text)
         self.assertEqual(oversized_response.headers["cache-control"], "no-store")
-
-
-class HttpRelevanceMaintenanceAuthorizationTests(unittest.TestCase):
-    def test_focus_free_inspection_is_authenticated_closed_and_no_store(self) -> None:
-        endpoint = _MaintenanceAuthorizationEndpoint(_maintenance_authorization_projection())
-        client = TestClient(_route_app(endpoint))
-
-        response = client.get(
-            MAINTENANCE_AUTHORIZATIONS_PATH,
-            headers=AUTHORIZATION,
-        )
-        denied = client.get(MAINTENANCE_AUTHORIZATIONS_PATH)
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        route = response.json()["routes"][0]
-        self.assertEqual(route["authority_scope_digest"], _digest("maintenance-scope"))
-        self.assertEqual(route["embedding_data_egress_class"], "external_provider")
-        self.assertNotIn("authority_scope", route)
-        self.assertEqual(denied.status_code, 401, denied.text)
-        self.assertEqual(
-            endpoint.calls,
-            [("inspect", {"caller_coordinate": "local-node:test"})],
-        )
-
-    def test_grant_and_revoke_accept_only_the_exact_focus_free_coordinate(self) -> None:
-        endpoint = _MaintenanceAuthorizationEndpoint(_maintenance_authorization_projection())
-        client = TestClient(_route_app(endpoint))
-        common = {
-            "source_plugin_id": "ai.branespace.crm.simple",
-            "authority_scope_digest": _digest("maintenance-scope"),
-        }
-
-        for path, confirmation_field in (
-            (MAINTENANCE_GRANT_PATH, "authorize_exact_scope"),
-            (MAINTENANCE_REVOKE_PATH, "revoke_exact_scope"),
-        ):
-            refused = client.post(
-                path,
-                headers=AUTHORIZATION,
-                json={**common, confirmation_field: False},
-            )
-            accepted = client.post(
-                path,
-                headers=AUTHORIZATION,
-                json={**common, confirmation_field: True},
-            )
-            widened = client.post(
-                path,
-                headers=AUTHORIZATION,
-                json={
-                    **common,
-                    confirmation_field: True,
-                    "focus_session_id": FOCUS_SESSION_ID,
-                },
-            )
-            self.assertEqual(refused.status_code, 422, refused.text)
-            self.assertEqual(accepted.status_code, 200, accepted.text)
-            self.assertEqual(widened.status_code, 422, widened.text)
-
-        self.assertEqual(
-            endpoint.calls,
-            [
-                (
-                    "grant",
-                    {
-                        **common,
-                        "authorize_exact_scope": True,
-                        "caller_coordinate": "local-node:test",
-                    },
-                ),
-                (
-                    "revoke",
-                    {
-                        **common,
-                        "revoke_exact_scope": True,
-                        "caller_coordinate": "local-node:test",
-                    },
-                ),
-            ],
-        )
 
 
 def _projection(

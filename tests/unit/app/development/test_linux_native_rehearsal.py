@@ -30,7 +30,11 @@ class LinuxNativeRehearsalTests(unittest.TestCase):
             self.plugin / "tests/linux",
         ):
             path.mkdir(parents=True)
-        for path in ("tools/repository/repository_paths.py", "pyproject.toml", "docs/vision/VISION.md"):
+        for path in (
+            "tools/repository/repository_paths.py",
+            "pyproject.toml",
+            "docs/vision/VISION.md",
+        ):
             target = self.core / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("fixture")
@@ -61,9 +65,13 @@ class LinuxNativeRehearsalTests(unittest.TestCase):
         self.assertEqual(
             {mount.split("target=", 1)[1].removesuffix(",readonly") for mount in mounts},
             {
-                "/core/branespace", "/core/tests", "/core/plugins",
-                "/core/tools/repository/repository_paths.py", "/core/pyproject.toml",
-                "/core/docs/vision/VISION.md", "/usr/local/lib/python3.14/site-packages/branespace",
+                "/core/branespace",
+                "/core/tests",
+                "/core/plugins",
+                "/core/tools/repository/repository_paths.py",
+                "/core/pyproject.toml",
+                "/core/docs/vision/VISION.md",
+                "/usr/local/lib/python3.14/site-packages/branespace",
             },
         )
         self.assertTrue(all(value.endswith(",readonly") for value in mounts))
@@ -136,7 +144,10 @@ class LinuxNativeRehearsalTests(unittest.TestCase):
         self.args.plugin_import_root = "."
         self.args.test_root = "tests"
         self.args.plugin_data_file = [
-            "migrations/001.sql", "helper/main.mjs", "helper/package-lock.json", "pyproject.toml",
+            "migrations/001.sql",
+            "helper/main.mjs",
+            "helper/package-lock.json",
+            "pyproject.toml",
         ]
         for value in self.args.plugin_data_file:
             path = self.plugin / value
@@ -147,8 +158,13 @@ class LinuxNativeRehearsalTests(unittest.TestCase):
             self.assertTrue(any(f"target=/candidate/{value},readonly" in arg for arg in command))
         (self.plugin / "escape.mjs").symlink_to(self.plugin / "helper/main.mjs")
         for values in (
-            ["../private.sql"], ["/private.sql"], [".secrets/key.mjs"], ["private.json"],
-            ["escape.mjs"], ["migrations/./001.sql"], ["migrations/001.sql"] * 2,
+            ["../private.sql"],
+            ["/private.sql"],
+            [".secrets/key.mjs"],
+            ["private.json"],
+            ["escape.mjs"],
+            ["migrations/./001.sql"],
+            ["migrations/001.sql"] * 2,
             [f"{i}.sql" for i in range(33)],
         ):
             with self.subTest(values=values), self.assertRaises(ValueError):

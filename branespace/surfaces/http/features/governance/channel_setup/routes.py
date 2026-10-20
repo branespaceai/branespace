@@ -86,7 +86,9 @@ async def post_channel_setup_command(
     except ChannelSetupEndpointConflict:
         raise_http_error(409, "Channel setup changed. Refresh and review the current state.")
     except ChannelSetupEndpointUnavailable:
-        raise_http_error(503, "Channel setup is unavailable. Inspect before trying an action again.")
+        raise_http_error(
+            503, "Channel setup is unavailable. Inspect before trying an action again."
+        )
     return bounded_response(result)
 
 
