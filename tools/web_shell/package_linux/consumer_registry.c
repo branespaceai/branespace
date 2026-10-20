@@ -1,14 +1,16 @@
-/* Linux package consumer inventory. Only OS UIDs and exact registration digests
+/* POSIX package consumer inventory. Only OS UIDs and exact registration digests
  * cross this boundary; private paths, credentials and commands never do. */
+#if defined(__linux__)
 #define _GNU_SOURCE
-#if !defined(__linux__)
-#error "Package consumer inventory requires native Linux custody"
+#elif !defined(__APPLE__)
+#error "Package consumer inventory requires an admitted native platform"
 #endif
 #include "consumer_registry.h"
 #include "../linux/sha256.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,8 +34,37 @@ static int named(int parent, int fd, const char *name) {
 static int unchanged(const struct stat *before, const struct stat *after) {
     return same(before, after) && before->st_mode == after->st_mode && before->st_uid == after->st_uid &&
         after->st_nlink == 1 && before->st_size == after->st_size &&
+#if defined(__APPLE__)
+        before->st_mtimespec.tv_sec == after->st_mtimespec.tv_sec &&
+        before->st_mtimespec.tv_nsec == after->st_mtimespec.tv_nsec &&
+        before->st_ctimespec.tv_sec == after->st_ctimespec.tv_sec &&
+        before->st_ctimespec.tv_nsec == after->st_ctimespec.tv_nsec;
+#else
         before->st_mtim.tv_sec == after->st_mtim.tv_sec && before->st_mtim.tv_nsec == after->st_mtim.tv_nsec &&
         before->st_ctim.tv_sec == after->st_ctim.tv_sec && before->st_ctim.tv_nsec == after->st_ctim.tv_nsec;
+#endif
+}
+
+static int durable(int fd) {
+    if (fsync(fd)) return -1;
+#if defined(__APPLE__)
+    return fcntl(fd, F_FULLFSYNC);
+#else
+    return 0;
+#endif
+}
+
+static int safe_parent(const struct stat *value, int final) {
+    if (!S_ISDIR(value->st_mode) || value->st_uid != 0) return 0;
+    if (!(value->st_mode & 0022) || (!final && (value->st_mode & S_ISVTX))) return 1;
+#if defined(__APPLE__)
+    /* Match application_guard: /Applications is root:admin, group writable.
+     * Host administrators are already within the application trust boundary. */
+    struct group *administrators = getgrnam("admin");
+    return !(value->st_mode & S_IWOTH) && administrators && value->st_gid == administrators->gr_gid;
+#else
+    return 0;
+#endif
 }
 
 static int lower_hex(const char *text, size_t length) {
@@ -126,8 +157,7 @@ static int open_parent(const char *application, char registry[256], char pending
         int child = openat(fd, cursor, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         struct stat value;
         int final = end == NULL;
-        if (child < 0 || fstat(child, &value) || !S_ISDIR(value.st_mode) || value.st_uid != 0 ||
-            ((value.st_mode & 0022) && (final || !(value.st_mode & S_ISVTX))) ||
+        if (child < 0 || fstat(child, &value) || !safe_parent(&value, final) ||
             !named(fd, child, cursor)) {
             if (child >= 0) close(child);
             close(fd); return -1;
@@ -162,7 +192,7 @@ int branespace_consumer_registry_initialize(const char *application) {
     directory = openat(parent, registry, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (directory < 0) goto done;
     if (created && fchmod(directory, 01777)) goto done;
-    if (!directory_valid(parent, directory, registry) || fsync(directory) || fsync(parent)) goto done;
+    if (!directory_valid(parent, directory, registry) || durable(directory) || durable(parent)) goto done;
     result = BRANE_CONSUMERS_OK;
 done:
     if (directory >= 0) close(directory);
@@ -300,7 +330,7 @@ int branespace_consumer_registry_discard_pending(const char *application,
     /* This staged file never became the committed record. Discard, do not
      * promote it or claim that its interrupted operation succeeded. */
     result = BRANE_CONSUMERS_UNAVAILABLE;
-    if (unlinkat(held.directory, temporary, 0) || fsync(held.directory)) goto done;
+    if (unlinkat(held.directory, temporary, 0) || durable(held.directory)) goto done;
     result = BRANE_CONSUMERS_OK;
 done:
     if (fd >= 0) close(fd);
@@ -332,7 +362,7 @@ int branespace_consumer_registry_change(const char *application,
     }
     result = BRANE_CONSUMERS_UNAVAILABLE;
     if (!after) {
-        if (unlinkat(held.directory, name, 0) || fsync(held.directory)) goto done;
+        if (unlinkat(held.directory, name, 0) || durable(held.directory)) goto done;
     } else {
         int size = branespace_consumer_record_encode(after, raw);
         fd = openat(held.directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
@@ -344,15 +374,19 @@ int branespace_consumer_registry_change(const char *application,
             if (count <= 0) goto done;
             offset += (size_t)count;
         }
-        if (fsync(fd) || !named(held.directory, fd, temporary) ||
+        if (durable(fd) || !named(held.directory, fd, temporary) ||
             !directory_valid(held.parent, held.directory, held.directory_name)) goto done;
         if (before) {
             if (!read_record(held.directory, name, &observed) || !equal(before, &observed)) goto done;
             if (renameat(held.directory, temporary, held.directory, name)) goto done;
         } else {
+#if defined(__APPLE__)
+            if (renameatx_np(held.directory, temporary, held.directory, name, RENAME_EXCL)) goto done;
+#else
             if (renameat2(held.directory, temporary, held.directory, name, RENAME_NOREPLACE)) goto done;
+#endif
         }
-        if (fsync(held.directory) || !read_record(held.directory, name, &observed) || !equal(after, &observed)) goto done;
+        if (durable(held.directory) || !read_record(held.directory, name, &observed) || !equal(after, &observed)) goto done;
     }
     result = BRANE_CONSUMERS_OK;
 done:
@@ -388,7 +422,7 @@ static int scan(struct brane_consumer_snapshot *snapshot) {
         errno = 0;
     }
     if (errno || !directory_valid(snapshot->parent, snapshot->directory, snapshot->directory_name) ||
-        fsync(snapshot->directory)) goto done;
+        durable(snapshot->directory)) goto done;
     qsort(snapshot->records, snapshot->count, sizeof(*snapshot->records), compare);
     brane_sha256 hash;
     brane_sha256_init(&hash);

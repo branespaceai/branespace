@@ -92,6 +92,48 @@ class SharedApplicationInputsTests(unittest.TestCase):
         with self.assertRaises(DesktopServiceError):
             files.read_json(self.metadata)
 
+    @unittest.skipIf(os.name == "posix" and os.getuid() == 0, "ordinary-user application reader")
+    def test_macos_shared_registration_binds_the_bundle_and_launchd_definition(self):
+        import hashlib
+
+        from branespace.app.runtime.custody.registrations import SharedPackageRegistration
+        from branespace.app.runtime.desktop import launchd
+        from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths
+        from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+
+        app = self.root / "Branespace.app"
+        resources = app / "Contents/Resources"
+        resources.mkdir(parents=True)
+        command = app / "Contents/MacOS/BranespaceCLI"
+        command.parent.mkdir()
+        command.write_bytes(b"\xcf\xfa\xed\xfe")  # File-admission seam, never executed.
+        command.chmod(0o755)
+        selection = DesktopSelection(
+            WebShellLaunchSpec(
+                **{
+                    key: resources / "release" / name
+                    for key, name in application.RELEASE_FILES.items()
+                },
+                expected_compatibility_record_sha256="sha256:" + "a" * 64,
+                app_home=self.root / "home",
+            ),
+            "00000000-0000-0000-0000-000000000001",
+            resources / "runtime/bin/python3.14",
+        )
+        paths = ServicePaths(self.root / "home", self.root, "darwin")
+        self.assertIsNone(SharedPackageRegistration.for_selection(paths, selection))
+        self.ownership(0, all_paths=True)
+        shared = SharedPackageRegistration.for_selection(paths, selection)
+        self.assertEqual(shared._command, command)
+        record = shared._record("preparing").decode().splitlines()
+        self.assertEqual(record[1:4], [str(os.getuid()), paths.label, selection.installation_id])
+        self.assertEqual(
+            record[5], hashlib.sha256(launchd.definition(paths, selection)).hexdigest()
+        )
+        command.write_bytes(b"\x7fELF")
+        with self.assertRaises(DesktopServiceError):
+            SharedPackageRegistration.for_selection(paths, selection)
+
     def test_shared_inputs_reach_spec_without_initializing_home(self):
         self.starter()
         runtime = self.root / "runtime"
@@ -145,6 +187,51 @@ class SharedApplicationInputsTests(unittest.TestCase):
                 with self.assertRaises(DesktopServiceError):
                     inputs.read_json(self.metadata)
         self.root.chmod(0o700)
+
+    def test_macos_applications_container_is_distinct_from_mutable_application_inputs(self):
+        import grp
+
+        target = Path("/Applications/Fixture.app/Contents/Resources")
+        original = Path.lstat
+        ordinary = changed_stat(
+            original(self.root), st_uid=0, st_gid=0, st_mode=stat.S_IFDIR | 0o755
+        )
+        applications = changed_stat(ordinary, st_gid=80, st_mode=stat.S_IFDIR | 0o775)
+
+        def observed(path):
+            if path == Path("/Applications"):
+                return applications
+            if path.is_relative_to(Path("/Applications")):
+                return ordinary
+            return original(path)
+
+        with (
+            patch("sys.platform", "darwin"),
+            patch.object(grp, "getgrnam", return_value=SimpleNamespace(gr_gid=80)),
+            patch.object(Path, "lstat", observed),
+        ):
+            inputs.directory(target)
+            # The exception is only the OS container, never a writable input.
+            with self.assertRaises(DesktopServiceError):
+                inputs.directory(Path("/Applications"))
+            ordinary = changed_stat(ordinary, st_mode=stat.S_IFDIR | 0o775)
+            with self.assertRaises(DesktopServiceError):
+                inputs.directory(target)
+            ordinary = changed_stat(ordinary, st_mode=stat.S_IFDIR | 0o755)
+            for owner, group, mode in ((1, 80, 0o775), (0, 81, 0o775), (0, 80, 0o777)):
+                applications = changed_stat(
+                    applications, st_uid=owner, st_gid=group, st_mode=stat.S_IFDIR | mode
+                )
+                with (
+                    self.subTest(owner=owner, group=group, mode=mode),
+                    self.assertRaises(DesktopServiceError),
+                ):
+                    inputs.directory(target)
+            applications = changed_stat(
+                applications, st_uid=0, st_gid=80, st_mode=stat.S_IFDIR | 0o775
+            )
+            with patch("sys.platform", "linux"), self.assertRaises(DesktopServiceError):
+                inputs.directory(target)
 
     def test_path_indirection_and_parent_traversal_are_rejected(self):
         real = self.root / "real"

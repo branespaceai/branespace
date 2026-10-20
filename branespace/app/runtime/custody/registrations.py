@@ -1,7 +1,7 @@
 """Saved-registration custody and the same-user native package inventory client.
 
 Private snapshots neither discover other OS users nor prove runtime settlement.
-The Linux client sends only this user's inert registration coordinates to the
+The native client sends only this user's inert registration coordinates to the
 native inventory; Python never opens its shared files or another user's home.
 """
 
@@ -30,7 +30,6 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.inputs import directory as application_directory
-from branespace.app.runtime.desktop.inputs import native_executable
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, parse
 
 _LABEL = re.compile(r"ai\.branespace\.desktop\.[0-9a-f]{24}")
@@ -73,25 +72,27 @@ class SharedPackageRegistration:
             paths.label,
             selection.installation_id,
             _digest(json_bytes(selection.payload())),
-            _digest(systemd.definition(paths, selection)),
+            _digest(_startup_definition(paths, selection)[1]),
         )
 
     @classmethod
     def for_selection(cls, paths: ServicePaths, selection: DesktopSelection):
-        if paths.platform != "linux":
+        if paths.platform not in {"linux", "darwin"}:
             return None
-        command = systemd._native_launcher(selection)
+        manager = systemd if paths.platform == "linux" else launchd
+        command = manager._native_launcher(selection)
         if command is None:
             return None
         try:
-            application_directory(command.parent.parent)
-            if command.parent.parent.lstat().st_uid != 0:
+            application = command.parents[1 if paths.platform == "linux" else 2]
+            application_directory(application)
+            if application.lstat().st_uid != 0:
                 # A direct installation belongs to the current OS user and is
                 # governed by the private registration snapshot below.
                 return None
             if os.getuid() == 0:
                 raise DesktopServiceError("desktop_user_required")
-            native_executable(command, magic={b"\x7fELF"})
+            manager._require_launch_inputs(selection)
         except OSError as error:
             raise DesktopServiceError("package_registration_unavailable") from error
         return cls(command, paths, selection)

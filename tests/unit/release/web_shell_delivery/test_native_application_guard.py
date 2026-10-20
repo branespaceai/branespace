@@ -35,6 +35,21 @@ class NativeApplicationGuardClientTests(NativeApplicationGuardFixture, unittest.
 
         return NativeApplicationGuard(self.guard, self.intent, timeout=10, **kwargs)
 
+    def test_consumer_inventory_refuses_user_owned_namespace_before_loading_python(self):
+        command = self.binaries / "BranespaceCLI"
+        registration = "ai.branespace.desktop." + "a" * 24
+        for arguments in (("initialize",), ("observe", registration), ("unknown",)):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(
+                    [str(command), "--branespace-package-consumers", *arguments],
+                    input=b"",
+                    capture_output=True,
+                    timeout=5,
+                    check=True,
+                )
+                self.assertEqual((result.stdout, result.stderr), (b"-1\n", b""))
+        self.assertFalse((self.root / f".{self.app.name}.branespace-consumers").exists())
+
     def test_exact_replacement_and_completion_then_independent_readback(self):
         import hashlib
 

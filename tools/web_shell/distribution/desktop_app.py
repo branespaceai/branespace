@@ -209,8 +209,14 @@ def build_app(
         }
         native = Path(__file__).resolve().parent.parent / "native"
         native_objects = []
-        for implementation in ("application_lease", "update_custody", "application_guard"):
-            output_object = workspace / f"{implementation}.o"
+        for implementation in (
+            native / "application_lease.c",
+            native / "update_custody.c",
+            native / "application_guard.c",
+            native.parent / "package_linux/consumer_registry.c",
+            native.parent / "package_linux/consumer_command.c",
+        ):
+            output_object = workspace / f"{implementation.stem}.o"
             _run(
                 [
                     "/usr/bin/xcrun",
@@ -220,7 +226,7 @@ def build_app(
                     "-Werror",
                     "-O2",
                     "-c",
-                    str(native / f"{implementation}.c"),
+                    str(implementation),
                     "-o",
                     str(output_object),
                 ],

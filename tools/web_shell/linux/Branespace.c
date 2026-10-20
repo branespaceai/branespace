@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
     *name = '\0';
     if (argc > 1 && !strcmp(argv[1], "--branespace-package-consumers")) {
         if (desktop) fail("Package registration requires the native command launcher.");
-        branespace_linux_consumer_command(argc, argv, application, executable);
+        branespace_consumer_command(argc, argv, application, executable);
     }
     int lease = branespace_application_lease(executable, application, 1);
     if (lease < 0) fail(branespace_application_lease_error(lease));

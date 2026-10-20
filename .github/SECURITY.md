@@ -554,6 +554,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - Shared application inputs on macOS/Linux may belong to the current user or
   root and be publicly readable; they must not be group/world writable. Dedicated
   application readers reject foreign owners, indirect paths and special files.
+  On macOS the standard `/Applications` ancestor may retain its OS-default
+  `root:admin` group-write mode. This admits the existing host-administrator
+  boundary, never group/world-writable application files or directories inside
+  the bundle. Other non-sticky writable ancestors remain refused by the reader.
+  The native macOS command can publish the same minimal, UID-owned package
+  consumer records as Linux before loading Python. Native package initialization
+  remains root-only; the macOS cross-user inspection/update commands remain
+  unavailable until their native peer-verification path is implemented.
   Private instance/service readers keep current-user custody. Reading the inert
   plugin catalogue grants no installation, activation or permission. Exact
   interpreter, release, compatibility and storage checks remain; root ownership

@@ -5,12 +5,30 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 
 from .files import DesktopServiceError
 
 MAX_METADATA_BYTES = 64 * 1024
 MAX_CATALOG_ENTRIES = 100_000
+
+
+def _administrator_applications_parent(path: Path, target: Path, info: os.stat_result) -> bool:
+    if (
+        sys.platform != "darwin"
+        or path != Path("/Applications")
+        or path == target
+        or info.st_uid != 0
+        or info.st_mode & stat.S_IWOTH
+    ):
+        return False
+    import grp
+
+    try:
+        return info.st_gid == grp.getgrnam("admin").gr_gid
+    except KeyError:
+        return False
 
 
 def directory(path: Path) -> None:
@@ -29,7 +47,11 @@ def directory(path: Path) -> None:
         if (
             not stat.S_ISDIR(info.st_mode)
             or info.st_uid not in {0, os.getuid()}
-            or (info.st_mode & 0o022 and not sticky_ancestor)
+            or (
+                info.st_mode & 0o022
+                and not sticky_ancestor
+                and not _administrator_applications_parent(current, path, info)
+            )
         ):
             raise DesktopServiceError("invalid_app_bundle")
 

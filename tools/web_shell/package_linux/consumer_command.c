@@ -66,7 +66,7 @@ static void payload(char *raw, size_t size) {
     }
 }
 
-_Noreturn void branespace_linux_consumer_command(int argc, char **argv,
+_Noreturn void branespace_consumer_command(int argc, char **argv,
     const char *application, const char *executable) {
     signal(SIGPIPE, SIG_IGN);
     if (argc < 3 || getuid() != geteuid() || getgid() != getegid()) reply(BRANE_CONSUMERS_UNAVAILABLE, NULL);
@@ -82,12 +82,19 @@ _Noreturn void branespace_linux_consumer_command(int argc, char **argv,
         (!initialize && !observe && !discard && !owner && !preflight &&
             (strcmp(operation, "change") || argc != 5 || getuid() == 0)))
         reply(BRANE_CONSUMERS_UNAVAILABLE, NULL);
+#if !defined(__linux__)
+    /* macOS currently supplies inventory only. Cross-user coordination must
+     * use its own verified native handoff before these operations can exist. */
+    if (owner || preflight) reply(BRANE_CONSUMERS_UNAVAILABLE, NULL);
+#endif
     int lease = branespace_application_lease(executable, application, 0);
     if (lease < 0) reply(lease == -2 ? BRANE_CONSUMERS_UPDATE_PENDING :
         lease == -3 ? BRANE_CONSUMERS_BUSY : BRANE_CONSUMERS_UNAVAILABLE, NULL);
     if (initialize) reply(branespace_consumer_registry_initialize(application), NULL);
+#if defined(__linux__)
     if (owner) reply(branespace_consumer_owner_inspect(application, executable, argv[3]), NULL);
     if (preflight) reply(branespace_consumer_owner_preflight(application, executable, argv[3], argv[4]), NULL);
+#endif
     struct brane_package_consumer before = {0}, after = {0};
     if (observe) {
         int result = branespace_consumer_registry_observe(application, argv[3], &before);

@@ -1,4 +1,4 @@
-"""Actual UID/filesystem checks in a disposable Linux container; no private homes."""
+"""Actual POSIX UID/filesystem checks in disposable directories; no private homes."""
 
 import hashlib
 import os
@@ -16,19 +16,31 @@ _SOURCE = r"""
 #include "application_guard.h"
 #include "application_lease.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-extern int __real_fsync(int);
 static int sync_count;
-int __wrap_fsync(int fd) {
+int brane_test_fsync(int fd) {
     const char *fault = getenv("BRANE_CONSUMER_FAIL_FSYNC");
     if (fault && ++sync_count == atoi(fault)) { errno = EIO; return -1; }
-    return __real_fsync(fd);
+    return fsync(fd);
 }
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
+    if (!strcmp(argv[1], "foreign-record-access") && argc == 3) {
+        int read_fd = open(argv[2], O_RDONLY);
+        int read_denied = read_fd < 0 && errno == EACCES;
+        if (read_fd >= 0) close(read_fd);
+        int removed = unlink(argv[2]);
+        int removal_denied = removed < 0 && (errno == EACCES || errno == EPERM);
+        int write_fd = open(argv[2], O_WRONLY);
+        int write_denied = write_fd < 0 && errno == EACCES;
+        if (write_fd >= 0) close(write_fd);
+        printf("%d %d %d\n", read_denied, removal_denied, write_denied);
+        return 0;
+    }
     if (!strcmp(argv[1], "lease") && argc == 3) {
         int fd = branespace_application_lease(argv[0], argv[2], 0);
         printf("%d\n", fd >= 3 ? 1 : fd); fflush(stdout);
@@ -95,12 +107,21 @@ int main(int argc, char **argv) {
 
 
 @unittest.skipUnless(
-    sys.platform == "linux" and os.getuid() == 0, "isolated Linux root/UID fixture"
+    sys.platform in {"linux", "darwin"}
+    and os.getuid() == 0
+    and (
+        sys.platform == "linux"
+        or (sys.platform == "darwin" and os.environ.get("BRANESPACE_TEST_MACOS_PACKAGE") == "1")
+    ),
+    "isolated Linux container or opt-in disposable macOS root/UID fixture",
 )
 class LinuxConsumerRegistryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        build = tempfile.TemporaryDirectory(prefix="brane-consumer-native-")
+        build = tempfile.TemporaryDirectory(
+            prefix="brane-consumer-native-",
+            dir="/private/tmp" if sys.platform == "darwin" else None,
+        )
         cls.addClassCleanup(build.cleanup)
         root = Path(build.name).resolve()
         root.chmod(0o755)
@@ -108,6 +129,32 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
         harness.write_text(_SOURCE)
         cls.binary = root / "registry-test"
         native = Path(__file__).resolve().parents[3] / "tools/web_shell/package_linux"
+        objects = []
+        for source in (
+            native / "consumer_registry.c",
+            native.parent / "native/application_guard.c",
+            native.parent / "native/application_lease.c",
+        ):
+            output = root / (source.stem + ".o")
+            subprocess.run(
+                [
+                    "/usr/bin/cc",
+                    "-std=c11",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-Dfsync=brane_test_fsync",
+                    "-c",
+                    str(source),
+                    "-o",
+                    str(output),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            objects.append(str(output))
         subprocess.run(
             [
                 "/usr/bin/cc",
@@ -116,14 +163,11 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
                 "-Wall",
                 "-Wextra",
                 "-Werror",
-                "-Wl,--wrap=fsync",
                 "-I",
                 str(native),
                 "-I",
                 str(native.parent / "native"),
-                str(native / "consumer_registry.c"),
-                str(native.parent / "native/application_guard.c"),
-                str(native.parent / "native/application_lease.c"),
+                *objects,
                 str(harness),
                 "-o",
                 str(cls.binary),
@@ -134,12 +178,20 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
         )
 
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = Path(
+            self.enterContext(
+                tempfile.TemporaryDirectory(
+                    dir="/private/tmp" if sys.platform == "darwin" else None
+                )
+            )
+        ).resolve()
         self.root.chmod(0o755)
-        self.application = self.root / "branespace-rd"
+        self.application = self.root / (
+            "Branespace-rd.app" if sys.platform == "darwin" else "branespace-rd"
+        )
         self.application.mkdir(mode=0o755)
-        self.registry = self.root / ".branespace-rd.branespace-consumers"
-        self.pending = self.root / ".branespace-rd.branespace-update-pending"
+        self.registry = self.root / f".{self.application.name}.branespace-consumers"
+        self.pending = self.root / f".{self.application.name}.branespace-update-pending"
         self.registration = "ai.branespace.desktop." + "a" * 24
         self.installation = str(uuid4())
         self.assertEqual(self.run_command("initialize"), "1")
@@ -260,20 +312,14 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
     def test_other_user_cannot_change_remove_read_or_spoof_record(self):
         self.activate()
         self.assertEqual(self.change("active", "retiring", uid=10002, claimed_uid=10001), -1)
-        script = (
-            "import os,sys; p=sys.argv[1]; results=[]\n"
-            "for operation in [lambda:open(p,'rb').read(),lambda:os.unlink(p),lambda:open(p,'wb')]:\n"
-            " try:operation();results.append(False)\n"
-            " except PermissionError:results.append(True)\n"
-            "assert all(results),results\n"
-        )
         observed = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", script, str(self.record())],
+            [str(self.binary), "foreign-record-access", str(self.record())],
             preexec_fn=self.as_user(10002),
             capture_output=True,
             timeout=5,
         )
         self.assertEqual(observed.returncode, 0, observed.stderr)
+        self.assertEqual(observed.stdout, b"1 1 1\n")
         self.freeze()
 
     def test_incomplete_registration_and_retirement_postpone(self):
@@ -423,6 +469,25 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
         self.assertEqual(self.run_command("initialize"), "1")
         self.assertEqual(self.current(process), "0")
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS administrator-owned Applications parent")
+    def test_only_administrator_group_writable_parent_is_admitted(self):
+        import grp
+
+        self.root.chmod(0o775)
+        os.chown(self.root, 0, 10001)
+        self.freeze(expected=-1)
+        os.chown(self.root, 0, grp.getgrnam("admin").gr_gid)
+        process, _ = self.freeze()
+        self.release(process)
+        self.root.chmod(0o777)
+        self.freeze(expected=-1)
+
+    def test_existing_destination_is_not_overwritten_during_first_publication(self):
+        self.activate()
+        original = self.record().read_bytes()
+        self.assertEqual(self.change("-", "preparing", new="3"), -3)
+        self.assertEqual(self.record().read_bytes(), original)
+
     def test_record_limit_is_enforced_before_snapshot_authorizes_anything(self):
         self.activate()
         raw = self.record().read_text()
@@ -444,9 +509,16 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
     def test_inventory_handoff_to_native_guard_excludes_two_users_and_hook_gaps(self):
         self.activate(10001)
         self.activate(10002)
-        binaries = self.application / "bin"
+        names = (
+            ("BranespaceCLI", "Branespace")
+            if sys.platform == "darwin"
+            else ("branespace", "branespace-desktop")
+        )
+        if sys.platform == "darwin":
+            (self.application / "Contents").mkdir(mode=0o755)
+        binaries = self.application / ("Contents/MacOS" if sys.platform == "darwin" else "bin")
         binaries.mkdir(mode=0o755)
-        for name in ("branespace", "branespace-desktop"):
+        for name in names:
             shutil.copyfile(self.binary, binaries / name)
             (binaries / name).chmod(0o755)
 
@@ -463,8 +535,8 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
             self.assertEqual(self.read_line(process), str(expected))
             return process
 
-        first = start("lease", 1, uid=10001, executable=binaries / "branespace")
-        second = start("lease", 1, uid=10002, executable=binaries / "branespace-desktop")
+        first = start("lease", 1, uid=10001, executable=binaries / names[0])
+        second = start("lease", 1, uid=10002, executable=binaries / names[1])
         blocked = start("guard", -2)
         self.assertEqual(blocked.wait(timeout=5), 0)
         self.assertFalse(self.pending.exists())
@@ -481,7 +553,7 @@ class LinuxConsumerRegistryTests(unittest.TestCase):
         self.assertEqual(self.change("active", "retiring"), -4)
         self.release(guard)
         for uid in (10001, 10002):
-            denied = start("lease", -2, uid=uid, executable=binaries / "branespace")
+            denied = start("lease", -2, uid=uid, executable=binaries / names[0])
             self.assertEqual(denied.wait(timeout=5), 0)
             self.assertEqual(self.change("active", "retiring", uid=uid), -4)
         self.freeze(expected=-4)

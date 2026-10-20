@@ -1,5 +1,5 @@
-#ifndef BRANESPACE_LINUX_CONSUMER_REGISTRY_H
-#define BRANESPACE_LINUX_CONSUMER_REGISTRY_H
+#ifndef BRANESPACE_CONSUMER_REGISTRY_H
+#define BRANESPACE_CONSUMER_REGISTRY_H
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -82,6 +82,6 @@ int branespace_consumer_owner_preflight(const char *application, const char *exe
 /* Fixed native participant entry after complete UID/group/capability drop. */
 _Noreturn void branespace_package_owner_exec(const char *executable, const char *operation,
     uid_t uid, int input, int output, pid_t parent);
-_Noreturn void branespace_linux_consumer_command(int argc, char **argv,
+_Noreturn void branespace_consumer_command(int argc, char **argv,
     const char *application, const char *executable);
 #endif

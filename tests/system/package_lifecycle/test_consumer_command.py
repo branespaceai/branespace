@@ -1,4 +1,4 @@
-"""Closed native protocol through the actual distributed Linux launcher."""
+"""Closed native protocol through the actual distributed POSIX command launcher."""
 
 import array
 import os
@@ -8,12 +8,14 @@ import time
 
 from .fixtures import NativePackageFixture
 
-if sys.platform == "linux":
+if sys.platform in {"linux", "darwin"}:
     import fcntl
     import termios
 
 
 class NativeConsumerCommandTests(NativePackageFixture):
+    macos_inventory = True
+
     def staged(self, raw, *, uid=10001):
         path = self.registry / f"{uid}-{self.registration}.next"
         path.write_bytes(raw)
@@ -50,7 +52,12 @@ class NativeConsumerCommandTests(NativePackageFixture):
         self.assertEqual(staged.with_suffix("").read_bytes(), self.raw("retiring"))
 
     def test_lifecycle_and_observation_work_without_python_or_instance_data(self):
-        self.assertFalse((self.application / "runtime").exists())
+        resources = (
+            self.application / "Contents/Resources"
+            if sys.platform == "darwin"
+            else self.application
+        )
+        self.assertFalse((resources / "runtime").exists())
         self.assertEqual(self.native("observe", self.registration), b"2\n")
         self.assertEqual(self.change(None, "active"), b"-1\n")
         self.assertEqual(self.change(None, "preparing"), b"1\n")
@@ -217,7 +224,11 @@ class NativeConsumerCommandTests(NativePackageFixture):
     def test_desktop_launcher_does_not_expose_registration_command(self):
         result = subprocess.run(
             [
-                str(self.command.with_name("branespace-desktop")),
+                str(
+                    self.command.with_name(
+                        "Branespace" if sys.platform == "darwin" else "branespace-desktop"
+                    )
+                ),
                 "--branespace-package-consumers",
                 "initialize",
             ],

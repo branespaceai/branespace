@@ -285,8 +285,14 @@ class NativeApplicationGuardFixture:
             return
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"
         objects = []
-        for stem in ("application_lease", "update_custody", "application_guard"):
-            output = root / (stem + ".o")
+        for implementation in (
+            native / "application_lease.c",
+            native / "update_custody.c",
+            native / "application_guard.c",
+            native.parent / "package_linux/consumer_registry.c",
+            native.parent / "package_linux/consumer_command.c",
+        ):
+            output = root / (implementation.stem + ".o")
             subprocess.run(
                 [
                     "/usr/bin/xcrun",
@@ -296,7 +302,7 @@ class NativeApplicationGuardFixture:
                     "-Werror",
                     "-O2",
                     "-c",
-                    str(native / (stem + ".c")),
+                    str(implementation),
                     "-o",
                     str(output),
                 ],

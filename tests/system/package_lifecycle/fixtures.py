@@ -1,4 +1,4 @@
-"""Real native package images and OS users inside a disposable Linux container."""
+"""Real native package images and OS UIDs in disposable POSIX directories."""
 
 import os
 import shutil
@@ -12,11 +12,27 @@ from tools.web_shell.linux.launcher import install_launcher
 
 
 @unittest.skipUnless(
-    sys.platform == "linux" and os.getuid() == 0, "isolated Linux root/UID fixture"
+    sys.platform in {"linux", "darwin"}
+    and os.getuid() == 0
+    and (
+        sys.platform == "linux"
+        or (sys.platform == "darwin" and os.environ.get("BRANESPACE_TEST_MACOS_PACKAGE") == "1")
+    ),
+    "isolated Linux container or opt-in disposable macOS root/UID fixture",
 )
 class NativePackageFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if sys.platform == "darwin":
+            if not getattr(cls, "macos_inventory", False):
+                raise unittest.SkipTest("Linux package-owner integration")
+            from unittest.mock import patch
+
+            from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+
+            with patch("tempfile.tempdir", "/private/tmp"):
+                NativeApplicationGuardFixture.setUpClass.__func__(cls)
+            return
         build = tempfile.TemporaryDirectory(prefix="brane-package-native-")
         cls.addClassCleanup(build.cleanup)
         root = Path(build.name).resolve()
@@ -27,24 +43,39 @@ class NativePackageFixture(unittest.TestCase):
         cls.binary = application / "bin/branespace"
 
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = Path(
+            self.enterContext(
+                tempfile.TemporaryDirectory(
+                    dir="/private/tmp" if sys.platform == "darwin" else None
+                )
+            )
+        ).resolve()
         self.root.chmod(0o755)
         self.application = self.application_location()
         self.application.mkdir(mode=0o755)
-        binary = self.application / "bin"
+        if sys.platform == "darwin":
+            (self.application / "Contents").mkdir(mode=0o755)
+        binary = self.application / ("Contents/MacOS" if sys.platform == "darwin" else "bin")
         binary.mkdir(mode=0o755)
-        for name in ("branespace", "branespace-desktop"):
+        names = (
+            ("BranespaceCLI", "Branespace")
+            if sys.platform == "darwin"
+            else ("branespace", "branespace-desktop")
+        )
+        for name in names:
             shutil.copyfile(self.binary, binary / name)
             (binary / name).chmod(0o755)
-        self.command = binary / "branespace"
-        self.registry = self.application.parent / ".branespace-rd.branespace-consumers"
-        self.pending = self.application.parent / ".branespace-rd.branespace-update-pending"
+        self.command = binary / names[0]
+        self.registry = self.application.parent / f".{self.application.name}.branespace-consumers"
+        self.pending = (
+            self.application.parent / f".{self.application.name}.branespace-update-pending"
+        )
         self.registration = "ai.branespace.desktop." + "a" * 24
         self.installation = "00000000-0000-0000-0000-000000000001"
         self.assertEqual(self.native("initialize", uid=0), b"1\n")
 
     def application_location(self):
-        return self.root / "branespace-rd"
+        return self.root / ("Branespace-rd.app" if sys.platform == "darwin" else "branespace-rd")
 
     @staticmethod
     def as_user(uid):

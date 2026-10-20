@@ -13780,3 +13780,75 @@ Scoped Ruff, formatting, structural and diff checks passed. The copied manager
 prefixes and caches were removed after preserving logs, recipes and receipts.
 There was no product-suite run, source repin, release build or public deployment.
 Windows/Chocolatey execution remains pending a visible Jump Desktop test shell.
+
+## R&D checkpoint: macOS native package consumer inventory (2026-10-20)
+
+The native inventory now compiles into the macOS command launcher as well as
+Linux. It retains the existing closed registration protocol and minimal public
+coordinates: OS UID, registration/installation identities, selection/definition
+digests and preparation/active/retirement state. The macOS client binds the
+launchd definition and the bundle's actual command entry. Direct user-owned apps
+continue to use their private registration inventory. This implements the
+existing ADR-162 normal-update boundary; it does not add a new architecture
+decision or finish Homebrew integration.
+
+The shared native implementation uses macOS file timestamps, exclusive rename
+and full filesystem flushes while retaining exact compare-and-set, interrupted
+publication handling, owner-only records, pending-update refusal and application
+leases. Root-owned administrator-writable package ancestry follows the existing
+native application-guard trust boundary. The Python reader had a separate
+mismatch: it rejected the standard root:admin `/Applications` container. Its
+bounded correction admits that OS ancestor while continuing to reject writable
+bundle inputs, foreign ownership and world-write permissions. The ownership
+tests reproduce the rejection before the fix and exercise those refusals after
+it; their ownership metadata is supplied by the unit fixture, not a substitute
+for actual macOS multi-UID execution.
+
+Focused commands from this worktree:
+
+```sh
+BRANESPACE_TEST_LAUNCHD=1 \
+  /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_launchd_keeps_its_job_and_pid_through_the_normal_update \
+  tests.unit.app.desktop.test_application
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests.test_consumer_inventory_refuses_user_owned_namespace_before_loading_python
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_inputs.SharedApplicationInputsTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_shared_application_reads_preserve_private_service_and_replacement_custody \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+
+/usr/local/bin/docker run --rm --user 0 \
+  --name brane-posix-inventory-20261020 --network none \
+  --mount type=bind,source=/Users/ivansivak/.codex/worktrees/unified-instance-storage/branespace,target=/core,readonly \
+  -w /core branespace-retirement-test-git-rd:20261020 \
+  /usr/bin/timeout --kill-after=5s 180s /usr/local/bin/python3.14 -I -B \
+  -c 'import sys,unittest;sys.path.insert(0,"/core");unittest.main(module=None,argv=["unittest","-v","tests.system.package_lifecycle.test_consumer_registry","tests.system.package_lifecycle.test_consumer_command"])'
+```
+
+The actual launchd update passed before the extension (32.053 seconds), then
+the updated native command passed it with 17 desktop lifecycle tests (18 total,
+34.698 seconds). The real job retained its PID, stable browser origin and native
+control socket through replacement; exact installed identity stayed unchanged,
+HTTP status remained available, and cleanup removed the unique disposable job.
+Release authentication and source-runtime composition are explicit fixture seams.
+The native inventory refusal check passed in 2.045 seconds without entering the
+stub Python runtime. The 14 input checks and two architecture checks passed in
+0.030 seconds. The Linux container passed 26 native inventory/command checks in
+1.789 seconds, with only the macOS administrator-parent case skipped. The initial
+container invocation inherited the image's ordinary UID and skipped all 27;
+that invocation is not counted as execution evidence. The corrected root run
+remained confined to the disposable container, which was removed afterward.
+
+The same 27 native tests are now prepared for explicit disposable macOS root/UID
+execution with `BRANESPACE_TEST_MACOS_PACKAGE=1`. That check remains pending:
+this Mac requires interactive sudo authentication, and the owner was given the
+exact command. It creates no accounts and writes only disposable temporary
+directories; it does not touch `/Applications` or a live instance. Native
+macOS cross-user inspection/update commands still refuse admission; their
+verified handoff, the complete Mac package coordinator and a maintainable
+Homebrew integration remain unfinished. No release artifact was rebuilt, no
+compatibility source was repinned, and no staging/public deployment changed.
+The overall installation/lifecycle goal remains active in R&D.

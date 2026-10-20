@@ -668,6 +668,16 @@ guard components.count > 3, components[components.count - 2] == "MacOS",
     fail("Keep the branespace command inside its complete Branespace app; link to it instead of copying it.")
 }
 let application = components.dropLast(3).joined(separator: "/")
+if CommandLine.arguments.dropFirst().first == "--branespace-package-consumers" {
+    guard components.last == "BranespaceCLI" else {
+        fail("Package registration requires the Branespace command launcher.")
+    }
+    application.withCString { app in
+        location.withCString { command in
+            branespace_consumer_command(CommandLine.argc, CommandLine.unsafeArgv, app, command)
+        }
+    }
+}
 let applicationLease = branespace_application_lease(location, application, 1)
 guard applicationLease >= 0 else {
     fail(String(cString: branespace_application_lease_error(applicationLease)))
