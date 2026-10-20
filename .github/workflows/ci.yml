@@ -273,6 +273,12 @@ jobs:
           python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server]'
           python -m pip check
 
+      - name: Check image preparation and notarization orchestration without credentials
+        # Inert images and native-command fixtures; no Apple submission or signing.
+        run: >-
+          python -B -m unittest -v
+          tests.unit.release.web_shell_delivery.test_macos_package
+
       - name: Exercise disposable root-to-user install, update, cancellation and repair
         # Real native file replacement and ordinary-user handoff under /private/tmp.
         # Application authentication is a fixture; no signing credentials, real

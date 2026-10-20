@@ -15632,7 +15632,8 @@ publication, ordinary-owner update coordination, cancellation, active-work
 postponement, retained connections and explicit interrupted-update repair. This
 is the complete focused job, not a package installation-time claim. Source
 policy, four Web Shell shards, Windows native checks and both two-user APT/DNF
-rehearsals also passed. Apple Silicon remains queued at this checkpoint; the
+rehearsals also passed. Apple Silicon subsequently passed all 15 native package
+checks in 127.339 seconds in the same run, which completed successfully. The
 explicit broad regression job was not requested and was skipped.
 
 The earlier Intel failure occurred in fixture preparation. A bounded child stack
@@ -15664,3 +15665,81 @@ This is R&D conformance. Application authentication remains a fixture in the
 macOS job. No compatibility lock, final application artifact, public package or
 production deployment was changed; Homebrew integration, Windows distribution
 trust/custody and the release-delivery workflow remain open.
+
+
+### R&D checkpoint: resumable Mac notarization preparation, 2026-10-20
+
+`tools/web_shell/delivery/macos_notarization.py` implements the already accepted
+Developer ID/notarization preparation boundary. It uses the operator's existing
+Keychain profile; it neither exports signing credentials nor installs them in
+CI. The three commands separate a single submission from repeatable observation
+and creation of a separately stapled image:
+
+```bash
+python -B tools/web_shell/delivery/macos_notarization.py submit \
+  --image /absolute/private/signed-image.dmg \
+  --expected-sha256 EXACT_SIGNED_IMAGE_SHA256 \
+  --signing-identity PUBLIC_CERTIFICATE_SHA1 --team-id APPLE_TEAM_ID \
+  --keychain-profile branespace-notary \
+  --attempt /absolute/private/new-attempt
+python -B tools/web_shell/delivery/macos_notarization.py inspect \
+  --attempt /absolute/private/new-attempt
+python -B tools/web_shell/delivery/macos_notarization.py finish \
+  --attempt /absolute/private/new-attempt \
+  --output /absolute/private/new-finished-output
+```
+
+Run from the Core checkout on macOS. The image must be a regular, singly linked,
+ordinary-owner file with no group/world write access. Its existing parent must
+satisfy the operational path checks. Attempt and output directories must be new,
+under existing owner-held parents; the tool creates them with mode `700`.
+The 2 GiB application-image limit matches the current delivery path and does not
+limit user uploads, artifacts or backups. Hashing/copying streams bounded chunks.
+
+Submission privately captures the exact selected image, verifies its Developer
+ID signature and application disk-image identity, records intent durably, and
+submits once with `--no-wait`. A timeout, malformed response or lost acknowledgement
+leaves an uncertain submission record. Never repeat that submission: preserve the
+attempt and reconcile it with Apple's history using the existing Keychain profile.
+The tool does not infer that an absent local job ID means Apple received nothing.
+An existing attempt cannot be reused to submit, including after failure.
+
+`inspect` checks the retained image before querying only its recorded job ID.
+For acceptance it also checks Apple's notarization log against that ID and the
+original SHA-256. It retains bounded status facts rather than raw account output.
+Pending or rejected jobs cannot produce finished output. `finish` repeats this
+observation, staples a separate copy, validates the ticket and Developer ID
+signature, requires enabled Gatekeeper with a typed notarized-Developer-ID verdict,
+and records the final size and SHA-256. Stapling may change the image digest;
+upload/bootstrap preparation must use the final `result.json` image coordinates,
+not the submitted digest. Partial output is retained without a success receipt.
+
+The 24 focused package/notarization tests passed in 0.217 seconds:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.test_macos_package
+```
+
+They include 13 notarization cases covering uncertain submission, no automatic
+replay, changed or unsafe inputs, wrong acceptance identity/hash, pending/rejected
+jobs, interrupted stapling, disabled or malformed Gatekeeper and bytes changing
+during verification. The existing macOS CI matrix now runs this credential-free
+suite before its native root-to-user package tests. Apple and signing commands
+are fixtures in CI; CI does not receive a Keychain or submit software to Apple.
+
+The real three-command workflow also passed against the existing signed,
+data-free bootstrap fixture. No application was rebuilt or executed. Retained
+workspace: `/private/tmp/brane-notary-workflow-20261020-os4wdtx6`; Apple job:
+`00a0b284-9eea-4fcc-b03a-f5c263fcd2e9`. Apple accepted the exact submitted hash
+`73150cfb785599ac9247f18bdc420a839212cc5ace0bb0dd1df9b697d663b30e`
+with zero reported issues. Native stapler validation, Developer ID verification
+for team `5CB3KJH4XF` and Gatekeeper all passed on the separate finished copy.
+Its final SHA-256 is
+`8774356f87765c466271ee8c13c6a38101b075476b2e0f96e37c68c892c192de`
+and length is 501,344 bytes. The original fixture and submitted copy are retained.
+
+This is owner-operated R&D preparation. Results explicitly remain
+`release_qualified: false` and `publication_eligible: false`. No artifact was
+uploaded to application storage, installed, published, or admitted as a release.
+Real release authorization, the final qualification gates, CI signing custody,
+Homebrew lifecycle integration and Windows distribution remain separate work.

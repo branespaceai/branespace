@@ -262,3 +262,259 @@ class MacPackagePreparationTests(unittest.TestCase):
             self.prepare()
         self.assertEqual(sentinel.read_bytes(), b"preserve")
         self.sign.assert_not_called()
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS notarization preparation")
+class MacNotarizationPreparationTests(unittest.TestCase):
+    def setUp(self):
+        from tools.web_shell.delivery import macos_notarization
+
+        self.tool = macos_notarization
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.image = self.root / "original.dmg"
+        self.original = b"inert signed disk-image fixture"
+        self.image.write_bytes(self.original)
+        self.image.chmod(0o600)
+        self.digest = hashlib.sha256(self.original).hexdigest()
+        self.attempt = self.root / "attempt"
+        self.output = self.root / "finished"
+        self.signing = DeveloperID("A" * 40, "A1B2C3D4E5")
+        self.identity = "12345678-1234-4234-8234-123456789abc"
+        self.status = "Accepted"
+        self.log = {
+            "jobId": self.identity,
+            "status": "Accepted",
+            "sha256": self.digest,
+            "issues": None,
+        }
+        self.verdict = {
+            "assessment:verdict": True,
+            "assessment:authority": {"assessment:authority:source": "Notarized Developer ID"},
+        }
+        self.calls = []
+        self.verify = self.enterContext(patch.object(DeveloperID, "verify_signature"))
+        self.native = self.enterContext(patch.object(self.tool, "_call", side_effect=self.command))
+
+    def command(self, arguments, **options):
+        self.calls.append(arguments)
+        if arguments[1:3] == ["notarytool", "submit"]:
+            self.assertIn("--no-wait", arguments)
+            self.assertIn("--keychain-profile", arguments)
+            self.assertNotIn("--password", arguments)
+            return json.dumps({"id": self.identity}).encode()
+        if arguments[1:3] == ["notarytool", "info"]:
+            self.assertEqual(arguments[3], self.identity)
+            return json.dumps({"id": self.identity, "status": self.status}).encode()
+        if arguments[1:3] == ["notarytool", "log"]:
+            self.assertEqual(arguments[3], self.identity)
+            return json.dumps(self.log).encode()
+        if arguments[1:3] == ["stapler", "staple"]:
+            Path(arguments[-1]).write_bytes(self.original + b" ticket")
+            return b"stapled"
+        if arguments[1:3] == ["stapler", "validate"]:
+            return b"validated"
+        if arguments == ["/usr/sbin/spctl", "--status"]:
+            return b"assessments enabled\n"
+        if arguments[0] == "/usr/sbin/spctl" and "--raw" in arguments:
+            return plistlib.dumps(self.verdict)
+        raise AssertionError(arguments)
+
+    def submit(self):
+        return self.tool.submit(
+            image=self.image,
+            expected_sha256=self.digest,
+            attempt=self.attempt,
+            signing=self.signing,
+            profile="fixture-notary",
+        )
+
+    def test_submit_inspect_finish_preserves_original_and_pins_stapled_bytes(self):
+        self.assertEqual(self.submit()["id"], self.identity)
+        self.assertEqual(self.tool.inspect(self.attempt)["status"], "Accepted")
+        result = self.tool.finish(attempt=self.attempt, output=self.output)
+        self.assertEqual(result["state"], "stapled_verified")
+        self.assertFalse(result["release_qualified"])
+        self.assertFalse(result["publication_eligible"])
+        self.assertEqual(result["submitted_image"]["sha256"], self.digest)
+        self.assertEqual(
+            result["image"]["sha256"], hashlib.sha256(self.original + b" ticket").hexdigest()
+        )
+        self.assertEqual(self.image.read_bytes(), self.original)
+        self.assertEqual((self.attempt / "submitted.dmg").read_bytes(), self.original)
+        self.assertEqual((self.output / "result.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(sum(args[1:3] == ["notarytool", "submit"] for args in self.calls), 1)
+
+    def test_existing_attempt_cannot_resubmit_and_remains_unchanged(self):
+        self.submit()
+        before = (self.attempt / "submission.json").read_bytes()
+        self.native.reset_mock()
+        with self.assertRaises(FileExistsError):
+            self.submit()
+        self.native.assert_not_called()
+        self.assertEqual((self.attempt / "submission.json").read_bytes(), before)
+
+    def test_uncertain_submission_is_retained_and_never_replayed(self):
+        self.native.side_effect = ReleaseValidationError("native response unavailable")
+        with self.assertRaises(ReleaseValidationError):
+            self.submit()
+        self.assertEqual(self.native.call_count, 1)
+        self.assertTrue((self.attempt / "submission-intent.json").is_file())
+        self.assertEqual(
+            json.loads((self.attempt / "submission-unknown.json").read_bytes())["state"],
+            "outcome_unknown",
+        )
+        self.assertFalse((self.attempt / "submission.json").exists())
+        with self.assertRaises(FileNotFoundError):
+            self.tool.inspect(self.attempt)
+        with self.assertRaises(FileExistsError):
+            self.submit()
+        self.assertEqual(self.native.call_count, 1)
+
+    def test_malformed_submission_response_is_not_an_absent_external_effect(self):
+        self.native.return_value = b'{"id":"bad","account":"not retained"}'
+        self.native.side_effect = None
+        with self.assertRaises(ReleaseValidationError):
+            self.submit()
+        self.assertTrue((self.attempt / "submission-unknown.json").is_file())
+        self.assertNotIn(b"not retained", (self.attempt / "submission-unknown.json").read_bytes())
+
+    def test_changed_or_unsafe_source_never_contacts_apple(self):
+        for kind in ("digest", "symlink", "writable", "hardlink"):
+            with self.subTest(kind=kind):
+                source = self.root / f"{kind}.dmg"
+                if kind == "symlink":
+                    source.symlink_to(self.image)
+                elif kind == "hardlink":
+                    source.hardlink_to(self.image)
+                else:
+                    source.write_bytes(b"changed" if kind == "digest" else self.original)
+                    source.chmod(0o666 if kind == "writable" else 0o600)
+                try:
+                    with self.assertRaises((OSError, ReleaseValidationError)):
+                        self.tool.submit(
+                            image=source,
+                            expected_sha256=self.digest,
+                            attempt=self.root / kind,
+                            signing=self.signing,
+                            profile="fixture-notary",
+                        )
+                finally:
+                    source.unlink()
+        self.native.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_signature_failure_or_input_mutation_prevents_submission(self):
+        self.verify.side_effect = ReleaseValidationError("signature differs")
+        with self.assertRaises(ReleaseValidationError):
+            self.submit()
+        self.native.assert_not_called()
+        self.assertFalse((self.attempt / "submission-intent.json").exists())
+        self.attempt = self.root / "changed-attempt"
+        self.verify.side_effect = lambda path, **kw: path.write_bytes(b"different image")
+        with self.assertRaises(ReleaseValidationError):
+            self.submit()
+        self.native.assert_not_called()
+
+    def test_pending_or_rejected_job_never_staples_or_resubmits(self):
+        self.submit()
+        for status in ("In Progress", "Invalid", "Rejected"):
+            with self.subTest(status=status):
+                self.status = status
+                self.calls.clear()
+                with self.assertRaises(ReleaseValidationError):
+                    self.tool.finish(attempt=self.attempt, output=self.output)
+                self.assertFalse(self.output.exists())
+                self.assertEqual(len(self.calls), 1)
+                self.assertEqual(self.calls[0][1:3], ["notarytool", "info"])
+
+    def test_acceptance_must_bind_the_same_job_and_original_digest(self):
+        self.submit()
+        original = dict(self.log)
+        for key, value in (
+            ("jobId", "different"),
+            ("sha256", "0" * 64),
+            ("status", "Invalid"),
+            ("issues", "bad"),
+        ):
+            with self.subTest(key=key):
+                self.log = {**original, key: value}
+                with self.assertRaises(ReleaseValidationError):
+                    self.tool.finish(attempt=self.attempt, output=self.output)
+                self.assertFalse(self.output.exists())
+
+    def test_changed_retained_input_prevents_any_status_lookup(self):
+        self.submit()
+        self.native.reset_mock()
+        (self.attempt / "submitted.dmg").write_bytes(b"changed")
+        with self.assertRaises(ReleaseValidationError):
+            self.tool.inspect(self.attempt)
+        self.native.assert_not_called()
+
+    def test_stapling_failure_keeps_partial_output_without_a_success_receipt(self):
+        self.submit()
+
+        def native(arguments, **options):
+            value = self.command(arguments, **options)
+            if arguments[1:3] == ["stapler", "staple"]:
+                raise ReleaseValidationError("stapler response lost")
+            return value
+
+        self.native.side_effect = native
+        with self.assertRaises(ReleaseValidationError):
+            self.tool.finish(attempt=self.attempt, output=self.output)
+        self.assertTrue((self.output / "Branespace.dmg").exists())
+        self.assertTrue((self.output / "stapling-intent.json").exists())
+        self.assertFalse((self.output / "result.json").exists())
+        with self.assertRaises(FileExistsError):
+            self.tool.finish(attempt=self.attempt, output=self.output)
+        self.assertEqual(sum(args[1:3] == ["notarytool", "submit"] for args in self.calls), 1)
+
+    def test_gatekeeper_false_or_untyped_verdict_never_publishes_success(self):
+        self.submit()
+        for value in (False, "true", 1):
+            with self.subTest(value=value):
+                self.verdict["assessment:verdict"] = value
+                output = self.root / ("verdict-" + str(value))
+                with self.assertRaises(ReleaseValidationError):
+                    self.tool.finish(attempt=self.attempt, output=output)
+                self.assertFalse((output / "result.json").exists())
+
+    def test_changed_image_during_gatekeeper_verification_has_no_success_receipt(self):
+        self.submit()
+
+        def native(arguments, **options):
+            value = self.command(arguments, **options)
+            if "--raw" in arguments:
+                Path(arguments[-1]).write_bytes(b"changed after signature verification")
+            return value
+
+        self.native.side_effect = native
+        with self.assertRaises(ReleaseValidationError):
+            self.tool.finish(attempt=self.attempt, output=self.output)
+        self.assertFalse((self.output / "result.json").exists())
+
+    def test_disabled_or_malformed_gatekeeper_has_no_success_receipt(self):
+        self.submit()
+        for index, verdict in enumerate(
+            (
+                [],
+                {"assessment:verdict": True},
+                {"assessment:verdict": True, "assessment:authority": []},
+            )
+        ):
+            with self.subTest(verdict=verdict):
+                self.verdict = verdict
+                output = self.root / f"malformed-{index}"
+                with self.assertRaises(ReleaseValidationError):
+                    self.tool.finish(attempt=self.attempt, output=output)
+                self.assertFalse((output / "result.json").exists())
+
+        def disabled(arguments, **options):
+            if arguments == ["/usr/sbin/spctl", "--status"]:
+                return b"assessments disabled\n"
+            return self.command(arguments, **options)
+
+        self.native.side_effect = disabled
+        with self.assertRaises(ReleaseValidationError):
+            self.tool.finish(attempt=self.attempt, output=self.output)
+        self.assertFalse((self.output / "result.json").exists())
