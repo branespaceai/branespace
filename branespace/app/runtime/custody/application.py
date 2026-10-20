@@ -202,8 +202,19 @@ def application_child_process(environment: dict[str, str]):
     if sys.platform != "win32":
         yield application_child(environment)
         return
+    import ctypes as c
     import subprocess
 
+    # An isolated HTTPS child still needs Windows' DLL/Winsock search root.
+    # Derive it from the OS; do not copy unrelated ambient process settings.
+    directory = c.WinDLL("kernel32", use_last_error=True).GetWindowsDirectoryW
+    directory.argtypes, directory.restype = [c.c_wchar_p, c.c_uint32], c.c_uint32
+    root = c.create_unicode_buffer(32768)
+    size = directory(root, len(root))
+    if not 0 < size < len(root):
+        raise ApplicationCustodyError("The Windows child environment is unavailable.")
+    environment = {key: value for key, value in environment.items() if key.upper() != "SYSTEMROOT"}
+    environment["SYSTEMROOT"] = root.value
     with windows_application_child(environment) as (child, handles):
         yield {
             "env": child,

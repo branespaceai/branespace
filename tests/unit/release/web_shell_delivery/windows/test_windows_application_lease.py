@@ -24,9 +24,10 @@ from branespace.app.runtime.custody.application import (
 
 _ROOT = Path(__file__).resolve().parents[5]
 _CHILD = f"""
-import sys
+import sys, socket
 sys.path.insert(0, {_ROOT.as_posix()!r})
 from branespace.app.runtime.custody.application import windows_application_child
+assert socket.getaddrinfo("localhost", 443)
 with windows_application_child({{}}) as (environment, handles):
     assert len(handles) == 1
 print('held', flush=True)
@@ -136,7 +137,7 @@ class WindowsApplicationLeaseTests(unittest.TestCase):
             os.get_handle_inheritable(owned)
         self.assert_released()
 
-    def test_changed_closed_and_nonfile_handles_cannot_adopt_a_path(self):
+    def test_changed_and_closed_handles_cannot_adopt_a_path(self):
         handle, volume, index = self.identity.split(":")
         for identity in (
             f"{handle}:{volume}:{int(index) + 1}",
@@ -207,7 +208,7 @@ class WindowsApplicationLeaseTests(unittest.TestCase):
         self.assert_released()
 
     def test_core_spawn_and_next_generation_keep_exact_file_custody(self):
-        from branespace.app.runtime.web_shell.processes import _popen
+        from branespace.app.runtime.web_shell.processes import _popen, _shell_environment
 
         # This uses the real Core/Shell Popen allowlist twice, not just a mocked
         # attribute list. Readiness means the final child validated its handle.
@@ -224,12 +225,13 @@ assert channel.recv(1) == b'X'
         code = f"""
 import sys, os, socket
 sys.path.insert(0, {_ROOT.as_posix()!r})
-from branespace.app.runtime.web_shell.processes import _popen
+from branespace.app.runtime.web_shell.processes import _popen, _shell_environment
 from branespace.app.runtime.custody.application import WINDOWS_LEASE_ENV, _WindowsLeaseApi
+from pathlib import Path
 channel = socket.socket(fileno=int(sys.argv[1]))
 channel.set_inheritable(False)
 child = _popen({self.command(grandchild)!r} + [str(channel.fileno())],
-               pass_fds=(), pass_sockets=(channel,), environment={{}})
+               pass_fds=(), pass_sockets=(channel,), environment=_shell_environment(Path({str(self.root)!r})))
 channel.close()
 assert _WindowsLeaseApi().close(int(os.environ[WINDOWS_LEASE_ENV].split(':')[0]))
 output, errors = child.communicate(timeout=5)
@@ -243,11 +245,19 @@ assert child.returncode == 0, errors
             self.command(code) + [str(peer.fileno())],
             pass_fds=(),
             pass_sockets=(peer,),
-            environment={},
+            environment=_shell_environment(self.root),
         )
         self.addCleanup(self.finish, process)
         peer.close()
-        self.assertEqual(parent.recv(4), b"held")
+        try:
+            self.assertEqual(parent.recv(4), b"held")
+        except OSError, AssertionError:
+            if process.poll() is None:
+                process.kill()
+            output, error = process.communicate(timeout=5)
+            self.fail(
+                f"Owned fixture exited {process.returncode}: {error.decode(errors='replace')}; {output!r}"
+            )
         self.release()
         self.assert_held()
         parent.sendall(b"X")
