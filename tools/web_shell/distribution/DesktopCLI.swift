@@ -659,6 +659,11 @@ func nativeApplicationGuard() -> Never {
 }
 
 if let option = CommandLine.arguments.dropFirst().first,
+   ["--branespace-macos-package-update", "--branespace-macos-package-repair"].contains(option) {
+    exit(branespace_macos_package_update_command(CommandLine.argc, CommandLine.unsafeArgv))
+}
+
+if let option = CommandLine.arguments.dropFirst().first,
    ["--branespace-package-transaction", "--branespace-package-repair",
     "--branespace-package-restore"].contains(option) {
     branespace_package_transaction_command(CommandLine.argc, CommandLine.unsafeArgv)

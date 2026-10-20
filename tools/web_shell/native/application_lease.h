@@ -6,6 +6,7 @@
 #include "../package_linux/transaction.h"
 #include "../package_retirement/owners.h"
 #include "../package_retirement/macos.h"
+#include "../homebrew/replacement.h"
 
 /* Operational file custody only; this does not authenticate a release. */
 int branespace_application_lease(const char *executable, const char *application,

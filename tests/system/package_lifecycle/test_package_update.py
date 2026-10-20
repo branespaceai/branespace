@@ -621,6 +621,144 @@ class PackageTransactionTests(PackageTransactionFixture):
 class MacPackageTransactionTests(PackageTransactionFixture):
     macos_inventory = True
 
+    def stage_vendor_candidate(self):
+        update = str(uuid4())
+        self.candidates = self.root / "candidates"
+        self.candidates.mkdir(mode=0o755)
+        staging = self.candidates / update
+        staging.mkdir(mode=0o755)
+        self.candidate = self.candidate.rename(staging / "application")
+        self.replacement = staging / "replacement.app"
+        return self.intent_for(update_id=update)
+
+    def vendor_command(self, *, repair=False, success=True):
+        arguments = (
+            ["--branespace-macos-package-repair", str(self.application), str(self.candidates)]
+            if repair
+            else [
+                "--branespace-macos-package-update",
+                str(self.application),
+                str(self.candidate),
+                self.intent.update_id,
+                self.intent.previous_sha256,
+                self.intent.candidate_sha256,
+            ]
+        )
+        result = subprocess.run(
+            [str(self.driver), *arguments],
+            input=b"",
+            capture_output=True,
+            env={"PATH": "/usr/bin:/bin"},
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0 if success else 75, result.stderr.decode())
+        self.assertEqual(result.stdout, b"updated\n" if success else b"")
+        if success:
+            self.assertEqual(result.stderr, b"")
+
+    def test_native_vendor_replacement_completes_and_retains_both_release_trees(self):
+        from branespace.app.runtime.desktop import bundles
+
+        intent = self.stage_vendor_candidate()
+        upload = self.home / "fixture-upload"
+        upload.write_bytes(b"private physical file")
+        os.chown(upload, self.owner_uid, self.user.stat().st_gid)
+        self.vendor_command()
+        self.assertEqual(
+            tuple(
+                bundles.fingerprint(path)
+                for path in (self.application, self.replacement, self.candidate)
+            ),
+            (intent.candidate_sha256, intent.previous_sha256, intent.candidate_sha256),
+        )
+        self.assertEqual(upload.read_bytes(), b"private physical file")
+        self.assertEqual(upload.stat().st_uid, self.owner_uid)
+        self.assertEqual((self.journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.probe("verify:" + intent.update_id + ":completed")
+        self.vendor_command(repair=True, success=False)  # No replay of a completed exchange.
+
+    def test_native_vendor_replacement_postpones_unsettled_owner_before_exchange(self):
+        from branespace.app.runtime.desktop import bundles
+
+        intent = self.stage_vendor_candidate()
+        self.probe("starting")
+        self.vendor_command(success=False)
+        self.assertEqual(bundles.fingerprint(self.application), intent.previous_sha256)
+        self.assertEqual(bundles.fingerprint(self.replacement), intent.candidate_sha256)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
+        )
+
+    def interrupted_vendor_update(self, *, exchanged):
+        from .fixtures import compile_manager_client
+
+        intent = self.stage_vendor_candidate()
+        executable = compile_manager_client(self.root)
+        process = subprocess.Popen(
+            [
+                str(executable),
+                "prepare",
+                str(self.application),
+                str(self.candidate),
+                "homebrew",
+                intent.update_id,
+                intent.candidate_sha256,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={"PATH": "/usr/bin:/bin"},
+            bufsize=0,
+        )
+        self.addCleanup(self.close, process)
+        self.assertEqual(self.line(process), "held")
+        # Model interruption on either side of the OS file exchange; the
+        # production fresh-update test above performs the actual exchange.
+        if exchanged:
+            self.application.rename(self.replacement)
+            shutil.copytree(self.candidate, self.application)
+        else:
+            shutil.copytree(self.candidate, self.replacement)
+        process.stdin.close()
+        process.stdin = None
+        stdout, stderr = process.communicate(timeout=30)
+        self.assertEqual((process.returncode, stdout, stderr), (75, b"", b""))
+        self.assertTrue(self.pending.exists())
+        return intent
+
+    def test_native_vendor_repair_observes_an_already_exchanged_application(self):
+        from branespace.app.runtime.desktop import bundles
+
+        intent = self.interrupted_vendor_update(exchanged=True)
+        self.vendor_command(repair=True)
+        self.assertEqual(bundles.fingerprint(self.application), intent.candidate_sha256)
+        self.assertEqual(bundles.fingerprint(self.replacement), intent.previous_sha256)
+        self.assertFalse(self.pending.exists())
+        self.probe("verify:" + intent.update_id + ":completed")
+
+    def test_native_vendor_repair_exchanges_the_verified_unswapped_pair(self):
+        from branespace.app.runtime.desktop import bundles
+
+        intent = self.interrupted_vendor_update(exchanged=False)
+        self.assertEqual(bundles.fingerprint(self.application), intent.previous_sha256)
+        self.vendor_command(repair=True)
+        self.assertEqual(bundles.fingerprint(self.application), intent.candidate_sha256)
+        self.assertEqual(bundles.fingerprint(self.replacement), intent.previous_sha256)
+        self.assertFalse(self.pending.exists())
+        self.probe("verify:" + intent.update_id + ":completed")
+
+    def test_native_vendor_repair_refuses_an_unproven_pair_and_preserves_the_hold(self):
+        from branespace.app.runtime.desktop import bundles
+
+        intent = self.interrupted_vendor_update(exchanged=False)
+        pending = self.pending.read_bytes()
+        (self.replacement / "changed").write_bytes(b"not the retained candidate")
+        self.vendor_command(repair=True, success=False)
+        self.assertEqual(bundles.fingerprint(self.application), intent.previous_sha256)
+        self.assertEqual(self.pending.read_bytes(), pending)
+
     def test_native_installer_client_retains_connection_across_replacement(self):
         from .fixtures import compile_manager_client
 

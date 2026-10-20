@@ -197,6 +197,7 @@ class DesktopAppPackagingTests(unittest.TestCase):
                 (
                     ["/usr/bin/xcrun", "swiftc"],
                     ["/usr/bin/xcrun", "clang"],
+                    ["/usr/bin/xcrun", "clang++"],
                 ),
             )
             Path(command[-1]).write_bytes(Path(command[-3]).name.encode())
@@ -243,31 +244,15 @@ class DesktopAppPackagingTests(unittest.TestCase):
 class DesktopCommandLauncherTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.build.cleanup)
+        from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+
+        # Reuse the complete native build so launcher tests link the same
+        # package/control entries as the production CLI.
+        NativeApplicationGuardFixture.setUpClass.__func__(cls)
         cls.binary = Path(cls.build.name) / "branespace"
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"
         cls.native = native
-        native_objects = []
-        for implementation in ("application_lease", "update_custody", "application_guard"):
-            output_object = Path(cls.build.name) / f"{implementation}.o"
-            subprocess.run(
-                [
-                    "/usr/bin/xcrun",
-                    "clang",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    "-c",
-                    str(native / f"{implementation}.c"),
-                    "-o",
-                    str(output_object),
-                ],
-                capture_output=True,
-                check=True,
-                timeout=30,
-            )
-            native_objects.append(str(output_object))
+        native_objects = sorted(map(str, Path(cls.build.name).glob("*.o")))
         # A disposable constructor pauses before production entry so a test can
         # replace the executable while the original native image is mapped.
         pause_source = Path(cls.build.name) / "pause.c"
@@ -289,6 +274,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
                 "swiftc",
                 "-swift-version",
                 "5",
+                "-lc++",
                 "-module-cache-path",
                 str(Path(cls.build.name) / "module-cache"),
                 "-import-objc-header",

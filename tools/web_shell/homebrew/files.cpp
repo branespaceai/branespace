@@ -1,0 +1,161 @@
+// Native Homebrew-owned application bytes; no download, interpreter or private data.
+#include "files.hpp"
+#include "../linux/fingerprint.h"
+#include <cerrno>
+#include <cstdlib>
+#include <copyfile.h>
+#include <fcntl.h>
+#include <fts.h>
+#include <stdexcept>
+#include <stdio.h>
+#include <sys/acl.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+namespace branespace::package_macos {
+namespace {
+namespace fs = std::filesystem;
+void require(bool value, const char *message) {
+    if (!value) throw std::runtime_error(message);
+}
+long long milliseconds() {
+    timespec value{};
+    require(!clock_gettime(CLOCK_MONOTONIC, &value), "Application copy clock is unavailable");
+    return static_cast<long long>(value.tv_sec) * 1000 + value.tv_nsec / 1000000;
+}
+struct Descriptor {
+    int value;
+    explicit Descriptor(int fd) : value(fd) { require(fd >= 0, "Application file is unavailable"); }
+    Descriptor(const Descriptor &) = delete;
+    Descriptor &operator=(const Descriptor &) = delete;
+    ~Descriptor() { ::close(value); }
+};
+void sync_path(const fs::path &path, bool directory) {
+    Descriptor held(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (directory ? O_DIRECTORY : 0)));
+    require(!fsync(held.value) && !fcntl(held.value, F_FULLFSYNC), "Application bytes could not be flushed");
+}
+bool no_acl(const char *path) {
+    acl_t acl = acl_get_file(path, ACL_TYPE_EXTENDED);
+    // Darwin reports ENOENT when the existing entry has no extended ACL.
+    // The enclosing stat/fingerprint checks still require the entry to exist.
+    if (!acl) return errno == ENOENT;
+    acl_entry_t entry;
+    bool empty = !acl_valid(acl) && acl_get_entry(acl, ACL_FIRST_ENTRY, &entry) == -1 && errno == EINVAL;
+    acl_free(acl);
+    return empty;
+}
+void require_canonical(const fs::path &path) {
+    require(path.is_absolute() && path.lexically_normal() == path && fs::canonical(path) == path,
+        "Application paths must be canonical");
+}
+void separate(const fs::path &left, const fs::path &right) {
+    const auto below = [](const fs::path &path, const fs::path &parent) {
+        auto relative = path.lexically_relative(parent);
+        return !relative.empty() && *relative.begin() != "..";
+    };
+    require(!below(left, right) && !below(right, left), "Application trees must be separate");
+}
+int copy_progress(int, int, copyfile_state_t, const char *, const char *, void *context) {
+    timespec now{};
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return COPYFILE_QUIT;
+    auto elapsed = static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+    return elapsed < *static_cast<long long *>(context) ? COPYFILE_CONTINUE : COPYFILE_QUIT;
+}
+}
+
+std::string inspect_tree(const fs::path &path, bool flush) {
+    require_canonical(path);
+    char digest[65];
+    require(branespace_linux_fingerprint(path.c_str(), digest), "Application bytes failed native inspection");
+    struct stat root{};
+    require(!lstat(path.c_str(), &root) && S_ISDIR(root.st_mode), "Application tree is unavailable");
+    std::string named = path.string();
+    char *paths[]{named.data(), nullptr};
+    FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr);
+    require(tree, "Application tree cannot be inspected");
+    try {
+        FTSENT *entry;
+        errno = 0;
+        while ((entry = fts_read(tree))) {
+            require(entry->fts_statp && entry->fts_statp->st_dev == root.st_dev &&
+                (entry->fts_info == FTS_D || entry->fts_info == FTS_DP || entry->fts_info == FTS_F || entry->fts_info == FTS_SL),
+                "Application tree contains a mounted or unsupported entry");
+            const auto &facts = *entry->fts_statp;
+            require(facts.st_uid == getuid(), "Application tree has another owner");
+            if (entry->fts_info != FTS_SL) {
+                require(!(facts.st_mode & 07022) && no_acl(entry->fts_accpath),
+                    "Application tree has writable, privileged or ACL-bearing entries");
+                if (flush && (entry->fts_info == FTS_F || entry->fts_info == FTS_DP))
+                    sync_path(entry->fts_accpath, entry->fts_info == FTS_DP);
+            }
+            errno = 0;
+        }
+        require(!errno, "Application tree inspection was interrupted");
+    } catch (...) { fts_close(tree); throw; }
+    require(!fts_close(tree), "Application tree inspection did not complete");
+    char after[65];
+    require(branespace_linux_fingerprint(path.c_str(), after) && std::string(digest) == after,
+        "Application bytes changed during native inspection");
+    return digest;
+}
+
+void validate_update_paths(const fs::path &application, const fs::path &candidate, const fs::path &replacement) {
+    require_canonical(application); require_canonical(candidate); require_canonical(replacement.parent_path());
+    separate(application, replacement.parent_path()); separate(candidate, replacement);
+    require(replacement.is_absolute() && replacement.lexically_normal() == replacement &&
+        !replacement.filename().empty(), "Replacement path is invalid");
+    struct stat installed{}, staged{};
+    require(!lstat(application.c_str(), &installed) && !lstat(replacement.parent_path().c_str(), &staged) &&
+        S_ISDIR(installed.st_mode) && S_ISDIR(staged.st_mode) && installed.st_dev == staged.st_dev,
+        "Application replacement requires the same filesystem");
+}
+
+void copy_tree(const fs::path &source, const fs::path &destination, const std::string &expected) {
+    require_canonical(source); require_canonical(destination.parent_path()); separate(source, destination);
+    require(destination.is_absolute() && destination.lexically_normal() == destination &&
+        !destination.filename().empty(), "Replacement path is invalid");
+    struct stat parent{}, existing{};
+    require(!lstat(destination.parent_path().c_str(), &parent) && S_ISDIR(parent.st_mode) &&
+        parent.st_uid == getuid() && !(parent.st_mode & 0022) && no_acl(destination.parent_path().c_str()),
+        "Replacement directory is not protected");
+    require(lstat(destination.c_str(), &existing) && errno == ENOENT, "Replacement output must be new");
+    require(!getenv(COPYFILE_DISABLE_VAR), "Native metadata copying must remain enabled");
+    require(inspect_tree(source) == expected, "Candidate bytes changed before copying");
+    auto deadline = milliseconds() + 120000;
+    auto state = copyfile_state_alloc();
+    require(state, "Application copy state is unavailable");
+    int forbid_mounts = 1;
+    auto callback = copy_progress;
+    int configured = !copyfile_state_set(state, COPYFILE_STATE_FORBID_CROSS_MOUNT, &forbid_mounts) &&
+        !copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, reinterpret_cast<void *>(callback)) &&
+        !copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, &deadline);
+    int copied = configured ? copyfile(source.c_str(), destination.c_str(), state,
+        COPYFILE_STAT | COPYFILE_XATTR | COPYFILE_DATA | COPYFILE_RECURSIVE | COPYFILE_EXCL | COPYFILE_NOFOLLOW) : -1;
+    copyfile_state_free(state);
+    // Retain failed output for inspection. It has never been installed and must
+    // not be silently reused or recursively deleted after an uncertain copy.
+    require(!copied && milliseconds() < deadline, "Application copy did not complete");
+    require(inspect_tree(source) == expected && inspect_tree(destination, true) == expected,
+        "Copied application differs from the selected candidate");
+    sync_path(destination.parent_path(), true);
+}
+
+void exchange(const fs::path &application, const fs::path &replacement,
+    const std::string &previous, const std::string &candidate) {
+    require_canonical(application); require_canonical(replacement); separate(application, replacement);
+    require(inspect_tree(application) == previous && inspect_tree(replacement, true) == candidate,
+        "Application bytes changed before replacement");
+    Descriptor installed_parent(open(application.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    Descriptor replacement_parent(open(replacement.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    // No remove/rename fallback and no reverse exchange, including after a lost
+    // flush acknowledgement. The existing package hold survives any uncertainty.
+    require(!renameatx_np(installed_parent.value, application.filename().c_str(), replacement_parent.value,
+        replacement.filename().c_str(), RENAME_SWAP | RENAME_NOFOLLOW_ANY), "Atomic application exchange failed");
+    require(!fsync(installed_parent.value) && !fsync(replacement_parent.value) &&
+        !fcntl(installed_parent.value, F_FULLFSYNC) && !fcntl(replacement_parent.value, F_FULLFSYNC),
+        "Application exchange durability is unconfirmed");
+    require(inspect_tree(application) == candidate && inspect_tree(replacement) == previous,
+        "Application exchange outcome is unconfirmed");
+}
+}

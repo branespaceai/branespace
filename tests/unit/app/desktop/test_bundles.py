@@ -157,6 +157,194 @@ class LocalBundleTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "darwin" and os.getuid() != 0, "ordinary macOS native peer")
 class PackageOwnerPeerTests(NativeApplicationGuardFixture, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        source = Path(cls.build.name) / "package-files-probe.cpp"
+        source.write_text(r"""
+#include "homebrew/files.hpp"
+#include <iostream>
+int main(int argc, char **argv) {
+    namespace files = branespace::package_macos;
+    try {
+        if (argc == 3 && std::string(argv[1]) == "inspect")
+            std::cout << files::inspect_tree(argv[2]);
+        else if (argc == 5 && std::string(argv[1]) == "layout")
+            files::validate_update_paths(argv[2], argv[3], argv[4]);
+        else if (argc == 5 && std::string(argv[1]) == "copy")
+            files::copy_tree(argv[2], argv[3], argv[4]);
+        else if (argc == 6 && std::string(argv[1]) == "exchange")
+            files::exchange(argv[2], argv[3], argv[4], argv[5]);
+        else return 126;
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what();
+        return 75;
+    }
+}
+""")
+        cls.file_probe = Path(cls.build.name) / "package-files-probe"
+        subprocess.run(
+            [
+                "/usr/bin/c++",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-std=c++20",
+                "-I",
+                str(Path(__file__).resolve().parents[4] / "tools/web_shell"),
+                str(source),
+                str(Path(cls.build.name) / "files.o"),
+                str(Path(cls.build.name) / "fingerprint.o"),
+                "-o",
+                str(cls.file_probe),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+
+    def file_operation(self, *arguments, success=True, environment=None):
+        result = subprocess.run(
+            [str(self.file_probe), *map(str, arguments)],
+            capture_output=True,
+            timeout=15,
+            env=environment,
+        )
+        self.assertEqual(result.returncode, 0 if success else 75, result.stderr.decode())
+        return result
+
+    @staticmethod
+    def attribute(path, name, value=None):
+        arguments = ["-w", name, value] if value is not None else ["-p", name]
+        return subprocess.run(
+            ["/usr/bin/xattr", *arguments, str(path)],
+            capture_output=True,
+            check=True,
+            timeout=5,
+        ).stdout.strip()
+
+    def test_native_package_copy_and_exchange_retain_candidate_previous_and_metadata(self):
+        # A real contained symlink, quarantine and an ordinary extended attribute
+        # exercise native copying, not a mock of the platform's copy API.
+        (self.candidate / "cli-link").symlink_to("Contents/MacOS/BranespaceCLI")
+        self.attribute(self.candidate, "com.apple.quarantine", "0081;00000000;BranespaceTest;")
+        self.attribute(
+            self.candidate / "Contents/MacOS/BranespaceCLI", "com.branespace.rehearsal", "retained"
+        )
+        previous, candidate = bundles.fingerprint(self.app), bundles.fingerprint(self.candidate)
+        # Use a separate staging parent, as the native installer requires.
+        staged = self.root / "staging"
+        staged.mkdir(mode=0o700)
+        self.candidate = self.candidate.rename(staged / "application")
+        replacement = staged / "replacement.app"
+        self.file_operation("layout", self.app, self.candidate, replacement)
+        self.file_operation("copy", self.candidate, replacement, candidate)
+        self.assertNotEqual(self.candidate.stat().st_ino, replacement.stat().st_ino)
+        self.assertEqual(os.readlink(replacement / "cli-link"), "Contents/MacOS/BranespaceCLI")
+        self.assertEqual(
+            self.attribute(replacement, "com.apple.quarantine").split(b";")[:2],
+            self.attribute(self.candidate, "com.apple.quarantine").split(b";")[:2],
+        )
+        self.assertEqual(
+            self.attribute(
+                replacement / "Contents/MacOS/BranespaceCLI", "com.branespace.rehearsal"
+            ),
+            b"retained",
+        )
+        self.file_operation("exchange", self.app, replacement, previous, candidate)
+        self.assertEqual(
+            tuple(bundles.fingerprint(path) for path in (self.app, replacement, self.candidate)),
+            (candidate, previous, candidate),
+        )
+        # Reissuing the original exchange cannot swap the old application back.
+        self.file_operation("exchange", self.app, replacement, previous, candidate, success=False)
+        self.assertEqual(bundles.fingerprint(self.app), candidate)
+
+    def test_native_package_copy_refuses_existing_wrong_digest_and_disabled_metadata(self):
+        replacement = self.root / "replacement.app"
+        candidate = bundles.fingerprint(self.candidate)
+        self.file_operation("copy", self.candidate, replacement, "0" * 64, success=False)
+        self.assertFalse(replacement.exists())
+        self.file_operation(
+            "copy",
+            self.candidate,
+            replacement,
+            candidate,
+            success=False,
+            environment=dict(os.environ, COPYFILE_DISABLE="1"),
+        )
+        self.assertFalse(replacement.exists())
+        for existing in ("directory", "dangling_link"):
+            with self.subTest(existing=existing):
+                if existing == "directory":
+                    replacement.mkdir()
+                else:
+                    replacement.symlink_to("missing")
+                self.file_operation("copy", self.candidate, replacement, candidate, success=False)
+                if existing == "directory":
+                    replacement.rmdir()
+                else:
+                    replacement.unlink()
+
+    def test_native_package_inspection_refuses_hardlinks_external_links_modes_and_acls(self):
+        payload = self.candidate / "Contents/MacOS/BranespaceCLI"
+        link = self.candidate / "alias"
+        os.link(payload, link)
+        self.file_operation("inspect", self.candidate, success=False)
+        link.unlink()
+        link.symlink_to(self.guard)
+        self.file_operation("inspect", self.candidate, success=False)
+        link.unlink()
+        for mode in (0o777, 0o1700):
+            payload.chmod(mode)
+            self.assertEqual(stat.S_IMODE(payload.stat().st_mode), mode)
+            self.file_operation("inspect", self.candidate, success=False)
+        payload.chmod(0o700)
+        subprocess.run(
+            ["/bin/chmod", "+a", "everyone allow write", str(payload)], check=True, timeout=5
+        )
+        try:
+            self.file_operation("inspect", self.candidate, success=False)
+        finally:
+            subprocess.run(["/bin/chmod", "-N", str(payload)], check=True, timeout=5)
+        self.file_operation("inspect", self.candidate)
+
+    def test_native_package_paths_reject_staging_inside_the_installed_application(self):
+        staging = self.app / "staging"
+        staging.mkdir(mode=0o700)
+        candidate = staging / "application"
+        candidate.mkdir(mode=0o700)
+        previous = bundles.fingerprint(self.app)
+        self.file_operation(
+            "layout", self.app, candidate, staging / "replacement.app", success=False
+        )
+        self.assertEqual(bundles.fingerprint(self.app), previous)
+        self.assertFalse((staging / "replacement.app").exists())
+
+    def test_native_package_exchange_rejects_changed_bytes_before_any_replacement(self):
+        replacement = self.root / "replacement.app"
+        previous, candidate = bundles.fingerprint(self.app), bundles.fingerprint(self.candidate)
+        self.file_operation("copy", self.candidate, replacement, candidate)
+        (replacement / "changed").write_bytes(b"not the selected candidate")
+        self.file_operation("exchange", self.app, replacement, previous, candidate, success=False)
+        self.assertEqual(bundles.fingerprint(self.app), previous)
+        self.assertTrue((replacement / "changed").exists())
+
+    def test_native_package_replacement_entries_refuse_ordinary_authority(self):
+        before = sorted(path.name for path in self.root.iterdir())
+        for operation in ("update", "repair"):
+            result = subprocess.run(
+                [str(self.guard), "--branespace-macos-package-" + operation],
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertEqual(result.returncode, 126)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn(b"administrator authority", result.stderr)
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), before)
+        self.assertFalse(self.marker.exists())
+
     def test_installer_client_refuses_ordinary_authority_before_path_or_child_effects(self):
         from tests.system.package_lifecycle.fixtures import compile_manager_client
 
@@ -240,7 +428,9 @@ int main(int argc, char **argv) {
 """)
         executable = self.root / "journal-probe"
         objects = sorted(
-            path for path in Path(self.build.name).glob("*.o") if path.name != "transaction.o"
+            path
+            for path in Path(self.build.name).glob("*.o")
+            if path.name not in {"transaction.o", "manager_session.o", "files.o", "replacement.o"}
         )
         subprocess.run(
             [

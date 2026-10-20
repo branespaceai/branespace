@@ -1,0 +1,115 @@
+#include "replacement.h"
+#include "files.hpp"
+#include "../package_linux/manager_session.hpp"
+extern "C" {
+#include "../native/update_custody.h"
+#include "../package_retirement/recovery_files.h"
+}
+#include <cstring>
+#include <cstdlib>
+#include <iostream>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <pthread.h>
+#include <stdexcept>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+namespace fs = std::filesystem;
+namespace files = branespace::package_macos;
+using branespace::package_linux::ManagerSession;
+
+void require(bool value, const char *message) {
+    if (!value) throw std::runtime_error(message);
+}
+bool digest(const std::string &value) {
+    return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+bool identifier(const std::string &value) {
+    if (value.size() != 36) return false;
+    for (size_t index = 0; index < value.size(); index++) {
+        auto byte = value[index];
+        if (index == 8 || index == 13 || index == 18 || index == 23) { if (byte != '-') return false; }
+        else if (!((byte >= 'a' && byte <= 'f') || (byte >= '0' && byte <= '9'))) return false;
+    }
+    return true;
+}
+void application_path(const fs::path &application) {
+    require(application.is_absolute() && application.lexically_normal() == application &&
+        (application.filename() == "Branespace.app" || application.filename() == "Branespace-rd.app") &&
+        branespace_removal_root_path(application.parent_path().c_str()), "Invalid shared application path");
+}
+void retained_entry(const fs::path &application, const fs::path &candidate, const fs::path &replacement) {
+    char image[PATH_MAX], canonical[PATH_MAX];
+    uint32_t capacity = sizeof(image);
+    require(!_NSGetExecutablePath(image, &capacity) && realpath(image, canonical) && !strcmp(image, canonical),
+        "Native installer image is unavailable");
+    for (const auto &tree : {application, candidate, replacement}) {
+        const auto prefix = tree.string() + '/';
+        require(std::string(image).find(prefix) != 0, "Retain the native installer outside application trees");
+    }
+}
+fs::path replacement_path(const fs::path &candidate, const std::string &update) {
+    require(identifier(update) && candidate.filename() == "application" &&
+        candidate.parent_path().filename() == update && branespace_removal_root_path(candidate.c_str()),
+        "Candidate must be retained at its exact update coordinate");
+    return candidate.parent_path() / "replacement.app";
+}
+
+void update(const fs::path &application, const fs::path &candidate, const std::string &id,
+    const std::string &previous, const std::string &next) {
+    application_path(application);
+    require(digest(previous) && digest(next), "Select exact application digests");
+    const auto replacement = replacement_path(candidate, id);
+    retained_entry(application, candidate, replacement);
+    files::validate_update_paths(application, candidate, replacement);
+    const auto candidates = candidate.parent_path().parent_path();
+    require(!ManagerSession::pending(application, candidates, "homebrew"), "An earlier update needs explicit repair");
+    require(files::inspect_tree(application) == previous, "Installed application changed before preparation");
+    // Prepare and flush the entire replacement before any instance is stopped.
+    files::copy_tree(candidate, replacement, next);
+    auto session = ManagerSession::prepare(application, candidate, "homebrew", id, next);
+    session->inspect_hold();
+    files::exchange(application, replacement, previous, next);
+    session->complete();
+}
+
+void repair(const fs::path &application, const fs::path &candidates) {
+    application_path(application);
+    const auto pending = ManagerSession::pending(application, candidates, "homebrew");
+    require(pending.has_value(), "No retained package update is available");
+    const auto replacement = replacement_path(pending->candidate, pending->update_id);
+    retained_entry(application, pending->candidate, replacement);
+    files::validate_update_paths(application, pending->candidate, replacement);
+    const auto installed = files::inspect_tree(application), retained = files::inspect_tree(replacement);
+    const bool exchanged = installed == pending->candidate_sha256 && retained == pending->previous_sha256;
+    require(exchanged || (installed == pending->previous_sha256 && retained == pending->candidate_sha256),
+        "Retained application trees do not prove this exact update");
+    auto session = ManagerSession::restore(application, *pending, "homebrew");
+    session->inspect_hold();
+    // An exact observed exchange is never dispatched again or reversed. Equal
+    // digests (reinstall) already satisfy the selected-byte condition as well.
+    if (!exchanged) files::exchange(application, replacement, pending->previous_sha256, pending->candidate_sha256);
+    session->complete();
+}
+}
+
+int branespace_macos_package_update_command(int argc, char **argv) {
+    if (getuid() || geteuid() || getgid() != getegid() || pthread_is_threaded_np() ||
+        branespace_validate_package_guard_image() != 1 || branespace_close_other_descriptors(nullptr, 0) != 1) {
+        std::cerr << "Package replacement requires the retained native helper and administrator authority.\n";
+        return 126;
+    }
+    try {
+        if (argc == 7 && std::string(argv[1]) == "--branespace-macos-package-update")
+            update(argv[2], argv[3], argv[4], argv[5], argv[6]);
+        else if (argc == 4 && std::string(argv[1]) == "--branespace-macos-package-repair") repair(argv[2], argv[3]);
+        else return 126;
+        std::cout << "updated\n";
+        return 0;
+    } catch (const std::exception &) {
+        std::cerr << "Package update did not complete. Retained files and any pending hold require inspection.\n";
+        return 75;
+    }
+}

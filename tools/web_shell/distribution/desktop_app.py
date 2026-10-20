@@ -223,12 +223,16 @@ def build_app(
             native.parent / "package_retirement/recovery_files.c",
             native.parent / "package_retirement/macos.c",
             native.parent / "linux/fingerprint.c",
+            native.parent / "package_linux/manager_session.cpp",
+            native.parent / "homebrew/files.cpp",
+            native.parent / "homebrew/replacement.cpp",
         ):
             output_object = workspace / f"{implementation.stem}.o"
             _run(
                 [
                     "/usr/bin/xcrun",
-                    "clang",
+                    "clang++" if implementation.suffix == ".cpp" else "clang",
+                    *(["-std=c++20"] if implementation.suffix == ".cpp" else []),
                     "-Wall",
                     "-Wextra",
                     "-Werror",
@@ -257,6 +261,7 @@ def build_app(
                     "-O",
                     "-framework",
                     framework,
+                    "-lc++",
                     "-import-objc-header",
                     str(native / "application_lease.h"),
                     *native_objects,

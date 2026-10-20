@@ -14434,3 +14434,60 @@ working Homebrew distribution or an integrated vendor installer: authenticated
 staging, actual vendor file replacement, privileged handoff and upstream lifecycle
 support remain outstanding. Scoped structure, Ruff/format and diff checks pass;
 no release qualification, repin, artifact rebuild or public publication ran.
+
+### R&D checkpoint — macOS native package file replacement (2026-10-20)
+
+The Homebrew-owner native entry now connects the retained `ManagerSession` to
+macOS file replacement. An installer must first authenticate and retain its
+root-owned candidate at `candidates/<update UUID>/application`. The entry verifies
+the current application digest, refuses overlapping or cross-filesystem staging,
+and prepares a separate `replacement.app` before coordinating any instance stop.
+Native copying retains quarantine/extended attributes and contained symlinks;
+its source and output are fingerprinted and flushed. It rejects writable,
+privileged, ACL-bearing, hardlinked and unsupported entries, existing output,
+and an environment that disables metadata copying. The original candidate stays
+unchanged for the existing coordinator's entire transaction.
+
+With every participant settled and the native file hold inspected, atomic
+directory exchange retains the previous application at `replacement.app`.
+Verified publication and private completion still use the existing transaction.
+There is no remove/copy fallback or automatic reverse exchange. Explicit repair
+reads the pending intent and both trees: an exact already-exchanged pair is
+completed without exchanging again; an exact unswapped pair is exchanged under
+the restored hold. Any other pair remains pending. Old and incomplete staging
+outputs are retained; this entry does not implement their cleanup.
+
+The ordinary-account checks exercised real copy/exchange, quarantine and extended
+attributes, symlinks, changed-byte and ACL refusals, disjoint staging, immutable
+copy destinations and root-entry rejection. The native CLI is compiled with its
+C++ connection and file operations; the separate launcher test now reuses that
+complete fixture instead of an obsolete three-object link. The focused command
+passed **16 checks in 10.519 seconds**:
+
+```sh
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+```
+
+After source placement in the existing Homebrew directory, the real native copy
+scenario and these two packaging/launch checks passed in **8.124 seconds**:
+
+```sh
+$PY -B -m unittest -v \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopAppPackagingTests.test_complete_assembly_preserves_both_launchers_on_case_insensitive_volumes \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopCommandLauncherTests.test_arguments_io_working_directory_and_exit_status_are_preserved \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_native_package_copy_and_exchange_retain_candidate_previous_and_metadata
+```
+
+That invocation also collected **five skipped** `MacPackageTransactionTests`
+scenarios: native replacement preserving private files, an unsettled owner,
+repair on both sides of exchange, and refusal of changed retained bytes. These
+are **unrun privileged integration checks**, not passing evidence.
+`sudo -n true` still requires a password; the previously frozen sudo checkout is
+unchanged. The current worktree contains the new scenarios. Review caught and
+closed the pre-stop staging-overlap gap and verified Darwin's absent-ACL behavior.
+Homebrew's upstream lifecycle support, authenticated vendor acquisition/initial
+installation, privileged integration and the complete disposable workflow remain
+outstanding. No qualification, repin, release artifact build or public publication
+was performed.

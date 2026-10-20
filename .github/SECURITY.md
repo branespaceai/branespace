@@ -610,6 +610,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   single-threaded authority again immediately before creating its coordinator
   channel, retains close-on-exec sockets, and uses Darwin metadata/flush calls.
   This connection does not authenticate a download or replace application files.
+  The separate R&D macOS replacement entry consumes an already authenticated,
+  root-owned candidate for the Homebrew owner protocol. Before asking owners to
+  stop, it requires separate installed/staging trees on the same filesystem,
+  copies into a new sibling, preserves extended attributes including quarantine,
+  and verifies and flushes the copy. Writable, ACL-bearing, privileged, hardlinked
+  and unsupported entries are refused. After all-owner exclusion, native atomic
+  exchange retains the previous bundle and leaves the original candidate intact.
+  Explicit repair inspects the exact old/new tree pair before deciding whether
+  exchange is still necessary; it never reverses an observed exchange or clears
+  an unproven pending hold. Candidate authentication and installer acquisition
+  remain outside this entry. Ordinary-account file and refusal checks have run;
+  the new privileged replacement/repair integration checks have not.
   macOS privileged update/repair, retirement, removal and receipt rehearsals remain pending.
   Native compilation, ordinary-account refusal, disposable launchd and direct
   Core/Shell tests do not establish that handoff or working Homebrew integration.
