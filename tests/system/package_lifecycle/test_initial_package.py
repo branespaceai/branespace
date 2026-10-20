@@ -115,11 +115,13 @@ class MacInitialPackageTests(NativePackageFixture):
         self.owner_uid = int(os.environ["SUDO_UID"])
         os.chown(self.private, self.owner_uid, -1)
 
-    def install(self, *, success=True, digest=None):
+    def install(self, *, success=True, digest=None, apply=False):
         result = subprocess.run(
             [
                 str(self.driver),
-                "--branespace-macos-package-install",
+                "--branespace-macos-package-apply"
+                if apply
+                else "--branespace-macos-package-install",
                 str(self.application),
                 str(self.candidate),
                 digest or self.expected,
@@ -172,3 +174,16 @@ class MacInitialPackageTests(NativePackageFixture):
         self.assertFalse(self.registry.exists())
         self.assertFalse(self.application.exists())
         self.assertFalse(self.replacement.exists())
+
+    def test_apply_uses_initial_publication_and_preserves_existing_entries(self):
+        from branespace.app.runtime.desktop import bundles
+
+        self.application.symlink_to("missing-application")
+        inode = self.application.lstat().st_ino
+        self.install(apply=True, success=False)
+        self.assertEqual(self.application.lstat().st_ino, inode)
+        self.assertFalse(self.registry.exists())
+        self.application.unlink()
+        self.install(apply=True)
+        self.assertEqual(bundles.fingerprint(self.application), self.expected)
+        self.assertEqual(list(self.registry.iterdir()), [])

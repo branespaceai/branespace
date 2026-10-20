@@ -143,6 +143,24 @@ void update(const fs::path &application, const fs::path &candidate, const std::s
     session->complete();
 }
 
+std::string install_or_update(const fs::path &application, const fs::path &candidate,
+    const std::string &next) {
+    application_path(application);
+    struct stat existing{};
+    if (lstat(application.c_str(), &existing)) {
+        require(errno == ENOENT, "Installed application state is unavailable");
+        install(application, candidate, next);
+        return "installed";
+    }
+    require(S_ISDIR(existing.st_mode), "Existing application is not a package directory");
+    // The installation owner captures the old bytes here. The existing update
+    // operation checks them again before coordinating every registered consumer.
+    // Missing or uncertain state is never interpreted as an initial install.
+    const auto previous = files::inspect_tree(application);
+    update(application, candidate, candidate.parent_path().filename().string(), previous, next);
+    return "updated";
+}
+
 void repair(const fs::path &application, const fs::path &candidates) {
     application_path(application);
     const auto pending = ManagerSession::pending(application, candidates, "homebrew");
@@ -181,6 +199,9 @@ int branespace_macos_package_update_command(int argc, char **argv) {
         } else if (argc == 11 && std::string(argv[1]) == "--branespace-macos-package-stage") {
             const files::ReleasePins pins{argv[4], argv[5], argv[6], argv[7], argv[8], argv[9], argv[10]};
             std::cout << stage(argv[2], argv[3], pins) << '\n';
+            return 0;
+        } else if (argc == 5 && std::string(argv[1]) == "--branespace-macos-package-apply") {
+            std::cout << install_or_update(argv[2], argv[3], argv[4]) << '\n';
             return 0;
         } else if (argc == 5 && std::string(argv[1]) == "--branespace-macos-package-install") {
             install(argv[2], argv[3], argv[4]);

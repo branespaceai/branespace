@@ -631,7 +631,7 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         self.replacement = staging / "replacement.app"
         return self.intent_for(update_id=update)
 
-    def vendor_command(self, *, repair=False, success=True):
+    def vendor_command(self, *, repair=False, success=True, apply=False):
         arguments = (
             ["--branespace-macos-package-repair", str(self.application), str(self.candidates)]
             if repair
@@ -644,6 +644,14 @@ class MacPackageTransactionTests(PackageTransactionFixture):
                 self.intent.candidate_sha256,
             ]
         )
+        if apply:
+            self.assertFalse(repair)
+            arguments = [
+                "--branespace-macos-package-apply",
+                str(self.application),
+                str(self.candidate),
+                self.intent.candidate_sha256,
+            ]
         result = subprocess.run(
             [str(self.driver), *arguments],
             input=b"",
@@ -677,6 +685,17 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         self.assertFalse(self.pending.exists())
         self.probe("verify:" + intent.update_id + ":completed")
         self.vendor_command(repair=True, success=False)  # No replay of a completed exchange.
+
+    def test_apply_captures_installed_bytes_and_uses_normal_owner_coordination(self):
+        from branespace.app.runtime.desktop import bundles
+
+        intent = self.stage_vendor_candidate()
+        self.vendor_command(apply=True)
+        self.assertEqual(bundles.fingerprint(self.application), intent.candidate_sha256)
+        self.assertEqual(bundles.fingerprint(self.replacement), intent.previous_sha256)
+        self.assertEqual((self.journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.probe("verify:" + intent.update_id + ":completed")
 
     def test_native_vendor_replacement_postpones_unsettled_owner_before_exchange(self):
         from branespace.app.runtime.desktop import bundles

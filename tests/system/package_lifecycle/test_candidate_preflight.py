@@ -33,7 +33,10 @@ def candidate_fixture(application, operation, user=None):
     if user is None:
         assert sys.platform == "linux" and os.getuid() in {65534, 10001}
         return _candidate_fixture(application, operation)
-    assert sys.platform == "darwin" and user.parent == application.parent
+    # Vendor candidates may be nested under their operation directory. Keep
+    # the account-home substitution inside this exact disposable fixture tree.
+    assert sys.platform == "darwin" and application != user.parent
+    assert application.is_relative_to(user.parent) and not application.is_relative_to(user)
     account = pwd.getpwuid(os.getuid())
     assert os.getuid() == os.geteuid() == user.stat().st_uid != 0
     assert os.getgid() == os.getegid() == account.pw_gid

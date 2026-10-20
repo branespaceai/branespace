@@ -62,6 +62,47 @@ class LocalBundleTests(unittest.TestCase):
         with patch.object(bundles, "MAX_ENTRIES", 1), self.assertRaises(DesktopServiceError):
             bundles.fingerprint(self.app)
 
+    def test_shared_fingerprint_checks_real_bytes_and_root_custody_on_both_platforms(self):
+        from types import SimpleNamespace
+
+        expected = bundles.fingerprint(self.app)
+        original_mode = stat.S_IMODE(self.file.stat().st_mode)
+        original_lstat = Path.lstat
+
+        def root_owned(path, *args, **kwargs):
+            value = original_lstat(path, *args, **kwargs)
+            if not path.is_relative_to(self.app):
+                return value
+            return SimpleNamespace(
+                **{name: getattr(value, name) for name in dir(value) if name.startswith("st_")}
+                | {"st_uid": 0}
+            )
+
+        for platform in ("linux", "darwin"):
+            with self.subTest(platform=platform), patch.object(bundles.sys, "platform", platform):
+                if os.getuid() != 0:
+                    with self.assertRaises(DesktopServiceError):
+                        bundles.shared_fingerprint(self.app)
+                with patch.object(Path, "lstat", root_owned):
+                    self.assertEqual(bundles.shared_fingerprint(self.app), expected)
+                    self.file.write_bytes(b"changed package bytes")
+                    self.assertNotEqual(bundles.shared_fingerprint(self.app), expected)
+                    self.file.write_bytes(b"local bundle")
+                    self.file.chmod(0o666)
+                    with self.assertRaises(DesktopServiceError):
+                        bundles.shared_fingerprint(self.app)
+                    self.file.chmod(original_mode)
+                    (self.app / "outside").symlink_to(self.root)
+                    with self.assertRaises(DesktopServiceError):
+                        bundles.shared_fingerprint(self.app)
+                    (self.app / "outside").unlink()
+        with (
+            patch.object(bundles.sys, "platform", "win32"),
+            patch.object(Path, "lstat", root_owned),
+            self.assertRaises(DesktopServiceError),
+        ):
+            bundles.shared_fingerprint(self.app)
+
     def test_reinstall_intent_requires_the_platform_package_owner(self):
         from uuid import uuid4
 
@@ -424,7 +465,15 @@ int main(int argc, char **argv) {
 
     def test_native_package_replacement_entries_refuse_ordinary_authority(self):
         before = sorted(path.name for path in self.root.iterdir())
-        for operation in ("image", "prepare-image", "stage", "install", "update", "repair"):
+        for operation in (
+            "image",
+            "prepare-image",
+            "stage",
+            "apply",
+            "install",
+            "update",
+            "repair",
+        ):
             result = subprocess.run(
                 [str(self.guard), "--branespace-macos-package-" + operation],
                 capture_output=True,

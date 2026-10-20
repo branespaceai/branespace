@@ -14802,3 +14802,66 @@ validation failure, and uncertain attach/detach retention. Ruff check/format,
 diff and affected-directory structure checks passed. Privileged preparation and
 the complete acquisition/elevation/Homebrew workflow remain open. No release
 qualification, dependency repin or Branespace release rebuild occurred.
+
+
+### R&D checkpoint — privileged macOS install/update rehearsal (2026-10-20)
+
+The owner ran the disposable administrator workflow against fixed source. The
+first run at `945850939461b8c3dcea160266f8e59ccf121357` passed three initial-install
+checks and the unsettled-owner refusal, but nine update/repair checks failed
+before inspection completed. No application replacement occurred in those
+failures. An inspection-only native/Python diagnostic preserved closed failure
+sites at `/private/tmp/brane-macos-handoff-diagnostic-r2lm8dnk/result.json`.
+The owner handoff succeeded; the ordinary participant then rejected its app
+because `shared_fingerprint` still admitted Linux only. A separate fixture
+assertion also rejected correctly nested vendor candidates.
+
+The package fingerprint reader now admits both already-approved POSIX package
+platforms, retaining root ownership, protected paths, bounded regular files and
+contained links. The test-only account-home substitution remains confined to
+its disposable tree while allowing the vendor's nested candidate directory.
+A focused regression failed on Darwin before the correction and passes after it.
+An ordinary-account read of the diagnostic's real root-owned native source tree
+also matches the native C fingerprint exactly.
+
+The root-only `--branespace-macos-package-apply APP CANDIDATE SHA` entry now selects
+first installation only after `lstat` establishes absence, or captures the old
+tree digest and enters the existing all-owner update transaction. Existing
+non-directory entries, including dangling links, are preserved and refused.
+It does not repair a pending update automatically or add acquisition authority.
+
+Administrator command, run by the owner in the separate fixed R&D checkout:
+
+```sh
+cd /Users/ivansivak/.codex/worktrees/macos-package-root-check-fixed/branespace
+sudo env BRANESPACE_TEST_MACOS_PACKAGE=1 /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tests.system.package_lifecycle.test_initial_package.MacInitialPackageTests tests.system.package_lifecycle.test_package_update.MacPackageTransactionTests
+```
+
+Result: **15 passed in 107.114 seconds**. The checkout is the earlier commit plus
+patch SHA-256 `23371f741b195ad94a9031ab4442132523d763c731459cb7185c2c4738d00a83`;
+subsequent editable-checkout changes to that patch are unit-test formatting only.
+The cases cover first publication, changed input and existing-state refusal,
+automatic initial/update selection, owner coordination and selected-storage
+admission, cancellation, missing/unsettled-owner refusal, retained installer
+connection, and exact repair before/after exchange. They preserve private
+physical-file bytes and ownership. Portable release/readiness and OS-service
+observations remain synthetic fixture inputs; native root-to-user handoff,
+application custody, file exchange and same-user selected SQLite state are real.
+
+Additional focused checks:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tests.unit.app.desktop.test_bundles.LocalBundleTests tests.unit.app.desktop.test_app_update.DesktopAppUpdateTests.test_package_update_session_uses_the_platform_resources tests.unit.app.desktop.test_app_update.DesktopAppUpdateTests.test_darwin_owner_peer_requires_exact_kernel_credentials_and_parent
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_application_acquisition_cannot_borrow_plugin_or_installation_authority
+```
+
+Results: **9 passed, 1 Linux-only case skipped**, and **2 passed**. The native
+ordinary-authority refusal (including the new entry) passed separately. Ruff,
+diff and the five affected directories' structural checks passed. Review covered
+platform admission, unchanged ownership fences, fixture isolation, and preserving
+uncertain/pending state during automatic initial/update selection.
+
+This closes the disposable privileged file-transaction gap. Authenticated
+acquisition/elevation integration, actual Homebrew lifecycle support and complete
+installed-product rehearsals remain open. No qualification, public publication,
+dependency repin or release rebuild was performed.

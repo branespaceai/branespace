@@ -31,12 +31,12 @@ def fingerprint(root: Path, *, flush: bool = False) -> str:
 
 
 def shared_fingerprint(root: Path) -> str:
-    """Read the native Linux owner's immutable tree without granting writes.
+    """Read the native package owner's immutable tree without granting writes.
 
     Package coordination retains native custody separately. Matching this digest
     proves bytes/ownership only, never download authenticity or idle consumers.
     """
-    if sys.platform != "linux":
+    if sys.platform not in {"linux", "darwin"}:
         raise DesktopServiceError("invalid_app_bundle")
     application_directory(root)
     return _fingerprint(root, owner=0, flush=False)
