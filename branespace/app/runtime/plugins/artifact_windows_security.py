@@ -7,6 +7,7 @@ libraries and handles. SID strings are private, ephemeral implementation facts.
 from __future__ import annotations
 
 import ctypes as c
+from dataclasses import dataclass
 from typing import Any
 
 _DWORD = c.c_uint32
@@ -69,6 +70,15 @@ def _validated_access(
         if masks == {mask}:
             return access
     raise _failure()
+
+
+@dataclass(frozen=True)
+class WindowsSecurityFacts:
+    """Ephemeral native facts; each consumer applies its own custody policy."""
+
+    owner: str
+    control: int
+    entries: tuple[tuple[str, int, int, int], ...]
 
 
 class _OwnedDescriptor:
@@ -232,6 +242,15 @@ class WindowsArtifactSecurity:
         return _OwnedDescriptor(pointer, self._kernel.LocalFree)
 
     def inspect(self, handle: int) -> str:
+        return self.private_access(self.describe(handle))
+
+    def private_access(self, facts: WindowsSecurityFacts) -> str:
+        return _validated_access(
+            owner=facts.owner, user=self._user, control=facts.control, entries=facts.entries
+        )
+
+    def describe(self, handle: int) -> WindowsSecurityFacts:
+        """Read basic allow/deny ACEs without authorizing a private or shared use."""
         owner, dacl, descriptor = _POINTER(), _POINTER(), _POINTER()
         code = self._api.GetSecurityInfo(
             handle,
@@ -257,17 +276,17 @@ class WindowsArtifactSecurity:
             ):
                 raise _failure()
             acl = _Acl.from_address(dacl.value)
-            if acl.revision != 2 or acl.count != 2 or not 40 <= acl.size <= 65535:
+            if acl.revision != 2 or not 1 <= acl.count <= 64 or not 24 <= acl.size <= 65535:
                 raise _failure()
             entries = []
-            for index in range(2):
+            for index in range(acl.count):
                 pointer = _POINTER()
                 if not self._api.GetAce(dacl, index, c.byref(pointer)) or not pointer.value:
                     raise _failure()
                 if not dacl.value + 8 <= pointer.value <= dacl.value + acl.size - 16:
                     raise _failure()
                 ace = _AllowAce.from_address(pointer.value)
-                if ace.kind != 0 or ace.flags != 0 or ace.size < 16:
+                if ace.kind not in {0, 1} or ace.flags & ~0x1F or ace.size < 16:
                     raise _failure()
                 if pointer.value + ace.size > dacl.value + acl.size:
                     raise _failure()
@@ -275,11 +294,8 @@ class WindowsArtifactSecurity:
                 if ace.size != c.sizeof(_AllowAce) + self._sid_size(sid_pointer):
                     raise _failure()
                 entries.append((self._sid_text(sid_pointer), ace.mask, ace.kind, ace.flags))
-            return _validated_access(
-                owner=self._sid_text(owner),
-                user=self._user,
-                control=control.value,
-                entries=tuple(entries),
+            return WindowsSecurityFacts(
+                owner=self._sid_text(owner), control=control.value, entries=tuple(entries)
             )
         finally:
             if descriptor.value and self._kernel.LocalFree(descriptor):

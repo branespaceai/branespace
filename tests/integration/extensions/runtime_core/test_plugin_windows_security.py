@@ -145,6 +145,16 @@ class WindowsArtifactSecurityTests(unittest.TestCase):
         self.kernel.LocalFree.reset_mock()
         with self.assertRaises(OSError):
             self.security.inspect(77)
+        # The fact reader owns three SID strings before the private policy
+        # rejects inheritance. Every allocation, including the descriptor, dies.
+        self.assertEqual(
+            [call.args[0].value for call in self.kernel.LocalFree.call_args_list],
+            [c.addressof(value) for value in strings[-3:]] + [c.addressof(descriptor)],
+        )
+        acl[4:6] = struct.pack("H", 65)  # reject unbounded native ACE traversal
+        self.kernel.LocalFree.reset_mock()
+        with self.assertRaises(OSError):
+            self.security.describe(77)
         self.kernel.LocalFree.assert_called_once()
         self.assertEqual(self.kernel.LocalFree.call_args.args[0].value, c.addressof(descriptor))
 

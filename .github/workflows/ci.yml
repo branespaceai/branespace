@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-download, linux-dnf]
+        options: [all, windows-download, windows-storage, linux-dnf]
 
 permissions:
   contents: read
@@ -122,7 +122,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
   windows-storage:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' }}
     name: Windows / native storage and lifecycle (unqualified)
     runs-on: windows-2025
     timeout-minutes: 10
@@ -167,11 +167,16 @@ jobs:
           python -m pip check
 
       - name: Run disposable native file, recovery and update regressions
+        env:
+          BRANESPACE_DISPOSABLE_SHARED_APPLICATION_TEST: "1"
         # Hosted Windows uses an administrator account. This does not qualify
         # non-administrator desktop login, Task Scheduler launch or installation.
         run: >-
           python -B -m unittest -v
           tests.unit.app.desktop.test_windows.WindowsOperationalNativeTests
+          tests.unit.app.desktop.test_inputs
+          tests.integration.extensions.runtime_core.test_plugin_windows_security
+          tests.integration.extensions.runtime_core.test_plugin_windows_artifacts
           tests.integration.substrate.restore.windows.test_archive
           tests.integration.substrate.restore.windows.test_objects
           tests.integration.substrate.restore.windows.test_database_files

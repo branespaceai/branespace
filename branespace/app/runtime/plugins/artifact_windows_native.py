@@ -442,6 +442,11 @@ class WindowsArtifactApi:
 
     @contextmanager
     def root(self, path):
+        with self.root_chain(path) as handles:
+            yield handles[-1]
+
+    @contextmanager
+    def root_chain(self, path):
         """Reject root-path reparses too; keep every ancestor handle alive."""
         parsed = PureWindowsPath(str(path))
         if (
@@ -463,7 +468,7 @@ class WindowsArtifactApi:
                 current = self.open(current, component, directory=True)
                 handles.append(current)
             self.local_volume(current)
-            yield current
+            yield tuple(handles)
         finally:
             for handle in reversed(handles):
                 self.close(handle)

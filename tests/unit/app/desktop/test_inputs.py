@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.runtime.desktop import (
     application,
@@ -27,6 +28,7 @@ from branespace.app.runtime.plugins.artifact_windows_native import (
     FileFacts,
     WindowsArtifactApi,
 )
+from branespace.app.runtime.plugins.artifact_windows_security import WindowsSecurityFacts
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -337,15 +339,24 @@ class WindowsApplicationInputLogicTests(unittest.TestCase):
             no_named_streams=lambda handle, facts: None,
             security=SimpleNamespace(inspect=lambda handle: "mutable"),
             root=self.opened,
+            root_chain=self.chain,
             opened=self.opened,
             read=lambda handle, maximum: b"{}",
             entries=lambda handle: (),
         )
+        self.api.security.describe = lambda handle: WindowsSecurityFacts(
+            "S-1-5-21-1001", 0x1004, ()
+        )
+        self.api.security.private_access = lambda descriptor: self.api.security.inspect(1)
         self.enterContext(patch.object(inputs_windows, "WindowsArtifactApi", return_value=self.api))
 
     @contextmanager
     def opened(self, *args, **kwargs):
         yield 1
+
+    @contextmanager
+    def chain(self, *args, **kwargs):
+        yield (1,)
 
     def test_bounded_read_accepts_only_same_bytes_and_security_state(self):
         self.assertEqual(inputs_windows.read_bytes(self.root / "desktop.json", 2), b"{}")
@@ -558,3 +569,173 @@ class WindowsApplicationInputsTests(unittest.TestCase):
             self.metadata.write_bytes(raw)
             with self.subTest(size=len(raw)), self.assertRaises(DesktopServiceError):
                 inputs.read_json(self.metadata)
+
+
+class WindowsSharedApplicationPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.descriptor = WindowsSecurityFacts(
+            inputs_windows._ADMIN,
+            0x1004,
+            (
+                (inputs_windows._ADMIN, inputs_windows._FULL, 0, 0),
+                (inputs_windows._SYSTEM, inputs_windows._FULL, 0, 0),
+                (inputs_windows._USERS, inputs_windows._EXECUTE, 0, 0),
+            ),
+        )
+
+    def test_shared_files_require_exact_protected_admin_system_and_user_access(self):
+        for owner in (inputs_windows._ADMIN, inputs_windows._SYSTEM):
+            facts = replace(self.descriptor, owner=owner)
+            self.assertEqual(inputs_windows._shared_access(facts, directory=True), "shared-execute")
+        entries = self.descriptor.entries
+        rejected = (
+            replace(self.descriptor, owner="S-1-5-21-1001"),
+            replace(self.descriptor, owner=inputs_windows._INSTALLER),
+            replace(self.descriptor, control=4),
+            replace(self.descriptor, entries=entries[:-1]),
+            replace(self.descriptor, entries=entries + (("S-1-1-0", 1, 0, 0),)),
+            replace(
+                self.descriptor, entries=entries[:-1] + ((inputs_windows._USERS, 0x1301BF, 0, 0),)
+            ),
+            replace(
+                self.descriptor, entries=entries[:-1] + ((inputs_windows._USERS, 0x1200A9, 0, 16),)
+            ),
+            replace(
+                self.descriptor, entries=entries[:-1] + ((inputs_windows._USERS, 0x1200A9, 1, 0),)
+            ),
+        )
+        for descriptor in rejected:
+            with self.subTest(descriptor=descriptor), self.assertRaises(DesktopServiceError):
+                inputs_windows._shared_access(descriptor, directory=False)
+
+    def test_read_only_files_do_not_authorize_directory_traversal(self):
+        facts = replace(
+            self.descriptor,
+            entries=self.descriptor.entries[:-1] + ((inputs_windows._USERS, 0x120089, 0, 0),),
+        )
+        self.assertEqual(inputs_windows._shared_access(facts, directory=False), "shared-read")
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows._shared_access(facts, directory=True)
+
+    def test_os_ancestor_sibling_creation_cannot_authorize_replacement(self):
+        # Standard OS owners and inherited read/execute are acceptable above the
+        # protected tree. Creating a new sibling grants no existing-child delete.
+        for owner in (inputs_windows._ADMIN, inputs_windows._SYSTEM, inputs_windows._INSTALLER):
+            facts = replace(
+                self.descriptor,
+                owner=owner,
+                control=4,
+                entries=((inputs_windows._USERS, 0x1200AF, 0, 16),),
+            )
+            inputs_windows._ancestor_access(facts)
+        for mask in (0x40, 0x10000, 0x40000, 0x80000, 0x10, 0x100, 0x40000000, 0x10000000):
+            facts = replace(self.descriptor, entries=(("S-1-1-0", mask, 0, 0),))
+            with self.subTest(mask=mask), self.assertRaises(DesktopServiceError):
+                inputs_windows._ancestor_access(facts)
+        with self.assertRaises(DesktopServiceError):
+            inputs_windows._ancestor_access(replace(self.descriptor, owner="S-1-5-21-1001"))
+
+
+@unittest.skipUnless(
+    os.name == "nt" and os.environ.get("BRANESPACE_DISPOSABLE_SHARED_APPLICATION_TEST") == "1",
+    "explicit disposable hosted Windows administrator fixture",
+)
+class WindowsSharedApplicationNativeTests(unittest.TestCase):
+    def setUp(self):
+        self.assertEqual(os.environ.get("GITHUB_ACTIONS"), "true")
+        self.root = Path(os.environ["PROGRAMFILES"]) / ("BranespaceRnD-" + uuid4().hex)
+        self.assertFalse(self.root.exists())
+        self.root.mkdir()
+        self.addCleanup(shutil.rmtree, self.root)
+        self.api = WindowsArtifactApi()
+        self.sddl = "O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;BU)"
+        self.secure(self.root)
+        self.metadata = self.make(self.root / "desktop.json", b'{"fixture":true}')
+
+    def secure(self, path, sddl=None):
+        # Fixture-only native descriptor installation, never an application reader.
+        import ctypes as c
+
+        api = c.WinDLL("advapi32", use_last_error=True)
+        kernel = c.WinDLL("kernel32", use_last_error=True)
+        convert = api.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        convert.argtypes = [c.c_wchar_p, c.c_uint32, c.POINTER(c.c_void_p), c.c_void_p]
+        convert.restype = c.c_int32
+        apply = api.SetFileSecurityW
+        apply.argtypes = [c.c_wchar_p, c.c_uint32, c.c_void_p]
+        apply.restype = c.c_int32
+        kernel.LocalFree.argtypes = [c.c_void_p]
+        kernel.LocalFree.restype = c.c_void_p
+        descriptor = c.c_void_p()
+        self.assertTrue(convert(sddl or self.sddl, 1, c.byref(descriptor), None))
+        try:
+            self.assertTrue(apply(str(path), 0x80000005, descriptor), c.get_last_error())
+        finally:
+            self.assertFalse(kernel.LocalFree(descriptor))
+
+    def make(self, path, raw=None):
+        if raw is None:
+            path.mkdir()
+        else:
+            path.write_bytes(raw)
+        self.secure(path)
+        return path
+
+    def test_real_program_files_application_reads_do_not_grant_private_file_authority(self):
+        self.assertEqual(inputs.read_json(self.metadata), {"fixture": True})
+        nested = self.make(self.root / "plugins")
+        self.make(nested / "inert.py", b"raise AssertionError('never execute')")
+        inputs.catalog_tree(self.root)
+        with self.assertRaises(DesktopServiceError):
+            files.read_json(self.metadata)
+        with self.api.root(self.root) as handle, self.assertRaises(OSError):
+            self.api.security.inspect(handle)
+
+    def test_user_writable_metadata_or_catalog_child_is_rejected(self):
+        self.secure(self.metadata, self.sddl.replace("0x1200a9;;;BU", "FA;;;BU"))
+        with self.assertRaises(DesktopServiceError):
+            inputs.read_json(self.metadata)
+        with self.assertRaises(DesktopServiceError):
+            inputs.catalog_tree(self.root)
+
+    def test_shared_tree_beneath_a_private_user_parent_is_rejected(self):
+        with (
+            self.api.root(self.root) as parent,
+            self.api.security.descriptor("mutable") as descriptor,
+            self.api.opened(
+                parent, "ordinary-owner", directory=True, create=True, descriptor=descriptor
+            ),
+        ):
+            pass
+        nested = self.make(self.root / "ordinary-owner" / "shared")
+        metadata = self.make(nested / "desktop.json", b"{}")
+        with self.assertRaises(DesktopServiceError):
+            inputs.read_json(metadata)
+
+    def test_unprotected_and_extra_grants_are_rejected_without_repair(self):
+        for sddl in (
+            self.sddl.replace("D:P", "D:"),
+            self.sddl + "(A;;FR;;;WD)",
+        ):
+            self.secure(self.metadata, sddl)
+            if "D:P" not in sddl:
+                # The fixture setter protects by default; explicitly clear only
+                # this disposable file's inheritance protection for this case.
+                result = subprocess.run(
+                    ["icacls.exe", str(self.metadata), "/inheritancelevel:e"],
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+            with (
+                self.api.root(self.root) as parent,
+                self.api.opened(parent, "desktop.json", directory=False) as handle,
+            ):
+                before = self.api.security.describe(handle)
+            with self.assertRaises(DesktopServiceError):
+                inputs.read_json(self.metadata)
+            with (
+                self.api.root(self.root) as parent,
+                self.api.opened(parent, "desktop.json", directory=False) as handle,
+            ):
+                self.assertEqual(self.api.security.describe(handle), before)
