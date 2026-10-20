@@ -91,12 +91,31 @@ class WindowsQuietLauncherNativeTests(unittest.TestCase):
             self.enterContext(tempfile.TemporaryDirectory(prefix="bs-quiet-"))
         ).resolve()
         self.app = self.root / "application Čeněk & café"
-        (self.app / "bin").mkdir(parents=True)
-        (self.app / "runtime").mkdir()
+        from branespace.app.runtime.plugins.artifact_windows_native import WindowsArtifactApi
+
+        api = WindowsArtifactApi()
+        for path in (self.app, self.app / "bin", self.app / "runtime"):
+            with (
+                api.root(path.parent) as parent,
+                api.security.descriptor("mutable") as descriptor,
+                api.opened(parent, path.name, directory=True, create=True, descriptor=descriptor),
+            ):
+                pass
         self.launcher = self.app / "bin/BranespaceService.exe"
         self.interpreter = self.app / "runtime/python.exe"
-        shutil.copyfile(self.bundle / "BranespaceService.exe", self.launcher)
-        shutil.copyfile(self.bundle / "QuietProbe.exe", self.interpreter)
+        for path, source_name in (
+            (self.launcher, "BranespaceService.exe"),
+            (self.interpreter, "QuietProbe.exe"),
+        ):
+            with (
+                api.root(path.parent) as parent,
+                api.security.descriptor("mutable") as descriptor,
+                api.opened(
+                    parent, path.name, directory=False, create=True, descriptor=descriptor
+                ) as handle,
+            ):
+                api.write(handle, (self.bundle / source_name).read_bytes())
+                api.flush(handle)
         self.report = self.root / "requested instance 尾.json"
         self.environment = {
             key: value
@@ -188,6 +207,16 @@ class WindowsQuietLauncherNativeTests(unittest.TestCase):
         self.assertTrue(self.api.SetEvent(event))
         self.assertEqual(process.wait(timeout=5), 42)
         self.assertFalse((self.app / "config").exists())
+
+    def test_pending_update_stops_actual_service_entry_before_child_creation(self):
+        marker = self.app.parent / f".{self.app.name}.branespace-update-pending"
+        marker.write_bytes(b"retained interrupted update")
+        self.assertEqual(self.start().wait(timeout=5), 75)
+        self.assertFalse(self.report.exists())
+        self.assertEqual(marker.read_bytes(), b"retained interrupted update")
+        marker.unlink()  # Fixture cleanup, never a runtime repair action.
+        self.assertEqual(self.start().wait(timeout=5), 42)
+        self.assertTrue(self.facts(self.report)["arguments_exact"])
 
     def test_direct_console_control_distinguishes_the_quiet_case(self):
         process = self.start(

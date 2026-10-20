@@ -1,5 +1,5 @@
 /* Console-free entry for the existing exact-interpreter personal runner.
- * Packaging R&D candidate: not installed or connected to Task Scheduler yet.
+ * Task Scheduler uses this closed native action; distribution remains unqualified.
  * Core owns release admission, instance locks, normal shutdown and retry state.
  */
 #ifndef UNICODE
@@ -14,6 +14,7 @@
 #include <wchar.h>
 
 #include "arguments.h"
+#include "application_lease.h"
 
 #define LAUNCH_FAILED 71
 
@@ -39,7 +40,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD result = LAUNCH_FAILED;
-    HANDLE null_io = INVALID_HANDLE_VALUE, job = NULL;
+    HANDLE null_io = INVALID_HANDLE_VALUE, job = NULL, lease = INVALID_HANDLE_VALUE;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     BOOL attributes_ready = FALSE;
     PROCESS_INFORMATION child = {0};
@@ -50,6 +51,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     if (!argv || argc != 3 || wcscmp(argv[1], L"--home") ||
         !wcslen(argv[2]) || wcslen(argv[2]) > 4096 || !interpreter_path(module, python)) goto done;
     for (const wchar_t *p = argv[2]; *p; ++p) if (*p < 32) goto done;
+    int custody = branespace_windows_application_lease(module, &lease);
+    if (custody != BRANESPACE_LEASE_OK) { result = (DWORD)custody; goto done; }
     const wchar_t *arguments[] = {python, L"-I", L"-B", L"-m", L"branespace", L"shell",
                                  L"service", L"run", L"--home", argv[2]};
     for (size_t i = 0; i < sizeof(arguments) / sizeof(arguments[0]); ++i)
@@ -70,8 +73,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     attributes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes);
     if (!attributes || !InitializeProcThreadAttributeList(attributes, 2, 0, &bytes)) goto done;
     attributes_ready = TRUE;
-    if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                   &null_io, sizeof(null_io), NULL, NULL) ||
+    HANDLE inherited[] = {null_io, lease};
+    if (!SetHandleInformation(lease, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) ||
+        !UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   inherited, sizeof(inherited), NULL, NULL) ||
         !UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
                                    &job, sizeof(job), NULL, NULL)) goto done;
     STARTUPINFOEXW startup = {0};
@@ -95,6 +100,7 @@ done:
     if (child.hThread) CloseHandle(child.hThread);
     if (child.hProcess) CloseHandle(child.hProcess);
     if (job) CloseHandle(job);
+    if (lease != INVALID_HANDLE_VALUE) CloseHandle(lease);
     if (attributes_ready) DeleteProcThreadAttributeList(attributes);
     if (attributes) HeapFree(GetProcessHeap(), 0, attributes);
     if (null_io != INVALID_HANDLE_VALUE) CloseHandle(null_io);

@@ -24,13 +24,15 @@ from tools.web_shell.native.commands import run_step
 _SOURCES = (
     "launcher.py",
     "BranespaceService.c",
+    "application_lease.c",
+    "application_lease.h",
     "arguments.h",
     "BranespaceService.rc",
     "BranespaceService.manifest",
 )
 _TOOLS = {name: "/usr/bin/x86_64-w64-mingw32-" + name for name in ("gcc", "windres", "objdump")}
 _ENTRYPOINTS = {"service": "BranespaceService", "desktop": "Branespace"}
-_IMPORTS = {"kernel32.dll", "msvcrt.dll", "shell32.dll"}
+_IMPORTS = {"kernel32.dll", "msvcrt.dll", "shell32.dll", "advapi32.dll"}
 
 
 def _unpack(data: bytes, offset: int, format: str) -> tuple:
@@ -169,6 +171,8 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
         else (
             "launcher.py",
             "Branespace.c",
+            "application_lease.c",
+            "application_lease.h",
             "arguments.h",
             "desktop_arguments.h",
             "Branespace.rc",
@@ -222,8 +226,10 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
                 "-municode",
                 "-mwindows",
                 stem + ".c",
+                "application_lease.c",
                 "manifest.o",
                 "-lshell32",
+                "-ladvapi32",
                 *(["-luser32"] if entrypoint == "desktop" else []),
                 "-Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp",
                 "-o",

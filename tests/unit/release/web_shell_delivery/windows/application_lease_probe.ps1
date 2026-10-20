@@ -98,7 +98,22 @@ try {
     $source = (Resolve-Path 'tools/web_shell/windows').Path
     $probe = (Resolve-Path 'tests/unit/release/web_shell_delivery/windows/application_lease_probe.c').Path
     $compile = Join-Path $work 'compile.cmd'
-    [IO.File]::WriteAllText($compile, ('@call "{0}" >nul{1}@if errorlevel 1 exit /b 1{1}@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"{2}" "{3}" "{2}\application_lease.c" advapi32.lib /Fe:"{4}\BranespaceService.exe" /Fo:"{4}\\"{1}' -f $vcvars,"`r`n",$source,$probe,$work))
+    $bundle = Join-Path $work 'launchers'
+    $null = New-Item -ItemType Directory -Path $bundle
+    $tests = (Resolve-Path 'tests/unit/release/web_shell_delivery/windows').Path
+    # Existing launchers use checked standard C copies; only their MSVC CRT
+    # deprecation warning is suppressed, not compiler diagnostics in general.
+    $commands = @(
+        ('@call "{0}" >nul' -f $vcvars),
+        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"{0}" "{1}" "{0}\application_lease.c" advapi32.lib /Fe:"{2}\BranespaceService.exe" /Fo:"{2}\\"' -f $source,$probe,$work),
+        ('@rc /nologo /i"{0}" /fo"{1}\service.res" "{0}\BranespaceService.rc"' -f $source,$bundle),
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{0}\BranespaceService.c" "{0}\application_lease.c" "{1}\service.res" advapi32.lib shell32.lib /Fe:"{1}\BranespaceService.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
+        ('@rc /nologo /i"{0}" /fo"{1}\desktop.res" "{0}\Branespace.rc"' -f $source,$bundle),
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{0}\Branespace.c" "{0}\application_lease.c" "{1}\desktop.res" advapi32.lib shell32.lib user32.lib /Fe:"{1}\Branespace.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{1}\quiet_probe.c" user32.lib /Fe:"{2}\QuietProbe.exe" /Fo:"{2}\\"' -f $source,$tests,$bundle),
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{1}\quiet_arguments.c" shell32.lib /Fe:"{2}\QuietArguments.exe" /Fo:"{2}\\"' -f $source,$tests,$bundle)
+    )
+    [IO.File]::WriteAllText($compile, (($commands | ForEach-Object {$_ + "`r`n@if errorlevel 1 exit /b 1`r`n"}) -join ''))
     & $env:ComSpec /d /c $compile
     if ($LASTEXITCODE -ne 0) { throw 'Native fixture compilation failed.' }
     $result.stage = 'private-native-entry'
@@ -158,6 +173,22 @@ try {
     Remove-Item -LiteralPath $alias
     Record 'hard-linked-native-entry-rejected'
 
+    $junction = Join-Path $work 'Application junction'
+    $null = New-Item -ItemType Junction -Path $junction -Target $privateApp
+    try {
+        StartFixture (Join-Path $junction 'bin\BranespaceService.exe')
+        ExpectExit 71
+    } finally { [IO.Directory]::Delete($junction) }
+    Record 'reparse-ancestor-rejected-before-python'
+
+    $unsafeParent = Join-Path $work 'Unsafe parent'
+    $unsafeApp = Join-Path $unsafeParent 'Shared application'
+    $unsafeExe = NewFixture $unsafeApp $true
+    SetFixtureAccess $unsafeParent $false $true
+    StartFixture $unsafeExe
+    ExpectExit 71
+    Record 'shared-application-below-ordinary-owner-rejected'
+
     $result.stage = 'shared-native-entry'
     $sharedExe = NewFixture $shared $true
     StartFixture $sharedExe
@@ -186,6 +217,32 @@ try {
     StartFixture $sharedExe
     ExpectExit 0
     Record 'fresh-native-start-succeeds-after-fixture-restoration'
+
+    $result.stage = 'actual-service-launcher'
+    $files = [ordered]@{}
+    foreach ($name in @('BranespaceService.exe','QuietProbe.exe','QuietArguments.exe')) {
+        $files[$name] = (Get-FileHash -LiteralPath (Join-Path $bundle $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $manifest = [ordered]@{
+        schema='branespace.windows_quiet_probe.v1'; release_qualified=$false; files=$files
+        test_source_sha256=(Get-FileHash -LiteralPath (Join-Path $tests 'test_windows_quiet_launcher.py') -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    [IO.File]::WriteAllText((Join-Path $bundle 'native-fixtures.json'), ($manifest | ConvertTo-Json -Depth 4))
+    $env:BRANESPACE_QUIET_LAUNCHER_FIXTURES = $bundle
+    $python = (Get-Command python -CommandType Application).Source
+    $stdout = Join-Path $work 'quiet-launcher.stdout.log'
+    $stderr = Join-Path $work 'quiet-launcher.stderr.log'
+    $testProcess = Start-Process -FilePath $python -ArgumentList @('-B','-m','unittest','-v','tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher') -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    try {
+        if (-not $testProcess.WaitForExit(60000)) { throw 'Actual launcher checks exceeded their bounded wait.' }
+        Write-Host ([IO.File]::ReadAllText($stdout))
+        Write-Host ([IO.File]::ReadAllText($stderr))
+        if ($testProcess.ExitCode -ne 0) { throw 'Actual native launcher checks failed.' }
+    } finally {
+        if (-not $testProcess.HasExited) { $testProcess.Kill(); $null = $testProcess.WaitForExit(5000) }
+        $testProcess.Dispose()
+    }
+    Record 'actual-service-entry-retains-quiet-launch-cleanup-and-pending-hold'
     $result.passed = $true
 } catch {
     $result.error = $_.Exception.ToString()

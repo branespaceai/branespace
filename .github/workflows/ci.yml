@@ -111,6 +111,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the native launcher test Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+          architecture: x64
+
       - name: Verify signatures and exact payloads
         shell: powershell
         timeout-minutes: 2
@@ -121,7 +127,7 @@ jobs:
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
-      - name: Inspect native image custody across a directory rename
+      - name: Inspect native image custody across file relocation
         shell: powershell
         timeout-minutes: 2
         env:

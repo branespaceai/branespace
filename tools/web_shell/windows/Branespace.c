@@ -1,6 +1,6 @@
-/* Graphical entry for the existing native window in one complete private app.
+/* Graphical entry for the existing native window in one complete application.
  * R&D candidate: no release authentication, installer or service authority.
- * The service launcher remains separate and unchanged.
+ * The service launcher remains separate; both retain native application custody.
  */
 #ifndef UNICODE
 #define UNICODE
@@ -14,6 +14,7 @@
 #include <wchar.h>
 
 #include "desktop_arguments.h"
+#include "application_lease.h"
 
 #define LAUNCH_FAILED 71
 
@@ -28,7 +29,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD result = LAUNCH_FAILED;
-    HANDLE null_io = INVALID_HANDLE_VALUE, job = NULL;
+    HANDLE null_io = INVALID_HANDLE_VALUE, job = NULL, lease = INVALID_HANDLE_VALUE;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     BOOL attributes_ready = FALSE;
     PROCESS_INFORMATION child = {0};
@@ -42,6 +43,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
         !desktop_command(module, argc, (const wchar_t *const *)argv,
                          application, python, script, command) ||
         !regular_file(python) || !regular_file(script)) goto done;
+    int custody = branespace_windows_application_lease(application, &lease);
+    if (custody != BRANESPACE_LEASE_OK) { result = (DWORD)custody; goto done; }
 
     job = CreateJobObjectW(NULL, NULL);
     if (!job) goto done;
@@ -58,8 +61,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     attributes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes);
     if (!attributes || !InitializeProcThreadAttributeList(attributes, 2, 0, &bytes)) goto done;
     attributes_ready = TRUE;
-    if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                   &null_io, sizeof(null_io), NULL, NULL) ||
+    HANDLE inherited[] = {null_io, lease};
+    if (!SetHandleInformation(lease, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) ||
+        !UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   inherited, sizeof(inherited), NULL, NULL) ||
         !UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
                                    &job, sizeof(job), NULL, NULL)) goto done;
     STARTUPINFOEXW startup = {0};
@@ -83,11 +88,15 @@ done:
     if (child.hThread) CloseHandle(child.hThread);
     if (child.hProcess) CloseHandle(child.hProcess);
     if (job) CloseHandle(job);
+    if (lease != INVALID_HANDLE_VALUE) CloseHandle(lease);
     if (attributes_ready) DeleteProcThreadAttributeList(attributes);
     if (attributes) HeapFree(GetProcessHeap(), 0, attributes);
     if (null_io != INVALID_HANDLE_VALUE) CloseHandle(null_io);
     if (argv) LocalFree(argv);
-    if (result != 0) MessageBoxW(NULL,
+    if (result == BRANESPACE_LEASE_PENDING) MessageBoxW(NULL,
+        L"A Branespace update is unfinished. Complete or repair it with the installation owner before opening Branespace.",
+        L"Branespace", MB_OK | MB_ICONINFORMATION);
+    else if (result != 0) MessageBoxW(NULL,
         L"Branespace could not open. Restore or reinstall the complete application, "
         L"then try again. Your instance data has not been removed.",
         L"Branespace", MB_OK | MB_ICONERROR);

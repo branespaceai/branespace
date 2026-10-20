@@ -14,7 +14,9 @@ from unittest.mock import patch
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows import launcher
 
-IMPORTS = b"\tDLL Name: KERNEL32.dll\n\tDLL Name: msvcrt.dll\n\tDLL Name: SHELL32.dll\n"
+IMPORTS = (
+    b"DLL Name: KERNEL32.dll\nDLL Name: msvcrt.dll\nDLL Name: SHELL32.dll\nDLL Name: ADVAPI32.dll\n"
+)
 SOURCE = Path(launcher.__file__).parent
 MANIFEST = (SOURCE / "BranespaceService.manifest").read_bytes()
 
