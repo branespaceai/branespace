@@ -347,21 +347,45 @@ class PackageCandidateFixture(NativePackageFixture):
         uid = self.owner_uid if uid is None else uid
         if operation == "prepare":
             self.addCleanup(self.cleanup_instance, uid)
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-B",
-                "-c",
-                self.fixture_driver,
-                str(resources or self.application),
-                operation,
-            ],
-            env={"PATH": "/usr/bin:/bin"},
-            preexec_fn=self.as_user(uid),
-            capture_output=True,
-            timeout=15,
+        # Keep a fixture-only stack before a bounded child is killed. Captured
+        # stderr is not included in TimeoutExpired's default unittest rendering.
+        import pwd
+
+        diagnostic_user = self.user if sys.platform == "darwin" else Path(pwd.getpwuid(uid).pw_dir)
+        diagnostic = diagnostic_user / ("candidate-probe-" + str(uuid4()) + ".stack")
+        driver = (
+            "import faulthandler;"
+            f"probe_trace=open({str(diagnostic)!r},'x');"
+            "faulthandler.dump_traceback_later(10,file=probe_trace);" + self.fixture_driver
         )
+        try:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-c",
+                    driver,
+                    str(resources or self.application),
+                    operation,
+                ],
+                env={"PATH": "/usr/bin:/bin"},
+                preexec_fn=self.as_user(uid),
+                capture_output=True,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired as error:
+            stack = (
+                diagnostic.read_text(errors="backslashreplace")
+                if diagnostic.exists()
+                else "No child stack captured"
+            )
+            errors = (error.stderr or b"")[-4000:].decode(errors="backslashreplace")
+            self.fail(
+                f"Candidate fixture {operation} exceeded 15 seconds.\n{stack[-12000:]}\n{errors}"
+            )
+        finally:
+            diagnostic.unlink(missing_ok=True)
         self.assertEqual(result.returncode, expected_returncode, result.stderr.decode())
         self.assertEqual((result.stdout, result.stderr), (b"", b""))
 
