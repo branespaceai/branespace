@@ -13910,3 +13910,57 @@ runtime wrapper and release/home admission. It creates no account and does not
 open a real instance or database. That privileged macOS execution remains
 pending the owner's Terminal run; compilation and ordinary-account launcher
 tests do not prove it. No final artifact, source pin or deployment changed.
+
+## R&D checkpoint: two simultaneous Linux package users (2026-10-20)
+
+The existing native service rehearsal now accepts `--two-users`. It creates a
+second ordinary account and PAM/user-manager session only inside the explicitly
+disposable container. Both accounts run real installed supervisors, Core/Shell
+children, private selected SQLite stores and systemd user units against one
+shared package. Their origins, installation identities and public UID records
+must remain distinct. Release admission, source-runtime composition and initial
+pairing retain the documented fixture seams; native managers, package signatures,
+hooks, process settlement and storage operations are not mocked.
+
+Both Debian/APT and Fedora/DNF passed all seven workflow observations:
+
+- Both ordinary accounts run concurrently with independently enabled startup.
+- An issued HTTP request in the later UID postpones the shared update, preserves
+  both process sets and releases any earlier account's preparation. The original
+  request completes normally and both accounts accept subsequent intake.
+- A later idle update replaces the shared package, restarts both Core/Shell child
+  pairs and preserves each supervisor PID, origin, installation and control socket.
+- Explicit service restart retains each account's origin and identity.
+- Ending and recreating each actual PAM session starts its enabled updated
+  service without a service-start call; the other account remains unchanged.
+- An issued HTTP request also postpones shared removal for both accounts without
+  disrupting either runtime or losing subsequent intake.
+- Idle removal settles both accounts, removes their startup/public registrations
+  and application files, and retains each selected database identity, canonical
+  fixture event and physical file.
+
+The exact host commands were:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-apt-two-users-20261020/run.py 1
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-dnf-two-users-20261020/run.py 1
+```
+
+Each command created its own isolated container with no external network or host
+mounts and a 360-second rehearsal bound. Both returned success and removed their
+containers. Reports are `1-result.json` in those same directories, alongside
+native logs and each account's service/Core logs. Both consumed the same source
+snapshot (`86dbc625e7a1e0444624a433e639f3520a97a7cb872982f67f6ab0e255ff0a38`);
+the archived rehearsal/probe bytes were compared with the current worktree.
+The source patch only extends the rehearsal: no product correction was needed.
+Scoped Ruff, formatting, structural checks and `git diff --check` passed.
+
+This closes the two-running-account native update/removal and PAM relogin R&D
+case. It does not qualify whole-host reboot, a graphical desktop, model/tool
+workload settlement, every storage adapter or distributed release inputs. The
+privileged macOS run still needs interactive sudo authentication; Jump Desktop
+still reports no accessible window. Remaining macOS/Homebrew, Windows/Chocolatey
+implementation and integrated release work remain open. No release qualification,
+final artifact rebuild, source repin or public deployment was performed.

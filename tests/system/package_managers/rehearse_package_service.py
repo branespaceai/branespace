@@ -1,7 +1,8 @@
 """Native APT/DNF update/removal with a running systemd-managed Core/Shell.
 
 Run only in a disposable Debian or Fedora container with systemd as PID 1, UID 10001's
-login/user manager, the source at /core and writable /fixture output. Requires
+login/user manager, the source at /core and writable /fixture output. --two-users
+creates a second disposable account/login (UID 10002) inside that container. Requires
 Python 3.14 with Core dependencies, native build tools, the selected package manager and Git templates.
 The container needs its own writable cgroup namespace and native proc inspection;
 it must have no host mounts, credentials or external network.
@@ -14,6 +15,7 @@ import base64
 import http.client
 import json
 import os
+import pwd
 import shlex
 import shutil
 import socket
@@ -72,7 +74,8 @@ class ServiceScenario:
             )
         )
 
-    def owner(self, operation):
+    def owner(self, operation, uid=10001):
+        assert uid in self.uids
         result = subprocess.run(
             [
                 sys.executable,
@@ -84,30 +87,69 @@ class ServiceScenario:
                 "owner(sys.argv[1])",
                 operation,
             ],
-            preexec_fn=self.as_user(10001),
-            env={"HOME": "/brane-second-user", "PATH": "/usr/bin:/bin"},
+            preexec_fn=self.as_user(uid),
+            env={"HOME": pwd.getpwuid(uid).pw_dir, "PATH": "/usr/bin:/bin"},
             capture_output=True,
             text=True,
             timeout=65,
         )
         if result.returncode:
-            raise AssertionError((operation, result.returncode, result.stdout, result.stderr))
+            raise AssertionError((uid, operation, result.returncode, result.stdout, result.stderr))
         return json.loads(result.stdout) if result.stdout else None
 
-    def postpone_issued_http_request(self, command, candidate, before):
+    def prepare_second_login(self):
+        try:
+            pwd.getpwuid(10002)
+        except KeyError:
+            pass
+        else:
+            raise AssertionError("The second disposable UID must not exist before this rehearsal")
+        self.run_command(
+            "useradd",
+            "-m",
+            "-U",
+            "-u",
+            "10002",
+            "-d",
+            "/brane-third-user",
+            "-s",
+            "/bin/bash",
+            "brane-third-user",
+        )
+        assert pwd.getpwuid(10002).pw_gid == 10002
+        Path("/brane-third-user").chmod(0o700)
+        self.run_command(
+            "systemd-run",
+            "--unit=brane-rd-second-login",
+            "--property=User=10002",
+            "--property=PAMName=login",
+            "--property=TasksMax=450",
+            "/bin/sleep",
+            "600",
+        )
+        deadline = time.monotonic() + 10
+        while not Path("/run/user/10002/bus").is_socket():
+            if time.monotonic() >= deadline:
+                raise AssertionError("The second disposable login has no user manager")
+            time.sleep(0.05)
+
+    def postpone_issued_http_request(self, arguments, before, *, version):
         # Uvicorn emits 100 Continue only when the actual route reads its body.
         # This synchronizes with finite Core HTTP ownership, without mocking
-        # readiness or adding a test route. No pairing code is sent or issued.
-        arguments = Path(f"/proc/{before['children']['Shell']}/cmdline").read_bytes().split(b"\0")
-        origin = arguments[arguments.index(b"--core-origin") + 1].decode()
+        # readiness or adding a test route. The later UID is busy, so the native
+        # transaction must release preparation already acquired for the first.
+        # No pairing code is sent or issued.
+        busy = before[self.uids[-1]]
+        shell_args = Path(f"/proc/{busy['children']['Shell']}/cmdline").read_bytes().split(b"\0")
+        origin = shell_args[shell_args.index(b"--core-origin") + 1].decode()
         core = urlsplit(origin)
         path = "/api/v1/shell/authority-handoff"
         with socket.create_connection((core.hostname, core.port), timeout=5) as request:
             request.sendall(
                 (
                     f"POST {path} HTTP/1.1\r\nHost: {core.netloc}\r\n"
-                    f"Origin: {before['origin']}\r\n"
-                    f"Branespace-Shell-Host: {urlsplit(before['origin']).netloc}\r\n"
+                    f"Origin: {busy['origin']}\r\n"
+                    f"Branespace-Shell-Host: {urlsplit(busy['origin']).netloc}\r\n"
                     "Content-Type: application/json\r\nContent-Length: 2\r\n"
                     "Expect: 100-continue\r\nConnection: close\r\n\r\n"
                 ).encode()
@@ -118,14 +160,18 @@ class ServiceScenario:
                 assert chunk, interim
                 interim.extend(chunk)
             assert bytes(interim) == b"HTTP/1.1 100 Continue\r\n\r\n", interim
-            self.run_command(*command, "install", candidate, success=False)
-            assert (self.application / "version").read_text() == "1"
+            self.run_command(*arguments, success=False)
+            assert (self.application / "version").read_text() == version
             assert not self.pending.exists()
-            for marker in ("under-hold", "pre-under-hold"):
-                assert not (self.workspace / marker).exists()
-            current = self.owner("inspect")
-            for field in ("supervisor_pid", "children", "origin", "installation", "control"):
-                assert current[field] == before[field], (field, before, current)
+            if version == "1":
+                for marker in ("under-hold", "pre-under-hold"):
+                    assert not (self.workspace / marker).exists()
+            current = {
+                uid: self.owner("inspect" if version == "1" else "verify", uid) for uid in self.uids
+            }
+            for uid in self.uids:
+                for field in ("supervisor_pid", "children", "origin", "installation", "control"):
+                    assert current[uid][field] == before[uid][field], (uid, field, before, current)
             # The original request still completes through the same Core. Its
             # empty object is rejected normally; update never cancels/replays it.
             request.sendall(b"{}")
@@ -133,22 +179,25 @@ class ServiceScenario:
             reply.begin()
             reply.read()
             assert reply.status == 400, reply.status
-        shell = urlsplit(before["origin"])
-        connection = http.client.HTTPConnection(shell.hostname, shell.port, timeout=5)
-        try:
-            connection.request("POST", path, body=b"{}", headers={"Origin": before["origin"]})
-            reply = connection.getresponse()
-            reply.read()
-            assert reply.status == 400, reply.status
-        finally:
-            connection.close()
-        return {"original_request_completed": True, "new_intake_restored": True, **current}
+        for uid in self.uids:
+            shell = urlsplit(before[uid]["origin"])
+            connection = http.client.HTTPConnection(shell.hostname, shell.port, timeout=5)
+            try:
+                connection.request(
+                    "POST", path, body=b"{}", headers={"Origin": before[uid]["origin"]}
+                )
+                reply = connection.getresponse()
+                reply.read()
+                assert reply.status == 400, (uid, reply.status)
+            finally:
+                connection.close()
+        return {"original_request_completed": True, "new_intake_restored": True, "users": current}
 
-    def next_login(self, before):
+    def next_login(self, before, uid):
         # End this disposable user's real PAM session and manager. The next
         # login must launch the enabled unit itself; issue no service start.
-        self.run_command("loginctl", "terminate-user", "10001")
-        bus = Path("/run/user/10001/bus")
+        self.run_command("loginctl", "terminate-user", str(uid))
+        bus = Path(f"/run/user/{uid}/bus")
         processes = [before["supervisor_pid"], *before["children"].values()]
         deadline = time.monotonic() + 20
         while bus.exists() or any(Path(f"/proc/{pid}").exists() for pid in processes):
@@ -157,8 +206,8 @@ class ServiceScenario:
             time.sleep(0.05)
         self.run_command(
             "systemd-run",
-            "--unit=brane-rd-relogin",
-            "--property=User=10001",
+            f"--unit=brane-rd-relogin-{uid}",
+            f"--property=User={uid}",
             "--property=PAMName=login",
             "--property=TasksMax=450",
             "/bin/sleep",
@@ -169,7 +218,7 @@ class ServiceScenario:
             if time.monotonic() >= deadline:
                 raise AssertionError("The next disposable login has no user manager")
             time.sleep(0.05)
-        current = self.owner("verify")
+        current = self.owner("verify", uid)
         for field in ("origin", "installation", "selected"):
             assert current[field] == before[field], (field, before, current)
         assert current["supervisor_pid"] != before["supervisor_pid"]
@@ -211,15 +260,16 @@ class DnfScenario(ServiceScenario, DnfInstalledTransactionTests):
     pass
 
 
-if sys.argv[1:] not in (["apt"], ["dnf"]):
-    raise SystemExit("Choose exactly one native package manager: apt or dnf.")
+if sys.argv[1:] not in (["apt"], ["dnf"], ["apt", "--two-users"], ["dnf", "--two-users"]):
+    raise SystemExit("Choose apt or dnf, optionally followed by --two-users.")
 manager = sys.argv[1]
 Scenario = AptScenario if manager == "apt" else DnfScenario
 
 
 os.umask(0o022)
 case = Scenario()
-report = {"qualified": False, "manager": manager, "checks": []}
+case.uids = (10001, 10002) if "--two-users" in sys.argv else (10001,)
+report = {"qualified": False, "manager": manager, "users": case.uids, "checks": []}
 out = Path("/fixture/result.json")
 
 
@@ -235,52 +285,84 @@ try:
     Scenario.setUpClass()
     case.setUp()
     command, candidate = case.prepare_transaction()
-    before = case.owner("prepare")
-    record("running-native-service", **before)
-    postponed = case.postpone_issued_http_request(command, candidate, before)
+    if len(case.uids) == 2:
+        case.prepare_second_login()
+    before = {uid: case.owner("prepare", uid) for uid in case.uids}
+    assert len({item["origin"] for item in before.values()}) == len(case.uids)
+    assert len({item["installation"] for item in before.values()}) == len(case.uids)
+    assert {int(path.read_bytes().splitlines()[1]) for path in case.registry.iterdir()} == set(
+        case.uids
+    )
+    record("running-native-service", users=before)
+    postponed = case.postpone_issued_http_request(
+        (*command, "install", candidate), before, version="1"
+    )
     record("issued-http-request-postpones-package-update", **postponed)
     case.run_command(*command, "install", candidate)
-    after = case.owner("verify")
-    for field in ("supervisor_pid", "origin", "installation", "control"):
-        assert after[field] == before[field], (field, before, after)
-    for role, pid in before["children"].items():
-        assert after["children"][role] != pid and not Path(f"/proc/{pid}").exists()
+    after = {uid: case.owner("verify", uid) for uid in case.uids}
+    for uid in case.uids:
+        for field in ("supervisor_pid", "origin", "installation", "control"):
+            assert after[uid][field] == before[uid][field], (uid, field, before, after)
+        for role, pid in before[uid]["children"].items():
+            assert after[uid]["children"][role] != pid and not Path(f"/proc/{pid}").exists()
     assert not case.pending.exists()
-    record(f"signed-{manager}-update-completed", **after)
-    restarted = case.owner("restart")
-    assert (
-        restarted["supervisor_pid"] != before["supervisor_pid"]
-        and restarted["origin"] == before["origin"]
-        and restarted["installation"] == before["installation"]
-    )
-    for role, pid in after["children"].items():
-        assert restarted["children"][role] != pid and not Path(f"/proc/{pid}").exists()
-    record("updated-native-service-restarted", **restarted)
-    relogged = case.next_login(restarted)
-    record("next-login-starts-updated-service-automatically", **relogged)
+    record(f"signed-{manager}-update-completed", users=after)
+    restarted = {uid: case.owner("restart", uid) for uid in case.uids}
+    for uid in case.uids:
+        assert (
+            restarted[uid]["supervisor_pid"] != before[uid]["supervisor_pid"]
+            and restarted[uid]["origin"] == before[uid]["origin"]
+            and restarted[uid]["installation"] == before[uid]["installation"]
+        )
+        for role, pid in after[uid]["children"].items():
+            assert restarted[uid]["children"][role] != pid and not Path(f"/proc/{pid}").exists()
+    record("updated-native-service-restarted", users=restarted)
+    relogged = dict(restarted)
+    for uid in case.uids:
+        relogged[uid] = case.next_login(restarted[uid], uid)
+        for other in set(case.uids) - {uid}:
+            assert case.owner("verify", other) == relogged[other]
+    record("next-login-starts-updated-service-automatically", users=relogged)
+    if len(case.uids) == 2:
+        postponed = case.postpone_issued_http_request(
+            (*command, "remove", "branespace-rd"), relogged, version="2"
+        )
+        record("issued-http-request-postpones-package-removal", **postponed)
     case.run_command(*command, "remove", "branespace-rd")
-    removed = case.owner("removed")
+    removed = {uid: case.owner("removed", uid) for uid in case.uids}
     assert not case.pending.exists()
-    for pid in [relogged["supervisor_pid"], *relogged["children"].values()]:
-        assert not Path(f"/proc/{pid}").exists()
+    assert not list(case.registry.iterdir())
+    for item in relogged.values():
+        for pid in [item["supervisor_pid"], *item["children"].values()]:
+            assert not Path(f"/proc/{pid}").exists()
     assert not case.application.exists()
-    record("running-package-removal-retains-data", **removed)
+    record("running-package-removal-retains-data", users=removed)
     report["outcome"] = "passed"
 except BaseException as error:
     traceback.print_exc()
     report.update(outcome="failed", error=repr(error))
 finally:
-    for source, name in (
-        (getattr(case, "log", None), "native.log"),
-        (Path("/brane-second-user/running-service-fixture.log"), "service.log"),
-        (Path("/brane-second-user/core-startup-fixture.log"), "core.log"),
-    ):
+    logs = [(getattr(case, "log", None), "native.log")]
+    for uid in case.uids:
+        try:
+            user = Path(pwd.getpwuid(uid).pw_dir)
+        except KeyError:
+            continue
+        suffix = "" if uid == 10001 else f"-{uid}"
+        logs.extend(
+            (
+                (user / "running-service-fixture.log", f"service{suffix}.log"),
+                (user / "core-startup-fixture.log", f"core{suffix}.log"),
+            )
+        )
+    for source, name in logs:
         if source and source.exists():
             shutil.copyfile(source, Path("/fixture") / name)
-    try:
-        case.owner("cleanup")
-    except Exception as error:
-        report.update(outcome="failed", cleanup_error=repr(error))
+    for uid in case.uids:
+        try:
+            case.owner("cleanup", uid)
+        except Exception as error:
+            report.update(outcome="failed", **{f"cleanup_error_{uid}": repr(error)})
     if not case.doCleanups():
         report.update(outcome="failed", cleanup_error="Fixture cleanups failed")
     Scenario.doClassCleanups()

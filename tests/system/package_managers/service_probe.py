@@ -139,7 +139,7 @@ def owner(operation):
         persist_installed_runtime_metadata,
     )
 
-    assert os.getuid() == 10001 and os.geteuid() == 10001
+    assert os.getuid() in {10001, 10002} and os.geteuid() == os.getuid()
     home = Path.home() / "running-package-instance"
     resources = Path("/opt/branespace-rd")
     paths = paths_for(home)
@@ -271,6 +271,7 @@ def owner(operation):
     print(
         json.dumps(
             {
+                "uid": os.getuid(),
                 "supervisor_pid": int(manager._state()["MainPID"]),
                 "children": children,
                 "origin": origin,
