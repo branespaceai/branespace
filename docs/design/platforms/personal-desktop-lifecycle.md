@@ -15960,3 +15960,23 @@ Web delivery source `02dee1cf9439e8935dc841531bd397ce6e926c4b` passed all 50 hos
 delivery cases in 4.127 seconds in run `39477121034`. Its complete application
 job and the corrected Core CI run must be checked separately before claiming
 full workflow success.
+
+
+The corrected source `f1c1b9d8ada13ad647141004c8427333cca7709e` completed
+[private Core CI run 39477864836](https://github.com/branespaceai/branespace/actions/runs/39477864836)
+successfully. Both x64 Linux jobs passed six native archive/repository cases
+(APT 36.325 seconds; DNF 26.502 seconds), then all seven lifecycle stages for
+users 10001 and 10002: running service, active-request update deferral, signed
+update, service restart, automatic next-login startup, active-request removal
+deferral and removal with retained data. Both test containers were removed.
+Logs are retained at `/private/tmp/brane-linux-{apt,dnf}-ci-39477864836.log`.
+Windows native storage/lifecycle, both macOS package-lifecycle jobs, all four
+Shell shards and source policy also passed. The separately gated extended
+macOS regression was skipped; no complete release qualification was run.
+
+[Private Web run 39477121034](https://github.com/branespaceai/branespace_web/actions/runs/39477121034)
+also completed successfully on source `02dee1cf9439e8935dc841531bd397ce6e926c4b`,
+including the four application checks and all 50 delivery cases. This closes the
+CI follow-up above. These are private regression results on the named source
+coordinates. Public release, remaining Homebrew/Windows distribution work and
+qualification remain open.
