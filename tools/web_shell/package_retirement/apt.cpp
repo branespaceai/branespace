@@ -1,6 +1,7 @@
 // Retain exact native callback bytes and removal custody across APT's hooks.
 #include "apt.hpp"
 #include "owners.h"
+#include "recovery_files.h"
 #include "../package_apt/installed.hpp"
 #include "../package_linux/stage_io.hpp"
 
@@ -105,6 +106,8 @@ RemovalSession::RemovalSession(const fs::path &app, const RemovedPackage &select
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         require(directory >= 3, "APT removal control directory is unavailable");
         callback = capture_callback(directory, operation);
+        require(branespace_removal_retain(application.c_str()),
+            "APT removal could not retain its native recovery command");
         // Establish the callback before disrupting any private consumer.
         const auto marker = application.parent_path() / ("." + package.name + ".branespace-update-pending");
         if (!fs::exists(fs::symlink_status(marker)))

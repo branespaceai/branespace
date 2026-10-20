@@ -1,6 +1,7 @@
 /* Native terminal package removal. No interpreter, home or database access. */
 #define _GNU_SOURCE
 #include "guard.h"
+#include "recovery_files.h"
 #include "../native/application_guard.h"
 #include "../package_linux/consumer_registry.h"
 #include <errno.h>
@@ -107,6 +108,9 @@ int branespace_package_removal_begin(const char *application, const char *manage
         removal->length, resume, removal->files);
     if (result != 1) goto done;
     if (!branespace_consumer_registry_current(&removal->inventory)) {
+        result = BRANE_CONSUMERS_CHANGED; goto done;
+    }
+    if (!branespace_removal_record(application, removal->intent, removal->length, resume)) {
         result = BRANE_CONSUMERS_CHANGED; goto done;
     }
     *output = removal;

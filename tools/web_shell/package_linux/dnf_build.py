@@ -73,6 +73,7 @@ def build_plugin(destination: Path, *, workspace: Path, package_name="branespace
         sources / "owner_inspection.c",
         sources / "owner_update.c",
         sources.parent / "package_retirement/guard.c",
+        sources.parent / "package_retirement/recovery_files.c",
         sources.parent / "package_retirement/owners.c",
     ):
         output = workspace / (source.stem + ".o")

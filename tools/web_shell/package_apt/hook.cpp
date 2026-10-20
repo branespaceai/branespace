@@ -149,7 +149,9 @@ int main(int argc, char **argv) {
                 "Instance data has been retained.\n";
         else if (removing)
             std::cerr << "Removal is incomplete. If the package remains installed, retry the same explicit apt-get remove. "
-                "Keep retained state for recovery if the package or its hook is already absent.\n";
+                "Otherwise inspect any remaining application files, then run as administrator: /var/lib/"
+                << package_name << "/package-removal-recovery/BranespacePackageGuard --branespace-finish-package-removal. "
+                "This verifies completion without deleting files or instance data.\n";
         else if (fs::exists(fs::symlink_status(marker, ignored)))
             std::cerr << "Retry the same explicit package version with apt-get install --reinstall. "
                 "Keep the retained update state for inspection if it still fails.\n";

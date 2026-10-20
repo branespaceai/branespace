@@ -8,6 +8,7 @@
 #include "../package_linux/consumer_registry.h"
 #include "../package_linux/owner_update.h"
 #include "../package_linux/transaction.h"
+#include "../package_retirement/recovery_files.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -29,6 +30,8 @@ int main(int argc, char **argv) {
     char python[PATH_MAX], script[PATH_MAX];
     if (getuid() != geteuid() || getgid() != getegid())
         fail("Branespace cannot start through a privileged launcher.");
+    if (argc > 1 && !strcmp(argv[1], "--branespace-finish-package-removal"))
+        return branespace_removal_recovery_command(argc, argv);
     if (argc > 1 && (!strcmp(argv[1], "--branespace-package-transaction") ||
             !strcmp(argv[1], "--branespace-package-repair") ||
             !strcmp(argv[1], "--branespace-package-restore")))

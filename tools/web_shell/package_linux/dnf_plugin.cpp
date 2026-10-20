@@ -3,6 +3,7 @@
 #include "manager_session.hpp"
 #include "rpm_stage.hpp"
 #include "../package_retirement/guard.h"
+#include "../package_retirement/recovery_files.h"
 #include "../package_retirement/owners.h"
 #include <libdnf5/base/base.hpp>
 #include <libdnf5/base/transaction.hpp>
@@ -170,6 +171,8 @@ class Branespace final : public libdnf5::plugin::IPlugin {
             remember_history();
             const auto operation = identifier();
             const auto pending = application.parent_path() / ("." + package_name + ".branespace-update-pending");
+            require(branespace_removal_retain(application.c_str()),
+                "Branespace removal could not retain its native recovery command");
             if (!fs::exists(fs::symlink_status(pending)))
                 require(branespace_package_retire_owners(application.c_str(), operation.c_str()) == 1,
                     "Branespace removal is postponed. Let active work finish. If an affected account reports "
@@ -276,7 +279,9 @@ public:
             if (removal)
                 throw Rejected(std::string(error.what()) +
                     ". Removal is incomplete. If the package is still installed, repeat the same dnf remove; "
-                    "otherwise the retained hold requires explicit repair.");
+                    "otherwise inspect any remaining application files, then run as administrator: /var/lib/" +
+                    package_name + "/package-removal-recovery/BranespacePackageGuard --branespace-finish-package-removal. "
+                    "This verifies completion without deleting files or instance data.");
             const auto marker = fs::path("/opt") / ("." + package_name + ".branespace-update-pending");
             const char *next = fs::exists(fs::symlink_status(marker)) ?
                 ". Retry installation of the same package version. If DNF says it is already installed, "

@@ -61,7 +61,11 @@ class DnfRemovalTests(fixtures.NativePackageFixture):
             )
             if installed.returncode == 0:
                 self.run_command("rpm", "-e", "--noscripts", self.package_name)
-            for path in (self.application, *Path("/opt").glob(".branespace-rd.*")):
+            for path in (
+                self.application,
+                *Path("/opt").glob(".branespace-rd.*"),
+                Path("/var/lib/branespace-rd/package-removal-recovery"),
+            ):
                 if path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path)
                 else:
@@ -107,7 +111,7 @@ class DnfRemovalTests(fixtures.NativePackageFixture):
             self.assertEqual(self.change("preparing", "active", uid=uid), b"1\n")
         original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
         self.run_command(*self.dnf, "remove", self.package_name, success=False)
-        self.assertIn("startup registrations could not be retired", self.log.read_text())
+        self.assertIn("Finish disabling background startup", self.log.read_text())
         self.assertEqual(
             original, {path.name: path.read_bytes() for path in self.registry.iterdir()}
         )
@@ -162,6 +166,31 @@ class DnfRemovalTests(fixtures.NativePackageFixture):
         unknown.write_bytes(b"preserve unrecognized file")
         self.run_command(*self.dnf, "remove", self.package_name, success=False)
         self.assertEqual(unknown.read_bytes(), b"preserve unrecognized file")
-        self.assertTrue(self.pending.is_file())
+        self.assertTrue(self.pending.is_file(), self.log.read_text())
         self.assertFalse(list(Path("/opt").glob(".branespace-rd.branespace-update-completed-*")))
         self.run_command("rpm", "-q", self.package_name, success=False)
+        self.assert_retained_removal_recovery(
+            unknown,
+            native_locks=("/usr/lib/sysimage/rpm/.rpm.lock",),
+            native_database="/usr/lib/sysimage/rpm/rpmdb.sqlite",
+        )
+
+    def test_retained_repair_cannot_complete_an_installed_package(self):
+        (self.workspace / "reject-removal").touch()
+        self.run_command(*self.dnf, "remove", self.package_name, success=False)
+        self.assertTrue(self.pending.is_file(), self.log.read_text())
+        original = self.pending.read_bytes()
+        helper = Path("/var/lib/branespace-rd/package-removal-recovery/BranespacePackageGuard")
+        self.run_command(str(helper), "--branespace-finish-package-removal", success=False)
+        self.assertEqual(self.pending.read_bytes(), original)
+        self.assertTrue(self.command.is_file())
+        self.run_command("rpm", "-q", self.package_name)
+        denied = subprocess.run(
+            [str(self.command), "--branespace-finish-package-removal"],
+            capture_output=True,
+            preexec_fn=self.as_user(10001),
+            timeout=5,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+        )
+        self.assertEqual(denied.returncode, 126)
+        self.assertEqual(self.pending.read_bytes(), original)

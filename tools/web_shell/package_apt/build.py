@@ -137,6 +137,7 @@ def native_objects(workspace: Path) -> list[str]:
         "package_linux/owner_inspection.c",
         "package_linux/owner_update.c",
         "package_retirement/guard.c",
+        "package_retirement/recovery_files.c",
         "package_retirement/owners.c",
     ):
         source = sources / relative

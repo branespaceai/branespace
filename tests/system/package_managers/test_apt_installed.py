@@ -453,6 +453,8 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
 
     def test_unowned_application_files_prevent_a_removal_completion_claim(self):
         self.prepare_transaction()
+        for uid in (10001, 65534):
+            self.probe("retirement-capture", uid=uid)
         unknown = self.application / "unowned-file"
         unknown.write_bytes(b"preserve this file")
         self.run_command(*self.apt, "remove", "branespace-rd", success=False)
@@ -460,6 +462,13 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         self.assertEqual(unknown.read_bytes(), b"preserve this file")
         self.assertFalse(list(Path("/opt").glob(".branespace-rd.branespace-update-completed-*")))
         self.assertIn("Removal is incomplete", self.log.read_text())
+        self.assert_retained_removal_recovery(
+            unknown,
+            native_locks=("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"),
+            native_database="/var/lib/dpkg/status",
+        )
+        for uid in (10001, 65534):
+            self.probe("retirement-verify", uid=uid, resources=self.candidate)
 
     def test_healthy_reinstall_keeps_the_same_release_and_both_private_instances(self):
         self.prepare_transaction()

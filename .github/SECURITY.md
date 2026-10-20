@@ -472,7 +472,27 @@ Branespace is currently a local-first, same-user, trusted-host system:
   the exact durable intent for an explicit matching retry. Interrupted private
   retirement uses that same explicit ordinary-account desktop action; both package
   managers provide its guidance. Automatic cross-account repair, downgrade and
-  damaged/missing-hook recovery remain separate work.
+  repair of partially installed or damaged packages remain separate work.
+  For interrupted terminal removal, both managers first retain the native command
+  outside the application, in a fixed root-private directory under
+  `/var/lib/<package>/package-removal-recovery`, and persist the exact content-free
+  removal intent. An administrator can explicitly invoke that retained command
+  with `--branespace-finish-package-removal` after the application and hook are gone.
+  It does not load Python, inspect instance homes, replay package operations or
+  delete remaining files. It requires the exact pending intent, the original empty
+  consumer inventory, and current native package absence (or dpkg's exact removed
+  configuration-only state) with absent integration/application files. It retains
+  APT/dpkg frontend/backend transaction locks or modern RPM's existing transaction
+  lock through verification and completion, blocking a concurrent reinstall.
+  Native database absence, query failure, busy locks or changed records preserve
+  the hold; they never count as package absence. The RPM readback requires the
+  existing supported SQLite rpmdb. Its `--nosignature` option applies only to the
+  installed-database query, avoiding RPM 6.0's key-import write-lock side effect;
+  package acquisition and signature requirements are unchanged. Success uses the
+  existing immutable native completion receipt before clearing the exact hold.
+  One private helper and intent remain available across reboot and are replaced
+  only by a later explicit removal with no pending transaction. This is native
+  package custody, not a second instance datastore or a background service.
   The R&D DEB builder installs both fixed integration files, derives native
   dependencies with dpkg-shlibdeps, and initializes the registry only on first
   install. Independent inspection pins the hook digest, checks its ELF architecture,

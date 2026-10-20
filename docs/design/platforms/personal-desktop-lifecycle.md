@@ -13461,3 +13461,74 @@ python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py 
 This closes guided recovery for interrupted private startup retirement. Missing
 package-hook/file-completion recovery and the integrated platform rehearsals
 remain open. These are focused R&D results, not release qualification.
+
+### R&D checkpoint: completing removal after the package hook is gone, 2026-10-20
+
+APT and DNF now retain a small native repair command before retiring instance
+owners or deleting application files. It lives outside the removed package at
+`/var/lib/<package>/package-removal-recovery/BranespacePackageGuard`, in a
+root-owned `0700` directory with executable mode `0500`. The exact existing
+removal intent is retained there as a `0400` record. These are bounded native
+package-custody files; no instance data, credentials or interpreter are copied.
+This implements ADR-162's accepted explicit-repair boundary without changing
+package authority, retirement semantics or private storage ownership.
+
+If removal deletes the application and its hook but completion remains pending,
+the package error now names the retained administrator command:
+
+```text
+sudo /var/lib/branespace-rd/package-removal-recovery/BranespacePackageGuard --branespace-finish-package-removal
+```
+
+The production package uses the same fixed path with `branespace` in place of
+`branespace-rd`; this does not authorize production publication. The command
+verifies the exact pending intent and original empty consumer inventory, then
+uses native package-database readback to establish removal. It holds both
+APT/dpkg transaction locks, or modern RPM's transaction lock, through completion.
+Native package status, integration files and application absence must all agree.
+Only then does the existing guard publish the exact immutable completion receipt
+and clear its pending marker. It does not replay a package operation, open a
+private home, run Python, retire another account or delete leftover files.
+If files remain, their owner must inspect and resolve them separately.
+
+The native checks retain the hold for an installed package, an application
+leftover, either busy dpkg lock, a busy RPM lock, a missing native database,
+changed intent, an unsettled registry or a helper copied to another location.
+An ordinary UID cannot invoke administrator repair. A missing package database
+is checked before querying it; inspection cannot manufacture an empty replacement
+and call that success. Readback is bounded and failed native queries never mean
+absence. The RPM path currently supports the existing modern SQLite rpmdb.
+
+Four focused DNF tests passed in 7.583 seconds; three APT tests passed in 40.226
+seconds with AddressSanitizer and UndefinedBehaviorSanitizer. They cover retained
+repair, the refusals above, exact retry of a failed native removal and normal
+removal. APT also verified both ordinary accounts' original database/file hashes
+after repair. Two existing architecture checks passed, along with Ruff,
+formatting, affected structural and diff checks. Initial fixture failures
+(a protected `0755` parent on Fedora and a cross-filesystem test file move) were
+preserved before their focused corrections and reruns.
+
+```text
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_removal.DnfRemovalTests.test_remaining_application_files_cannot_be_reported_as_complete \
+  tests.system.package_managers.test_dnf_removal.DnfRemovalTests.test_retained_repair_cannot_complete_an_installed_package \
+  tests.system.package_managers.test_dnf_removal.DnfRemovalTests.test_failed_rpm_removal_retries_the_exact_original_hold \
+  tests.system.package_managers.test_dnf_removal.DnfRemovalTests.test_empty_inventory_removal_completes_after_native_rpm_success
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_unowned_application_files_prevent_a_removal_completion_claim \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_failed_dpkg_removal_retries_only_the_exact_original_hold \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_remove_retires_both_accounts_and_preserves_their_data
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+Review covered protected retention, native lock lifetime, query-error handling,
+exact intent/inventory reconciliation and the absence of private-home or package
+replay authority. These focused results close terminal removal completion after
+the application/hook is gone. Repair of partially installed or damaged packages,
+running-service/reboot workflows and the remaining integrated platform rehearsals
+are not qualified by them. No compatibility lock, release artifact, live home or
+public deployment changed. The five-part goal remains active in R&D.
