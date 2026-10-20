@@ -121,6 +121,16 @@ jobs:
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
+      - name: Inspect native image custody across a directory rename
+        shell: powershell
+        timeout-minutes: 2
+        env:
+          BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST: "1"
+        # Bounded inert processes only; this investigates the future installer
+        # gate without installing an application or claiming update readiness.
+        run: >-
+          & ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
+
   windows-storage:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' }}
     name: Windows / native storage and lifecycle (unqualified)

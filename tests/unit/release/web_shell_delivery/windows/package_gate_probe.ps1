@@ -1,0 +1,122 @@
+#Requires -Version 5.1
+# Disposable OS experiment. No Branespace application, instance or release is installed.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ($env:BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST -cne '1' -or
+    $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows') {
+    throw 'Use the explicitly enabled disposable Windows CI runner.'
+}
+$work = Join-Path $env:RUNNER_TEMP ('brane-image-gate-' + [Guid]::NewGuid().ToString('N'))
+$application = Join-Path $work 'application'
+$retained = Join-Path $work 'retained'
+$null = New-Item -ItemType Directory -Path $application
+$executable = Join-Path $application 'InertGate.exe'
+$source = Join-Path $work 'InertGate.cs'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText($source, @'
+using System;
+public class InertGate {
+    public static int Main() {
+        Console.WriteLine("ready");
+        Console.Out.Flush();
+        return Console.ReadLine() == "stop" ? 0 : 91;
+    }
+}
+'@, $utf8)
+$result = [ordered]@{ qualified=$false; passed=$false; stage='compile'; checks=@() }
+$process = $null
+$gate = $null
+function Record([string]$name) {
+    $script:result.stage = $name
+    $script:result.checks += $name
+    Write-Host $name
+}
+function StartFixture([string]$path) {
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $path
+    # A working directory outside the image tree prevents a CWD lock from
+    # masquerading as the executable file gate being investigated.
+    $start.WorkingDirectory = $work
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    return [Diagnostics.Process]::Start($start)
+}
+function Ready($child) {
+    $line = $child.StandardOutput.ReadLineAsync()
+    if (-not $line.Wait(10000) -or $line.Result -cne 'ready' -or $child.HasExited) {
+        throw 'Inert fixture did not reach its bounded ready state.'
+    }
+}
+function StopFixture($child) {
+    $child.StandardInput.WriteLine('stop')
+    $child.StandardInput.Flush()
+    if (-not $child.WaitForExit(10000) -or $child.ExitCode -ne 0) {
+        throw 'Inert fixture did not exit cleanly.'
+    }
+    $child.Dispose()
+}
+function NativeSharingFailure($errorRecord) {
+    $exception = $errorRecord.Exception
+    while ($null -ne $exception) {
+        if ($exception -is [ComponentModel.Win32Exception]) {
+            return $exception.NativeErrorCode -in @(5, 32)
+        }
+        if ($exception -is [IO.IOException]) {
+            return ($exception.HResult -band 65535) -in @(5, 32)
+        }
+        $exception = $exception.InnerException
+    }
+    return $false
+}
+function RejectStart([string]$path) {
+    try { $script:process = StartFixture $path } catch {
+        if (-not (NativeSharingFailure $_)) { throw }
+        return
+    }
+    throw 'A mapped executable was created while the installer held write custody.'
+}
+try {
+    $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
+    & $compiler /nologo /target:exe /platform:x64 "/out:$executable" $source
+    if ($LASTEXITCODE -ne 0) { throw 'Inert fixture compiler failed.' }
+    $share = [IO.FileShare]::Read -bor [IO.FileShare]::Delete
+    $process = StartFixture $executable
+    Ready $process
+    $result.stage = 'inspect-active-image'
+    try { $gate = [IO.File]::Open($executable, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, $share) }
+    catch { if (-not (NativeSharingFailure $_)) { throw } }
+    if ($null -ne $gate) { throw 'Write custody was acquired over a running image.' }
+    Record 'running-image-rejects-installer-write-custody'
+    StopFixture $process
+    $process = $null
+    $result.stage = 'acquire-idle-image'
+    $gate = [IO.File]::Open($executable, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, $share)
+    RejectStart $executable
+    Record 'installer-write-custody-prevents-new-image-loading'
+    [IO.Directory]::Move($application, $retained)
+    RejectStart (Join-Path $retained 'InertGate.exe')
+    Record 'image-gate-survives-parent-directory-rename'
+    $gate.Dispose()
+    $gate = $null
+    $process = StartFixture (Join-Path $retained 'InertGate.exe')
+    Ready $process
+    StopFixture $process
+    $process = $null
+    Record 'released-custody-permits-clean-image-start-and-stop'
+    $result.passed = $true
+} catch {
+    $result.error = $_.Exception.ToString()
+    throw
+} finally {
+    if ($null -ne $process) {
+        if (-not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
+        $process.Dispose()
+    }
+    if ($null -ne $gate) { $gate.Dispose() }
+    $report = $result | ConvertTo-Json -Depth 4
+    $report | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-gate-result.json')
+    Write-Host $report
+}
