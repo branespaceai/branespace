@@ -205,6 +205,21 @@ jobs:
                   print(f"{name}:\n{path.read_text(errors='backslashreplace')[-12000:]}")
           PY
 
+
+      - name: Read container-related kernel denials on the disposable hosted runner
+        if: failure()
+        run: |
+          python - <<'PYCODE'
+          import subprocess
+          result = subprocess.run(
+              ["sudo", "journalctl", "-k", "--no-pager", "--since=-5min"],
+              capture_output=True, text=True, timeout=15,
+          )
+          lines = [line for line in result.stdout.splitlines()
+                   if "DENIED" in line and any(name in line for name in ("apparmor", "audit"))]
+          print("\n".join(lines[-40:]) or "No recent kernel denial was reported.")
+          PYCODE
+
   # Explicit broad regression, never an automatic push/PR or release qualification.
   macos-arm64-python314:
     if: github.event_name == 'workflow_dispatch' && inputs.extended_regression

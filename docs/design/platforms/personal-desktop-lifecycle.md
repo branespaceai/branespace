@@ -15510,3 +15510,31 @@ runtime, application-release admission and initial pairing remain explicit fixtu
 seams; repository signatures, hooks, databases and service managers are real.
 GitHub execution is the next check. No runtime policy, production signing key,
 compatibility lock, qualified release artifact or public deployment changed.
+
+
+### R&D checkpoint: Windows native launcher composition, 2026-10-20
+
+A fresh CodexBuddy instance completed two full cycles through the previously
+compiled native `BranespaceService.exe`, the current personal runner, installed
+supervisor, real Core/Shell children and named-pipe control. Each cycle renewed
+the same durable browser binding at the same origin, rejected a duplicate launch,
+then shut down cooperatively with both children and the wrapper returning zero.
+The runner retained its lifetime lock, ran without a console inside its Windows
+Job, and released its lock and temporary materialization on shutdown.
+
+The transferred fixture verified all 3,715 Core source files before execution;
+its archive SHA-256 was
+`966e1bc4b00436e55b5dc48f40d507542af35ec2485591592491cbe2b14590d3`.
+Source/runtime files are confined to
+`C:\Users\CodexBuddy\branespace-rnd\quiet-runner-20261020`; the report is
+`result.json`, with per-runner facts and child diagnostic files retained beside it.
+A text copy of the observed report is retained locally as
+`/private/tmp/branespace-windows-runner-20261020/windows-result.json`.
+
+This is focused composition evidence, not a qualified Windows distribution.
+Release admission and HTML assets were explicit fixtures; pairing and renewal
+used a synthetic proof client. No task was registered and no existing instance,
+IIS application or MSSQL data was changed. The shell runs as CodexBuddy inside
+an Administrator desktop, so native interactive-token launch at CodexBuddy
+sign-in remains a separate unrun check. Shared Windows package custody and
+publisher trust remain proposed pending the owner's architecture decision.
