@@ -6,6 +6,13 @@ if ($env:BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST -cne '1' -or
     $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows') {
     throw 'Use the explicitly enabled disposable Windows CI runner.'
 }
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'The disposable hosted fixture requires its administrator account.'
+    }
+} finally { $identity.Dispose() }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../../../..')).Path
 $verify = Join-Path $root 'tools/web_shell/delivery/verify_windows.ps1'
 $work = Join-Path $env:RUNNER_TEMP ('brane-authenticode-' + [Guid]::NewGuid().ToString('N'))
@@ -19,7 +26,9 @@ $installer = Join-Path $inputs 'BranespaceInstaller.exe'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $result = [ordered]@{ qualified=$false; passed=$false; stage='starting'; checks=@(); certificate_removed=$false }
 $certificate = $null
-$store = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'CurrentUser')
+# CurrentUser Root insertion stalled in the headless hosted fixture.
+# Trust this one non-exportable fixture only in the disposable hosted VM.
+$store = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
 $store.Open('ReadWrite')
 function Stage([string]$name) {
     $script:result.stage = $name
@@ -88,7 +97,7 @@ try {
     SignCatalog
     Stage 'verify-untrusted-signature'
     Reject 'pinned-but-untrusted-signer-rejected' { & $verify @selected } 'Native Authenticode verification failed'
-    Stage 'trust-disposable-certificate'
+    Stage 'trust-disposable-certificate-on-hosted-machine'
     $store.Add($certificate)
     Stage 'verify-trusted-fixture'
     $observed = & $verify @selected
