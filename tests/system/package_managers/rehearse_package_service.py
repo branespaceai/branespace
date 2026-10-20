@@ -258,7 +258,9 @@ class AptScenario(ServiceScenario, AptInstalledTransactionTests):
 
 
 class DnfScenario(ServiceScenario, DnfInstalledTransactionTests):
-    pass
+    # Includes sequential settlement and real Core/Shell startup for two owners;
+    # the smaller candidate-only fixture does not launch those processes.
+    command_timeout_seconds = 90
 
 
 if sys.argv[1:] not in (["apt"], ["dnf"], ["apt", "--two-users"], ["dnf", "--two-users"]):

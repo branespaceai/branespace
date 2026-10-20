@@ -31,6 +31,8 @@ from ..package_lifecycle import test_package_update as native_update
     "explicit disposable native DNF5 fixture only",
 )
 class DnfCandidateTests(unittest.TestCase):
+    command_timeout_seconds = 30
+
     def repository(self, candidate):
         repository = self.workspace / "repository"
         repository.mkdir()
@@ -67,7 +69,7 @@ class DnfCandidateTests(unittest.TestCase):
             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=30,
+            timeout=self.command_timeout_seconds,
         )
         with self.log.open("ab") as stream:
             stream.write(result.stdout + result.stderr)

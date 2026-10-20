@@ -210,6 +210,10 @@ def rehearse(
             if time.monotonic() >= deadline:
                 raise RuntimeError("Native user manager did not start")
             time.sleep(0.1)
+        # Two owners each exercise update, restart and another real PAM login.
+        # Hosted x64 observations reach the fifth stage near 285s; keep the
+        # whole workflow bounded without shortening those native checks.
+        workflow_seconds = 420 if two_users else 300
         with (output / "rehearsal.log").open("w") as log:
             completed = subprocess.run(
                 [
@@ -218,7 +222,7 @@ def rehearse(
                     identifier,
                     "/usr/bin/timeout",
                     "--kill-after=5s",
-                    "300",
+                    str(workflow_seconds),
                     PYTHON,
                     "-I",
                     "-B",
@@ -228,7 +232,7 @@ def rehearse(
                 ],
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                timeout=315,
+                timeout=workflow_seconds + 15,
             )
         report["exit_code"] = completed.returncode
         run("cp", identifier + ":/fixture/result.json", str(output / "result.json"))
