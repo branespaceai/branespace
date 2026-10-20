@@ -133,7 +133,7 @@ try {
     Reject 'signed-manifest-cannot-authorize-unsigned-installer' { & $verify @selected } 'Native Authenticode verification failed'
     [IO.File]::WriteAllBytes($installer, $signedInstaller)
     WriteManifest; SignCatalog
-    [IO.File]::WriteAllText(($archive + ':extra'), 'unadmitted stream', $utf8)
+    Set-Content -LiteralPath $archive -Stream extra -Value 'unadmitted stream' -Encoding UTF8 -NoNewline
     Reject 'named-stream-rejected' { & $verify @selected } 'Named streams are not admitted'
     Remove-Item -LiteralPath $archive -Stream extra
     $link = Join-Path $inputs 'manifest-link'
@@ -154,6 +154,7 @@ try {
     Record 'successful-verification-after-rejected-inputs-and-released-custody'
     $result.passed = $true
 } catch {
+    $result.failure_stage = $result.stage
     $result.error = $_.Exception.ToString()
     throw
 } finally {
