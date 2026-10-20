@@ -14608,3 +14608,45 @@ interrupted outcomes and private-data separation; it found no reason to weaken
 the current exclusions. The sudo/Gatekeeper and installer-composition gaps stay
 explicit. No real installation, dependency repin, release rebuild, public
 publication or qualification was performed.
+
+
+### R&D checkpoint — installed macOS window in shared Applications (2026-10-20)
+
+Tracing the package installer exposed a native-window integration defect:
+`DesktopApp` recognized only the current user's `~/Applications/Branespace.app`
+as installed. A shared `/Applications/Branespace.app` would display the copy/
+install window instead of the ordinary instance controls. The presentation now
+recognizes both exact locations. Downloaded/mounted candidates, another user's
+personal installation and lookalike names remain installer windows. This path
+classification grants no authority; native entry, release verification and the
+existing same-user instance/registration workflows still validate every action.
+Personal installation and replacement continue to target the personal location;
+the window does not overwrite or elevate into the package-owned application.
+
+The challenge pass also reproduced Foundation URL equality returning false for
+both intended locations when the current bundle URL carried a directory flag
+and the comparison URL did not. The presentation compares normalized paths so
+that representation detail cannot change the controls. Final regression cases
+exercise actual compiled Swift with directory and non-directory URLs, multiple
+OS-user home locations (including spaces and Unicode), downloaded candidates and
+unrelated personal installs. The whole production AppKit window and its native
+entries compile; no GUI, service, database or browser was launched by the tests.
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopWindowLocationTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_shared_application_reads_preserve_private_service_and_replacement_custody \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+```
+
+Result: **5 passed**, 10.206 seconds. The initial location cases passed before
+the directory-URL challenge; an intermediate generated-probe quoting mistake was
+corrected before this final run. Ruff check/format, diff and scoped structure
+checks passed. This is compiled presentation and boundary evidence, not a live
+Homebrew installation or complete GUI onboarding rehearsal.
+
+Read-only access checks still found the `branespace-notary` Keychain profile
+missing and noninteractive sudo unavailable. Existing owner requests remain
+pending; no notary submission or privileged install was retried. The installer
+acquisition/capture bridge, Homebrew lifecycle integration and privileged
+rehearsals remain open. No release qualification or publication occurred.

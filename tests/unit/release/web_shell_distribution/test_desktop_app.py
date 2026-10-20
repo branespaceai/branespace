@@ -854,3 +854,112 @@ class DesktopCommandLauncherTests(unittest.TestCase):
                 _acquire_installed_runtime_lock(home)
             with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
                 self.fail("failed exec released original storage custody")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "native macOS window presentation")
+class DesktopWindowLocationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+
+        NativeApplicationGuardFixture.setUpClass.__func__(cls)
+        root = Path(cls.build.name)
+        source = Path(desktop_app.__file__).with_name("DesktopApp.swift")
+        native = source.parent.parent / "native"
+        # Compile the whole production window and its real native entries. Do not
+        # launch it or acquire a real instance, service, browser or database.
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "swiftc",
+                "-swift-version",
+                "5",
+                "-framework",
+                "AppKit",
+                "-lc++",
+                "-module-cache-path",
+                str(root / "module-cache"),
+                "-import-objc-header",
+                str(native / "application_lease.h"),
+                *map(str, sorted(root.glob("*.o"))),
+                str(source),
+                "-o",
+                str(root / "native-gui"),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
+        # Execute the actual presentation function without starting AppKit's event
+        # loop. These file locations are inert; they confer no runtime authority.
+        probe = root / "location.swift"
+        probe.write_text(
+            source.read_text().split("// Presentation only.", 1)[0]
+            + "\nprint(desktopApplicationIsInstalled(application: "
+            + 'URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: CommandLine.arguments[3] == "true"), '
+            + 'userHome: URL(fileURLWithPath: CommandLine.arguments[2])) ? "installed" : "installer")\n'
+        )
+        cls.probe = root / "location-probe"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "swiftc",
+                "-swift-version",
+                "5",
+                "-framework",
+                "AppKit",
+                "-module-cache-path",
+                str(root / "module-cache"),
+                str(probe),
+                "-o",
+                str(cls.probe),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+
+    def observation(self, app, home="/Users/example", *, directory=True):
+        result = subprocess.run(
+            [str(self.probe), app, home, str(directory).lower()],
+            capture_output=True,
+            check=True,
+            timeout=5,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        self.assertEqual(result.stderr, b"")
+        return result.stdout.strip()
+
+    def test_shared_package_app_exposes_installed_controls_for_each_ordinary_user(self):
+        for home in ("/Users/example", "/Users/Another Person", "/Users/žluťoučký"):
+            with self.subTest(home=home):
+                for directory in (True, False):
+                    self.assertEqual(
+                        self.observation("/Applications/Branespace.app", home, directory=directory),
+                        b"installed",
+                    )
+
+    def test_personal_install_still_uses_the_current_users_app(self):
+        self.assertEqual(
+            self.observation("/Users/example/Applications/Branespace.app"), b"installed"
+        )
+        self.assertEqual(
+            self.observation(
+                "/Users/Another Person/Applications/Branespace.app", "/Users/Another Person"
+            ),
+            b"installed",
+        )
+        self.assertEqual(
+            self.observation("/Users/someone-else/Applications/Branespace.app"), b"installer"
+        )
+
+    def test_downloaded_and_staged_candidates_remain_installer_windows(self):
+        for path in (
+            "/Volumes/Branespace/Branespace.app",
+            "/Volumes/Branespace/Applications/Branespace.app",
+            "/Users/example/Downloads/Branespace.app",
+            "/private/tmp/candidates/application",
+            "/Applications/Branespace.app.copy",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.observation(path), b"installer")

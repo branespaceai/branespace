@@ -1,5 +1,15 @@
 import AppKit
 
+// This chooses the window's installed controls, not application authority.
+// Native entry and lifecycle requests still verify the app and instance inputs.
+func desktopApplicationIsInstalled(application: URL, userHome: URL) -> Bool {
+    // Bundle URLs carry a directory flag; a not-yet-resolved destination URL
+    // may not. Compare normalized paths so that flag cannot change the window.
+    let current = application.standardizedFileURL.path
+    let personal = userHome.appendingPathComponent("Applications/Branespace.app").standardizedFileURL.path
+    return current == personal || current == "/Applications/Branespace.app"
+}
+
 // Presentation only. Python owns release verification and the existing native
 // lifecycle; this process never sees a pairing URL or database credentials.
 final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -40,7 +50,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .appendingPathComponent("Applications/Branespace.app")
     }
     private var installed: Bool {
-        Bundle.main.bundleURL.standardizedFileURL == destination.standardizedFileURL
+        desktopApplicationIsInstalled(application: Bundle.main.bundleURL,
+                                      userHome: FileManager.default.homeDirectoryForCurrentUser)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
