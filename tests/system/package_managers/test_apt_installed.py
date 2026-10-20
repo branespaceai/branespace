@@ -1,0 +1,430 @@
+"""Package-owned native APT hooks with two real ordinary-user SQLite stores.
+
+Only release admission and loaded systemd state remain fixture substitutions.
+The actual installed configuration selects the hook, transaction and candidate.
+"""
+
+import hashlib
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import unittest
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
+from pathlib import Path
+
+from tools.web_shell.delivery.linux_package import deb_postinst
+from tools.web_shell.package_apt import build as apt_build
+
+from ..package_lifecycle import test_package_update as native_update
+
+
+@unittest.skipUnless(
+    sys.platform == "linux"
+    and os.getuid() == 0
+    and os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"
+    and all(shutil.which(name) for name in ("gpg", "apt-get", "dpkg-deb")),
+    "explicit disposable native APT integration fixture only",
+)
+class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        workspace = cls.binary.parents[2] / "apt-integration"
+        workspace.mkdir(mode=0o700)
+        cls.installed_hook = workspace / "branespace-rd-apt"
+        try:
+            apt_build.build_hook(cls.installed_hook, workspace=workspace)
+        except Exception:
+            # Retain useful bounded compiler output in the disposable runner log.
+            for log in sorted(workspace.glob("*.log")):
+                print(log.read_text()[-12000:], flush=True)
+            raise
+        cls.signing = workspace / "disposable-key"
+        cls.signing.mkdir(mode=0o700)
+        cls.gpg = [
+            "gpg",
+            "--homedir",
+            str(cls.signing),
+            "--batch",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+        ]
+        subprocess.run(
+            [
+                *cls.gpg,
+                "--quick-generate-key",
+                "Brane APT fixture <fixture@example.invalid>",
+                "ed25519",
+                "sign",
+                "1d",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+        cls.addClassCleanup(
+            subprocess.run,
+            ["gpgconf", "--homedir", str(cls.signing), "--kill", "gpg-agent"],
+            capture_output=True,
+            timeout=10,
+        )
+        listing = subprocess.check_output(
+            [*cls.gpg, "--with-colons", "--list-keys"], stderr=subprocess.DEVNULL, timeout=10
+        )
+        cls.fingerprint = next(
+            line.split(b":")[9].decode()
+            for line in listing.splitlines()
+            if line.startswith(b"fpr:")
+        )
+
+    def application_location(self):
+        return Path("/opt/branespace-rd")
+
+    @property
+    def candidates(self):
+        return Path("/var/lib/branespace-rd/package-candidates")
+
+    def setUp(self):
+        self.assertTrue(Path("/.dockerenv").exists())
+        self.assertFalse(self.application_location().exists())
+        self.assertFalse(list(Path("/opt").glob(".branespace-rd.*")))
+        self.assertFalse(apt_build.HOOK.exists())
+        self.assertFalse(apt_build.CONFIGURATION.exists())
+
+        def remove_fixture():
+            for path in [
+                self.application_location(),
+                *Path("/opt").glob(".branespace-rd.*"),
+                apt_build.HOOK,
+                apt_build.CONFIGURATION,
+                Path("/var/lib/branespace-rd"),
+            ]:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+
+        self.addCleanup(remove_fixture)
+        super().setUp()
+        self.workspace = self.root / "apt"
+        self.workspace.mkdir(mode=0o755)
+        self.log = self.workspace / "native.log"
+        self.log.touch()
+        self.arch = (
+            subprocess.check_output(["dpkg", "--print-architecture"], timeout=10).decode().strip()
+        )
+        self.sources = self.workspace / "sources.list"
+        self.sources.touch()
+        (self.workspace / "sources.d").mkdir()
+        (self.workspace / "lists").mkdir()
+        (self.workspace / "cache").mkdir()
+        self.config = self.workspace / "apt.conf"
+        self.config.write_text(
+            f'Dir::Etc::sourcelist "{self.sources}";\n'
+            f'Dir::Etc::sourceparts "{self.workspace}/sources.d";\n'
+            f'Dir::State::lists "{self.workspace}/lists";\n'
+            f'Dir::Cache "{self.workspace}/cache";\n'
+            'Dir::Cache::pkgcache "";\nDir::Cache::srcpkgcache "";\n'
+            'Acquire::Languages "none";\nAPT::Update::Error-Mode "any";\n'
+            "#clear DPkg::Options;\n"
+        )
+        self.apt = ("apt-get", "-c", str(self.config), "-y")
+        (self.application / "version").write_text("1")
+        (self.candidate / "version").write_text("2")
+
+    def run_command(self, *arguments, success=True):
+        result = subprocess.run(
+            arguments,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=90,
+            env={
+                "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                "LC_ALL": "C",
+                "DEBIAN_FRONTEND": "noninteractive",
+            },
+        )
+        with self.log.open("ab") as stream:
+            stream.write(result.stdout + result.stderr)
+        self.assertEqual(result.returncode == 0, success, (result.stdout + result.stderr).decode())
+        return result.stdout.decode()
+
+    def package(self, source, version):
+        payload = self.workspace / ("payload-" + version)
+        control = payload / "DEBIAN"
+        control.mkdir(parents=True)
+        (control / "control").write_text(
+            f"Package: branespace-rd\nVersion: {version}\nArchitecture: {self.arch}\n"
+            "Maintainer: Fixture <fixture@example.invalid>\nDescription: installed APT integration fixture\n"
+        )
+        (payload / "opt").mkdir()
+        shutil.copytree(source, payload / "opt/branespace-rd")
+        hook = payload / apt_build.HOOK.relative_to("/")
+        hook.parent.mkdir(parents=True)
+        shutil.copyfile(self.installed_hook, hook)
+        hook.chmod(0o755)
+        config = payload / apt_build.CONFIGURATION.relative_to("/")
+        config.parent.mkdir(parents=True)
+        config.write_text(apt_build.configuration("branespace-rd"))
+        postinst = control / "postinst"
+        postinst.write_text(
+            (
+                "#!/bin/sh\nset -eu\n"
+                f"if test -f '{self.workspace}/tamper-integration'; then\n"
+                f"  printf changed > '{apt_build.CONFIGURATION}'\n"
+                "fi\n"
+            )
+            + deb_postinst().removeprefix("#!/bin/sh\n")
+        )
+        postinst.chmod(0o755)
+        if version == "2":
+            preinst = control / "preinst"
+            preinst.write_text(
+                "#!/bin/sh\nset -eu\n"
+                f"test -f '{self.pending}'\n"
+                f"touch '{self.workspace}/under-hold'\n"
+                f"test ! -f '{self.workspace}/reject-dpkg'\n"
+                f"while test -f '{self.workspace}/pause'; do sleep 0.1; done\n"
+            )
+            preinst.chmod(0o755)
+        package = self.workspace / f"branespace-rd_{version}_{self.arch}.deb"
+        self.run_command("dpkg-deb", "--build", "--root-owner-group", str(payload), str(package))
+        return package
+
+    def repository(self, package):
+        repo = self.workspace / "repository"
+        suite = repo / "dists/stable"
+        index_name = f"main/binary-{self.arch}/Packages"
+        index = suite / index_name
+        index.parent.mkdir(parents=True)
+        (repo / "pool").mkdir()
+        published = repo / "pool" / package.name
+        shutil.copyfile(package, published)
+        index.write_text(
+            f"Package: branespace-rd\nVersion: 2\nArchitecture: {self.arch}\n"
+            f"Filename: pool/{package.name}\nSize: {package.stat().st_size}\n"
+            f"SHA256: {hashlib.sha256(package.read_bytes()).hexdigest()}\n"
+            "Description: native package update fixture\n\n"
+        )
+        now = datetime.now(UTC)
+        release = suite / "Release"
+        release.write_text(
+            "Origin: Brane disposable\nSuite: stable\nCodename: stable\n"
+            f"Date: {format_datetime(now, usegmt=True)}\n"
+            f"Valid-Until: {format_datetime(now + timedelta(days=1), usegmt=True)}\n"
+            f"Architectures: {self.arch}\nComponents: main\nSHA256:\n"
+            f" {hashlib.sha256(index.read_bytes()).hexdigest()} {index.stat().st_size} {index_name}\n"
+        )
+        key = self.workspace / "key.gpg"
+        key.write_bytes(
+            subprocess.check_output([*self.gpg, "--export", self.fingerprint], timeout=10)
+        )
+        key.chmod(0o444)
+        subprocess.run(
+            [
+                *self.gpg,
+                "--digest-algo",
+                "SHA256",
+                "--output",
+                str(suite / "InRelease"),
+                "--local-user",
+                self.fingerprint,
+                "--clearsign",
+                str(release),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+        self.sources.write_text(
+            f"deb [arch={self.arch} signed-by={key},{self.fingerprint}] file:{repo} stable main\n"
+        )
+        self.run_command(*self.apt, "update")
+
+    def prepare_transaction(self):
+        before, after = self.package(self.application, "1"), self.package(self.candidate, "2")
+        self.run_command(*self.apt, "install", str(before))
+        self.addCleanup(self.run_command, "dpkg", "--purge", "branespace-rd")
+        self.repository(after)
+        self.assertEqual(
+            self.run_command("dpkg-query", "-S", str(apt_build.HOOK)).strip(),
+            "branespace-rd: " + str(apt_build.HOOK),
+        )
+
+    def request(self):
+        self.before_candidates = (
+            set(self.candidates.iterdir()) if self.candidates.exists() else set()
+        )
+
+    def new_attempt(self):
+        paths = [
+            path
+            for path in self.candidates.iterdir()
+            if (path / "application").is_dir()
+            and path not in getattr(self, "before_candidates", set())
+        ]
+        self.assertEqual(len(paths), 1)
+        stage = paths[0]
+        self.assertTrue((stage / "control/BranespacePackageGuard").is_file())
+        return stage.name, Path("/opt/.branespace-rd.branespace-package-updates") / stage.name
+
+    def test_installed_apt_hooks_complete_both_ordinary_accounts(self):
+        self.prepare_transaction()
+        self.run_command(*self.apt, "install", "branespace-rd=2")
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.assertTrue((self.workspace / "under-hold").exists())
+        self.assertEqual((self.application / "version").read_text(), "2")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_busy_owner_postpones_before_dpkg_then_fresh_attempt_completes(self):
+        self.prepare_transaction()
+        self.probe("starting", uid=65534)
+        self.request()
+        self.run_command(*self.apt, "install", "branespace-rd=2", success=False)
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "inspecting\n")
+        self.assertEqual((self.application / "version").read_text(), "1")
+        self.assertFalse(self.pending.exists())
+        self.assertFalse((self.workspace / "under-hold").exists())
+        self.probe("verify:" + update_id + ":cancelled", uid=10001)
+        self.probe("stopped", uid=65534)
+        self.request()
+        self.run_command(*self.apt, "install", "branespace-rd=2")
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_explicit_retry_recovers_failed_dpkg_without_repeating_private_preparation(self):
+        self.prepare_transaction()
+        rejected = self.workspace / "reject-dpkg"
+        rejected.touch()
+        self.run_command(*self.apt, "install", "branespace-rd=2", success=False)
+        update_id, journal = self.new_attempt()
+        request = (journal / "request").read_bytes()
+        self.assertTrue(self.pending.exists())
+        self.assertTrue((self.workspace / "under-hold").exists())
+        self.assertEqual((self.application / "version").read_text(), "1")
+        rejected.unlink()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2")
+        self.assertEqual((journal / "request").read_bytes(), request)
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "2")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_reinstall_restores_missing_files_and_recovers_private_publication(self):
+        (self.candidate / "fixture-mode").write_text("second-publish-error")
+        self.prepare_transaction()
+        self.run_command(*self.apt, "install", "branespace-rd=2", success=False)
+        update_id, journal = self.new_attempt()
+        request = (journal / "request").read_bytes()
+        self.assertTrue(self.pending.exists())
+        self.assertEqual((journal / "state").read_text(), "admitting\n")
+        self.assertEqual((self.application / "version").read_text(), "2")
+        self.assertIn("apt-get install --reinstall", self.log.read_text())
+        (self.application / "version").unlink()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2")
+        self.assertEqual((journal / "request").read_bytes(), request)
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "2")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_changed_installed_configuration_keeps_the_native_and_private_holds(self):
+        self.prepare_transaction()
+        (self.workspace / "tamper-integration").touch()
+        self.run_command(*self.apt, "install", "branespace-rd=2", success=False)
+        update_id, journal = self.new_attempt()
+        self.assertTrue(self.pending.exists())
+        self.assertEqual((journal / "state").read_text(), "held\n")
+        self.assertEqual((self.application / "version").read_text(), "2")
+        self.assertIn("Installed APT integration", self.log.read_text())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":stopped", uid=uid)
+
+    def test_foreign_post_hook_cannot_finish_another_live_transaction(self):
+        self.prepare_transaction()
+        pause = self.workspace / "pause"
+        pause.touch()
+        with self.log.open("ab") as output:
+            process = subprocess.Popen(
+                [*self.apt, "install", "branespace-rd=2"],
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+            )
+            self.addCleanup(self.close, process)
+            try:
+                deadline = time.monotonic() + 45
+                while not (self.workspace / "under-hold").exists():
+                    self.assertIsNone(process.poll(), self.log.read_text())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.05)
+                update_id, journal = self.new_attempt()
+                self.run_command(str(apt_build.HOOK), "post")
+                self.assertTrue(self.pending.exists())
+                self.assertEqual((journal / "state").read_text(), "held\n")
+                self.assertEqual((self.application / "version").read_text(), "1")
+            finally:
+                pause.unlink(missing_ok=True)
+            self.assertEqual(process.wait(timeout=45), 0, self.log.read_text())
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_changed_retained_deb_refuses_retry_before_replacement(self):
+        self.prepare_transaction()
+        rejected = self.workspace / "reject-dpkg"
+        rejected.touch()
+        self.run_command(*self.apt, "install", "branespace-rd=2", success=False)
+        update_id, journal = self.new_attempt()
+        request = (journal / "request").read_bytes()
+        (self.candidates / update_id / "package.deb").write_bytes(b"changed retained package")
+        rejected.unlink()
+        (self.workspace / "under-hold").unlink()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2", success=False)
+        self.assertFalse((self.workspace / "under-hold").exists())
+        self.assertEqual((journal / "request").read_bytes(), request)
+        self.assertEqual((journal / "state").read_text(), "held\n")
+        self.assertTrue(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "1")
+
+    def test_retry_replaces_only_the_unserved_root_socket_after_restoration(self):
+        self.prepare_transaction()
+        rejected = self.workspace / "reject-dpkg"
+        rejected.touch()
+        self.run_command(*self.apt, "install", "branespace-rd=2", success=False)
+        update_id, journal = self.new_attempt()
+        endpoint = self.candidates / update_id / "control/apt.sock"
+        deadline = time.monotonic() + 8
+        # Deliberately construct crash-shaped stale evidence only after normal
+        # cleanup. The immediate-retry tests above contain no such test-side wait.
+        while endpoint.exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stale:
+            directory = os.open(endpoint.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                stale.bind(f"/proc/self/fd/{directory}/apt.sock")
+                endpoint.chmod(0o600)
+            finally:
+                os.close(directory)
+        rejected.unlink()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2")
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)

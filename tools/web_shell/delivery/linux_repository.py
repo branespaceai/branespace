@@ -100,7 +100,7 @@ def _apt_catalog(
     destination.parent.mkdir(mode=0o700)
     shutil.copyfile(artifact, destination)
     index = (
-        package.deb_control(facts)
+        package.deb_control(facts, tuple(facts["apt_native_requirements"]))
         + f"Filename: {relative}\nSize: {destination.stat().st_size}\nSHA256: {digest}\n\n"
     ).encode()
     dist = root / "dists/staging"
@@ -184,6 +184,7 @@ def prepare_repository(
     fingerprint: str,
     valid_until: int,
     expected_dnf_plugin_sha256: str | None = None,
+    expected_apt_hook_sha256: str | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         raise ReleaseValidationError("Prepare the repository as an unprivileged Linux user")
@@ -231,6 +232,7 @@ def prepare_repository(
             expected_application_sha256=expected_application_sha256,
             expected_package_sha256=expected_package_sha256,
             expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
+            expected_apt_hook_sha256=expected_apt_hook_sha256,
         )
         _verify_release(app, workspace, expected_application_sha256)
 
@@ -341,7 +343,9 @@ def prepare_repository(
             "architecture": facts["architecture"],
             "input_package_sha256": expected_package_sha256,
             **(
-                {"dnf_plugin_sha256": expected_dnf_plugin_sha256} if package_format == "rpm" else {}
+                {"dnf_plugin_sha256": expected_dnf_plugin_sha256}
+                if package_format == "rpm"
+                else {"apt_hook_sha256": expected_apt_hook_sha256}
             ),
             "application_sha256": expected_application_sha256,
             "fingerprint": fingerprint,
@@ -377,6 +381,9 @@ def main() -> int:
     parser.add_argument("--package-format", choices=("deb", "rpm"), required=True)
     parser.add_argument(
         "--expected-dnf-plugin-sha256", help="Required for RPM: exact built native DNF hook"
+    )
+    parser.add_argument(
+        "--expected-apt-hook-sha256", help="Required for DEB: exact built native APT hook"
     )
     for name in ("expected-application-sha256", "expected-package-sha256", "fingerprint"):
         parser.add_argument("--" + name, required=True)

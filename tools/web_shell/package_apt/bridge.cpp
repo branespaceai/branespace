@@ -199,15 +199,96 @@ void isolated_child(int ready, int manager) {
         "APT bridge descriptor isolation failed");
 }
 
-void serve(int ready, pid_t manager, int manager_fd, const struct stat &manager_image, const fs::path &application,
-    const fs::path &candidate, const std::string &id, const std::string &sha256) {
-    auto session = ManagerSession::prepare(application, candidate, "apt", id, sha256);
+void await_previous_bridge(const fs::path &candidate, int manager_fd) {
+    Descriptor directory(control_directory(candidate));
+    struct stat entry{};
+    if (fstatat(directory.value, "apt.sock", &entry, AT_SYMLINK_NOFOLLOW)) {
+        require(errno == ENOENT, "Previous APT bridge could not be inspected");
+        return;
+    }
+    require(S_ISSOCK(entry.st_mode) && entry.st_uid == 0 && (entry.st_mode & 07777) == 0600,
+        "Previous APT rendezvous is not protected");
+    Descriptor probe(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
+    const auto endpoint = address(directory.value);
+    require(probe.value >= 3, "Previous APT bridge could not be observed");
+    if (connect(probe.value, reinterpret_cast<const sockaddr *>(&endpoint), sizeof(endpoint))) {
+        require(errno == ECONNREFUSED || errno == ENOENT, "Previous APT rendezvous is still busy");
+        return;  // No live socket; stale-path removal follows exclusive restoration.
+    }
+    ucred peer{};
+    socklen_t size = sizeof(peer);
+    require(!getsockopt(probe.value, SOL_SOCKET, SO_PEERCRED, &peer, &size) && size == sizeof(peer) &&
+        peer.uid == 0 && peer.pid > 1 && peer.pid != getpid(), "Previous APT peer is invalid");
+    Descriptor previous(static_cast<int>(syscall(SYS_pidfd_open, peer.pid, 0)));
+    if (previous.value < 0 && errno == ESRCH) return;
+    require(previous.value >= 3, "Previous APT bridge identity could not be observed");
+    close(probe.value); probe.value = -1;
+    // Closing after a failed manager is asynchronous. Observe this actual peer,
+    // without a phase command or signal, before attempting the original restore.
+    // This is only a wait: native custody is still independently reacquired below.
+    pollfd events[]{{previous.value, POLLIN, 0}, {manager_fd, POLLIN, 0}};
+    const auto until = milliseconds() + 5000;
+    while (alive(previous.value)) {
+        auto left = until - milliseconds();
+        require(left > 0 && alive(manager_fd), "Previous APT bridge is still closing or its new manager exited");
+        int result = poll(events, 2, static_cast<int>(left));
+        if (result < 0 && errno == EINTR) continue;
+        require(result > 0 && !(events[1].revents), "Previous APT bridge did not close within its observation budget");
+    }
+}
+
+void bind_listener(int listener, int directory, const sockaddr_un &endpoint, bool restoring) {
+    const auto until = milliseconds() + 5000;
+    for (;;) {
+        if (!bind(listener, reinterpret_cast<const sockaddr *>(&endpoint), sizeof(endpoint))) return;
+        require(restoring && errno == EADDRINUSE, "APT update rendezvous could not be created");
+        struct stat before{}, after{};
+        if (fstatat(directory, "apt.sock", &before, AT_SYMLINK_NOFOLLOW)) {
+            require(errno == ENOENT && milliseconds() < until, "APT retained rendezvous changed");
+            continue;
+        }
+        require(S_ISSOCK(before.st_mode) && before.st_uid == 0 && (before.st_mode & 07777) == 0600,
+            "APT retained rendezvous is not protected");
+        Descriptor probe(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
+        require(probe.value >= 3, "APT retained rendezvous could not be observed");
+        int connected = connect(probe.value, reinterpret_cast<const sockaddr *>(&endpoint), sizeof(endpoint));
+        if (connected && errno == ECONNREFUSED) {
+            // A reboot/crash can leave the pathname after its socket is gone.
+            // Exclusive native custody has already been restored. Remove only
+            // this same root-owned, unserved socket; never detach a live peer.
+            require(!fstatat(directory, "apt.sock", &after, AT_SYMLINK_NOFOLLOW) &&
+                before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
+                !unlinkat(directory, "apt.sock", 0), "APT stale rendezvous changed during cleanup");
+            continue;
+        }
+        if (connected && errno == ENOENT) continue;
+        require(!connected || errno == EAGAIN, "APT retained rendezvous could not be observed");
+        require(milliseconds() < until, "Previous APT bridge is still closing; retry after it finishes");
+        // The old bridge may still be closing its own helper after releasing
+        // the native lease. This observation performs no update phase or signal.
+        poll(nullptr, 0, 20);
+    }
+}
+
+void serve(int &ready, char &failure_phase, pid_t manager, int manager_fd, const struct stat &manager_image, const fs::path &application,
+    const fs::path &candidate, const std::string &id, const std::string &sha256,
+    const std::optional<package_linux::PendingPackageUpdate> &pending) {
+    if (pending) {
+        failure_phase = 'W';
+        await_previous_bridge(candidate, manager_fd);
+    }
+    failure_phase = pending ? 'R' : 'P';
+    auto session = pending ? ManagerSession::restore(application, *pending, "apt") :
+        ManagerSession::prepare(application, candidate, "apt", id, sha256);
     require(alive(manager_fd), "APT manager exited during preparation");
+    failure_phase = 'D';
     Descriptor directory(control_directory(candidate));
     Descriptor listener(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
     auto endpoint = address(directory.value);
-    require(listener.value >= 3 && !bind(listener.value, reinterpret_cast<sockaddr *>(&endpoint), sizeof(endpoint)) &&
-        !fchmodat(directory.value, "apt.sock", 0600, 0) && !listen(listener.value, 4),
+    failure_phase = 'S';
+    require(listener.value >= 3, "APT update listener is unavailable");
+    bind_listener(listener.value, directory.value, endpoint, pending.has_value());
+    require(!fchmodat(directory.value, "apt.sock", 0600, 0) && !listen(listener.value, 4),
         "APT update rendezvous is unavailable");
     struct SocketEntry {
         int directory;
@@ -216,10 +297,11 @@ void serve(int ready, pid_t manager, int manager_fd, const struct stat &manager_
     } entry{directory.value, session};
     // No immutable receipt claims readiness: this live session and all its
     // owner handles remain present throughout unpack/configure.
+    failure_phase = 'H';
     session->inspect_hold();
     char accepted = '1';
     transfer(ready, &accepted, 1, true, milliseconds() + 10000);
-    close(ready);
+    close(ready); ready = -1;
     long long next_inspection = milliseconds() + 20000;
     while (alive(manager_fd)) {
         long long now = milliseconds();
@@ -238,8 +320,19 @@ void serve(int ready, pid_t manager, int manager_fd, const struct stat &manager_
         bool admitted = false;
         try {
             char command[9]{};
-            if (same_manager(peer.value, manager, manager_fd, manager_image)) {
+            ucred credentials{};
+            socklen_t size = sizeof(credentials);
+            if (!getsockopt(peer.value, SOL_SOCKET, SO_PEERCRED, &credentials, &size) &&
+                size == sizeof(credentials) && credentials.uid == 0) {
                 transfer(peer.value, command, sizeof(command), false, milliseconds() + 5000);
+                if (!std::memcmp(command, "inspect?\n", sizeof(command))) {
+                    bool belongs = false;
+                    try { belongs = same_manager(peer.value, manager, manager_fd, manager_image); }
+                    catch (const std::exception &) { /* A foreign process is not this manager. */ }
+                    char response = belongs ? '1' : '0';
+                    transfer(peer.value, &response, 1, true, milliseconds() + 5000);
+                    continue;
+                }
                 admitted = !std::memcmp(command, "complete\n", sizeof(command)) &&
                     same_manager(peer.value, manager, manager_fd, manager_image);
             }
@@ -251,10 +344,10 @@ void serve(int ready, pid_t manager, int manager_fd, const struct stat &manager_
         return;
     }
 }
-}
 
-void prepare(const fs::path &application, const fs::path &candidate,
-    const std::string &id, const std::string &sha256) {
+void begin(const fs::path &application, const fs::path &candidate,
+    const std::string &id, const std::string &sha256,
+    const std::optional<package_linux::PendingPackageUpdate> &pending) {
     root();
     struct sigaction disposition{};
     require(!sigaction(SIGCHLD, nullptr, &disposition) && disposition.sa_handler == SIG_DFL &&
@@ -271,17 +364,35 @@ void prepare(const fs::path &application, const fs::path &candidate,
     pid_t pid = fork();
     require(pid >= 0, "APT bridge could not start");
     if (!pid) {
+        int ready = child.value;
+        char failure_phase = 'I';
         try {
             isolated_child(child.value, manager_fd.value);
-            serve(child.value, manager, manager_fd.value, manager_image, application, candidate, id, sha256);
+            serve(ready, failure_phase, manager, manager_fd.value, manager_image, application, candidate, id, sha256, pending);
             _exit(0);
-        } catch (const std::exception &) { _exit(75); }
+        } catch (const std::exception &) {
+            // A fixed phase code preserves actionable failure evidence without
+            // propagating private owner diagnostics or native configuration.
+            if (ready >= 3) send(ready, &failure_phase, 1, MSG_NOSIGNAL);
+            _exit(75);
+        }
     }
     close(child.value); child.value = -1;
     try {
         char accepted = 0;
         transfer(parent.value, &accepted, 1, false, milliseconds() + 390000);
-        require(accepted == '1' && manager == manager_of(getpid()) && alive(manager_fd.value),
+        if (accepted != '1') {
+            switch (accepted) {
+                case 'W': throw std::runtime_error("Previous APT bridge is still closing; retry after it finishes");
+                case 'R': throw std::runtime_error("APT could not restore the retained native coordinator");
+                case 'P': throw std::runtime_error("APT could not prepare all registered instance owners");
+                case 'D': throw std::runtime_error("APT retained update control is unavailable");
+                case 'S': throw std::runtime_error("APT retained update rendezvous is unavailable");
+                case 'H': throw std::runtime_error("APT could not confirm retained instance custody");
+                default: throw std::runtime_error("APT native bridge could not initialize");
+            }
+        }
+        require(manager == manager_of(getpid()) && alive(manager_fd.value),
             "APT update preparation could not be confirmed");
     } catch (...) {
         // Only this unreaped temporary child, never an existing service. Closing
@@ -290,6 +401,44 @@ void prepare(const fs::path &application, const fs::path &candidate,
         while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
         throw;
     }
+}
+}
+
+void prepare(const fs::path &application, const fs::path &candidate,
+    const std::string &id, const std::string &sha256) {
+    begin(application, candidate, id, sha256, {});
+}
+
+void restore(const fs::path &application, const package_linux::PendingPackageUpdate &pending) {
+    begin(application, pending.candidate, pending.update_id, pending.candidate_sha256, pending);
+}
+
+bool owns(const fs::path &candidate) {
+    root();
+    const auto path = candidate.parent_path() / "control" / "apt.sock";
+    struct stat value{};
+    if (lstat(path.c_str(), &value) && errno == ENOENT) return false;
+    Descriptor directory(control_directory(candidate));
+    require(!fstatat(directory.value, "apt.sock", &value, AT_SYMLINK_NOFOLLOW) &&
+        S_ISSOCK(value.st_mode) && value.st_uid == 0 && (value.st_mode & 07777) == 0600,
+        "APT update rendezvous is invalid");
+    Descriptor channel(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
+    auto endpoint = address(directory.value);
+    require(channel.value >= 3, "APT observation channel is unavailable");
+    if (connect(channel.value, reinterpret_cast<sockaddr *>(&endpoint), sizeof(endpoint))) {
+        if (errno == ECONNREFUSED || errno == ENOENT) return false;
+        throw std::runtime_error("APT update observation could not connect");
+    }
+    ucred peer{};
+    socklen_t size = sizeof(peer);
+    require(!getsockopt(channel.value, SOL_SOCKET, SO_PEERCRED, &peer, &size) && size == sizeof(peer) && peer.uid == 0,
+        "APT update observation peer is not its installation owner");
+    char command[] = "inspect?\n", response{};
+    const auto deadline = milliseconds() + 5000;
+    transfer(channel.value, command, sizeof(command) - 1, true, deadline);
+    transfer(channel.value, &response, 1, false, deadline);
+    require(response == '0' || response == '1', "APT update observation is invalid");
+    return response == '1';
 }
 
 void complete(const fs::path &candidate) {

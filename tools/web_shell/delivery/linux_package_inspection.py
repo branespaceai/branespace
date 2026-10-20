@@ -2,7 +2,7 @@
 
 This closes archive-to-application identity for the Linux repository publisher.
 It does not sign, publish, qualify a release, or replace installed-release admission.
-The exact digest-verified DNF library is spooled privately for native ELF dependency
+The exact digest-verified native hook is spooled privately for ELF dependency
 inspection. No archive path is used as an extraction destination.
 """
 
@@ -23,7 +23,9 @@ from branespace.app.runtime.desktop.files import directory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
 from tools.web_shell.delivery.linux_package_payload import MAX_BYTES, inventory, inventory_digest
+from tools.web_shell.linux.native import inspect_elf
 from tools.web_shell.native.commands import run_step
+from tools.web_shell.package_apt import build as apt_build
 from tools.web_shell.package_linux import dnf_build
 
 
@@ -116,7 +118,9 @@ def _entry(
     return md5.hexdigest()
 
 
-def inspect_tar(stream: BinaryIO, expected: dict) -> dict[str, str]:
+def inspect_tar(
+    stream: BinaryIO, expected: dict, *, capture: tuple[str, BinaryIO] | None = None
+) -> dict[str, str]:
     """Read bounded GNU/USTAR records; never let a tar library extract paths."""
     seen: set[str] = set()
     checksums = {}
@@ -176,6 +180,7 @@ def inspect_tar(stream: BinaryIO, expected: dict) -> dict[str, str]:
                 link=(long_link if long_link is not None else member.linkname)
                 if member.type == tarfile.SYMTYPE
                 else None,
+                copy_to=capture[1] if capture is not None and _name(name) == capture[0] else None,
             )
             if digest is not None:
                 checksums[_name(name)] = digest
@@ -239,18 +244,20 @@ def _bytes_record(contents: bytes, mode: int = 0o644) -> dict:
 
 
 def payload_selection(
-    selected: dict, *, debian: bool, expected_dnf_plugin_sha256: str | None = None
+    selected: dict,
+    *,
+    debian: bool,
+    expected_dnf_plugin_sha256: str | None = None,
+    expected_apt_hook_sha256: str | None = None,
 ) -> dict:
+    digest = expected_apt_hook_sha256 if debian else expected_dnf_plugin_sha256
+    foreign = expected_dnf_plugin_sha256 if debian else expected_apt_hook_sha256
     if (
-        debian
-        and expected_dnf_plugin_sha256 is not None
-        or not debian
-        and (
-            not isinstance(expected_dnf_plugin_sha256, str)
-            or re.fullmatch(r"[0-9a-f]{64}", expected_dnf_plugin_sha256) is None
-        )
+        foreign is not None
+        or not isinstance(digest, str)
+        or re.fullmatch(r"[0-9a-f]{64}", digest) is None
     ):
-        _reject("Select the exact built DNF hook digest for RPM packages only")
+        _reject("Select the exact built native hook digest for this package format only")
     result = {
         (package.TARGET.relative_to("/") / name).as_posix(): record
         for name, record in selected.items()
@@ -263,8 +270,27 @@ def payload_selection(
         result.update(
             {
                 name: {"directory": True, "mode": 0o755}
-                for name in (".", "opt", "usr", "usr/bin", "usr/share", "usr/share/applications")
+                for name in (
+                    ".",
+                    "opt",
+                    "usr",
+                    "usr/bin",
+                    "usr/libexec",
+                    "usr/share",
+                    "usr/share/applications",
+                    "etc",
+                    "etc/apt",
+                    "etc/apt/apt.conf.d",
+                )
             }
+        )
+        result[str(apt_build.HOOK.relative_to("/"))] = {
+            "sha256": expected_apt_hook_sha256,
+            "maximum_size": apt_build.MAX_HOOK_BYTES,
+            "mode": 0o755,
+        }
+        result[str(apt_build.CONFIGURATION.relative_to("/"))] = _bytes_record(
+            apt_build.configuration("branespace-rd").encode()
         )
     else:
         result[str(dnf_build.PLUGIN.relative_to("/"))] = {
@@ -481,6 +507,7 @@ def inspect_package(
     expected_application_sha256: str,
     expected_package_sha256: str,
     expected_dnf_plugin_sha256: str | None = None,
+    expected_apt_hook_sha256: str | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         _reject("Inspect native packages as an unprivileged Linux user")
@@ -510,6 +537,7 @@ def inspect_package(
             selected,
             debian=package_format == "deb",
             expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
+            expected_apt_hook_sha256=expected_apt_hook_sha256,
         )
         if package_format == "deb":
             data = _payload(
@@ -518,11 +546,22 @@ def inspect_package(
                 "deb-data",
                 expected,
             )
-            with data.open("rb") as stream:
-                checksums = inspect_tar(stream, expected)
+            hook = workspace / "apt-hook"
+            with data.open("rb") as stream, hook.open("xb") as native:
+                hook.chmod(0o600)
+                checksums = inspect_tar(
+                    stream, expected, capture=(str(apt_build.HOOK.relative_to("/")), native)
+                )
+            inspect_elf(
+                hook,
+                workspace=workspace,
+                label="apt-hook",
+                expected_machine={"arm64": 183, "x86_64": 62}[facts["architecture"]],
+            )
+            requirements = apt_build.debian_requirements(hook, workspace=workspace)
             metadata = {
                 ".": {"directory": True, "mode": 0o755},
-                "control": _bytes_record(package.deb_control(facts).encode()),
+                "control": _bytes_record(package.deb_control(facts, requirements).encode()),
                 "md5sums": _bytes_record(_debian_checksums(checksums)),
                 "postinst": {**_bytes_record(package.deb_postinst().encode()), "mode": 0o755},
             }
@@ -554,7 +593,12 @@ def inspect_package(
             "release_admission_executed": False,
             "publication_eligible": False,
             **(
-                {"dnf_plugin_sha256": expected_dnf_plugin_sha256} if package_format == "rpm" else {}
+                {"dnf_plugin_sha256": expected_dnf_plugin_sha256}
+                if package_format == "rpm"
+                else {
+                    "apt_hook_sha256": expected_apt_hook_sha256,
+                    "apt_native_requirements": list(requirements),
+                }
             ),
             **facts,
         }
@@ -582,6 +626,9 @@ def main() -> int:
     parser.add_argument("--expected-package-sha256", required=True)
     parser.add_argument(
         "--expected-dnf-plugin-sha256", help="Required for RPM: exact built native DNF hook"
+    )
+    parser.add_argument(
+        "--expected-apt-hook-sha256", help="Required for DEB: exact built native APT hook"
     )
     print(json.dumps(inspect_package(**vars(parser.parse_args())), indent=2))
     return 0

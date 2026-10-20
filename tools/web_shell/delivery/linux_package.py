@@ -2,8 +2,8 @@
 
 No candidate code is executed. This command never signs, downloads, installs,
 registers services or opens an instance. Fixed branespace-rd coordinates reserve
-the output for disposable tests. RPM preparation includes the native DNF5 update
-hook. Public release labels and lifecycle qualification remain separate work.
+the output for disposable tests. Preparation includes the native APT or DNF5
+update hook. Public release labels and lifecycle qualification remain separate work.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from tools.web_shell.delivery.linux_package_payload import copy_payload, invento
 from tools.web_shell.linux.desktop_entry import entry_contents
 from tools.web_shell.linux.native import file_facts, inspect_elf
 from tools.web_shell.native.commands import run_step
+from tools.web_shell.package_apt import build as apt_build
 from tools.web_shell.package_linux import dnf_build
 
 TARGET = Path("/opt/branespace-rd")
@@ -49,7 +50,7 @@ def initialize_consumers_script() -> str:
 def deb_postinst() -> str:
     return (
         '#!/bin/sh\nset -eu\ncase "${1-}" in\n'
-        "    configure) ;;\n"
+        '    configure) [ -z "${2-}" ] || exit 0 ;;\n'
         "    abort-upgrade|abort-remove|abort-deconfigure) exit 0 ;;\n"
         "    *) exit 1 ;;\n"
         "esac\n" + initialize_consumers_script()
@@ -142,7 +143,7 @@ Requires: dnf5 >= 5.4.6.0, libdnf5 >= 5.4.6.0, rpm-libs >= 6.0.2
 %description
 Private installation/update R&D only; not qualified or eligible for distribution.
 First-party code retains AGPL-3.0-only; third-party notices remain unchanged.
-No instance creation, service registration or application startup occurs.
+No instances or services are registered. Existing instances use normal update controls.
 
 %install
 mkdir -p "%{{buildroot}}/opt" "%{{buildroot}}/usr/bin" "%{{buildroot}}/usr/share/applications"
@@ -164,18 +165,20 @@ install -D -m 644 "$RPM_SOURCE_DIR/branespace-rd.conf" "%{{buildroot}}{dnf_build
 """
 
 
-def deb_control(facts: dict) -> str:
+def deb_control(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
     arch = {"arm64": "arm64", "x86_64": "amd64"}[facts["architecture"]]
+    dependencies = apt_build.validate_requirements(native_requires)
     return (
         "Package: branespace-rd\nVersion: 0.0.0~rd1\nSection: utils\nPriority: optional\n"
         f"Architecture: {arch}\nMaintainer: Branespace <noreply@branespace.ai>\n"
         f"Depends: libc6 (>= {facts['glibc_minimum']}), systemd (>= {facts['systemd_minimum']}), "
         "libgcc-s1, libstdc++6, zlib1g, libx11-6, libxft2, libfontconfig1, libfreetype6, "
-        "libxrender1, xdg-utils, dbus\n"
-        "Description: Disposable Branespace initial-install rehearsal\n"
+        "libxrender1, xdg-utils, dbus, apt (>= 3.0.3)"
+        + (", " + ", ".join(dependencies) if dependencies else "")
+        + "\nDescription: Disposable Branespace installation/update rehearsal\n"
         " Private R&D only; not qualified or eligible for distribution.\n"
         " First-party AGPL-3.0-only and third-party notices remain unchanged.\n"
-        " No instance creation, service registration or application startup occurs.\n"
+        " No instances or services are registered. Existing instances use normal update controls.\n"
     )
 
 
@@ -336,22 +339,51 @@ def _debian_checksums(payload: Path) -> str:
 
 
 def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path, Path]:
+    hook = workspace / "branespace-rd-apt"
+    apt_build.build_hook(hook, workspace=workspace)
+    inspect_elf(
+        hook,
+        workspace=workspace,
+        label="apt-hook",
+        expected_machine={"arm64": 183, "x86_64": 62}[facts["architecture"]],
+    )
+    if not 0 < hook.stat().st_size <= apt_build.MAX_HOOK_BYTES:
+        raise ReleaseValidationError("APT integration exceeds its native package bound")
+    dependencies = apt_build.debian_requirements(hook, workspace=workspace)
     payload = workspace / "payload"
     (payload / "opt").mkdir(parents=True, mode=0o700)
     copy_payload(app, payload / TARGET.relative_to("/"), selected)
-    for path in (COMMAND, MENU):
+    for path in (COMMAND, MENU, apt_build.HOOK, apt_build.CONFIGURATION):
         (payload / path.relative_to("/")).parent.mkdir(parents=True, exist_ok=True)
     (payload / COMMAND.relative_to("/")).symlink_to(TARGET / "bin/branespace")
     _write(payload / MENU.relative_to("/"), entry_contents(TARGET), public=True)
+    (payload / apt_build.HOOK.relative_to("/")).write_bytes(hook.read_bytes())
+    (payload / apt_build.HOOK.relative_to("/")).chmod(0o755)
+    _write(
+        payload / apt_build.CONFIGURATION.relative_to("/"),
+        apt_build.configuration("branespace-rd"),
+        public=True,
+    )
     control = payload / "DEBIAN"
     control.mkdir(mode=0o755)
-    _write(control / "control", deb_control(facts), public=True)
+    _write(control / "control", deb_control(facts, dependencies), public=True)
     checksums = _debian_checksums(payload)
     _write(control / "md5sums", checksums, public=True)
     _write(control / "postinst", deb_postinst(), public=True)
     (control / "postinst").chmod(0o755)
     # Ancestor directories belong to the OS; no private-mode /opt or /usr in the archive.
-    for name in (".", "opt", "usr", "usr/bin", "usr/share", "usr/share/applications"):
+    for name in (
+        ".",
+        "opt",
+        "usr",
+        "usr/bin",
+        "usr/libexec",
+        "usr/share",
+        "usr/share/applications",
+        "etc",
+        "etc/apt",
+        "etc/apt/apt.conf.d",
+    ):
         (payload / name).chmod(0o755)
     package = workspace / "branespace-rd.deb"
     run_step(
@@ -376,7 +408,7 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     )
     if set(p.name for p in (extracted / "DEBIAN").iterdir()) != {"control", "md5sums", "postinst"}:
         raise ReleaseValidationError("Debian archive contains unexpected maintainer files")
-    if (extracted / "DEBIAN/control").read_text() != deb_control(facts):
+    if (extracted / "DEBIAN/control").read_text() != deb_control(facts, dependencies):
         raise ReleaseValidationError("Debian archive metadata changed")
     if (extracted / "DEBIAN/md5sums").read_text() != checksums:
         raise ReleaseValidationError("Debian archive checksums changed")
@@ -386,14 +418,20 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         "opt",
         "usr",
         "usr/bin",
+        "usr/libexec",
         "usr/share",
         "usr/share/applications",
+        "etc",
+        "etc/apt",
+        "etc/apt/apt.conf.d",
         "DEBIAN",
         "DEBIAN/control",
         "DEBIAN/md5sums",
         "DEBIAN/postinst",
         str(COMMAND.relative_to("/")),
         str(MENU.relative_to("/")),
+        str(apt_build.HOOK.relative_to("/")),
+        str(apt_build.CONFIGURATION.relative_to("/")),
     }
     if {p.relative_to(extracted).as_posix() for p in extracted.rglob("*")} != expected:
         raise ReleaseValidationError("Debian archive contains unexpected installation paths")
@@ -451,6 +489,17 @@ def prepare(*, app: Path, workspace: Path, expected_sha256: str, package_format:
             ):
                 raise ReleaseValidationError("Built package changed its DNF integration")
             integration["dnf_plugin_sha256"] = built.sha256
+        else:
+            built = file_facts(workspace / "branespace-rd-apt", label="Built APT hook")
+            unpacked = file_facts(
+                extracted / apt_build.HOOK.relative_to("/"), label="Packaged APT hook"
+            )
+            configuration = extracted / apt_build.CONFIGURATION.relative_to("/")
+            if built != unpacked or configuration.read_text() != apt_build.configuration(
+                "branespace-rd"
+            ):
+                raise ReleaseValidationError("Built package changed its APT integration")
+            integration["apt_hook_sha256"] = built.sha256
         with package.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         result = {
@@ -464,7 +513,8 @@ def prepare(*, app: Path, workspace: Path, expected_sha256: str, package_format:
             "application_sha256": expected_sha256,
             "application_entries": len(selected),
             "archive_payload_verified": True,
-            "package_consumer_initialization_only": package_format == "deb",
+            "package_consumer_initialization_only": False,
+            "apt_update_hook": package_format == "deb",
             "dnf5_update_hook": package_format == "rpm",
             "release_admission_executed": False,
             **integration,

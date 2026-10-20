@@ -181,7 +181,10 @@ class LinuxArchiveInspectionTests(unittest.TestCase):
         expected = {name: dict(row) for name, row in self.expected.items()}
         expected["bin/app"].pop("size")
         expected["bin/app"]["maximum_size"] = 16 * 1024 * 1024
-        inspect_cpio(self.cpio(), expected)
+        for archive, inspect in ((self.tar, inspect_tar), (self.cpio, inspect_cpio)):
+            captured = io.BytesIO()
+            inspect(archive(), expected, capture=("bin/app", captured))
+            self.assertEqual(captured.getvalue(), self.data)
         expected["bin/app"]["sha256"] = "0" * 64
         with self.assertRaisesRegex(ReleaseValidationError, "file bytes differ"):
             inspect_cpio(self.cpio(), expected)
@@ -222,6 +225,52 @@ class LinuxArchiveInspectionTests(unittest.TestCase):
                 self.assertRaisesRegex(ReleaseValidationError, "loader requirements"),
             ):
                 dnf_build.rpm_requirements(Path("fixture"), workspace=Path("unused"))
+
+    def test_debian_selection_requires_its_own_hook_and_fixed_configuration(self):
+        from tools.web_shell.package_apt import build as apt_build
+
+        for digest in (None, "", "unknown", "A" * 64):
+            with self.subTest(digest=digest), self.assertRaises(ReleaseValidationError):
+                inspection.payload_selection({}, debian=True, expected_apt_hook_sha256=digest)
+        with self.assertRaises(ReleaseValidationError):
+            inspection.payload_selection({}, debian=False, expected_apt_hook_sha256="a" * 64)
+        expected = inspection.payload_selection({}, debian=True, expected_apt_hook_sha256="a" * 64)
+        self.assertEqual(expected[str(apt_build.HOOK.relative_to("/"))]["mode"], 0o755)
+        self.assertEqual(expected[str(apt_build.HOOK.relative_to("/"))]["sha256"], "a" * 64)
+        self.assertEqual(
+            expected[str(apt_build.CONFIGURATION.relative_to("/"))],
+            inspection._bytes_record(apt_build.configuration("branespace-rd").encode()),
+        )
+
+    def test_debian_dependencies_cannot_inject_control_fields(self):
+        from tools.web_shell.package_apt import build as apt_build
+
+        good = b"shlibs:Depends=libapt-pkg7.0 (>= 3.0~), libc6 (>= 2.38)\n"
+        for raw in (
+            good,
+            b"",
+            good + b"other=value\n",
+            b"shlibs:Depends=libc6\nPre-Depends: evil\n",
+            b"shlibs:Depends=${evil}\n",
+            b"shlibs:Depends=libc6 (>= 2.38) | evil\n",
+        ):
+            with (
+                tempfile.TemporaryDirectory() as temporary,
+                patch.object(apt_build, "run_step", return_value=raw),
+            ):
+                workspace = Path(temporary).resolve()
+                workspace.chmod(0o700)
+                if raw == good:
+                    self.assertEqual(
+                        apt_build.debian_requirements(Path("unused"), workspace=workspace),
+                        ("libapt-pkg7.0 (>= 3.0~)", "libc6 (>= 2.38)"),
+                    )
+                else:
+                    with (
+                        self.subTest(raw=raw),
+                        self.assertRaisesRegex(ReleaseValidationError, "loader requirements"),
+                    ):
+                        apt_build.debian_requirements(Path("unused"), workspace=workspace)
 
     def test_duplicate_missing_extra_and_changed_payloads_are_refused(self):
         for build, inspect in ((self.tar, inspect_tar), (self.cpio, inspect_cpio)):
@@ -380,7 +429,12 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
         self.key = self.root / "key"
         self.key.mkdir(mode=0o700)
         self.workspace = self.root / "repository"
-        self.facts = {"architecture": "arm64", "glibc_minimum": "2.41", "systemd_minimum": 257}
+        self.facts = {
+            "architecture": "arm64",
+            "glibc_minimum": "2.41",
+            "systemd_minimum": 257,
+            "apt_native_requirements": ["libapt-pkg7.0 (>= 3.0~)", "libarchive13t64 (>= 3.7.4)"],
+        }
 
     def prepare(self, **overrides):
         arguments = {
@@ -503,6 +557,7 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
         self.assertEqual((root / f"pool/{digest}.deb").read_bytes(), package_bytes)
         index = release.parent / "main/binary-arm64/Packages"
         self.assertIn(f"Filename: pool/{digest}.deb\n", index.read_text())
+        self.assertIn("libapt-pkg7.0 (>= 3.0~), libarchive13t64 (>= 3.7.4)", index.read_text())
         compressed = index.with_name("Packages.gz")
         self.assertEqual(gzip.decompress(compressed.read_bytes()), index.read_bytes())
         for path in (index, compressed):
@@ -614,6 +669,8 @@ class LinuxPackagePreparationTests(unittest.TestCase):
             )
 
     def fake_build(self, app, workspace, facts, selected):
+        from tools.web_shell.package_apt import build as apt_build
+
         extracted = workspace / "extracted"
         (extracted / "opt").mkdir(parents=True)
         copy_payload(app, extracted / package.TARGET.relative_to("/"), selected)
@@ -622,6 +679,16 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         (extracted / package.COMMAND.relative_to("/")).symlink_to(package.TARGET / "bin/branespace")
         (extracted / package.MENU.relative_to("/")).write_text(
             package.entry_contents(package.TARGET)
+        )
+        hook = workspace / "branespace-rd-apt"
+        hook.write_bytes(b"inert hook fixture")
+        hook.chmod(0o755)
+        for path in (apt_build.HOOK, apt_build.CONFIGURATION):
+            (extracted / path.relative_to("/")).parent.mkdir(parents=True, exist_ok=True)
+        (extracted / apt_build.HOOK.relative_to("/")).write_bytes(hook.read_bytes())
+        (extracted / apt_build.HOOK.relative_to("/")).chmod(0o755)
+        (extracted / apt_build.CONFIGURATION.relative_to("/")).write_text(
+            apt_build.configuration("branespace-rd")
         )
         artifact = workspace / "test.deb"
         artifact.write_bytes(b"inert archive fixture")
@@ -743,8 +810,55 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         self.assertFalse(result["release_qualified"])
         self.assertFalse(result["publication_eligible"])
         self.assertFalse(result["release_admission_executed"])
+        self.assertTrue(result["apt_update_hook"])
+        self.assertFalse(result["package_consumer_initialization_only"])
+        self.assertEqual(
+            result["apt_hook_sha256"], hashlib.sha256(b"inert hook fixture").hexdigest()
+        )
         self.assertEqual(result["application_sha256"], self.digest)
         self.assertEqual(json.loads((self.output / "preparation.json").read_text()), result)
+
+    @unittest.skipUnless(
+        os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"
+        and sys.platform == "linux"
+        and os.getuid() != 0
+        and Path("/usr/bin/dpkg-shlibdeps").is_file(),
+        "explicit disposable unprivileged native DEB build only",
+    )
+    def test_native_deb_includes_exact_hook_and_dependencies(self):
+        from tools.web_shell.package_apt import build as apt_build
+
+        retained = Path(tempfile.mkdtemp(prefix="brane-deb-hook-package-", dir="/var/tmp"))
+        print(f"Disposable DEB hook preparation: {retained}", flush=True)
+        result = package.prepare(
+            app=self.app,
+            workspace=retained / "package",
+            expected_sha256=self.digest,
+            package_format="deb",
+        )
+        arguments = dict(
+            app=self.app,
+            artifact=Path(result["package"]),
+            package_format="deb",
+            expected_application_sha256=self.digest,
+            expected_package_sha256=result["package_sha256"],
+            expected_apt_hook_sha256=result["apt_hook_sha256"],
+        )
+        inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
+        self.assertTrue(result["apt_update_hook"])
+        self.assertEqual(inspected["apt_hook_sha256"], result["apt_hook_sha256"])
+        self.assertTrue(
+            any(row.startswith("libapt-pkg") for row in inspected["apt_native_requirements"])
+        )
+        self.assertTrue(
+            any(row.startswith("libarchive") for row in inspected["apt_native_requirements"])
+        )
+        hook = retained / "package/extracted" / apt_build.HOOK.relative_to("/")
+        self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
+        arguments["expected_apt_hook_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ReleaseValidationError, "file bytes differ"):
+            inspection.inspect_package(workspace=retained / "wrong-hook", **arguments)
+        self.assertTrue((retained / "wrong-hook/failure.json").is_file())
 
     @unittest.skipUnless(
         os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"

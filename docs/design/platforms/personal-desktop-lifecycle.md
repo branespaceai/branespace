@@ -12948,3 +12948,112 @@ and integration bytes, or recover an interrupted APT update. Those remain the
 next integration work, followed by the remaining lifecycle rehearsals. No live
 home, release artifact, compatibility lock, production deployment or qualification
 state changed. The five-part goal remains active in R&D.
+
+## R&D checkpoint: installed APT updates and explicit retry (2026-10-20)
+
+The fixed package-owned APT hooks now connect authenticated candidate selection
+to inert staging and the existing all-account native coordinator. An ordinary
+`apt-get install` of the next explicit version prepares the registered owners,
+holds file replacement, observes dpkg's exact configured package identity, checks
+the installed hook/configuration bytes, and completes the existing private update
+workflow. Busy owners stop replacement before dpkg. The root hook neither reads
+private instance data nor executes candidate Python. Initial postinstall only
+initializes native registration; upgrades leave the held registry with its
+coordinator. APT's native trust and the bootstrap remain responsible for first
+installation before a package-owned hook exists.
+
+Explicit retry/reinstall of an unfinished update authenticates the newly selected
+DEB and requires the retained original whole package and application digests. It
+restores the original journal and private participants without repeating their
+prepare/stop. A failed dpkg preinstall and a partially completed private publication
+both recovered through immediate ordinary APT retries; deleted application bytes
+were restored from the same selected package. Changed retained package bytes were
+refused before another dpkg replacement. The existing native and private holds
+remain authoritative on uncertain outcomes.
+
+The real retry exposed asynchronous cleanup: APT had exited while its temporary
+bridge was still closing the native coordinator. Fixed phase-only diagnostics
+separated rendezvous and restoration failures without exposing private errors or
+APT configuration. A read-only observation of the previous peer's actual pidfd
+showed it exiting 0.148 seconds later; waiting for that exit made the same recovery
+pass. The installed bridge now performs that bounded observation itself, without
+sending a phase command or signal. The test-side diagnostic wait was removed and
+both immediate retries passed. A separate stale-socket fixture also recovered:
+after exclusive native restoration, only the same protected, unserved socket can
+be removed. A live unrelated post-hook cannot complete another manager's update.
+
+The R&D DEB builder now packages the native hook and fixed APT configuration.
+Independent inspection pins the hook digest, verifies its ELF architecture,
+derives its native library requirements without execution, and verifies exact
+control metadata and maintainer scripts. Repository construction carries those
+same inspected dependencies into Packages. The dependency derivation uses native
+[dpkg-shlibdeps](https://manpages.debian.org/trixie/dpkg-dev/dpkg-shlibdeps.1.en.html),
+with missing metadata treated as failure. The bounded current profile requires
+APT 3.0.3 or later and its actual native library dependencies; this is not evidence
+for older distribution versions.
+
+Eight distinct installed-hook scenarios passed against actual APT/dpkg and two
+real ordinary-account SQLite stores: successful upgrade, busy-owner postponement,
+failed-dpkg retry, missing-file/private-publication recovery, altered installed
+configuration, foreign post-hook, altered retained DEB and stale unserved socket.
+The existing retained-bridge/foreign-peer regression also passed. Release admission
+and loaded systemd state remain explicit fixture substitutions: this does not
+establish running-service restart or a full application release workflow.
+
+Focused commands, executed in bounded groups:
+
+```text
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_installed_apt_hooks_complete_both_ordinary_accounts
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_explicit_retry_recovers_failed_dpkg_without_repeating_private_preparation \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_reinstall_restores_missing_files_and_recovers_private_publication
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_busy_owner_postpones_before_dpkg_then_fresh_attempt_completes \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_changed_installed_configuration_keeps_the_native_and_private_holds \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_custody_survives_hook_exit_and_unrelated_root_peer_cannot_complete
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_foreign_post_hook_cannot_finish_another_live_transaction \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_changed_retained_deb_refuses_retry_before_replacement \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_retry_replaces_only_the_unserved_root_socket_after_restoration
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run-unprivileged.py \
+  tests.unit.release.web_shell_delivery.test_linux_package.LinuxPackagePreparationTests.test_native_deb_includes_exact_hook_and_dependencies
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.release.web_shell_delivery.test_linux_package
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+The successful installed groups took 17.634, 36.445, 80.039 and 44.578 seconds.
+The unprivileged real DEB build/independent inspection passed in 5.661 seconds;
+it included refusal of a wrong hook digest and never installed or executed the
+synthetic application. Initially it skipped because the disposable image lacked
+dpkg-dev; the derived image added that build tool and the rerun executed the test.
+The resulting image is
+`sha256:eb550a9c18ef92130d098adc8f4558be542e50b3d57c30e99425915b75cb47de`.
+The native installed hook is built with `-Wall -Wextra -Werror`, PIE and linker
+hardening, without sanitizer instrumentation. The separate bridge regression
+uses ASan/UBSan. Test containers have no external network and read-only source
+mounts, and are removed after each run. The package test uses an ordinary UID;
+only the disposable image preparation downloads Debian build tools.
+
+The local delivery module passed 41 checks with three explicit platform skips;
+the native DEB skip was covered by the separate Linux run. Both architecture
+checks passed. Scoped Ruff, formatting, structure and diff checks passed.
+Failure diagnostics and the final native-build log remain under
+`/private/tmp/branespace-apt-authentication-20261020`. These are disposable R&D
+diagnostics, not canonical qualification evidence.
+
+Healthy reinstall, downgrade/removal retirement, damaged or missing installed
+hooks, real running services, reboot workflows and the remaining cross-platform
+integrated rehearsals are still open. A missing post-hook grants no completion:
+pending native/private state still requires explicit recovery. No release
+artifact, compatibility lock, live home or production deployment changed. No
+release qualification was entered; the five-part goal remains active.

@@ -383,9 +383,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   hold observations keep the existing owner sessions alive during replacement;
   failed observations invalidate the live transaction without replay. Manager
   exit or a missing hook closes temporary participants while preserving pending
-  recovery state. This bridge does not itself authenticate or stage DEBs, inspect
-  dpkg configuration, or constitute an installed APT hook: those caller obligations
-  remain separate. Its current disposable tests use explicit candidate inputs.
+  recovery state. A read-only socket observation identifies whether a post-hook
+  belongs to that live manager; it grants no completion to unrelated APT work.
+  The separate installed hook now composes authentication, inert staging, this
+  bridge and native dpkg readback. The bridge alone grants none of that authority.
   The separate native DEB stager now captures exact package bytes and coordinates
   in a protected workspace without executing maintainer scripts. It uses
   libarchive's streaming AR/tar readers, including full ustar paths, and APT's
@@ -403,9 +404,25 @@ Branespace is currently a local-first, same-user, trusted-host system:
   may contain credentials and is never logged or retained. This component does
   not refresh repositories or turn a required refresh failure into success.
   Actual pre-hook tests authenticate and stage before dpkg, including a native
-  repository download. Exact dpkg completion readback, fixed installed-hook
-  integration, retry recovery and native loader dependencies remain caller/builder
-  work; the authentication component grants no instance or service authority.
+  repository download. The package-owned native hook now requires ordinary
+  current-root APT/dpkg operation, then holds all registered owners through the
+  existing coordinator. Before completion it verifies the exact installed dpkg
+  name/version/architecture/configured status and the retained hook/configuration
+  bytes. Root does not inspect private homes or execute candidate Python.
+  Explicit retry/reinstall authenticates the incoming DEB again and requires the
+  original retained package and application digests. It restores the original
+  pending update rather than repeating private preparation. Because bridge cleanup
+  after manager exit is asynchronous, restoration first waits on that actual
+  root peer's pidfd; it sends no phase command or signal. After exclusive native
+  restoration, only a same-inode, root-owned, unserved stale socket can be removed.
+  Failed or uncertain transactions retain their holds. Healthy reinstall,
+  downgrade, removal and damaged/missing-hook recovery remain separate work.
+  The R&D DEB builder installs both fixed integration files, derives native
+  dependencies with dpkg-shlibdeps, and initializes the registry only on first
+  install. Independent inspection pins the hook digest, checks its ELF architecture,
+  derives its dependencies without executing it and verifies exact control metadata.
+  The signed repository index preserves those inspected dependencies. Disposable
+  tests do not qualify other APT versions, running services or release artifacts.
   Linux's native package file guard publishes completion as a root-owned,
   read-only receipt containing only the bound public application/update
   coordinates and digests. An ordinary instance owner can verify that exact
