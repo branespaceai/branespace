@@ -10,6 +10,13 @@ namespace branespace::package_macos {
 std::string inspect_tree(const std::filesystem::path &path, bool flush = false);
 void validate_update_paths(const std::filesystem::path &application, const std::filesystem::path &candidate,
     const std::filesystem::path &replacement);
+// Initial installation has no old application to lease. The installation owner
+// validates protected parents and retains an empty consumer inventory instead.
+void validate_install_paths(const std::filesystem::path &application,
+    const std::filesystem::path &candidate, const std::filesystem::path &replacement);
+// Publish a fully prepared tree without replacing any entry, including a link.
+void publish_new(const std::filesystem::path &application, const std::filesystem::path &replacement,
+    const std::string &expected);
 void copy_tree(const std::filesystem::path &source, const std::filesystem::path &destination,
     const std::string &expected);
 void exchange(const std::filesystem::path &application, const std::filesystem::path &replacement,

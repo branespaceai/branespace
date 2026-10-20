@@ -5,7 +5,9 @@
 extern "C" {
 #include "../native/update_custody.h"
 #include "../package_retirement/recovery_files.h"
+#include "../package_linux/consumer_registry.h"
 }
+#include <cerrno>
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
@@ -71,6 +73,36 @@ std::string stage(const fs::path &source, const fs::path &candidate, const files
     return digest;
 }
 
+void install(const fs::path &application, const fs::path &candidate, const std::string &next) {
+    application_path(application);
+    require(digest(next), "Select the exact application digest");
+    const auto replacement = replacement_path(candidate, candidate.parent_path().filename().string());
+    retained_entry(application, candidate, replacement);
+    files::validate_install_paths(application, candidate, replacement);
+    // A missing app alone does not prove first installation. Prior registrations,
+    // update/removal history or an interrupted first install require inspection.
+    for (const char *suffix : {".branespace-consumers", ".branespace-update-pending",
+            ".branespace-package-updates", ".branespace-removal-recovery"}) {
+        const auto path = application.parent_path() / ("." + application.filename().string() + suffix);
+        struct stat existing{};
+        require(lstat(path.c_str(), &existing) && errno == ENOENT,
+            "Retained package state prevents first installation");
+    }
+    files::copy_tree(candidate, replacement, next);
+    require(branespace_consumer_registry_initialize(application.c_str()) == BRANE_CONSUMERS_OK,
+        "Initial consumer inventory could not be prepared");
+    brane_consumer_snapshot inventory{};
+    require(branespace_consumer_registry_freeze(application.c_str(), &inventory) == BRANE_CONSUMERS_OK,
+        "Initial consumer inventory is unavailable");
+    try {
+        require(!inventory.count && branespace_consumer_registry_current(&inventory),
+            "Initial installation requires an empty consumer inventory");
+        files::publish_new(application, replacement, next);
+        require(branespace_consumer_registry_current(&inventory), "Initial consumer inventory changed");
+    } catch (...) { branespace_consumer_registry_release(&inventory); throw; }
+    branespace_consumer_registry_release(&inventory);
+}
+
 void update(const fs::path &application, const fs::path &candidate, const std::string &id,
     const std::string &previous, const std::string &next) {
     application_path(application);
@@ -119,6 +151,10 @@ int branespace_macos_package_update_command(int argc, char **argv) {
         if (argc == 11 && std::string(argv[1]) == "--branespace-macos-package-stage") {
             const files::ReleasePins pins{argv[4], argv[5], argv[6], argv[7], argv[8], argv[9], argv[10]};
             std::cout << stage(argv[2], argv[3], pins) << '\n';
+            return 0;
+        } else if (argc == 5 && std::string(argv[1]) == "--branespace-macos-package-install") {
+            install(argv[2], argv[3], argv[4]);
+            std::cout << "installed\n";
             return 0;
         } else if (argc == 7 && std::string(argv[1]) == "--branespace-macos-package-update")
             update(argv[2], argv[3], argv[4], argv[5], argv[6]);

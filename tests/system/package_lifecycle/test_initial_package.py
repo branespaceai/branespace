@@ -1,7 +1,13 @@
-"""Initial package hooks call only the bounded native initializer."""
+"""Initial native package publication and consumer-inventory initialization."""
 
+import os
+import shutil
 import subprocess
+import sys
+import unittest
+from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from tools.web_shell.delivery import linux_package as package
 
@@ -77,3 +83,92 @@ class InitialPackageHookTests(NativePackageFixture):
         for arguments in ((), ("unexpected",)):
             self.assertNotEqual(self.invoke("deb", *arguments).returncode, 0)
             self.assertFalse(self.registry.exists())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "opt-in disposable macOS first installation")
+class MacInitialPackageTests(NativePackageFixture):
+    macos_inventory = True
+
+    @classmethod
+    def setUpClass(cls):
+        if int(os.environ.get("SUDO_UID", "0")) <= 0:
+            raise unittest.SkipTest("Requires the invoking ordinary owner through sudo")
+        super().setUpClass()
+        cls.driver = Path(cls.build.name) / "BranespacePackageGuard"
+        shutil.copyfile(cls.binary, cls.driver)
+        cls.driver.chmod(0o500)
+
+    def setUp(self):
+        super().setUp()
+        from branespace.app.runtime.desktop import bundles
+
+        self.registry.rmdir()
+        staging = self.root / "candidates" / str(uuid4())
+        staging.mkdir(parents=True, mode=0o755)
+        self.candidate = self.application.rename(staging / "application")
+        self.expected = bundles.fingerprint(self.candidate)
+        self.replacement = staging / "replacement.app"
+        # A pre-existing, unrelated private file must not be opened or changed.
+        self.private = self.root / "private-data"
+        self.private.write_bytes(b"unrelated private bytes")
+        self.private.chmod(0o600)
+        self.owner_uid = int(os.environ["SUDO_UID"])
+        os.chown(self.private, self.owner_uid, -1)
+
+    def install(self, *, success=True, digest=None):
+        result = subprocess.run(
+            [
+                str(self.driver),
+                "--branespace-macos-package-install",
+                str(self.application),
+                str(self.candidate),
+                digest or self.expected,
+            ],
+            input=b"",
+            capture_output=True,
+            env={"PATH": "/usr/bin:/bin"},
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0 if success else 75, result.stderr.decode())
+        self.assertEqual(result.stdout, b"installed\n" if success else b"")
+        self.assertEqual(self.private.read_bytes(), b"unrelated private bytes")
+        self.assertEqual(self.private.stat().st_uid, self.owner_uid)
+
+    def test_initial_install_publishes_complete_app_and_empty_registry_without_python(self):
+        from branespace.app.runtime.desktop import bundles
+
+        self.install()
+        self.assertEqual(bundles.fingerprint(self.application), self.expected)
+        self.assertEqual(bundles.fingerprint(self.candidate), self.expected)
+        self.assertFalse(self.replacement.exists())
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.assertEqual(self.registry.stat().st_mode & 0o7777, 0o1777)
+        self.assertEqual(self.registry.stat().st_uid, 0)
+        self.assertFalse(self.pending.exists())
+        self.assertFalse((self.application / "Contents/Resources").exists())
+        self.install(success=False)
+        self.assertEqual(bundles.fingerprint(self.application), self.expected)
+
+    def test_initial_install_preserves_prior_package_or_interruption_state(self):
+        for suffix in (
+            ".branespace-consumers",
+            ".branespace-update-pending",
+            ".branespace-package-updates",
+            ".branespace-removal-recovery",
+        ):
+            with self.subTest(suffix=suffix):
+                retained = self.root / ("." + self.application.name + suffix)
+                retained.mkdir(mode=0o700)
+                (retained / "evidence").write_bytes(b"retained")
+                self.install(success=False)
+                self.assertFalse(self.application.exists())
+                self.assertFalse(self.replacement.exists())
+                self.assertEqual((retained / "evidence").read_bytes(), b"retained")
+                (retained / "evidence").unlink()
+                retained.rmdir()
+
+    def test_initial_install_rejects_changed_candidate_before_creating_registry(self):
+        self.install(success=False, digest="0" * 64)
+        self.assertFalse(self.registry.exists())
+        self.assertFalse(self.application.exists())
+        self.assertFalse(self.replacement.exists())

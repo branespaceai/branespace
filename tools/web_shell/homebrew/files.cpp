@@ -111,6 +111,44 @@ void validate_update_paths(const fs::path &application, const fs::path &candidat
         "Application replacement requires the same filesystem");
 }
 
+void validate_install_paths(const fs::path &application, const fs::path &candidate,
+    const fs::path &replacement) {
+    require_canonical(application.parent_path()); require_canonical(candidate);
+    require_canonical(replacement.parent_path());
+    separate(application, replacement.parent_path()); separate(candidate, replacement);
+    require(application.is_absolute() && application.lexically_normal() == application &&
+        !application.filename().empty() && replacement.is_absolute() &&
+        replacement.lexically_normal() == replacement && !replacement.filename().empty(),
+        "Initial application paths are invalid");
+    struct stat existing{}, installed_parent{}, replacement_parent{};
+    require(lstat(application.c_str(), &existing) && errno == ENOENT,
+        "Initial installation cannot replace an existing application");
+    require(!lstat(application.parent_path().c_str(), &installed_parent) &&
+        !lstat(replacement.parent_path().c_str(), &replacement_parent) &&
+        S_ISDIR(installed_parent.st_mode) && S_ISDIR(replacement_parent.st_mode) &&
+        installed_parent.st_dev == replacement_parent.st_dev,
+        "Initial application publication requires the same filesystem");
+}
+
+void publish_new(const fs::path &application, const fs::path &replacement, const std::string &expected) {
+    require_canonical(application.parent_path()); require_canonical(replacement);
+    separate(application, replacement);
+    require(application.is_absolute() && application.lexically_normal() == application &&
+        !application.filename().empty(), "Initial application path is invalid");
+    require(inspect_tree(replacement, true) == expected, "Prepared application bytes changed");
+    Descriptor installed_parent(open(application.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    Descriptor replacement_parent(open(replacement.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    // EXCL is the final absence check, including concurrent publication. Never
+    // copy into the visible app, fall back to replacing it, or undo an uncertain
+    // rename. A retry must inspect the resulting application first.
+    require(!renameatx_np(replacement_parent.value, replacement.filename().c_str(), installed_parent.value,
+        application.filename().c_str(), RENAME_EXCL | RENAME_NOFOLLOW_ANY), "Initial application publication failed");
+    require(!fsync(installed_parent.value) && !fsync(replacement_parent.value) &&
+        !fcntl(installed_parent.value, F_FULLFSYNC) && !fcntl(replacement_parent.value, F_FULLFSYNC),
+        "Initial application durability is unconfirmed");
+    require(inspect_tree(application) == expected, "Initial application outcome is unconfirmed");
+}
+
 void copy_tree(const fs::path &source, const fs::path &destination, const std::string &expected) {
     require_canonical(source); require_canonical(destination.parent_path()); separate(source, destination);
     require(destination.is_absolute() && destination.lexically_normal() == destination &&

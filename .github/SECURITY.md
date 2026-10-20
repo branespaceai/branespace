@@ -627,8 +627,17 @@ Branespace is currently a local-first, same-user, trusted-host system:
   again. System verifiers have a clean environment, closed inherited descriptors,
   bounded output/waits and owned-child cleanup; candidate code is never executed
   by staging. Exact archive download/capture remains the installer's responsibility.
+  A native first-install entry consumes that retained candidate, requires an
+  absent application and no retained registration/update/removal state, and
+  prepares the full replacement before initializing an empty consumer inventory.
+  With the inventory frozen, exclusive native publication makes the complete app
+  visible without overwriting any existing entry. An uncertain publication is
+  never reversed or automatically retried. This entry neither loads candidate
+  Python nor creates an instance, database, browser binding or startup entry;
+  interrupted initial installation and reinstall after removal still require
+  inspection rather than treating an absent app as proof of a new installation.
   Ordinary-account file, verification-policy and refusal checks have run;
-  the new privileged replacement/repair integration checks have not.
+  the new privileged first-install/replacement/repair integration checks have not.
   macOS privileged update/repair, retirement, removal and receipt rehearsals remain pending.
   Native compilation, ordinary-account refusal, disposable launchd and direct
   Core/Shell tests do not establish that handoff or working Homebrew integration.

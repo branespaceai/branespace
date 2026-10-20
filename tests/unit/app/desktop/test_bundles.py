@@ -174,6 +174,10 @@ int main(int argc, char **argv) {
             std::cout << files::inspect_tree(argv[2]);
         else if (argc == 5 && std::string(argv[1]) == "layout")
             files::validate_update_paths(argv[2], argv[3], argv[4]);
+        else if (argc == 5 && std::string(argv[1]) == "initial-layout")
+            files::validate_install_paths(argv[2], argv[3], argv[4]);
+        else if (argc == 5 && std::string(argv[1]) == "publish")
+            files::publish_new(argv[2], argv[3], argv[4]);
         else if (argc == 5 && std::string(argv[1]) == "copy")
             files::copy_tree(argv[2], argv[3], argv[4]);
         else if (argc == 6 && std::string(argv[1]) == "exchange")
@@ -264,6 +268,90 @@ int main(int argc, char **argv) {
         self.file_operation("exchange", self.app, replacement, previous, candidate, success=False)
         self.assertEqual(bundles.fingerprint(self.app), candidate)
 
+    def test_native_initial_publication_retains_candidate_and_quarantine(self):
+        installed = self.root / "Fresh.app"
+        staging = self.root / "staging"
+        staging.mkdir(mode=0o700)
+        replacement = staging / "replacement.app"
+        self.attribute(self.candidate, "com.apple.quarantine", "0081;00000000;BranespaceTest;")
+        expected = bundles.fingerprint(self.candidate)
+        self.file_operation("initial-layout", installed, self.candidate, replacement)
+        self.file_operation("copy", self.candidate, replacement, expected)
+        self.file_operation("publish", installed, replacement, expected)
+        self.assertFalse(replacement.exists())
+        self.assertEqual(bundles.fingerprint(installed), expected)
+        self.assertEqual(bundles.fingerprint(self.candidate), expected)
+        self.assertEqual(
+            self.attribute(installed, "com.apple.quarantine").split(b";")[:2],
+            self.attribute(self.candidate, "com.apple.quarantine").split(b";")[:2],
+        )
+
+    def test_native_initial_publication_never_overwrites_existing_entries(self):
+        installed = self.root / "Fresh.app"
+        expected = bundles.fingerprint(self.candidate)
+        for existing in ("directory", "dangling_link", "file"):
+            with self.subTest(existing=existing):
+                if existing == "directory":
+                    installed.mkdir()
+                elif existing == "dangling_link":
+                    installed.symlink_to("missing")
+                else:
+                    installed.write_bytes(b"preserve")
+                inode = installed.lstat().st_ino
+                self.file_operation("publish", installed, self.candidate, expected, success=False)
+                self.assertEqual(installed.lstat().st_ino, inode)
+                self.assertEqual(bundles.fingerprint(self.candidate), expected)
+                if existing == "directory":
+                    installed.rmdir()
+                else:
+                    installed.unlink()
+        self.file_operation("publish", installed, self.candidate, "0" * 64, success=False)
+        self.assertFalse(installed.exists())
+        self.assertEqual(bundles.fingerprint(self.candidate), expected)
+
+    def test_native_initial_layout_rejects_existing_or_overlapping_application(self):
+        staging = self.root / "staging"
+        staging.mkdir(mode=0o700)
+        self.file_operation(
+            "initial-layout", self.app, self.candidate, staging / "replacement.app", success=False
+        )
+        nested = self.candidate / "nested.app"
+        self.file_operation(
+            "initial-layout",
+            nested,
+            self.candidate,
+            self.candidate / "replacement.app",
+            success=False,
+        )
+        self.assertFalse(nested.exists())
+
+    def test_competing_native_initial_publications_preserve_the_winner_and_loser(self):
+        installed = self.root / "Fresh.app"
+        sources = (self.app, self.candidate)
+        expected = tuple(bundles.fingerprint(path) for path in sources)
+
+        def settle(process):
+            if process.poll() is None:
+                process.kill()
+            process.communicate(timeout=5)
+
+        processes = []
+        for path, digest in zip(sources, expected, strict=True):
+            process = subprocess.Popen(
+                [str(self.file_probe), "publish", str(installed), str(path), digest],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.addCleanup(settle, process)
+            processes.append(process)
+        results = [process.communicate(timeout=15) for process in processes]
+        codes = [process.returncode for process in processes]
+        self.assertEqual(sorted(codes), [0, 75], results)
+        winner = codes.index(0)
+        self.assertEqual(bundles.fingerprint(installed), expected[winner])
+        self.assertFalse(sources[winner].exists())
+        self.assertEqual(bundles.fingerprint(sources[1 - winner]), expected[1 - winner])
+
     def test_native_package_copy_refuses_existing_wrong_digest_and_disabled_metadata(self):
         replacement = self.root / "replacement.app"
         candidate = bundles.fingerprint(self.candidate)
@@ -336,7 +424,7 @@ int main(int argc, char **argv) {
 
     def test_native_package_replacement_entries_refuse_ordinary_authority(self):
         before = sorted(path.name for path in self.root.iterdir())
-        for operation in ("stage", "update", "repair"):
+        for operation in ("stage", "install", "update", "repair"):
             result = subprocess.run(
                 [str(self.guard), "--branespace-macos-package-" + operation],
                 capture_output=True,

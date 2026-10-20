@@ -4,8 +4,9 @@
 extern "C" {
 #endif
 /* Internal root Homebrew-owner entries. Staging verifies an already captured
- * application against owner-selected pins; update/repair consume that retained
- * candidate. Archive acquisition and elevation remain the installer's work. */
+ * application against owner-selected pins; install/update/repair consume that
+ * retained candidate. Archive acquisition and elevation remain the installer's
+ * work. First installation creates no instance or private storage. */
 int branespace_macos_package_update_command(int argc, char **argv);
 #ifdef __cplusplus
 }

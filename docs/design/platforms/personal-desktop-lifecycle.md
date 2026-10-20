@@ -14554,3 +14554,57 @@ the GUI nor the signed fixture was executed.
 Ruff/format, diff and scoped structure checks pass. The Homebrew source directory
 contains 12 entries and the desktop unit-test directory remains at 15; no new
 repository-wide layout exemption was introduced.
+
+
+### R&D checkpoint — native macOS first-install publication (2026-10-20)
+
+This implementation continues ADR-162's approved installation-owner boundary;
+no new authority or release eligibility is introduced. The native installer
+now accepts `--branespace-macos-package-install APP CANDIDATE SHA256` after its
+separate authenticated staging step. It requires a retained root helper outside
+the application trees, an absent application, a separate candidate on the same
+filesystem, and no prior consumer, update or removal state. It copies and flushes
+the complete candidate before creating and freezing the empty public inventory,
+then uses Darwin's exclusive rename to publish the complete application. The
+original candidate remains available. Publication never overwrites an existing
+entry, including a concurrently created directory or dangling symlink.
+
+This is first installation only. Interrupted publication is not rolled back or
+silently retried. An absent app with retained package state requires inspection;
+reinstallation after removal is not yet composed into this entry. The installer
+still needs archive acquisition/capture and elevation integration. No instance,
+selected database, startup entry or browser binding is created, and candidate
+Python is not run under root. The root-entry tests use an inert native candidate
+as an already-staged input; they do not stand in for notarized acquisition.
+
+The first five focused native-file/ordinary-authority checks passed in 6.184
+seconds; three privileged integration cases were discovered but skipped. The
+final focused command was:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_application_acquisition_cannot_borrow_plugin_or_installation_authority \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopAppPackagingTests.test_complete_assembly_preserves_both_launchers_on_case_insensitive_volumes \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopCommandLauncherTests.test_arguments_io_working_directory_and_exit_status_are_preserved \
+  tests.system.package_lifecycle.test_initial_package.MacInitialPackageTests
+```
+
+Result: **23 passed, 3 skipped**, 16.251 seconds. Actual macOS native file calls
+preserved quarantine metadata and source bytes; two concurrent publications
+produced one winner without overwriting it or discarding the losing tree.
+Existing-directory/file/dangling-link and changed-digest refusal checks passed.
+The new three root-only cases remain unrun until an opt-in sudo rehearsal is
+available. This is not privileged-installation, Gatekeeper-acceptance or working
+Homebrew evidence. The older frozen sudo checkout is unchanged.
+
+Ruff `check --no-cache` and `format --check --no-cache` passed for both changed
+Python files. `git diff --check` passed. The skill's read-only structure checker
+passed for `tools/web_shell/homebrew`, `tools/web_shell/distribution`,
+`tests/unit/app/desktop` and `tests/system/package_lifecycle`. The substantive
+challenge pass checked concurrent publication, pre-existing package state,
+interrupted outcomes and private-data separation; it found no reason to weaken
+the current exclusions. The sudo/Gatekeeper and installer-composition gaps stay
+explicit. No real installation, dependency repin, release rebuild, public
+publication or qualification was performed.
