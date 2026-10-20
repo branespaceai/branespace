@@ -184,6 +184,16 @@ def rehearse(
             "-c",
             "import sys; assert sys.version_info[:2] == (3, 14), sys.version",
         )
+        # A fast host can reach PAM before the boot login gate is opened.
+        # Wait for the native login owners rather than racing /run/nologin.
+        run(
+            "exec",
+            identifier,
+            "systemctl",
+            "start",
+            "systemd-user-sessions.service",
+            "systemd-logind.service",
+        )
         run(
             "exec",
             identifier,

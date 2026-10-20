@@ -12,6 +12,7 @@ The package signature, native hooks, selected SQLite store and systemd are real.
 """
 
 import base64
+import faulthandler
 import http.client
 import json
 import os
@@ -271,12 +272,15 @@ case = Scenario()
 case.uids = (10001, 10002) if "--two-users" in sys.argv else (10001,)
 report = {"qualified": False, "manager": manager, "users": case.uids, "checks": []}
 out = Path("/fixture/result.json")
+started = time.monotonic()
 
 
 def record(name, **facts):
-    report["checks"].append({"check": name, **facts})
+    report["checks"].append(
+        {"check": name, "elapsed_seconds": round(time.monotonic() - started, 3), **facts}
+    )
     out.write_text(json.dumps(report, indent=2))
-    print(name, flush=True)
+    print(f"{name} at {time.monotonic() - started:.3f}s", flush=True)
 
 
 try:
@@ -342,6 +346,8 @@ except BaseException as error:
     traceback.print_exc()
     report.update(outcome="failed", error=repr(error))
 finally:
+    print("cleanup: capture logs", flush=True)
+    faulthandler.dump_traceback_later(20, repeat=True)
     logs = [(getattr(case, "log", None), "native.log")]
     for uid in case.uids:
         try:
@@ -360,12 +366,16 @@ finally:
             shutil.copyfile(source, Path("/fixture") / name)
     for uid in case.uids:
         try:
+            print(f"cleanup: owner {uid}", flush=True)
             case.owner("cleanup", uid)
         except Exception as error:
             report.update(outcome="failed", **{f"cleanup_error_{uid}": repr(error)})
+    print("cleanup: instance fixtures", flush=True)
     if not case.doCleanups():
         report.update(outcome="failed", cleanup_error="Fixture cleanups failed")
+    print("cleanup: class fixtures", flush=True)
     Scenario.doClassCleanups()
+    faulthandler.cancel_dump_traceback_later()
     out.write_text(json.dumps(report, indent=2))
     print(json.dumps(report), flush=True)
 raise SystemExit(report.get("outcome") != "passed")

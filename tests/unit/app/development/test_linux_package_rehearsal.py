@@ -94,7 +94,14 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.container_command("mutable:latest", "fixture")
 
-    def failed_run(self, *, create_timeout=False, diagnostics_timeout=False, removal_failure=False):
+    def failed_run(
+        self,
+        *,
+        create_timeout=False,
+        diagnostics_timeout=False,
+        removal_failure=False,
+        login_prerequisite_failure=False,
+    ):
         calls = []
 
         def run(command, **kwargs):
@@ -107,7 +114,7 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
                 if create_timeout:
                     raise subprocess.TimeoutExpired(command, kwargs["timeout"])
                 return SimpleNamespace(stdout=CONTAINER + "\n")
-            if operation == "start":
+            if (operation == "start" and not login_prerequisite_failure) or "systemctl" in command:
                 raise subprocess.CalledProcessError(1, command, output="bounded failure", stderr="")
             if operation == "cp" and diagnostics_timeout:
                 raise subprocess.TimeoutExpired(command, kwargs["timeout"])
@@ -125,10 +132,16 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
         self.assertEqual(report["outcome"], "failed")
         self.assertFalse(report["qualified"])
         self.assertEqual([c for c in calls if c[1] == "rm"], [["docker", "rm", "-f", CONTAINER]])
+        if login_prerequisite_failure:
+            self.assertTrue(any("systemctl" in command for command in calls))
+            self.assertFalse(any("systemd-run" in command for command in calls))
         return report
 
     def test_failed_start_retains_diagnostic_and_removes_exact_container(self):
         self.assertTrue(self.failed_run()["container_removed"])
+        self.assertEqual((self.output / "command-error.log").read_text(), "bounded failure")
+        self.output = self.root / "login-prerequisite-output"
+        self.assertTrue(self.failed_run(login_prerequisite_failure=True)["container_removed"])
         self.assertEqual((self.output / "command-error.log").read_text(), "bounded failure")
 
     def test_create_timeout_uses_captured_container_id_for_cleanup(self):
