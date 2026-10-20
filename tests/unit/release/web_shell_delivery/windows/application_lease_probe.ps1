@@ -12,6 +12,7 @@ $identity.Dispose()
 $work = Join-Path $env:RUNNER_TEMP ('brane-lease-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $work
 $shared = Join-Path $env:ProgramFiles ('BranespaceLeaseRnD-' + [Guid]::NewGuid().ToString('N'))
+$sharedService = $shared + '-service'
 $result = [ordered]@{qualified=$false; passed=$false; stage='compile'; checks=@()}
 $process = $null
 $eventName = 'Local\BranespaceLease-' + [Guid]::NewGuid().ToString('N')
@@ -50,11 +51,20 @@ function SetFixtureAccess([string]$path, [bool]$isShared, [bool]$directory) {
     }
     if ($directory) { [IO.Directory]::SetAccessControl($path, $acl) } else { [IO.File]::SetAccessControl($path, $acl) }
 }
-function NewFixture([string]$path, [bool]$isShared) {
+function NewFixture([string]$path, [bool]$isShared, [bool]$service=$false) {
     $bin = Join-Path $path 'bin'
     $null = New-Item -ItemType Directory -Path $bin
     $exe = Join-Path $bin 'BranespaceService.exe'
-    Copy-Item -LiteralPath (Join-Path $work 'BranespaceService.exe') -Destination $exe
+    $sourceImage = Join-Path $(if ($service) {$bundle} else {$work}) 'BranespaceService.exe'
+    Copy-Item -LiteralPath $sourceImage -Destination $exe
+    if ($service) {
+        $runtime = Join-Path $path 'runtime'
+        $null = New-Item -ItemType Directory -Path $runtime
+        $pythonImage = Join-Path $runtime 'python.exe'
+        Copy-Item -LiteralPath (Join-Path $bundle 'QuietProbe.exe') -Destination $pythonImage
+        SetFixtureAccess $pythonImage $isShared $false
+        SetFixtureAccess $runtime $isShared $true
+    }
     # Seal descendants first; removing inherited grants on a parent must not
     # leave an as-yet-unprotected child with an empty DACL before we open it.
     SetFixtureAccess $exe $isShared $false
@@ -62,7 +72,7 @@ function NewFixture([string]$path, [bool]$isShared) {
     SetFixtureAccess $path $isShared $true
     return $exe
 }
-function StartFixture([string]$exe, [bool]$hold=$false) {
+function StartFixture([string]$exe, [bool]$hold=$false, [string]$arguments='') {
     $null = $stopEvent.Reset()
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $exe
@@ -71,7 +81,7 @@ function StartFixture([string]$exe, [bool]$hold=$false) {
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    if ($hold) { $start.Arguments = '--hold ' + $eventName }
+    $start.Arguments = if ($hold) { '--hold ' + $eventName } else { $arguments }
     $script:process = [Diagnostics.Process]::Start($start)
 }
 function ExpectExit([int]$expected) {
@@ -218,6 +228,30 @@ try {
     ExpectExit 0
     Record 'fresh-native-start-succeeds-after-fixture-restoration'
 
+    $result.stage = 'actual-shared-service-entry'
+    $serviceExe = NewFixture $sharedService $true $true
+    $size = [BranespaceLeaseTestNative]::GetShortPathName($serviceExe, $short, 32768)
+    if (-not $size -or $size -ge 32768 -or $short.ToString() -ieq $serviceExe) { throw 'The service fixture needs a real DOS short alias.' }
+    $serviceShort = $short.ToString()
+    $reportPath = Join-Path $work 'shared-service-child.json'
+    $serviceArgs = '--home "' + $reportPath + '"'
+    StartFixture $serviceShort $false $serviceArgs
+    ExpectExit 42
+    $facts = [IO.File]::ReadAllText($reportPath) | ConvertFrom-Json
+    if (-not $facts.arguments_exact -or $facts.console_attached -or -not $facts.in_job) { throw 'The actual shared service entry did not preserve its child contract.' }
+    Remove-Item -LiteralPath $reportPath
+    Record 'actual-shared-service-starts-quietly-through-distinct-short-alias'
+    $sharedMarker = Join-Path $env:ProgramFiles ('.' + [IO.Path]::GetFileName($sharedService) + '.branespace-update-pending')
+    [IO.File]::WriteAllText($sharedMarker, 'retained interrupted update')
+    try {
+        foreach ($entry in @($serviceExe, $serviceShort)) {
+            StartFixture $entry $false $serviceArgs
+            ExpectExit 75
+            if ([IO.File]::Exists($reportPath)) { throw 'The held service entry started its interpreter.' }
+        }
+    } finally { Remove-Item -LiteralPath $sharedMarker }
+    Record 'actual-shared-service-hold-blocks-long-and-short-entry-before-child'
+
     $result.stage = 'actual-service-launcher'
     $files = [ordered]@{}
     foreach ($name in @('BranespaceService.exe','QuietProbe.exe','QuietArguments.exe')) {
@@ -233,12 +267,25 @@ try {
     if (-not [IO.File]::Exists($python)) { throw 'The pinned native test interpreter is missing.' }
     $stdout = Join-Path $work 'quiet-launcher.stdout.log'
     $stderr = Join-Path $work 'quiet-launcher.stderr.log'
-    $testProcess = Start-Process -FilePath $python -ArgumentList @('-B','-m','unittest','-v','tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher') -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $python
+    $start.Arguments = '-B -m unittest -v tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher'
+    $start.WorkingDirectory = (Get-Location).Path
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $testProcess = [Diagnostics.Process]::Start($start)
+    $outputRead = $testProcess.StandardOutput.ReadToEndAsync()
+    $errorRead = $testProcess.StandardError.ReadToEndAsync()
     try {
         if (-not $testProcess.WaitForExit(60000)) { throw 'Actual launcher checks exceeded their bounded wait.' }
-        Write-Host ([IO.File]::ReadAllText($stdout))
-        Write-Host ([IO.File]::ReadAllText($stderr))
-        if ($testProcess.ExitCode -ne 0) { throw 'Actual native launcher checks failed.' }
+        if (-not $outputRead.Wait(2000) -or -not $errorRead.Wait(2000)) { throw 'Native launcher test output did not settle.' }
+        [IO.File]::WriteAllText($stdout, $outputRead.Result)
+        [IO.File]::WriteAllText($stderr, $errorRead.Result)
+        Write-Host $outputRead.Result
+        Write-Host $errorRead.Result
+        if ($testProcess.ExitCode -ne 0) { throw ('Actual native launcher checks failed with exit ' + $testProcess.ExitCode) }
     } finally {
         if (-not $testProcess.HasExited) { $testProcess.Kill(); $null = $testProcess.WaitForExit(5000) }
         $testProcess.Dispose()
@@ -255,7 +302,9 @@ try {
     }
     if ($duplicate -ne [IntPtr]::Zero) { $null = [BranespaceLeaseTestNative]::CloseHandle($duplicate) }
     $stopEvent.Dispose()
-    if ([IO.Directory]::Exists($shared)) { Remove-Item -LiteralPath $shared -Recurse -Force }
+    foreach ($directory in @($shared,$sharedService)) {
+        if ([IO.Directory]::Exists($directory)) { Remove-Item -LiteralPath $directory -Recurse -Force }
+    }
     $report = $result | ConvertTo-Json -Depth 4
     $report | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-lease-result.json')
     Write-Host $report

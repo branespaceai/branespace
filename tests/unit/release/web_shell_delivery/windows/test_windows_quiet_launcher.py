@@ -218,6 +218,22 @@ class WindowsQuietLauncherNativeTests(unittest.TestCase):
         self.assertEqual(self.start().wait(timeout=5), 42)
         self.assertTrue(self.facts(self.report)["arguments_exact"])
 
+    def test_reparse_application_entry_never_starts_the_interpreter(self):
+        junction = self.root / "application-junction"
+        result = subprocess.run(
+            [os.environ["COMSPEC"], "/d", "/c", "mklink", "/J", str(junction), str(self.app)],
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        try:
+            self.assertEqual(
+                self.start(launcher=junction / "bin/BranespaceService.exe").wait(timeout=5), 71
+            )
+            self.assertFalse(self.report.exists())
+        finally:
+            junction.rmdir()
+
     def test_direct_console_control_distinguishes_the_quiet_case(self):
         process = self.start(
             ["-I", "-B", "-m", "branespace", "shell", "service", "run", "--home", str(self.report)],

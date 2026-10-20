@@ -21,6 +21,11 @@
 static int interpreter_path(wchar_t *module, wchar_t *python) {
     DWORD size = GetModuleFileNameW(NULL, module, COMMAND_LIMIT);
     if (!size || size >= COMMAND_LIMIT) return 0;
+    /* Windows preserves the spelling used at process creation, including 8.3
+     * names. Expand those before checking the fixed entrypoint layout. The
+     * custody reader still rejects reparse traversal through retained handles. */
+    size = GetLongPathNameW(module, module, COMMAND_LIMIT);
+    if (!size || size >= COMMAND_LIMIT) return 0;
     wchar_t *name = wcsrchr(module, L'\\');
     if (!name || _wcsicmp(name + 1, L"BranespaceService.exe")) return 0;
     *name = L'\0';

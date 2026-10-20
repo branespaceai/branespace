@@ -39,6 +39,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     wchar_t python[COMMAND_LIMIT] = {0};
     wchar_t command[COMMAND_LIMIT] = {0};
     DWORD size = GetModuleFileNameW(NULL, module, COMMAND_LIMIT);
+    if (!size || size >= COMMAND_LIMIT) goto done;
+    size = GetLongPathNameW(module, module, COMMAND_LIMIT);
     if (!size || size >= COMMAND_LIMIT ||
         !desktop_command(module, argc, (const wchar_t *const *)argv,
                          application, python, script, command) ||
