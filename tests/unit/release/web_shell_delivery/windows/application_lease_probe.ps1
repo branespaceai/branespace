@@ -96,9 +96,10 @@ try {
     $source = (Resolve-Path 'tools/web_shell/windows').Path
     $probe = (Resolve-Path 'tests/unit/release/web_shell_delivery/windows/application_lease_probe.c').Path
     $compile = Join-Path $work 'compile.cmd'
-    [IO.File]::WriteAllText($compile, ('@call "{0}" >nul{1}@if errorlevel 1 exit /b 1{1}@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /I"{2}" "{3}" "{2}\application_lease.c" advapi32.lib /Fe:"{4}\BranespaceService.exe" /Fo:"{4}\\"{1}' -f $vcvars,"`r`n",$source,$probe,$work))
+    [IO.File]::WriteAllText($compile, ('@call "{0}" >nul{1}@if errorlevel 1 exit /b 1{1}@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"{2}" "{3}" "{2}\application_lease.c" advapi32.lib /Fe:"{4}\BranespaceService.exe" /Fo:"{4}\\"{1}' -f $vcvars,"`r`n",$source,$probe,$work))
     & $env:ComSpec /d /c $compile
     if ($LASTEXITCODE -ne 0) { throw 'Native fixture compilation failed.' }
+    $result.stage = 'private-native-entry'
     $privateApp = Join-Path $work 'Personal Application'
     $privateExe = NewFixture $privateApp $false
     StartFixture $privateExe
@@ -155,6 +156,7 @@ try {
     Remove-Item -LiteralPath $alias
     Record 'hard-linked-native-entry-rejected'
 
+    $result.stage = 'shared-native-entry'
     $sharedExe = NewFixture $shared $true
     StartFixture $sharedExe
     ExpectExit 0
