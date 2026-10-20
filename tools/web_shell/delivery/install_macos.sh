@@ -20,7 +20,7 @@ branespace_install() (
             --help)
                 printf 'Branespace %s for macOS %s (%s)\n' "$RELEASE_VERSION" "$OS_VERSION" "$ARCHITECTURE"
                 printf 'Usage: bash install.sh [--verify-only] [--image /absolute/release.dmg]\n'
-                printf 'Verification precedes the interactive native installer. No sudo is needed.\n'
+                # INSTALLER_MODE_HELP
                 exit 0 ;;
             *) fail 'Unknown argument; use --help.' ;;
         esac
@@ -113,19 +113,18 @@ branespace_install() (
     [ "$(field CFBundleVersion)" = "$BUNDLE_BUILD" ] || fail 'App build differs.'
     [ "$(field BranespaceArchitecture)" = "$ARCHITECTURE" ] || fail 'App architecture differs.'
     [ "$(field BranespaceTargetOSVersion)" = "$OS_VERSION" ] || fail 'App macOS target differs.'
+    [ "$(field LSMinimumSystemVersion)" = "$OS_VERSION" ] || fail 'App macOS lower bound differs.'
     if [ -n "$OS_MAXIMUM_EXCLUSIVE" ]; then
         [ "$(field BranespaceRuntimeAdmission)" = bounded-v2 ] || fail 'App runtime support policy differs.'
         [ "$(field BranespaceOSMaximumExclusive)" = "$OS_MAXIMUM_EXCLUSIVE" ] || fail 'App macOS upper bound differs.'
-        [ "$(field LSMinimumSystemVersion)" = "$OS_VERSION" ] || fail 'App macOS lower bound differs.'
     fi
     [ "$(field BranespaceCompatibilitySHA256)" = "sha256:$COMPATIBILITY_SHA256" ] || fail 'App compatibility coordinate differs.'
     digest=$(/usr/bin/shasum -a 256 "$app/Contents/Resources/release/shell-compatibility.json")
     [ "${digest%% *}" = "$COMPATIBILITY_SHA256" ] || fail 'App compatibility record differs.'
+    # AFTER_APP_VERIFICATION
     printf 'Verified Branespace %s (%s).\n' "$RELEASE_VERSION" "$ARCHITECTURE"
     if [ "$verify_only" = 0 ]; then
-        printf 'Opening the native installer. Finish or close its window before this image is removed.\n'
-        /usr/bin/open -n -W "$app" || fail 'The native installer could not be opened.'
-        printf 'Installer closed. Application setup and storage review remain in the native app.\n'
+        # INSTALL_ACTION
     fi
 )
 branespace_install "$@"

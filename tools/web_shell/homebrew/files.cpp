@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <stdio.h>
 #include <sys/acl.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -62,6 +63,58 @@ int copy_progress(int, int, copyfile_state_t, const char *, const char *, void *
     auto elapsed = static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
     return elapsed < *static_cast<long long *>(context) ? COPYFILE_CONTINUE : COPYFILE_QUIT;
 }
+void copy_entries(const fs::path &source, const fs::path &destination) {
+    auto deadline = milliseconds() + 120000;
+    auto state = copyfile_state_alloc();
+    require(state, "Application copy state is unavailable");
+    int forbid_mounts = 1;
+    auto callback = copy_progress;
+    int configured = !copyfile_state_set(state, COPYFILE_STATE_FORBID_CROSS_MOUNT, &forbid_mounts) &&
+        !copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, reinterpret_cast<void *>(callback)) &&
+        !copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, &deadline);
+    int copied = configured ? copyfile(source.c_str(), destination.c_str(), state,
+        COPYFILE_STAT | COPYFILE_XATTR | COPYFILE_DATA | COPYFILE_RECURSIVE | COPYFILE_EXCL | COPYFILE_NOFOLLOW) : -1;
+    copyfile_state_free(state);
+    require(!copied && milliseconds() < deadline, "Application copy did not complete");
+}
+
+// This is a data-only capture from an already authenticated, read-only image.
+// Its recorded UID is not installation authority. No copied code is executed.
+void image_entries(const fs::path &path, bool adopt) {
+    struct stat root{};
+    require(!lstat(path.c_str(), &root) && S_ISDIR(root.st_mode), "Image application is unavailable");
+    std::string named = path.string();
+    char *paths[]{named.data(), nullptr};
+    FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr);
+    require(tree, "Image application cannot be inspected");
+    std::uint64_t bytes = 0;
+    std::size_t entries = 0;
+    try {
+        FTSENT *entry;
+        errno = 0;
+        while ((entry = fts_read(tree))) {
+            require(entry->fts_statp && entry->fts_statp->st_dev == root.st_dev &&
+                (entry->fts_info == FTS_D || entry->fts_info == FTS_DP || entry->fts_info == FTS_F || entry->fts_info == FTS_SL),
+                "Image application contains a mounted or unsupported entry");
+            if (entry->fts_info == FTS_DP) { errno = 0; continue; }
+            const auto &facts = *entry->fts_statp;
+            require(++entries <= 100000, "Image application contains excessive entries");
+            if (entry->fts_info != FTS_SL)
+                require(!(facts.st_mode & 07022) && no_acl(entry->fts_accpath), "Image application permissions are invalid");
+            if (entry->fts_info == FTS_F) {
+                require(facts.st_nlink == 1 && facts.st_size >= 0 &&
+                    static_cast<std::uint64_t>(facts.st_size) <= 8ULL * 1024 * 1024 * 1024 - bytes,
+                    "Image application bytes exceed the native copy bound");
+                bytes += static_cast<std::uint64_t>(facts.st_size);
+            }
+            if (adopt) require(!lchown(entry->fts_accpath, getuid(), getgid()), "Captured application ownership is unavailable");
+            errno = 0;
+        }
+        require(!errno, "Image application inspection was interrupted");
+    } catch (...) { fts_close(tree); throw; }
+    require(!fts_close(tree), "Image application inspection did not complete");
+}
+
 }
 
 void validate_output_parent(const fs::path &path) {
@@ -166,22 +219,39 @@ void copy_tree(const fs::path &source, const fs::path &destination, const std::s
     require(lstat(destination.c_str(), &existing) && errno == ENOENT, "Replacement output must be new");
     require(!getenv(COPYFILE_DISABLE_VAR), "Native metadata copying must remain enabled");
     require(inspect_tree(source) == expected, "Candidate bytes changed before copying");
-    auto deadline = milliseconds() + 120000;
-    auto state = copyfile_state_alloc();
-    require(state, "Application copy state is unavailable");
-    int forbid_mounts = 1;
-    auto callback = copy_progress;
-    int configured = !copyfile_state_set(state, COPYFILE_STATE_FORBID_CROSS_MOUNT, &forbid_mounts) &&
-        !copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, reinterpret_cast<void *>(callback)) &&
-        !copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, &deadline);
-    int copied = configured ? copyfile(source.c_str(), destination.c_str(), state,
-        COPYFILE_STAT | COPYFILE_XATTR | COPYFILE_DATA | COPYFILE_RECURSIVE | COPYFILE_EXCL | COPYFILE_NOFOLLOW) : -1;
-    copyfile_state_free(state);
-    // Retain failed output for inspection. It has never been installed and must
-    // not be silently reused or recursively deleted after an uncertain copy.
-    require(!copied && milliseconds() < deadline, "Application copy did not complete");
+    copy_entries(source, destination);
     require(inspect_tree(source) == expected && inspect_tree(destination, true) == expected,
         "Copied application differs from the selected candidate");
+    sync_path(destination.parent_path(), true);
+}
+
+
+void capture_image_tree(const fs::path &source, const fs::path &destination) {
+    require_canonical(source); require_canonical(destination.parent_path()); separate(source, destination);
+    validate_output_parent(destination.parent_path());
+    struct statfs filesystem{};
+    require(source.filename() == "Branespace.app" && !statfs(source.c_str(), &filesystem) &&
+        source.parent_path().string() == filesystem.f_mntonname && filesystem.f_owner == getuid() &&
+        (filesystem.f_flags & (MNT_RDONLY | MNT_IGNORE_OWNERSHIP)) == (MNT_RDONLY | MNT_IGNORE_OWNERSHIP),
+        "Image capture requires the exact read-only mount");
+    struct stat existing{};
+    require(destination.filename() == "application" && lstat(destination.c_str(), &existing) && errno == ENOENT,
+        "Replacement output must be new");
+    require(!getenv(COPYFILE_DISABLE_VAR), "Native metadata copying must remain enabled");
+    image_entries(source, false);
+    // The image's recorded owner must never gain a writable path to the copy.
+    // Only this process's UID can traverse the separate 0700 capture parent.
+    const auto held = destination.parent_path() / "image-capture";
+    require(!mkdir(held.c_str(), 0700) && !chmod(held.c_str(), 0700), "Image capture requires fresh private custody");
+    const auto captured = held / "application";
+    copy_entries(source, captured);
+    image_entries(captured, true);
+    const auto digest = inspect_tree(captured, true);
+    Descriptor from(open(held.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    Descriptor to(open(destination.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    require(!renameatx_np(from.value, "application", to.value, destination.filename().c_str(), RENAME_EXCL),
+        "Captured application could not be published");
+    require(inspect_tree(destination, true) == digest && !rmdir(held.c_str()), "Captured application outcome is unconfirmed");
     sync_path(destination.parent_path(), true);
 }
 

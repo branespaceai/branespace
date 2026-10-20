@@ -23,7 +23,7 @@ from tools.web_shell.delivery.macos_release import (  # noqa: E402
 )
 
 
-def render_installer(*, release: MacOSRelease, image: Path, image_url: str, team_id: str) -> str:
+def _release_pin_block(*, release: MacOSRelease, image: Path, image_url: str, team_id: str) -> str:
     """Pin selected coordinates; this does not certify signing or release readiness."""
     url = urlsplit(image_url)
     if (
@@ -81,8 +81,91 @@ def render_installer(*, release: MacOSRelease, image: Path, image_url: str, team
         "TEAM_ID": team_id,
     }
     block = "\n".join(f"    readonly {key}={shlex.quote(value)}" for key, value in pins.items())
+    return block
+
+
+def render_installer(*, release: MacOSRelease, image: Path, image_url: str, team_id: str) -> str:
+    block = _release_pin_block(release=release, image=image, image_url=image_url, team_id=team_id)
+    return _template(
+        block,
+        action=(
+            "        printf 'Opening the native installer. Finish or close its window "
+            "before this image is removed.\\n'\n"
+            "        /usr/bin/open -n -W \"$app\" || fail 'The native installer could not be opened.'\n"
+            "        printf 'Installer closed. Application setup and storage review "
+            "remain in the native app.\\n'"
+        ),
+        mode_help="Verification precedes the interactive native installer. No sudo is needed.",
+    )
+
+
+def _template(block: str, *, action: str, mode_help: str, verification: str = "") -> str:
     template = Path(__file__).with_name("install_macos.sh").read_text()
-    return template.replace("    # RELEASE_PINS", block)
+    for marker, value in {
+        "    # RELEASE_PINS": block,
+        "        # INSTALL_ACTION": action,
+        "    # AFTER_APP_VERIFICATION": verification,
+        "                # INSTALLER_MODE_HELP": "                printf "
+        + shlex.quote(mode_help + "\\n"),
+    }.items():
+        if template.count(marker) != 1:
+            raise DeliveryError("Installer template has an ambiguous insertion point.")
+        template = template.replace(marker, value)
+    return template
+
+
+def render_package_bootstrap(
+    *, release: MacOSRelease, image: Path, image_url: str, team_id: str, helper: Path
+) -> str:
+    """Pin Homebrew's native vendor bootstrap, without publishing or certifying it.
+
+    The helper is the independently signed BranespaceCLI from the exact sealed
+    app. Its bytes are pinned separately so elevation never relies on a mutable
+    ordinary-account verification result. Runtime verification still authenticates
+    the image and the complete notarized app, then verifies the copied helper
+    signature and exact digest before installer dispatch.
+    """
+    block = _release_pin_block(release=release, image=image, image_url=image_url, team_id=team_id)
+    descriptor = os.open(helper, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or not 0 < before.st_size <= 16 * 1024**2
+        ):
+            raise DeliveryError("The native helper must be one bounded regular file.")
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        keys = (
+            "st_dev",
+            "st_ino",
+            "st_mode",
+            "st_uid",
+            "st_nlink",
+            "st_size",
+            "st_mtime_ns",
+            "st_ctime_ns",
+        )
+        if any(
+            getattr(current, key) != getattr(before, key)
+            for current in (os.fstat(stream.fileno()), helper.lstat())
+            for key in keys
+        ):
+            raise DeliveryError("The native helper changed during digest capture.")
+    block += f"\n    readonly HELPER_SHA256={digest}\n    readonly HELPER_SIZE={before.st_size}"
+    action = (Path(__file__).parents[1] / "homebrew/bootstrap.sh").read_text()
+    if action.count("# ROOT_RELEASE_PINS") != 1:
+        raise DeliveryError("Package bootstrap has an ambiguous insertion point.")
+    action = action.replace("# ROOT_RELEASE_PINS", block)
+    if action.count("# ELEVATED_ACTION\n") != 1:
+        raise DeliveryError("Package bootstrap has an ambiguous elevation boundary.")
+    verification, _, action = action.partition("# ELEVATED_ACTION\n")
+    return _template(
+        block,
+        action=action,
+        verification=verification,
+        mode_help="Verified Homebrew vendor installation requires macOS administrator authorization.",
+    )
 
 
 def main() -> int:

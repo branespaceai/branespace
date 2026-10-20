@@ -298,7 +298,7 @@ public:
         struct stat facts{};
         struct statfs filesystem{};
         require(active && !lstat(point.c_str(), &facts) && S_ISDIR(facts.st_mode) &&
-            facts.st_dev != original.st_dev && facts.st_uid == getuid() && !statfs(point.c_str(), &filesystem) &&
+            facts.st_dev != original.st_dev && !statfs(point.c_str(), &filesystem) && filesystem.f_owner == getuid() &&
             (filesystem.f_flags & (MNT_RDONLY | MNT_IGNORE_OWNERSHIP)) == (MNT_RDONLY | MNT_IGNORE_OWNERSHIP) &&
             point.string() == filesystem.f_mntonname && device == filesystem.f_mntfromname,
             "The exact read-only image mount could not be confirmed");
@@ -444,10 +444,11 @@ std::string stage_authenticated_image(const fs::path &image, const fs::path &can
     try {
         const auto source = candidate.parent_path() / "mounted/Branespace.app";
         mounted.current();
-        digest = authenticate_application(source, release_pins);
-        copy_tree(source, candidate, digest);
-        require(authenticate_application(candidate, release_pins) == digest,
-            "Retained application differs from the authenticated image");
+        // Root sees the owners recorded in an image even with -owners off.
+        // Capture from this authenticated read-only mount into private custody,
+        // then verify the complete app after installing the intended ownership.
+        capture_image_tree(source, candidate);
+        digest = authenticate_application(candidate, release_pins);
         mounted.current();
     } catch (...) { mounted.detach(); throw; }
     mounted.detach();

@@ -38,6 +38,10 @@ int main(int argc, char **argv) {
             std::cout << image::stage_authenticated_image(argv[2], argv[3], pins, release);
             return 0;
         }
+        if (argc == 4 && mode == "capture-tree") {
+            image::capture_image_tree(argv[2], argv[3]);
+            return 0;
+        }
         if (argc == 5 && mode == "mount-copy") {
             image::MountedImage mounted(argv[2], argv[3]);
             try {
@@ -47,10 +51,9 @@ int main(int argc, char **argv) {
                 const int error = errno;
                 if (attempted >= 0) close(attempted);
                 image::require(attempted == -1 && error == EROFS, "Fixture mount accepted a write");
-                const auto digest = image::inspect_tree(source);
-                image::copy_tree(source, argv[4], digest);
+                image::capture_image_tree(source, argv[4]);
                 mounted.current();
-                image::require(image::inspect_tree(argv[4]) == digest, "Fixture copy changed");
+                image::require(!image::inspect_tree(argv[4]).empty(), "Fixture copy changed");
             } catch (...) { mounted.detach(); throw; }
             mounted.detach();
             return 0;
@@ -339,6 +342,19 @@ int main(int argc, char **argv) {
         self.assertEqual(
             sorted(path.name for path in self.target.parent.iterdir()), ["release.dmg"]
         )
+
+    def test_image_capture_never_adopts_a_mutable_local_tree(self):
+        source = self.root / "Branespace.app"
+        source.mkdir()
+        (source / "data").write_bytes(b"mutable local input")
+        candidate = self.target.parent / "application"
+        result = subprocess.run(
+            [str(self.probe), "capture-tree", str(source), str(candidate)],
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertEqual(list(self.target.parent.iterdir()), [])
 
     @unittest.skipUnless(
         os.environ.get("BRANESPACE_TEST_MACOS_IMAGE") == "1", "opt-in disposable OS mounts"

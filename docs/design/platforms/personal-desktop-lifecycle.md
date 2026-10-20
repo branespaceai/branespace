@@ -14865,3 +14865,88 @@ This closes the disposable privileged file-transaction gap. Authenticated
 acquisition/elevation integration, actual Homebrew lifecycle support and complete
 installed-product rehearsals remain open. No qualification, public publication,
 dependency repin or release rebuild was performed.
+
+
+### R&D checkpoint — authenticated macOS package bootstrap (2026-10-20)
+
+The package bootstrap now renders the existing exact-release download verifier
+with a separately pinned native CLI digest and size. The ordinary account checks
+the DMG, sealed app, release coordinates and retained helper before elevation.
+The trusted bootstrap text starts a clean root environment, captures the complete
+app in a private directory, repeats Developer ID, coordinate and typed Gatekeeper
+checks, and verifies the exact helper before dispatching native image capture,
+preparation and initial/update selection. It does not execute a script supplied
+by the DMG. The interactive personal installer remains the renderer's default;
+this vendor bootstrap is not yet a published or complete Homebrew integration.
+
+A bare copied CLI is not an app target for Gatekeeper. The first disposable
+fixture established that distinction; the implementation assesses the complete
+sealed app and separately verifies the copied helper's signature and pinned bytes.
+The first privileged bootstrap then refused before application publication:
+`/private/tmp/brane-bootstrap-root-check-1wygurur/result.json`. Its confirmed mount
+was read-only and owned by root, but the mounted files retained recorded UID 501.
+Darwin's documented root view through `-owners off` exposed an incorrect UID
+assumption that ordinary-account mount tests could not detect.
+
+Mount custody now checks the kernel's mount owner, exact device/path and read-only
+flags. Only the authenticated-image path may capture files with other recorded
+owners: it checks entry types, modes, ACLs, counts and byte limits, copies beneath
+a fresh private 0700 directory, adopts the installation owner's UID/GID without
+following links, and applies the unchanged native fingerprint/ownership checks
+before exposing the candidate. Full app authentication follows that data-only
+capture. General tree inspection, installed-app ownership and update authority
+remain unchanged. Mutable local trees cannot enter this capture path. The minimum
+OS label is also required consistently in both script modes and the native check.
+
+Focused commands in the editable R&D checkout:
+
+```sh
+env BRANESPACE_TEST_MACOS_IMAGE=1 /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tools.web_shell.homebrew.test_image_capture
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tools.web_shell.homebrew.test_bootstrap
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tests.unit.release.web_shell_delivery.test_macos_delivery.MacOSInstallerTests
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_application_acquisition_cannot_borrow_plugin_or_installation_authority
+```
+
+Results: **14 passed in 16.763 seconds**, **9 passed in 18.101 seconds**,
+**13 passed in 30.359 seconds**, and **2 passed**. Bootstrap tests substitute
+Apple commands, sudo and the native effect entry only in generated test copies;
+they challenge helper changes before/after elevation, missing metadata, failed
+signature/notary checks, malformed typed verdicts, retained preparation failure
+and no retry after an uncertain apply. The opt-in native tests use real disposable
+read-only mounts and verify copying, refusal and detachment.
+
+Apple accepted corrected data-free fixture submission
+`ecb808c9-8e03-477a-8e48-34af4e936c3b`. Its workspace is
+`/private/tmp/brane-package-bootstrap-fixed-20261020-r9iephqo/`, with source intent,
+submission response, signature/ticket results and ordinary bootstrap/native
+preparation outputs. Actual ordinary-account verification, native image capture,
+app preparation and confirmed detachment all passed. The fixture contains a no-op
+window executable, the real native package helper and synthetic compatibility
+metadata; it is not a Branespace release or a runtime qualification input.
+
+The owner then ran the frozen root payload through this disposable driver:
+
+```sh
+sudo /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-bootstrap-root-check-fixed.py
+```
+
+Result at `/private/tmp/brane-bootstrap-root-fixed-evlvps6c/result.json`:
+**exit 0**, installed message, exact installed helper digest, root-owned app and
+empty consumer inventory all passed. Subsequent inspection confirmed all eleven
+app entries belong to root and the candidate image is detached. Only the test
+copy of the payload rewrites `/Applications` to a fresh temporary directory; the
+real application directory, instance homes and startup registrations were not
+changed. The earlier failed test's exact read-only mount was detached separately;
+its files and diagnostics remain. Root payload SHA-256:
+`8899d3ddd44585564023f04d4d1163c7d26afab4b5a551ab496ab1f3c25ea46a`.
+Helper SHA-256:
+`021b4788a86d1002a0d8be10fde33775b0477e0c72ef5d5069a8962fd90d9e48`.
+
+This closes the disposable authenticated bootstrap-to-native-installation gap.
+The substantive review covered elevated trust inputs, private capture before
+ownership adoption, immutable read-only source custody, refusal of local mutable
+sources, metadata agreement, no overwrite and uncertain-outcome retention. Ruff,
+diff and affected-directory structure checks passed. Actual Homebrew lifecycle
+support, complete installed-product rehearsals, Windows/Chocolatey closeout and
+release qualification remain separate. No public publication, dependency repin,
+compatibility-lock regeneration or final release build occurred.

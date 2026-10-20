@@ -21,6 +21,10 @@ void publish_new(const std::filesystem::path &application, const std::filesystem
     const std::string &expected);
 void copy_tree(const std::filesystem::path &source, const std::filesystem::path &destination,
     const std::string &expected);
+// The caller has authenticated the exact image and its read-only mount. Foreign
+// recorded owners are allowed only there; the new candidate becomes current-owner
+// under a private capture directory before exposure or app authentication.
+void capture_image_tree(const std::filesystem::path &source, const std::filesystem::path &destination);
 void exchange(const std::filesystem::path &application, const std::filesystem::path &replacement,
     const std::string &previous, const std::string &candidate);
 }
