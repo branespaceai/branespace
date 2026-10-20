@@ -437,7 +437,7 @@ def trace_storage_and_mutation_import_offenders(
         "branespace.app.services.extensions.management.lifecycle.commands",
         "branespace.kernel.ports.substrate.events",
         "branespace.kernel.ports.governance.permissions",
-        "branespace.kernel.services.events",
+        "branespace.kernel.services.substrate.events",
         "branespace.kernel.services.permissions.grants",
         "branespace.kernel.services.extensions.runtime",
         "branespace.surfaces.http",
@@ -549,7 +549,7 @@ def invocation_storage_and_mutation_import_offenders(
         "branespace.app.services.extensions.management.lifecycle.commands",
         "branespace.kernel.ports.substrate.events",
         "branespace.kernel.ports.governance.permissions",
-        "branespace.kernel.services.events",
+        "branespace.kernel.services.substrate.events",
         "branespace.kernel.services.permissions.grants",
         "branespace.kernel.services.extensions.runtime",
         "branespace.surfaces.http",
@@ -585,7 +585,7 @@ def invocation_storage_and_mutation_import_offenders(
     for path in invocation_paths:
         # ADR-168 permits this optional numeric recorder, not event appenders or
         # a general events-service import at the provider membrane.
-        observation_module = "branespace.kernel.services.events.native_stats"
+        observation_module = "branespace.kernel.services.substrate.events.native_stats"
         observation_lines = {
             node.lineno
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))

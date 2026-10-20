@@ -99,7 +99,7 @@ class InstructionModelInputAdrTests(unittest.TestCase):
             ADR_DIRECTORY / "companions/2026-09-06-profile-bound-agent-tools-v1-contract.md"
         ).read_text()
         self.section = self.companion.split(
-            "### Explicit instruction selection (amended 2026-09-30)\n", 1
+            "## Explicit instruction selection (amended 2026-09-30)\n", 1
         )[1].split("\n### ", 1)[0]
         inventory = self.companion.split("## Frozen public package inventory\n", 1)[1]
         rows = json.loads(re.search(r"```json\n(.*?)\n```", inventory, re.DOTALL)[1])
@@ -280,7 +280,18 @@ class ModelArgumentNormalizationAdrTests(unittest.TestCase):
         self.assertEqual(adr_status(owner), "Accepted")
         self.assertLess(len(owner.splitlines()), 450)
         self.assertEqual(owner.count("Normative companion:"), 1)
-        self.assertIn("Clarified 2026-10-03 with owner authorization", owner)
+        status = markdown_section(owner, "Status")
+        self.assertIn("Current amendment metadata (owner-approved", status)
+        row = next(
+            line
+            for line in status.splitlines()
+            if line.startswith("| 2026-10-02/03, ADR-071/081/117/123/136/148/165 |")
+        )
+        self.assertIn(
+            "pure public SDK for bounded lexical normalization of complete argument objects", row
+        )
+        self.assertIn("native schema codecs remain provider-owned and Core admission strict", row)
+        self.assertIn("Old packages and other limits stay exact", row)
         self.assertIn(
             "2026-10-03 argument-normalization clarification",
             markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"),

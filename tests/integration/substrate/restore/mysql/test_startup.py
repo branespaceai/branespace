@@ -20,7 +20,7 @@ from branespace.kernel.ports.governance.browser_bindings import (
     BindingConflictError,
     BindingQuotaExceededError,
 )
-from branespace.kernel.services.events.token_usage import token_usage_summary
+from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 from tests.integration.governance.authority.test_local_shell_browser_binding_store import (
     _registration,
 )

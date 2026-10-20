@@ -12,21 +12,18 @@ Amends: ADR-004, ADR-007, ADR-012, ADR-028, ADR-034, ADR-040, ADR-042, ADR-064, 
 
 Builds on ADR-003, ADR-010, ADR-016, ADR-023, ADR-079, ADR-117, ADR-118, ADR-137, ADR-139, ADR-162, and ADR-164.
 
-Accepted jointly with ADR-159 on the owner's reviewed tools/MCP instruction. The change includes both
-companions, reciprocal metadata, spine, security and invariants. Acceptance is distinct from implementation
-evidence and release qualification. Mechanical detail lives in the companion; one durable authorization choice
-remains here.
+Accepted jointly with ADR-159 on the owner's reviewed tools/MCP instruction, including both companions,
+reciprocal metadata, spine, security and invariants. Acceptance is separate from implementation evidence
+and release qualification. The companion holds mechanics; this ADR holds one durable authorization choice.
 
 Amended on 2026-09-11 with the owner’s approval of URL-based MCP onboarding: reviewed public-client
 registration replaces the pre-registration-only restriction.
 
-Further amended on 2026-09-11 to implement the documented MCP authorization standard. The standards amendment
-below supersedes earlier fixed-discovery and mandatory-issuer restrictions; the companion records its
-mechanical rules.
+The 2026-09-11 MCP standards amendment below replaces fixed-discovery and mandatory-issuer restrictions.
+Its mechanical rules remain in the companion.
 
-Further amended on 2026-09-11 for the owner's live MCP sign-in repair: when the reviewed authorization request
-names no scopes, permission selection occurs at the provider's consent page. The returned set binds the new
-generation; named requests and all refreshes retain their existing scope fences.
+The owner's 2026-09-11 MCP sign-in repair delegates unnamed scope selection to provider consent.
+The returned set binds the new generation; named requests and all refreshes retain their scope fences.
 
 Bounded amendment on 2026-09-29 for the recurring MCP sign-in repair: an explicitly empty registration
 scope choice with no previously granted scopes stays unnamed in a fresh browser review. Previously,
@@ -36,9 +33,8 @@ their exact original interpretation. Named defaults and reauthorization retainin
 combine current requirements under fresh consent. Refresh never changes its saved scope set. The Shell
 offers an explicit provider-consent choice and exposes a closed scope-mismatch reason instead of a blind retry.
 
-Further amended on 2026-09-11 for the owner's recurring MCP discovery failure: a host-terminal catalog
-rejection releases ordinary credential use after context closure. Unfinished dispatch and credential
-reflection retain their fences. This corrects the earlier rule that held every dispatched rejection forever.
+The owner's 2026-09-11 discovery repair releases ordinary credential use after host-terminal catalog
+rejection and context closure, replacing indefinite holds. Unfinished dispatch and reflection retain fences.
 
 Further amended on 2026-09-16 on the owner's explicit recovery instruction: canonical proof that an exact
 OAuth MCP tool request's host credential custody has ended may release its ordinary use fence without
@@ -287,21 +283,16 @@ remain unchanged and are not eligible new function tools.
 
 ## Alternatives Considered
 
-- Per-integration OAuth ownership spreads browser, custody, durable state, and
-  retry authority across incompatible plugins.
-- Unreviewed dynamic registration lets remote output establish client identity,
-  callback and refresh authority; accepted onboarding binds these to local
-  review, fixed provider policy and independently validated evidence.
-- Refresh-and-replay after 401 may duplicate effects and cannot safely resolve
-  rotating credentials.
-- Deferral preserves static-only connections but leaves both consumers without
-  a coherent expiring-authorization lifecycle.
+- Per-integration OAuth fragments browser, custody, durable state and retry authority across plugins.
+- Unreviewed dynamic registration lets remote output establish client identity, callback and refresh authority.
+  Accepted onboarding binds these to local review, fixed provider policy and independently validated evidence.
+- Refresh-and-replay after 401 risks duplicate effects and cannot safely resolve rotating credentials.
+- Deferral keeps static-only connections but gives neither consumer a coherent expiring-authorization lifecycle.
 
 ## Consequences
 
-OAuth serves typed and MCP tools with explicit reconnect and consistent recovery. Protocol mechanics remain
-plugin code in a fixed first-party trust boundary; durable authority and custody remain host-owned. The cost
-is strict compatibility, two approvals, private bundles and leases, and conservative uncertainty handling. The
-companion fixes schemas, limits, transitions, endpoint rules, and vectors. V1 excludes confidential dynamic
-registration, device/password grants, token exchange, passthrough, remote revocation, account sync, private
-endpoints, and same-Run continuation.
+OAuth gives typed and MCP tools explicit reconnect and consistent recovery. Fixed first-party plugins
+own protocol mechanics; the host owns durable authority and custody. Strict compatibility, two approvals,
+private bundles/leases and conservative uncertainty are the cost. The companion fixes schemas, limits,
+transitions, endpoints and vectors. V1 excludes confidential dynamic registration, device/password grants,
+token exchange, passthrough, remote revocation, account sync, private endpoints and same-Run continuation.

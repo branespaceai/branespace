@@ -1,6 +1,6 @@
 import { Badge, Button, Icon, Select, type IconName } from "@brane-uikit";
 import { Show } from "solid-js";
-import type { BrowserBindingInventoryItem, BrowserPairingTarget } from "../../../bridge/authority/browserBindingClient";
+import type { BrowserBindingInventoryItem, BrowserPairingTarget } from "../../../bridge/governance/authority/browserBindingClient";
 import { UiKeyValueTable, UiTooltip } from "../../ui/UiPrimitives";
 
 export const PAIRING_TARGETS: { value: BrowserPairingTarget; label: string }[] = [

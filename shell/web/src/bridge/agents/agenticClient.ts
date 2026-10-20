@@ -18,7 +18,7 @@ import type {
   ModelOnlyRunAuthorityInput,
   ModelOptionCatalog,
 } from "../../contracts/agents/agentic";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import {
   type UnsignedWebShellPresenterProof,
   type WebShellPresenterProof,

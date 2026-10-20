@@ -1,9 +1,9 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";
-import type { PermissionPromptabilityResponse } from "../../contracts/permissions/permissionPromptability";
-import type { PermissionRecoveryResponse } from "../../contracts/permissions/permissionRecovery";
+import type { TrustedCommandOperations } from "../../bridge/governance/authority/trustedShellSession";
+import type { PermissionPromptabilityResponse } from "../../contracts/governance/permissions/permissionPromptability";
+import type { PermissionRecoveryResponse } from "../../contracts/governance/permissions/permissionRecovery";
 import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
 
 const fetchPromptability = vi.fn<TrustedCommandOperations["fetchPermissionPromptability"]>();

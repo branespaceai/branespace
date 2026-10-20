@@ -19,9 +19,9 @@ import {
 } from "../../../contracts/relevance/spatial";
 import { SpatialRecordNeighborhood } from "./neighborhood";
 import type { SpatialModuleOptions } from "../workspace/options";
-import { SpatialNeighborhoodController } from "../../agentic/semantic/neighborhood";
-import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../../agentic/semantic/candidates";
-import { sessionFixture, neighborhoodFixture, requestFixture, flushPromises } from "../../agentic/semantic/testFixtures";
+import { SpatialNeighborhoodController } from "../../agentic/semantic/neighborhood/neighborhood";
+import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../../agentic/semantic/projection/candidates";
+import { sessionFixture, neighborhoodFixture, requestFixture, flushPromises } from "../../agentic/semantic/projection/testFixtures";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

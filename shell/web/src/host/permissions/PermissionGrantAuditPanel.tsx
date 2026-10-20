@@ -2,12 +2,12 @@ import { Button } from "@brane-uikit";
 import { For, Show, createSignal, onMount } from "solid-js";
 
 import { ApiClientError } from "../../bridge/transport/apiClient";
-import { fetchPermissionGrantAudit } from "../../bridge/permissions/permissionGrantAuditClient";
+import { fetchPermissionGrantAudit } from "../../bridge/governance/permissions/permissionGrantAuditClient";
 import type {
   InvalidPermissionGrantAuditEntry,
   PermissionGrantAuditEntry,
   PermissionGrantAuditResponse,
-} from "../../contracts/permissions/permissionGrantAudit";
+} from "../../contracts/governance/permissions/permissionGrantAudit";
 import { UiLoadingIndicator } from "../ui/UiPrimitives";
 
 export function PermissionGrantAuditPanel() {

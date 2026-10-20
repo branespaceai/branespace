@@ -13,12 +13,12 @@ import {
 import { ApiClientError } from "../../bridge/transport/apiClient";
 import { fetchKernelStatus } from "../../bridge/operational/statusClient";
 import { restartBranespace } from "../../bridge/operational/runtimeRestartClient";
-import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";
+import type { TrustedCommandOperations } from "../../bridge/governance/authority/trustedShellSession";
 import {
   createStableShellAuthorityController,
   type ShellAuthorityRecoveryGuidance,
   type ShellAuthorityState,
-} from "../../bridge/authority/stableShellAuthority";
+} from "../../bridge/governance/authority/stableShellAuthority";
 import type { ShellBootstrapResult } from "../../bootstrap/trustedShellBootstrap";
 import { createRunControlsState } from "../../bootstrap/runControlsState";
 import type {

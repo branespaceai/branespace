@@ -100,17 +100,14 @@ and effect discipline remain; the exact companion fixes overlay and lineage.
 
 ### Explicit temporary debugger capture
 
-The local operator may enable bounded process-memory capture for one exact Profile
-revision. Future model callbacks, including a matching active Run, may passively copy
-validated portable request material independently of execution custody. This exception
-does not persist payloads or change content-free audit, package bytes, worker protocols,
-permissions, currentness, dispatch, settlement or replay rules. Copies expire or clear;
-shutdown/restart loses them. Capture failure never changes execution. A copy is a prepared request,
-not proof of transmission or success. Credentials, native wire data and artifact bytes
-are excluded; ordinary captured text may contain private user content. Owner-validated
-facts support generic graph inspection; architectural layers are not causal edges and
-unknown contributor origins stay unknown. Temporary disclosure/memory cost buys honest
-inspection; implicit or durable tracing is excluded.
+The local operator may enable bounded process-memory capture for one exact Profile revision.
+Future model callbacks, including a matching active Run, may passively copy validated portable requests
+independently of execution custody. Payloads never persist; content-free audit, package bytes, worker
+protocols, permissions, currentness, dispatch, settlement and replay stay unchanged. Copies expire, clear
+or vanish on shutdown/restart; capture failure cannot affect execution. Copies prove preparation only.
+Credentials, native wire data and artifact bytes are excluded; ordinary captured text may be private.
+Owner-validated facts support generic graph inspection: layers are not causal edges; unknown origins
+stay unknown. Temporary disclosure and memory cost buy inspection; implicit and durable tracing are excluded.
 
 ### Exact material acquired during a Run
 
@@ -130,12 +127,11 @@ and acquired inputs share eight versions/16 MiB per Run. Engines get references 
 metadata, never storage access. Unknown dispatch or settlement stops without replay.
 Later reuse needs exact selection/current disclosure; historical selection digests and grants remain immutable.
 
-Existing computer, artifact, model and Run owners supply this acquisition boundary.
-Workspace scanning, stdout reinterpretation, model-provider filesystem access and
-a general content-source registry are rejected; other sources need independently
-admitted contracts. Two reviews and custody cost replace coupling or implicit egress.
-The 2026-09-26/27 architecture review retains the existing owner and companion,
-confines mechanical detail there and sets the amended ADR review ceiling at 450 lines.
+Acquisition uses the existing computer, artifact, model and Run owners. Workspace scans, stdout
+reinterpretation, model-provider filesystem access and a general content-source registry are rejected;
+other sources need independently admitted contracts. Two reviews and custody replace coupling or
+implicit egress. The 2026-09-26/27 review retains this owner and companion, confines mechanics there,
+and sets the amended ADR review ceiling at 450 lines.
 
 ### Prepared configuration and change-driven validity
 
@@ -433,11 +429,10 @@ and duplicate-free identities. Incomplete pagination is unsealable. Catalog chan
 never hot-adds tools or proves remote schema immutability. Arguments are approved against the exact observed
 definition.
 
-Plugin API leaves/extensions retain closed exports without ambient Core service, storage,
-registry or transport access. ADR-117's outer schema language is
-unchanged. V1 excludes stdio/private-network MCP, arbitrary execution, parallel calls, server-initiated
-callbacks, resources/prompts/sampling/elicitation, inferred idempotency, and same-Run OAuth pause/resume.
-Test-only loopback transport grants no production eligibility.
+Plugin API leaves/extensions have closed exports, with no ambient Core service, storage, registry or
+transport access. ADR-117's outer schema language is unchanged. V1 excludes stdio/private-network MCP,
+arbitrary execution, parallel calls, server-initiated callbacks, resources/prompts/sampling/elicitation,
+inferred idempotency and same-Run OAuth pause/resume. Test-only loopback grants no production eligibility.
 
 ## Alternatives Considered
 

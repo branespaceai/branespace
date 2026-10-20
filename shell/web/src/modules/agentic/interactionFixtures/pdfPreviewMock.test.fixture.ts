@@ -2,6 +2,6 @@ import { vi } from "vitest";
 const pdfPreviewMocks = vi.hoisted(() => ({
   openLocalPdfPreview: vi.fn(),
 }));
-vi.mock("../artifacts/pdfPreview", () => pdfPreviewMocks);
+vi.mock("../artifacts/presentation/pdfPreview", () => pdfPreviewMocks);
 
 export { pdfPreviewMocks };

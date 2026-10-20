@@ -1,7 +1,7 @@
 import type { RoutingConversationOperations, RoutingSubmission } from "../../../contracts/routing/routingRuns";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import { FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
-import type { ArtifactCompositionController } from "../artifacts/composition";
+import type { ArtifactCompositionController } from "../artifacts/composition/composition";
 import type { FunctionToolRunControls } from "../functionTools/functionToolControls";
 import type { BoundedRequest } from "../lifecycle/requests";
 import type { SessionController } from "../sessions/session";

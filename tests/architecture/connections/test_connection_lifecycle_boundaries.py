@@ -830,7 +830,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         forbidden_imports = (
             "branespace.data_layer",
-            "branespace.kernel.services.settings",
+            "branespace.kernel.services.substrate.settings",
             "branespace.kernel.services.secrets",
             "branespace.kernel.services.capabilities.registry",
             "branespace.app.runtime.plugin_loader",

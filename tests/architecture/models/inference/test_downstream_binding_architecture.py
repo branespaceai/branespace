@@ -234,7 +234,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             "branespace.app.services.extensions.runtime",
             "branespace.data_layer",
             "branespace.kernel.services.capabilities",
-            "branespace.kernel.services.events",
+            "branespace.kernel.services.substrate.events",
         )
         forbidden_subsystem_symbols = (
             "ModelInference",

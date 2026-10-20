@@ -544,7 +544,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         forbidden_import_roots = (
             "branespace.kernel.ports.substrate.events",
             "branespace.kernel.ports.governance.permissions",
-            "branespace.kernel.services.events",
+            "branespace.kernel.services.substrate.events",
             "branespace.kernel.services.permissions.grants",
             "branespace.kernel.services.extensions.runtime",
             "branespace.app.services.governance.capabilities.invocations",

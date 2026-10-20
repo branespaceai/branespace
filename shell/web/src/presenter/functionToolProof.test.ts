@@ -2,7 +2,7 @@
 
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { WebShellPresenterSessionMetadata } from "../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../contracts/governance/authority/shellAuthority";
 import { canonicalJsonV1Bytes } from "./canonicalJson";
 import {
   deriveToolPresenterKey,

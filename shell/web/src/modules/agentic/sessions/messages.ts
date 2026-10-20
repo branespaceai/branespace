@@ -4,11 +4,11 @@ import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { feedbackNotice } from "../../../host/ui/feedbackNotice";
 import { element } from "../workspace/view";
 import { renderRichMarkdown } from "../workspace/markdown";
-import { artifactPreviewKind, attachmentTypeLabel, humanFileSize } from "../artifacts/attachments";
+import { artifactPreviewKind, attachmentTypeLabel, humanFileSize } from "../artifacts/composition/attachments";
 import type { AgentSessionActivityDisclosureState } from "./presentation";
 import type { FunctionToolActivityElements } from "../functionTools/functionToolReceipts";
 import { outcomeClass } from "../workspace/feedback";
-import { spatialMessageSummary } from "../semantic/items";
+import { spatialMessageSummary } from "../semantic/projection/items";
 
 
 const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> = {

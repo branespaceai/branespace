@@ -1,5 +1,5 @@
 import type { OAuthAuthorizationStatus, OAuthClientSetupView, OAuthConnectionOperations, OAuthReview, OAuthTarget } from "../../contracts/connections/oauthConnections";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { parseOAuthSetup } from "./oauthSetupResponses";
 import {

@@ -19,7 +19,9 @@ class RuntimeRestartBoundaryTests(unittest.TestCase):
                 self.assertIn("2026-10-04", (ROOT / path).read_text())
 
     def test_restart_is_not_in_plugin_agent_or_ordinary_shell_command_contracts(self):
-        source = (ROOT / "shell/web/src/bridge/authority/trustedShellSession.ts").read_text()
+        source = (
+            ROOT / "shell/web/src/bridge/governance/authority/trustedShellSession.ts"
+        ).read_text()
         ordinary = source.split("export interface TrustedCommandOperations", 1)[1].split(
             "export interface TrustedShellSession", 1
         )[0]

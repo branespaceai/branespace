@@ -9,7 +9,7 @@ import type {
 import {
   managedRuntimeSubjectVerified,
   managedRuntimeVerificationSubject,
-} from "../../../bridge/authority/managedRuntimeVerification";
+} from "../../../bridge/governance/authority/managedRuntimeVerification";
 
 export function pluginRuntimeReconciliationVerified(
   inventory: PluginInventory | undefined,

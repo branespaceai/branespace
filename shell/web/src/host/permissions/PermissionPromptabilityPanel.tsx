@@ -2,9 +2,9 @@ import { Button } from "@brane-uikit";
 import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 
 import { ApiClientError } from "../../bridge/transport/apiClient";
-import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";
-import type { PermissionPromptabilityResponse } from "../../contracts/permissions/permissionPromptability";
-import type { PermissionRecoveryResponse } from "../../contracts/permissions/permissionRecovery";
+import type { TrustedCommandOperations } from "../../bridge/governance/authority/trustedShellSession";
+import type { PermissionPromptabilityResponse } from "../../contracts/governance/permissions/permissionPromptability";
+import type { PermissionRecoveryResponse } from "../../contracts/governance/permissions/permissionRecovery";
 import { UiLoadingIndicator } from "../ui/UiPrimitives";
 interface PermissionPromptabilityPanelProps {
   commands: TrustedCommandOperations | undefined;

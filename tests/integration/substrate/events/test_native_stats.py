@@ -46,8 +46,11 @@ from branespace.kernel.domain.substrate.native_stats import (
     validate_native_metrics,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus
-from branespace.kernel.services.events.native_stats import InvocationNativeStats
-from branespace.kernel.services.events.token_usage import agent_run_token_usage, token_usage_summary
+from branespace.kernel.services.substrate.events.native_stats import InvocationNativeStats
+from branespace.kernel.services.substrate.events.token_usage import (
+    agent_run_token_usage,
+    token_usage_summary,
+)
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService

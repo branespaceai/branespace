@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { BrowserBindingStore } from "../../browserBindings/browserBindingStore";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
-import type { TrustedShellSession } from "../authority/trustedShellSession";
-import { renewBrowserBinding } from "../authority/browserBindingClient";
+import type { TrustedShellSession } from "../governance/authority/trustedShellSession";
+import { renewBrowserBinding } from "../governance/authority/browserBindingClient";
 import { ApiClientError } from "../transport/apiClient";
 import { restartBranespace } from "./runtimeRestartClient";
 import { createRuntimeRestartRequest, RUNTIME_RESTART_UNAVAILABLE } from "./runtimeRestartRequest";
 
-vi.mock("../authority/browserBindingClient", () => ({ renewBrowserBinding: vi.fn() }));
+vi.mock("../governance/authority/browserBindingClient", () => ({ renewBrowserBinding: vi.fn() }));
 const renew = vi.mocked(renewBrowserBinding);
 const store = { load: vi.fn(async () => ({ state: "active", bindingId: "binding" })) } as unknown as BrowserBindingStore;
 

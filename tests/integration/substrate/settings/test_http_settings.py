@@ -19,7 +19,7 @@ from branespace.data_layer.sqlite.substrate.settings.store import SQLiteSettings
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.settings import Setting
-from branespace.kernel.services.settings.service import SettingsService
+from branespace.kernel.services.substrate.settings.service import SettingsService
 from tests.integration.substrate.settings.test_selected_settings_inspection import settings_client
 
 

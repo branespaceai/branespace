@@ -6,7 +6,7 @@ import {
   test,
   vi,
 } from "vitest";
-import { ManagedRuntimeGenerationUnchangedError, ManagedRuntimeHoldUnavailableError, ManagedRuntimeReconciliationPendingError } from "../../../bridge/authority/stableShellAuthority";
+import { ManagedRuntimeGenerationUnchangedError, ManagedRuntimeHoldUnavailableError, ManagedRuntimeReconciliationPendingError } from "../../../bridge/governance/authority/stableShellAuthority";
 import type { ManagedRuntimeReconciler, PluginLifecycleMutationResult, PluginLifecycleOperations } from "../../../contracts/plugins/pluginLifecycle";
 import type { PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 import { fetchPluginInventory } from "../../../bridge/plugins/pluginSystemClient";

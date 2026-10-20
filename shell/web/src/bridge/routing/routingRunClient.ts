@@ -1,7 +1,7 @@
 import type { AgentSessionTurnSubmissionOutcome } from "../../contracts/agents/agentic";
 import type { FunctionToolRunSelection } from "../../contracts/functionTools/functionToolRuns";
 import type { RoutingConversationOperations, RoutingSubmission } from "../../contracts/routing/routingRuns";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { buildRoutingTurnRequest } from "./routingRunRequests";

@@ -1,5 +1,5 @@
 import { RoutingProfileMutationError, RoutingProfileReviewError, type RoutingProfileOperations, type RoutingProfileWrite } from "../../contracts/routing/routingProfiles";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { parseRoutingAuthorization, parseRoutingCandidate, parseRoutingChoices, parseRoutingProfile, parseRoutingProfileMutation, parseRoutingProfilePage, parseRoutingReview } from "./routingProfileProjections";

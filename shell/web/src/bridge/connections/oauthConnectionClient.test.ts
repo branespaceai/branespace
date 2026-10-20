@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { createOAuthConnectionOperations, parseOAuthAuthorization } from "./oauthConnectionClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import { parseOAuthSetup } from "./oauthSetupResponses";
 import { postJson } from "../transport/apiClient";
 

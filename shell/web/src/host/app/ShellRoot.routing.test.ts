@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ShellAuthorityRecoveryError,
   type ShellAuthorityRecovery,
-} from "../../bridge/authority/browserBindingRecovery";
+} from "../../bridge/governance/authority/browserBindingRecovery";
 import type {
   ManagedRuntimeMutationOutcome,
   ManagedRuntimeReconciler,

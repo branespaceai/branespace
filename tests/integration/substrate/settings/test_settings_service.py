@@ -10,7 +10,7 @@ from branespace.kernel.domain.substrate.settings import (
     Setting,
     SettingsValidationError,
 )
-from branespace.kernel.services.settings.service import SettingsService
+from branespace.kernel.services.substrate.settings.service import SettingsService
 
 
 class SettingsServiceTests(unittest.TestCase):

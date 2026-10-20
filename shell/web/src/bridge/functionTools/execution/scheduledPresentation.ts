@@ -1,8 +1,8 @@
 /** Host-private per-occurrence credentials. Views receive neither keys nor an invoker. */
-import type { WebShellPresenterSessionMetadata } from "../../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../../contracts/governance/authority/shellAuthority";
 import { deriveToolPresenterKey, parseToolPresenterDescriptor, type ToolPresenterDescriptor } from "../../../presenter/functionToolProof";
 import { signWebShellPresenterProof, type UnsignedWebShellPresenterProof } from "../../../presenter/presenterProof";
-import { parseWebShellPresenterSession } from "../../authority/shellAuthorityClient";
+import { parseWebShellPresenterSession } from "../../governance/authority/shellAuthorityClient";
 import { parseAgentSessionTurnSubmission } from "../../agents/agentSessionProjections";
 import { requireExactRecord, requireRecord } from "../../agents/agenticProjectionValidation";
 import { capturedFunctionToolLimits } from "./queuedFunctionToolTurn";

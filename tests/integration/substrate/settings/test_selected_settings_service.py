@@ -10,7 +10,7 @@ from branespace.kernel.domain.substrate.settings import (
     SettingsValidationError,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.kernel.services.settings.service import SettingsService
+from branespace.kernel.services.substrate.settings.service import SettingsService
 from tests.integration.substrate.persistence import test_runtime_storage as storage
 from tests.integration.substrate.settings.test_selected_settings_inspection import settings_client
 

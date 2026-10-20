@@ -1,5 +1,5 @@
 import type { AgentSessionActivity, AgentSessionLiveActivity, AgentSessionLiveActivityItem, AgentSessionView } from "../../../contracts/agents/agentic";
-import type { ArtifactCompositionController } from "../artifacts/composition";
+import type { ArtifactCompositionController } from "../artifacts/composition/composition";
 import type { FunctionToolRunControls } from "../functionTools/functionToolControls";
 import type { FunctionToolReceiptControls } from "../functionTools/functionToolReceipts";
 import type { WorkspaceElements } from "../workspace/view";

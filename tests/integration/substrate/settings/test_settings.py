@@ -23,7 +23,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
     TransactionError,
 )
 from branespace.kernel.domain.substrate.settings import SettingsValidationError
-from branespace.kernel.services.settings.service import SettingsService
+from branespace.kernel.services.substrate.settings.service import SettingsService
 
 
 class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):

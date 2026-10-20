@@ -4,7 +4,7 @@ import {
   test,
   vi,
 } from "vitest";
-import { redeemShellAuthorityHandoff, redeemWebShellPresenterHandoff } from "../bridge/authority/shellAuthorityClient";
+import { redeemShellAuthorityHandoff, redeemWebShellPresenterHandoff } from "../bridge/governance/authority/shellAuthorityClient";
 import { ApiClientError } from "../bridge/transport/apiClient";
 import type { PendingBrowserBindingRecord } from "../browserBindings/browserBindingStore";
 import { createPendingBrowserBinding } from "../browserBindings/browserBindingStore";

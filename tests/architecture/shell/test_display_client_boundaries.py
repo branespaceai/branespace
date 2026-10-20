@@ -20,15 +20,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         sources = shell_web_source_map()
         decision_allowed_files = (
-            "bridge/permissions/permissionDecisionClient.ts",
-            "contracts/permissions/permissionDecision.ts",
+            "bridge/governance/permissions/permissionDecisionClient.ts",
+            "contracts/governance/permissions/permissionDecision.ts",
             "host/permissions/PermissionDecisionPanel.tsx",
             "host/app/ShellRoot.tsx",
             "styles/chrome/diagnostics.css",
         )
         decision_guarded_files = (
-            "bridge/permissions/permissionDecisionClient.ts",
-            "contracts/permissions/permissionDecision.ts",
+            "bridge/governance/permissions/permissionDecisionClient.ts",
+            "contracts/governance/permissions/permissionDecision.ts",
             "host/permissions/PermissionDecisionPanel.tsx",
             "styles/chrome/diagnostics.css",
         )
@@ -39,13 +39,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         decision_phrase_allowed_files = {
             "Permission decision": frozenset(decision_allowed_files),
             "permission decision response": frozenset(
-                {"contracts/permissions/permissionDecision.ts"}
+                {"contracts/governance/permissions/permissionDecision.ts"}
             ),
         }
         route_offenders = tuple(
             relative_path
             for relative_path in decision_route_files
-            if relative_path != "bridge/permissions/permissionDecisionClient.ts"
+            if relative_path != "bridge/governance/permissions/permissionDecisionClient.ts"
         )
         phrase_offenders = tuple(
             f"{relative_path} references {phrase}"
@@ -57,7 +57,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if relative_path not in allowed_files
         )
 
-        self.assertEqual(decision_route_files, ("bridge/permissions/permissionDecisionClient.ts",))
+        self.assertEqual(
+            decision_route_files, ("bridge/governance/permissions/permissionDecisionClient.ts",)
+        )
         self.assertEqual(route_offenders, ())
         self.assertEqual(phrase_offenders, ())
 
@@ -180,15 +182,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         sources = shell_web_source_map()
         audit_allowed_files = (
-            "bridge/permissions/permissionGrantAuditClient.ts",
-            "contracts/permissions/permissionGrantAudit.ts",
+            "bridge/governance/permissions/permissionGrantAuditClient.ts",
+            "contracts/governance/permissions/permissionGrantAudit.ts",
             "host/permissions/PermissionGrantAuditPanel.tsx",
             "host/app/ShellRoot.tsx",
             "styles/chrome/diagnostics.css",
         )
         audit_guarded_files = (
-            "bridge/permissions/permissionGrantAuditClient.ts",
-            "contracts/permissions/permissionGrantAudit.ts",
+            "bridge/governance/permissions/permissionGrantAuditClient.ts",
+            "contracts/governance/permissions/permissionGrantAudit.ts",
             "host/permissions/PermissionGrantAuditPanel.tsx",
             "styles/chrome/diagnostics.css",
         )
@@ -198,14 +200,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         audit_phrase_allowed_files = {
             "Permission audit": frozenset(audit_allowed_files),
-            "permission grant audit": frozenset({"contracts/permissions/permissionGrantAudit.ts"}),
-            "grant audit": frozenset({"contracts/permissions/permissionGrantAudit.ts"}),
-            "revoke audit": frozenset({"contracts/permissions/permissionGrantAudit.ts"}),
+            "permission grant audit": frozenset(
+                {"contracts/governance/permissions/permissionGrantAudit.ts"}
+            ),
+            "grant audit": frozenset({"contracts/governance/permissions/permissionGrantAudit.ts"}),
+            "revoke audit": frozenset({"contracts/governance/permissions/permissionGrantAudit.ts"}),
         }
         route_offenders = tuple(
             relative_path
             for relative_path in audit_route_files
-            if relative_path != "bridge/permissions/permissionGrantAuditClient.ts"
+            if relative_path != "bridge/governance/permissions/permissionGrantAuditClient.ts"
         )
         phrase_offenders = tuple(
             f"{relative_path} references {phrase}"
@@ -217,7 +221,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if relative_path not in allowed_files
         )
 
-        self.assertEqual(audit_route_files, ("bridge/permissions/permissionGrantAuditClient.ts",))
+        self.assertEqual(
+            audit_route_files, ("bridge/governance/permissions/permissionGrantAuditClient.ts",)
+        )
         self.assertEqual(route_offenders, ())
         self.assertEqual(phrase_offenders, ())
         shell_root_source = shell_web_required_source(sources, "host/app/ShellRoot.tsx")
@@ -340,11 +346,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "/api/v1/permission-grants/audit",
         )
 
-        self.assertEqual(audit_route_files, ("bridge/permissions/permissionGrantAuditClient.ts",))
+        self.assertEqual(
+            audit_route_files, ("bridge/governance/permissions/permissionGrantAuditClient.ts",)
+        )
 
         client_source = shell_web_required_source(
             sources,
-            "bridge/permissions/permissionGrantAuditClient.ts",
+            "bridge/governance/permissions/permissionGrantAuditClient.ts",
         )
         self.assertEqual(
             shell_web_function_option_names(client_source, "fetchPermissionGrantAudit"),
@@ -389,11 +397,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "/api/v1/permission-decisions/inspect",
         )
 
-        self.assertEqual(decision_route_files, ("bridge/permissions/permissionDecisionClient.ts",))
+        self.assertEqual(
+            decision_route_files, ("bridge/governance/permissions/permissionDecisionClient.ts",)
+        )
 
         client_source = shell_web_required_source(
             sources,
-            "bridge/permissions/permissionDecisionClient.ts",
+            "bridge/governance/permissions/permissionDecisionClient.ts",
         )
         self.assertEqual(
             shell_web_function_option_names(client_source, "fetchPermissionDecision"),
@@ -455,12 +465,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(
             promptability_route_files,
-            ("bridge/permissions/permissionPromptabilityClient.ts",),
+            ("bridge/governance/permissions/permissionPromptabilityClient.ts",),
         )
 
         client_source = shell_web_required_source(
             sources,
-            "bridge/permissions/permissionPromptabilityClient.ts",
+            "bridge/governance/permissions/permissionPromptabilityClient.ts",
         )
         self.assertIn("createPermissionPromptabilityOperations", client_source)
         self.assertIn("async fetchPermissionPromptability(", client_source)
@@ -500,7 +510,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         client_source = shell_web_required_source(
             sources,
-            "bridge/permissions/permissionRecoveryClient.ts",
+            "bridge/governance/permissions/permissionRecoveryClient.ts",
         )
         self.assertIn("createPermissionRecoveryOperations", client_source)
         self.assertIn("async recoverPermissionGate(", client_source)
@@ -580,8 +590,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         style_source = shell_web_required_source(sources, "styles/chrome/diagnostics.css")
         audit_sources = (
-            shell_web_required_source(sources, "bridge/permissions/permissionGrantAuditClient.ts")
-            + shell_web_required_source(sources, "contracts/permissions/permissionGrantAudit.ts")
+            shell_web_required_source(
+                sources, "bridge/governance/permissions/permissionGrantAuditClient.ts"
+            )
+            + shell_web_required_source(
+                sources, "contracts/governance/permissions/permissionGrantAudit.ts"
+            )
             + panel_source
         )
 
@@ -637,8 +651,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         style_source = shell_web_required_source(sources, "styles/chrome/diagnostics.css")
         decision_sources = (
-            shell_web_required_source(sources, "bridge/permissions/permissionDecisionClient.ts")
-            + shell_web_required_source(sources, "contracts/permissions/permissionDecision.ts")
+            shell_web_required_source(
+                sources, "bridge/governance/permissions/permissionDecisionClient.ts"
+            )
+            + shell_web_required_source(
+                sources, "contracts/governance/permissions/permissionDecision.ts"
+            )
             + panel_source
         )
 

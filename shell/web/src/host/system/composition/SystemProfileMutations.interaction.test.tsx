@@ -5,7 +5,7 @@ import {
   test,
   vi,
 } from "vitest";
-import { ManagedRuntimeReconciliationPendingError } from "../../../bridge/authority/stableShellAuthority";
+import { ManagedRuntimeReconciliationPendingError } from "../../../bridge/governance/authority/stableShellAuthority";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { AgenticHostOperations, ModelOptionCatalog } from "../../../contracts/agents/agentic";
 import type { OnboardingOperations } from "../../../contracts/onboarding/onboarding";

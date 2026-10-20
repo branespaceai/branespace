@@ -1,5 +1,5 @@
 import type { ResponseConstructionOperations } from "../../contracts/agents/responseConstruction";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import type { UnsignedWebShellPresenterProof } from "../../presenter/presenterProof";
 import { presenterTimestampForComparison } from "../../presenter/presenterTimestamp";
 import type { AgenticPresenterAuthority } from "./agenticClient";

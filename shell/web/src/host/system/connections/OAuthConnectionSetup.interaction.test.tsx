@@ -8,7 +8,7 @@ import { OAuthApprovalContent } from "./OAuthApprovalContent";
 import { createOAuthConnectionOperations } from "../../../bridge/connections/oauthConnectionClient";
 import { postJson } from "../../../bridge/transport/apiClient";
 import type { TrustedRouteClient } from "../../../bridge/transport/trustedRouteClient";
-import type { WebShellPresenterSessionMetadata } from "../../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../../contracts/governance/authority/shellAuthority";
 
 const CONNECTION = `conn_${"a".repeat(32)}`;
 const OTHER = `conn_${"b".repeat(32)}`;

@@ -208,7 +208,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     "Permissions needing approval",
                 ):
                     source = source.replace(exact_control, "")
-            if relative_path == "contracts/permissions/permissionGrantAudit.ts":
+            if relative_path == "contracts/governance/permissions/permissionGrantAudit.ts":
                 for diagnostic in allowed_permission_grant_audit_diagnostics:
                     source = re.sub(
                         re.escape(diagnostic),
@@ -231,6 +231,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         "",
                         source,
                     )
+            if relative_path == "host/permissions/SystemRelevancePermissionsPanel.tsx":
+                # A danger style is not a generic permission-control label.
+                # The exact route/maintenance actions retain their typed owner.
+                source = source.replace("relevance-permission-action--danger", "")
             if relative_path == "host/pluginViews/PluginWorkspaceView.tsx":
                 # ADR-149 deliberately presents a user-initiated retry of one
                 # outcome-unknown logical forget. This is not permission-prompt
@@ -254,7 +258,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 and symbol in {"PermissionRecovery", "permissionRecovery"}
             )
             if not (
-                relative_path == "bridge/permissions/permissionRecoveryClient.ts"
+                relative_path == "bridge/governance/permissions/permissionRecoveryClient.ts"
                 and symbol
                 in {
                     "/api/v1/permission-recovery",
@@ -302,7 +306,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
             if symbol in source
             if not (
-                relative_path == "bridge/permissions/permissionRecoveryClient.ts"
+                relative_path == "bridge/governance/permissions/permissionRecoveryClient.ts"
                 and symbol
                 in {
                     "/api/v1/permission-recovery",
@@ -352,7 +356,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("connectionTypeId: props.connection.connectionTypeId", form)
         self.assertIn("requirementName: props.requirement.name", form)
         self.assertIn("fetchActivatedSettingsCatalog", host)
-        self.assertIn("secretRequirements", host)
+        dialog = shell_web_required_source(sources, "host/system/modules/ModuleSettingsDialog.tsx")
+        self.assertIn("connections={connections()}", host)
+        self.assertIn("connection.secretRequirements.filter(item => item.required)", dialog)
+        self.assertIn("ModuleCredentialForm connection={item.connection}", dialog)
         self.assertIn("configureDefaultConnectionCredential", form)
         self.assertIn('type="password"', form)
         self.assertNotIn("replacePluginSettings", form)
@@ -390,7 +397,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(
             promptability_route_files,
-            ("bridge/permissions/permissionPromptabilityClient.ts",),
+            ("bridge/governance/permissions/permissionPromptabilityClient.ts",),
         )
         self.assertEqual(promptability_reference_offenders, ())
 
@@ -484,7 +491,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             WEB_SHELL_PERMISSION_RECOVERY_ROUTE,
         )
-        self.assertEqual(route_files, ("bridge/permissions/permissionRecoveryClient.ts",))
+        self.assertEqual(
+            route_files, ("bridge/governance/permissions/permissionRecoveryClient.ts",)
+        )
 
         allowed_files = ADR_040_WEB_SHELL_RECOVERY_FILES
         recovery_symbols = (
@@ -523,6 +532,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [],
         )
 
+        path = "host/permissions/SystemRelevancePermissionsPanel.tsx"
+        for addition in (
+            "\ngrantPermission(request);",
+            '\n<button onClick={() => prompt("approve permission")}>Review</button>',
+            '\nconst route = "/api/v1/permission-prompts";',
+        ):
+            with (
+                self.subTest(addition=addition),
+                patch(
+                    __name__ + ".shell_web_source_map",
+                    return_value={
+                        **sources,
+                        path: sources[path] + addition,
+                    },
+                ),
+                self.assertRaises(AssertionError),
+            ):
+                self.test_web_shell_does_not_expose_permission_prompt_or_recovery_controls()
+
     def test_web_shell_runtime_and_interaction_dependencies_are_bounded(self) -> None:
         package_config = shell_web_package_json()
         scripts = package_config.get("scripts")
@@ -542,6 +570,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             dependencies,
             {
+                "@kobalte/core": "0.13.14",
                 "dompurify": "3.4.14",
                 "highlight.js": "11.12.0",
                 "katex": "0.18.4",
@@ -605,7 +634,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         required_snippets = (
             'import { render } from "solid-js/web";',
             'from "vitest"',
-            'import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";',
+            'import type { TrustedCommandOperations } from "../../bridge/governance/authority/trustedShellSession";',
             "<PermissionPromptabilityPanel",
             "commands={commands}",
             "commands={undefined}",
@@ -699,11 +728,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("Permission promptability", panel_source)
         self.assertIn("Refresh", panel_source)
         self.assertIn(
-            'import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";',
+            'import type { TrustedCommandOperations } from "../../bridge/governance/authority/trustedShellSession";',
             panel_source,
         )
         self.assertIn(
-            'import type { PermissionRecoveryResponse } from "../../contracts/permissions/permissionRecovery";',
+            "import type { PermissionRecoveryResponse } from "
+            '"../../contracts/governance/permissions/permissionRecovery";',
             panel_source,
         )
         recovery_available_match = re.search(

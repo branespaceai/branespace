@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { validateNeighborhood, validateProviderBodies, validateTurnFacts } from "./validation";
-import { neighborhoodFixture } from "../../agentic/semantic/testFixtures";
+import { neighborhoodFixture } from "../../agentic/semantic/projection/testFixtures";
 
 const fact = {
   turnId: "turn",

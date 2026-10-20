@@ -20,6 +20,18 @@ from tests.support.architecture.web_shell import (
     shell_web_source_map,
 )
 
+# Exact explanations deny authority; altered copy and executable controls still reject.
+PERMISSION_EXPLANATIONS = {
+    "host/system/profiles/functionTools/FunctionToolCatalogPicker.tsx": (
+        "Loading a list does not select tools or grant permission to run them."
+    ),
+    "host/permissions/RelevancePermissionDetails.tsx": "Saving settings does not grant permission to index your data.",
+    "host/system/profiles/routing/RoutingProfileReview.tsx": "Saving does not grant permissions or send your message.",
+    "modules/agentic/profiles/preference.ts": (
+        "A browser-local picker preference, never a saved Profile or permission grant."
+    ),
+}
+
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_shell_authority_handoff_http_route_remains_thin(self) -> None:
@@ -54,11 +66,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         main_source = shell_web_required_source(sources, "bootstrap/main.tsx")
         bridge_source = shell_web_required_source(
             sources,
-            "bridge/authority/shellAuthorityClient.ts",
+            "bridge/governance/authority/shellAuthorityClient.ts",
         )
         session_source = shell_web_required_source(
             sources,
-            "bridge/authority/trustedShellSession.ts",
+            "bridge/governance/authority/trustedShellSession.ts",
         )
         reattachment_source = shell_web_required_source(
             sources,
@@ -197,9 +209,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 # ADR-162 registration/management bearer custody and the
                 # authenticated development-generation read in bootstrap.
                 "bootstrap/trustedShellBootstrap.ts",
-                "bridge/authority/browserBindingClient.ts",
-                "bridge/authority/shellAuthorityClient.ts",
-                "bridge/authority/trustedShellSession.ts",
+                "bridge/governance/authority/browserBindingClient.ts",
+                "bridge/governance/authority/shellAuthorityClient.ts",
+                "bridge/governance/authority/trustedShellSession.ts",
+                # ADR-175: distinct, temporary pre-Core setup authority.
+                "bridge/onboarding/storageSetupAuthority.ts",
             ),
         )
         self.assertEqual(
@@ -212,10 +226,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 # Fixed typed mutations retain their ADR-040 idempotency keys.
                 "bridge/connections/connectionClient.ts",
                 "bridge/connections/defaultConnectionCredentialClient.ts",
+                # ADR-159 exact computer-artifact approval and Run submission.
+                "bridge/functionTools/execution/computerArtifactApprovalClient.ts",
                 "bridge/functionTools/execution/functionToolRunClient.ts",
                 "bridge/memory/memoryRebuildClient.ts",
                 "bridge/onboarding/onboardingClient.ts",
                 "bridge/records/domainRecordClient.ts",
+                # ADR-171 durable router submission retains its original key.
+                "bridge/routing/routingRunClient.ts",
             ),
         )
         capability_client_source = shell_web_required_source(
@@ -478,11 +496,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_web_shell_does_not_expose_permission_gate_probe_controls(self) -> None:
         sources = shell_web_source_map()
-        permission_audit_client_path = "bridge/permissions/permissionGrantAuditClient.ts"
-        permission_audit_contract_path = "contracts/permissions/permissionGrantAudit.ts"
+        permission_audit_client_path = "bridge/governance/permissions/permissionGrantAuditClient.ts"
+        permission_audit_contract_path = "contracts/governance/permissions/permissionGrantAudit.ts"
         permission_audit_panel_path = "host/permissions/PermissionGrantAuditPanel.tsx"
-        permission_decision_client_path = "bridge/permissions/permissionDecisionClient.ts"
-        permission_decision_contract_path = "contracts/permissions/permissionDecision.ts"
+        permission_decision_client_path = (
+            "bridge/governance/permissions/permissionDecisionClient.ts"
+        )
+        permission_decision_contract_path = "contracts/governance/permissions/permissionDecision.ts"
         permission_decision_panel_path = "host/permissions/PermissionDecisionPanel.tsx"
         shell_root_path = "host/app/ShellRoot.tsx"
         forbidden_exact_symbols = (
@@ -697,15 +717,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         for symbol in forbidden_text_symbols:
             for relative_path in shell_web_files_containing_case_insensitive(sources, symbol):
-                if (
-                    relative_path
-                    == "host/system/profiles/functionTools/FunctionToolCatalogPicker.tsx"
-                ):
-                    # ADR-159: catalog selection is not operation permission.
-                    remainder = sources[relative_path].replace(
-                        "Loading a list does not select tools or grant permission to run them.",
-                        "",
-                    )
+                if explanation := PERMISSION_EXPLANATIONS.get(relative_path):
+                    remainder = sources[relative_path].replace(explanation, "")
                     if symbol.casefold() not in remainder.casefold():
                         continue
                 if relative_path == permission_audit_contract_path and symbol == "permission grant":
@@ -734,18 +747,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_permission_probe_guard_allows_only_the_exact_catalog_explanation(self) -> None:
         sources = shell_web_source_map()
-        path = "host/system/profiles/functionTools/FunctionToolCatalogPicker.tsx"
-        original = sources[path]
-        notice = "Loading a list does not select tools or grant permission to run them."
-        self.assertIn(notice, original)
-        for changed in (
-            original.replace(notice, "Loading a list will grant permission to run them."),
-            original + "\ngrantPermission(request);",
-            original + '\nconst route = "/api/v1/permission-grants";',
-        ):
-            with (
-                self.subTest(change=changed[-80:]),
-                patch(__name__ + ".shell_web_source_map", return_value={**sources, path: changed}),
-                self.assertRaises(AssertionError),
+        for path, notice in PERMISSION_EXPLANATIONS.items():
+            original = sources[path]
+            self.assertIn(notice, original)
+            for changed in (
+                original.replace(notice, "Grant permission without review."),
+                original + "\ngrantPermission(request);",
+                original + '\nconst route = "/api/v1/permission-grants";',
             ):
-                self.test_web_shell_does_not_expose_permission_gate_probe_controls()
+                with (
+                    self.subTest(path=path, change=changed[-80:]),
+                    patch(
+                        __name__ + ".shell_web_source_map", return_value={**sources, path: changed}
+                    ),
+                    self.assertRaises(AssertionError),
+                ):
+                    self.test_web_shell_does_not_expose_permission_gate_probe_controls()

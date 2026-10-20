@@ -12,7 +12,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
 )
-from branespace.kernel.services.settings.service import SettingsService
+from branespace.kernel.services.substrate.settings.service import SettingsService
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 COORDINATE = dict(scope_type="global", scope_id="owner", key="appearance")

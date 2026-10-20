@@ -1,4 +1,4 @@
-import { renewBrowserBinding } from "../authority/browserBindingClient";
+import { renewBrowserBinding } from "../governance/authority/browserBindingClient";
 import { createBrowserBindingStore, type BrowserBindingStore } from "../../browserBindings/browserBindingStore";
 import { ApiClientError } from "../transport/apiClient";
 import { RUNTIME_RESTART_UNAVAILABLE } from "./runtimeRestartRequest";

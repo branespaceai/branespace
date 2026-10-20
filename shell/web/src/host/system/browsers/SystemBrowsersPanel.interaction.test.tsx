@@ -5,7 +5,7 @@ import {
   BrowserBindingClientError,
   type BrowserBindingInventoryItem,
   type BrowserBindingOperations,
-} from "../../../bridge/authority/browserBindingClient";
+} from "../../../bridge/governance/authority/browserBindingClient";
 import { SystemBrowsersPanel } from "./SystemBrowsersPanel";
 
 const CURRENT_BINDING_ID = "10000000-0000-4000-8000-000000000001";

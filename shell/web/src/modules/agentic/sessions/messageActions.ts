@@ -1,7 +1,7 @@
 import type { AgentSessionTurn, AgentSessionView } from "../../../contracts/agents/agentic";
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
-import { setMessageActionState, writeClipboardText } from "../artifacts/browserActions";
+import { setMessageActionState, writeClipboardText } from "../artifacts/content/browserActions";
 interface MessageActionsOptions {
   readonly viewId: string;
   readonly sessionId: string;

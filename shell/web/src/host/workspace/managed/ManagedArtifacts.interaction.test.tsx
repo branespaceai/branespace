@@ -5,9 +5,9 @@ import { ManagedArtifacts } from "./ManagedArtifacts";
 import { ManagedConversationWorkspace } from "./ManagedConversationWorkspace";
 import { artifactJournal } from "./artifactJournal";
 import { button, context, deferred, disposers, id, mount, operations, turnId } from "./managedFixtures";
-import { downloadArtifactContent } from "../../../modules/agentic/artifacts/browserActions";
+import { downloadArtifactContent } from "../../../modules/agentic/artifacts/content/browserActions";
 
-vi.mock("../../../modules/agentic/artifacts/browserActions", () => ({ downloadArtifactContent: vi.fn() }));
+vi.mock("../../../modules/agentic/artifacts/content/browserActions", () => ({ downloadArtifactContent: vi.fn() }));
 const material = { artifact_id: id, version_id: turnId, content_object_id: "a".repeat(64), content_size_bytes: 7 };
 const file = () => new File(["private"], "private-name.txt", { type: "text/plain" });
 afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); localStorage.clear(); vi.clearAllMocks(); });

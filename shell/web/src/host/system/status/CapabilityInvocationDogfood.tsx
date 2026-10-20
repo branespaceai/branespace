@@ -2,7 +2,7 @@ import { Button } from "@brane-uikit";
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
 
 import { ApiClientError } from "../../../bridge/transport/apiClient";
-import type { TrustedCommandOperations } from "../../../bridge/authority/trustedShellSession";
+import type { TrustedCommandOperations } from "../../../bridge/governance/authority/trustedShellSession";
 import type {
   CapabilityInvocationPreflightResponse,
   CapabilityInvocationResponse,

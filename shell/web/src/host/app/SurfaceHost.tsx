@@ -31,8 +31,8 @@ import {
 import type { AgenticHostOperations } from "../../contracts/agents/agentic";
 import { agenticRuntimeOperations } from "../../bridge/agents/agenticClient";
 import type { CapabilityModelOptionsOperations } from "../ui/CapabilityModelSelector";
-import type { BrowserBindingOperations } from "../../bridge/authority/browserBindingClient";
-import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";
+import type { BrowserBindingOperations } from "../../bridge/governance/authority/browserBindingClient";
+import type { TrustedCommandOperations } from "../../bridge/governance/authority/trustedShellSession";
 import type { DomainRecordOperations } from "../../contracts/records/domainRecords";
 import type { SpatialSemanticRecordOperations } from "../../contracts/relevance/spatial";
 import type { BundledSystemModuleRegistration } from "../../composition/systemModules";

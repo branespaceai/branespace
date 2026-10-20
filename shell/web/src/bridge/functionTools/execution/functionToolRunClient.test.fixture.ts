@@ -7,7 +7,7 @@ import {
   TEXT_FUNCTION_TOOLS,
 } from "../../../contracts/functionTools/functionTools";
 import { TOOL_SESSION_SCHEMA } from "../../../presenter/functionToolProof";
-import { createTrustedShellSession } from "../../authority/trustedShellSession";
+import { createTrustedShellSession } from "../../governance/authority/trustedShellSession";
 import { ApiClientError } from "../../transport/apiClient";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 import { createFunctionToolConversationHost } from "./functionToolRunClient";

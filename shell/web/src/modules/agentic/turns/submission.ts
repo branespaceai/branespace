@@ -2,7 +2,7 @@ import { FunctionToolProfileToolsChangedError } from "../../../contracts/functio
 import type { RunRequestControls, RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { AgenticViewOperations, AgentSessionTurn, AgentSessionTurnSubmissionOutcome, AgentSessionView } from "../../../contracts/agents/agentic";
 import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
-import type { ArtifactCompositionController } from "../artifacts/composition";
+import type { ArtifactCompositionController } from "../artifacts/composition/composition";
 import type { ProfileSelectionController } from "../profiles/selection";
 import { profileSupportsSequentialRun, type SelectableSequentialProfile } from "../profiles/catalog";
 import type { FunctionToolRunControls } from "../functionTools/functionToolControls";

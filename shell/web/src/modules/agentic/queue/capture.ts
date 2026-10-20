@@ -1,7 +1,7 @@
 import type { PendingInputCommand } from "../../../contracts/agents/pendingInputs";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import { FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
-import type { ArtifactCompositionController } from "../artifacts/composition";
+import type { ArtifactCompositionController } from "../artifacts/composition/composition";
 import type { ProfileSelectionController } from "../profiles/selection";
 import { waitForRunControls } from "../turns/submission";
 

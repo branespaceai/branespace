@@ -1,5 +1,5 @@
 import type { ScheduleProfile, SchedulerOperations, SchedulerSnapshot } from "../../contracts/agents/scheduling";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createFunctionToolProfileOperations } from "../functionTools/profiles/functionToolClient";
 import { createRoutingProfileOperations } from "../routing/routingProfileClient";

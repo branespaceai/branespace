@@ -15,7 +15,7 @@ import type {
   PendingBrowserBindingRecord,
 } from "../browserBindings/browserBindingStore";
 
-import type { ManagedRuntimeVerificationSubject } from "../bridge/authority/managedRuntimeVerification";
+import type { ManagedRuntimeVerificationSubject } from "../bridge/governance/authority/managedRuntimeVerification";
 
 import { createPendingBrowserBinding } from "../browserBindings/browserBindingStore";
 

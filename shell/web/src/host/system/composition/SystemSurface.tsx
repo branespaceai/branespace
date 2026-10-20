@@ -24,7 +24,7 @@ import {
   ManagedRuntimeGenerationUnchangedError,
   ManagedRuntimeHoldUnavailableError,
   ManagedRuntimeReconciliationPendingError,
-} from "../../../bridge/authority/stableShellAuthority";
+} from "../../../bridge/governance/authority/stableShellAuthority";
 import {
   fetchActivatedSettingsCatalog,
   fetchContractProfiles,
@@ -57,7 +57,7 @@ import type { FunctionToolProfileDetailsRequest } from "../../../contracts/funct
 import type { RunControlsOperations, RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import { systemErrorMessage } from "../settings/systemSettingsDraft";
 import { startRequestDeadline } from "../../../bridge/transport/apiClient";
-import type { BrowserBindingOperations } from "../../../bridge/authority/browserBindingClient";
+import type { BrowserBindingOperations } from "../../../bridge/governance/authority/browserBindingClient";
 import type { DomainRecordAuthorityOperations } from "../../../contracts/records/domainRecordAuthorities";
 import type {
   RelevanceAuthorizationFocus,

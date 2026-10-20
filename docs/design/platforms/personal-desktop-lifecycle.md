@@ -15190,3 +15190,63 @@ Focused validation at this checkpoint:
 These are overlapping focused runs, not an aggregate test count or release
 qualification. The five directory-size violations and the previously listed
 package-manager, integrated rehearsal and release-delivery work remain open.
+
+### Cohesive source layout and bounded CI corrections — 2026-10-20
+
+R&D scope: close the remaining default-CI source-layout violations and the last
+hosted Shell failure. Run `39425788421` at `1e003332af1ad2c61fa1745d1c07d70b0bfa336c`
+completed with **4,061 Shell tests passed, one failed and one skipped**. Three
+shards passed; the fourth retained only the profile-dialog focus assertion.
+Source policy still rejected the five oversized directories; the explicitly
+opt-in broad macOS job was skipped. This was ordinary private CI, not release
+qualification or publication.
+
+The closing Kobalte menu leaves its focus scope on the next zero-delay timer
+task, after its DOM and expanded flag disappear. The test now yields that task
+before focusing the dialog and attempting focus outside it. The immediate
+containment assertion remains. This changes no runtime timeout or dialog code.
+
+Existing services and Shell modules now have cohesive subdirectories: canonical
+events/settings under kernel services' `substrate`, authority/permissions under
+Shell `governance`, and artifact/semantic code under composition, projection,
+media and presentation owners. All 65 moves stay within their existing layers.
+A mechanical comparison of the 152 affected files against HEAD confirmed only
+path rebasing (Python AST comparison after import normalization; exact text for
+Shell files). No old Python service imports remain in the official plugins/web
+checkouts. No compatibility aliases, runtime dependencies or contracts were added.
+
+Focused checks exposed stale architecture assertions for the existing Kobalte
+dependency, credential rendering moved into `ModuleSettingsDialog`, ADR-175's
+separate setup transport, and ADR-159/171's exact mutation clients. Those checks
+now name their actual owners. Exact explanatory text and the relevance action's
+danger style are distinguished from generic permission controls. Mutation tests
+still reject altered grant promises, generic grant calls and forbidden routes.
+The instruction-selection test now reads its existing level-two companion
+heading; the SDK test reads the current amendment table. Neither companion changed.
+
+ADR-159/160 prose was shortened without changing accepted decisions, reciprocal
+metadata or companion bytes. Their existing limits remain; the documents are now
+449/298 lines. This is editorial maintenance, not an architecture amendment.
+
+Validation (overlapping focused runs; do not sum these counts):
+
+- `python -B tools/repository/architecture_guard.py --check`: passed, 7,333 source
+  files and 1,347 Git-owned directories; 477 existing size warnings remain.
+- Import/core boundary module: **44 passed** after allowing its disposable files.
+  The first sandboxed attempt could not create eight temporary repository fixtures.
+- Events/settings plus five Shell boundary modules and the two accepted-tools
+  ADR modules: **109 tests**, initially one stale idempotency-client inventory
+  failure. That assertion is corrected; the final invocation/model-input ADR
+  rerun passed **22 tests**. The three acquisition ADR cases also passed.
+- Relocated artifact/semantic/governance modules and profile wizard: **263 passed**.
+- Existing storage-setup, routing and declared-module clients: **75 passed**.
+  Computer-artifact approval client: **23 passed** in its exact test file.
+- Shell typecheck, Ruff check/format (5,983 Python files) and `git diff --check`:
+  passed. Ordinary test inventory remains **21,930 tests in 1,785 modules** with
+  unchanged IDs and lane hashes; no manifest rewrite was needed.
+
+Hosted confirmation of these changes is still pending at this checkpoint.
+Homebrew's supported lifecycle integration, full Windows/Chocolatey installation
+and update rehearsal, cross-platform integrated lifecycle checks and release
+signing/delivery automation remain open. Nothing here qualifies a release,
+repins another repository or publishes a production endpoint.

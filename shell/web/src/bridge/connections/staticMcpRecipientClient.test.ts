@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   createTrustedShellSession,
   type TrustedShellSession,
-} from "../authority/trustedShellSession";
+} from "../governance/authority/trustedShellSession";
 
 const SOURCE = "fixture.static_mcp";
 const CONNECTION = `conn_${"a".repeat(32)}`;

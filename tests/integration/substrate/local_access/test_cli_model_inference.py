@@ -138,7 +138,7 @@ class BranespaceCliTests(LocalCliTestCase):
             from datetime import UTC, datetime
 
             from branespace.app.runtime.storage.selection import select_core_storage
-            from branespace.kernel.services.events.token_usage import token_usage_summary
+            from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 
             summary = token_usage_summary(
                 select_core_storage(app_home).native_statistics_repository(),

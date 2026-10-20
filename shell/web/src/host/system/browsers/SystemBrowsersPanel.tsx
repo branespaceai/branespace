@@ -5,7 +5,7 @@ import {
   type BrowserBindingInventoryItem,
   type BrowserBindingOperations,
   type BrowserPairingTarget,
-} from "../../../bridge/authority/browserBindingClient";
+} from "../../../bridge/governance/authority/browserBindingClient";
 import { UiAlert, UiAsyncButton } from "../../ui/UiPrimitives";
 import {
   BrowserBindingFacts, BrowserBindingStatus, BrowserIconAction, PairingTargetSelect,

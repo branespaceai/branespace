@@ -5,7 +5,7 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
-from branespace.kernel.services.events.native_stats import InvocationNativeStats
+from branespace.kernel.services.substrate.events.native_stats import InvocationNativeStats
 
 
 def invocation_native_stats(

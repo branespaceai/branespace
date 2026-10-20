@@ -818,7 +818,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.kernel.services.capabilities.registry",
             "branespace.kernel.services.jobs",
             "branespace.kernel.services.permissions",
-            "branespace.kernel.services.settings",
+            "branespace.kernel.services.substrate.settings",
             "importlib",
             "runpy",
             "sqlite3",

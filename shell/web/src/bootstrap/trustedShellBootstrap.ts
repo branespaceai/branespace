@@ -1,13 +1,13 @@
-import { BrowserBindingClientError, registerBrowserBinding, renewBrowserBinding } from "../bridge/authority/browserBindingClient";
-import { createBrowserBindingRecovery, fullRestartRecoveryNotice, type ShellAuthorityRecovery } from "../bridge/authority/browserBindingRecovery";
-import { managedRuntimeSubjectVerified } from "../bridge/authority/managedRuntimeVerification";
+import { BrowserBindingClientError, registerBrowserBinding, renewBrowserBinding } from "../bridge/governance/authority/browserBindingClient";
+import { createBrowserBindingRecovery, fullRestartRecoveryNotice, type ShellAuthorityRecovery } from "../bridge/governance/authority/browserBindingRecovery";
+import { managedRuntimeSubjectVerified } from "../bridge/governance/authority/managedRuntimeVerification";
 import {
   redeemShellAuthorityHandoff,
   redeemShellSessionReattachment,
   redeemWebShellPresenterHandoff,
   registerShellSessionReattachment,
-} from "../bridge/authority/shellAuthorityClient";
-import { createTrustedShellSession, type TrustedShellSession } from "../bridge/authority/trustedShellSession";
+} from "../bridge/governance/authority/shellAuthorityClient";
+import { createTrustedShellSession, type TrustedShellSession } from "../bridge/governance/authority/trustedShellSession";
 import { parsePluginRuntime } from "../bridge/plugins/pluginRuntimeInventoryParser";
 import { fetchJson } from "../bridge/transport/apiClient";
 import {

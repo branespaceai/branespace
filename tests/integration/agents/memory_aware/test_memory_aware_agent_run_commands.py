@@ -383,7 +383,7 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
             from datetime import UTC, datetime
 
             from branespace.app.runtime.storage.selection import select_core_storage
-            from branespace.kernel.services.events.token_usage import token_usage_summary
+            from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 
             root = Path(tmpdir)
             with self._reporting_fixture(root) as joined:
@@ -622,7 +622,7 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
 
         from branespace.app.cli.main import main
         from branespace.app.runtime.storage.selection import select_core_storage
-        from branespace.kernel.services.events.token_usage import token_usage_summary
+        from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -669,7 +669,7 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
         )
         from branespace.kernel.domain.substrate.json_values import to_json_compatible
         from branespace.kernel.domain.substrate.status import KernelStatus
-        from branespace.kernel.services.events.token_usage import token_usage_summary
+        from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
         from branespace.surfaces.http.application.asgi import create_asgi_app
         from branespace.surfaces.http.application.services import HttpServices
         from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService

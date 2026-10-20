@@ -3,7 +3,7 @@ import { clearNode, element } from "../workspace/view";
 import type { WorkspaceElements } from "../workspace/view";
 import { renderSessionMessage, sessionRunFacts } from "./messages";
 import { outcomeClass } from "../workspace/feedback";
-import { boundedSpatialText } from "../semantic/items";
+import { boundedSpatialText } from "../semantic/projection/items";
 import type { FunctionToolActivityElements } from "../functionTools/functionToolReceipts";
 
 

@@ -7,9 +7,9 @@ import type {
 import { SpatialPresentationMedia } from "./presentationMedia";
 import type { SpatialMediaTarget } from "./types";
 import * as decoding from "./decoding";
-import { SpatialNeighborhoodController } from "../../agentic/semantic/neighborhood";
-import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../../agentic/semantic/candidates";
-import { sessionFixture, neighborhoodFixture, requestFixture, flushPromises } from "../../agentic/semantic/testFixtures";
+import { SpatialNeighborhoodController } from "../../agentic/semantic/neighborhood/neighborhood";
+import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../../agentic/semantic/projection/candidates";
+import { sessionFixture, neighborhoodFixture, requestFixture, flushPromises } from "../../agentic/semantic/projection/testFixtures";
 
 type Request = Parameters<AgenticSpatialSurfaceV3["resolveMessagePresentation"]>[0];
 

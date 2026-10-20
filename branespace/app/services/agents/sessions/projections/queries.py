@@ -58,7 +58,7 @@ from branespace.kernel.ports.agents.conversation_storage import (
 )
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.transactions import TransactionError
-from branespace.kernel.services.events.token_usage import agent_run_token_usage
+from branespace.kernel.services.substrate.events.token_usage import agent_run_token_usage
 
 from .acquired_artifacts import read_acquired_artifacts
 

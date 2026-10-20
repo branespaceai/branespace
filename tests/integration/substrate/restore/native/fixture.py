@@ -156,7 +156,7 @@ class HistorySessionContract:
         )
 
     def _statistics_summary(self, repository):
-        from branespace.kernel.services.events.token_usage import token_usage_summary
+        from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 
         return token_usage_summary(repository, days=30, today=datetime.now(UTC).date())
 
@@ -192,7 +192,7 @@ class HistorySessionContract:
         self.assertEqual(self._statistics_summary(reopened), expected)
 
     def test_statistics_captured_before_enrollment_reject_late_optional_reporting(self):
-        from branespace.kernel.services.events.native_stats import InvocationNativeStats
+        from branespace.kernel.services.substrate.events.native_stats import InvocationNativeStats
 
         repository = self.statistics_repository()
         observation = self._statistics_observation()

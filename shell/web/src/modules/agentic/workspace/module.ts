@@ -24,11 +24,11 @@ import { AGENTIC_FRONTEND_MODULE_ID, AGENTIC_WORKSPACE_CONTRIBUTION_ID } from ".
 import { buildWorkspace, clearNode, setCancelActionLabel, type WorkspaceElements } from "./view";
 import { bindComposerSizing } from "./composerSizing";
 import { authorityHasAnyActiveGrant, openAuthorityManagement } from "../profiles/presentation";
-import { collectSpatialItems } from "../semantic/items";
+import { collectSpatialItems } from "../semantic/projection/items";
 import { bindSkillMentions } from "../skills/skillMentions";
-import { ArtifactPresentationController } from "../artifacts/presentation";
-import { ArtifactCompositionController, MAX_COMPOSED_ARTIFACTS } from "../artifacts/composition";
-import { OutputArtifactActions } from "../artifacts/outputActions";
+import { ArtifactPresentationController } from "../artifacts/presentation/presentation";
+import { ArtifactCompositionController, MAX_COMPOSED_ARTIFACTS } from "../artifacts/composition/composition";
+import { OutputArtifactActions } from "../artifacts/content/outputActions";
 import { FunctionToolRunControls } from "../functionTools/functionToolControls";
 import { FunctionToolReceiptControls } from "../functionTools/functionToolReceipts";
 import { ProfileSelectionController, type FunctionToolProfileReadiness } from "../profiles/selection";
@@ -41,13 +41,13 @@ import { ResponseConstructionController } from "../sessions/responseConstruction
 import { MessageActions } from "../sessions/messageActions";
 import { durableSessionOperations, sessionStatusText } from "../sessions/snapshot";
 import { TurnSubmissionController, setRunActionLabel } from "../turns/submission";
-import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../semantic/candidates";
-import { SpatialNeighborhoodController } from "../semantic/neighborhood";
-import { SpatialMessagePresentationReader } from "../semantic/media";
-import { SpatialSurfacePublisher } from "../semantic/surface";
-import { spatialProviderBodies, spatialTurnFacts } from "../semantic/facts";
+import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../semantic/projection/candidates";
+import { SpatialNeighborhoodController } from "../semantic/neighborhood/neighborhood";
+import { SpatialMessagePresentationReader } from "../semantic/media/media";
+import { SpatialSurfacePublisher } from "../semantic/surface/surface";
+import { spatialProviderBodies, spatialTurnFacts } from "../semantic/projection/facts";
 import "./agentic.css";
-import "../artifacts/attachments.css";
+import "../artifacts/composition/attachments.css";
 import "../functionTools/functionTools.css";
 import "../skills/skills.css";
 

@@ -1,4 +1,4 @@
-import type { ManagedRuntimeVerificationSubject } from "../bridge/authority/managedRuntimeVerification";
+import type { ManagedRuntimeVerificationSubject } from "../bridge/governance/authority/managedRuntimeVerification";
 
 export const BROWSER_BINDING_CREDENTIAL_SCHEMA =
   "shell.browser_binding_credential.ecdsa_p256.v2" as const;

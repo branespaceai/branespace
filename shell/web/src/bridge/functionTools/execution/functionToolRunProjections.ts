@@ -10,7 +10,7 @@ import {
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   UNIFIED_FUNCTION_TOOLS,
 } from "../../../contracts/functionTools/functionTools";
-import type { WebShellPresenterSessionMetadata } from "../../../contracts/authority/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../../contracts/governance/authority/shellAuthority";
 import {
   canonicalJsonV1Bytes,
   type CanonicalJsonValue,

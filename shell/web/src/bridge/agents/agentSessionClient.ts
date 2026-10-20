@@ -618,7 +618,7 @@ function boundedCorpusRevisionWait(value: number): number {
 /** Queue mutations carry intent only; exact input identity makes admission recoverable. */
 export function createPendingInputOperations(
   client: TrustedRouteClient,
-  metadata: () => import("../../contracts/authority/shellAuthority").WebShellPresenterSessionMetadata,
+  metadata: () => import("../../contracts/governance/authority/shellAuthority").WebShellPresenterSessionMetadata,
 ): import("../../contracts/agents/pendingInputs").PendingInputOperations {
   const call = async (sessionId: string, suffix: string, body: unknown | undefined, signal?: AbortSignal) => {
     const parent = metadata();

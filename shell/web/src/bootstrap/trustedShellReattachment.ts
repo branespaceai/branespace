@@ -1,5 +1,5 @@
-import type { ShellSessionReattachmentMaterialResponse } from "../contracts/authority/shellAuthority";
-import type { ShellSessionReattachmentProof } from "../contracts/authority/shellAuthority";
+import type { ShellSessionReattachmentMaterialResponse } from "../contracts/governance/authority/shellAuthority";
+import type { ShellSessionReattachmentProof } from "../contracts/governance/authority/shellAuthority";
 import {
   canonicalJsonV1Bytes,
   type CanonicalJsonValue,

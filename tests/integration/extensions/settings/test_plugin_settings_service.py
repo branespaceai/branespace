@@ -47,7 +47,7 @@ from branespace.kernel.services.extensions.plugin_settings.service import (
     PluginSettingsSchemaDriftError,
     PluginSettingsService,
 )
-from branespace.kernel.services.settings.service import SettingsService
+from branespace.kernel.services.substrate.settings.service import SettingsService
 
 PLUGIN_A = "ai.branespace.fixture.settings_a"
 PLUGIN_B = "ai.branespace.fixture.settings_b"

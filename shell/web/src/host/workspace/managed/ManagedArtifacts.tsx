@@ -2,7 +2,7 @@ import { Button, DialogWindow } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { ManagedContext } from "../../../contracts/onboarding/managedContexts";
 import type { ManagedArtifactMaterial, ManagedConversationOperations } from "../../../contracts/onboarding/managedConversations";
-import { downloadArtifactContent } from "../../../modules/agentic/artifacts/browserActions";
+import { downloadArtifactContent } from "../../../modules/agentic/artifacts/content/browserActions";
 import { UiAlert } from "../../ui/UiPrimitives";
 import { artifactJournal } from "./artifactJournal";
 

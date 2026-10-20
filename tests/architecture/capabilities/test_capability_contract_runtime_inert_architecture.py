@@ -123,7 +123,7 @@ class CapabilityContractRuntimeInertArchitectureTests(unittest.TestCase):
             "branespace.data_layer",
             "branespace.kernel.services.capabilities.registry",
             "branespace.kernel.services.permissions",
-            "branespace.kernel.services.settings",
+            "branespace.kernel.services.substrate.settings",
             "branespace.kernel.services.secrets",
             "branespace.surfaces",
             "importlib",

@@ -30,8 +30,11 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.kernel.services.events.native_stats import InvocationNativeStats
-from branespace.kernel.services.events.token_usage import agent_run_token_usage, token_usage_summary
+from branespace.kernel.services.substrate.events.native_stats import InvocationNativeStats
+from branespace.kernel.services.substrate.events.token_usage import (
+    agent_run_token_usage,
+    token_usage_summary,
+)
 
 
 @unittest.skipUnless(

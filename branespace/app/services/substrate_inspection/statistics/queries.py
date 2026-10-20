@@ -1,7 +1,10 @@
 from datetime import UTC, datetime
 
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
-from branespace.kernel.services.events.token_usage import TokenUsageSummary, token_usage_summary
+from branespace.kernel.services.substrate.events.token_usage import (
+    TokenUsageSummary,
+    token_usage_summary,
+)
 
 
 def read_token_usage(repository: NativeStatsRepository, *, days: int) -> TokenUsageSummary:
