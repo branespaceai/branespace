@@ -564,9 +564,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   registered OS account before opening private registrations. It clears inherited
   descriptors and environment, derives the home from native account metadata,
   and returns only a digest of the public request. The macOS parent refuses a
-  multithreaded fork and bounds child observation/cleanup. macOS candidate
-  preflight and update coordination remain unavailable; read-only inspection
-  grants no shutdown, storage maintenance or package replacement authority.
+  multithreaded fork and bounds child observation/cleanup. Read-only macOS
+  candidate preflight retains both native application leases and the public
+  inventory, fingerprints root-owned candidate bytes before and after inspection,
+  and checks release/runtime, private registrations and selected storage under
+  the ordinary UID. Archive authentication remains the installer's responsibility.
+  Compilation and ordinary-account launcher checks do not establish the pending
+  privileged macOS rehearsal. Update coordination remains unavailable; neither
+  inspection grants shutdown, storage maintenance or package replacement authority.
   Private instance/service readers keep current-user custody. Reading the inert
   plugin catalogue grants no installation, activation or permission. Exact
   interpreter, release, compatibility and storage checks remain; root ownership

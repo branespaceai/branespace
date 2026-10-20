@@ -681,8 +681,9 @@ def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = Fa
     if (
         sys.platform not in {"linux", "darwin"}
         or os.getuid() == 0
+        or os.getuid() != os.geteuid()
+        or os.getgid() != os.getegid()
         or len(raw) > 512 * 1024 + 8192
-        or (preflight and sys.platform != "linux")
     ):
         raise DesktopServiceError("registration_inventory_unavailable")
     header, separator, body = raw.partition(b"\n")
@@ -707,7 +708,10 @@ def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = Fa
         with inspect_package_update(
             anchor,
             Path(location.decode("utf-8")),
-            app_spec(application, anchor.home),
+            app_spec(
+                application / "Contents/Resources" if sys.platform == "darwin" else application,
+                anchor.home,
+            ),
             records,
             update_id=str(uuid4()),
         ) as (snapshot, _plans):

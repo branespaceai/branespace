@@ -1,13 +1,15 @@
 """Native package candidate inspection with real same-user SQLite persistence.
 
 The disposable Linux runner supplies UID 65534 and a private /nonexistent tmpfs.
-Only the portable runtime/release and loaded systemd readback are substituted;
+Opt-in macOS preflight uses the invoking sudo user with a disposable account-home
+lookup. Portable runtime/release and loaded systemd readback are substituted;
 native leases, UID drop, registrations and selected database checks are real.
 """
 
 import hashlib
 import os
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -21,11 +23,30 @@ from uuid import uuid4
 from .fixtures import NativePackageFixture
 
 
-def candidate_fixture(resources, operation):
+def _resources(application):
+    return application / "Contents/Resources" if sys.platform == "darwin" else application
+
+
+def candidate_fixture(application, operation, user=None):
+    import pwd
+
+    if user is None:
+        assert sys.platform == "linux" and os.getuid() in {65534, 10001}
+        return _candidate_fixture(application, operation)
+    assert sys.platform == "darwin" and user.parent == application.parent
+    account = pwd.getpwuid(os.getuid())
+    assert os.getuid() == os.geteuid() == user.stat().st_uid != 0
+    assert os.getgid() == os.getegid() == account.pw_gid
+    isolated = pwd.struct_passwd((*account[:5], str(user), account[6]))
+    with patch.object(pwd, "getpwuid", return_value=isolated):
+        return _candidate_fixture(application, operation)
+
+
+def _candidate_fixture(bundle, operation):
     import pwd
 
     from branespace.app.runtime.custody import direct_update, registration_update, registrations
-    from branespace.app.runtime.desktop import application, runner, systemd
+    from branespace.app.runtime.desktop import application, launchd, runner, systemd
     from branespace.app.runtime.desktop.files import DesktopServiceError, read_json, write_bytes
     from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, load, save
     from branespace.app.runtime.storage.selection import initialize_selected_core
@@ -35,7 +56,8 @@ def candidate_fixture(resources, operation):
         persist_installed_runtime_metadata,
     )
 
-    assert os.getuid() == os.geteuid() and os.getuid() in {65534, 10001}
+    assert os.getuid() == os.geteuid() != 0
+    resources = _resources(bundle)
     user = Path(pwd.getpwuid(os.getuid()).pw_dir)
     suffix = (resources / "fixture-instance").read_text()
     home = user / ("candidate-instance-" + suffix)
@@ -67,7 +89,7 @@ def candidate_fixture(resources, operation):
             home,
             InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
         )
-        paths = ServicePaths(home, user, "linux")
+        paths = ServicePaths(home, user, sys.platform)
         paths.prepare()
         selected = DesktopSelection(
             spec(resources, home, "a"),
@@ -75,14 +97,18 @@ def candidate_fixture(resources, operation):
             resources / "runtime/bin/python3.14",
         )
         save(paths, selected)
-        write_bytes(paths.unit, systemd.definition(paths, selected))
+        manager = systemd if sys.platform == "linux" else launchd
+        write_bytes(
+            paths.unit if sys.platform == "linux" else paths.plist,
+            manager.definition(paths, selected),
+        )
         runner.record(paths, "stopped", attempts=[])
         shared = registrations.SharedPackageRegistration.for_selection(paths, selected)
         shared.prepare()
         shared.activate()
         return 0
     if operation in {"starting", "stopped"}:
-        runner.record(ServicePaths(home, user, "linux"), operation, attempts=[])
+        runner.record(ServicePaths(home, user, sys.platform), operation, attempts=[])
         return 0
     if operation.startswith("storage:"):
         from .test_transaction_repair import storage_probe
@@ -122,9 +148,19 @@ def candidate_fixture(resources, operation):
         "--package-owner-repair",
     }
     assert not any(key in os.environ for key in ("PYTHONPATH", "BRANE_PRIVATE_SENTINEL"))
-    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
-    assert all(int(status[key], 16) == 0 for key in ("CapInh", "CapPrm", "CapEff", "CapAmb"))
-    sys.argv = ["candidate-fixture", operation, str(resources)]
+    if sys.platform == "linux":
+        status = dict(
+            line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines()
+        )
+        assert all(int(status[key], 16) == 0 for key in ("CapInh", "CapPrm", "CapEff", "CapAmb"))
+    else:
+        try:
+            os.seteuid(0)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("The candidate inspector retained root authority")
+    sys.argv = ["candidate-fixture", operation, str(bundle)]
     mode = (resources / "fixture-mode").read_text()
     if mode == "inherited-descriptor":
         forbidden = str(resources.parent / "installer-private-fixture")
@@ -163,6 +199,11 @@ def candidate_fixture(resources, operation):
         ),
         patch.object(
             systemd.SystemdUserService,
+            "command",
+            side_effect=AssertionError("Read-only inspection cannot change services"),
+        ),
+        patch.object(
+            launchd.LaunchAgent,
             "command",
             side_effect=AssertionError("Read-only inspection cannot change services"),
         ),
@@ -224,20 +265,43 @@ def candidate_fixture(resources, operation):
 
 class PackageCandidateFixture(NativePackageFixture):
     def setUp(self):
+        import pwd
+
         super().setUp()
-        self.candidate = self.root / "candidate"
+        self.candidate = self.root / ("candidate.app" if sys.platform == "darwin" else "candidate")
         shutil.copytree(self.application, self.candidate)
-        self.home = Path("/nonexistent") / ("candidate-instance-" + self.root.name)
-        for resources in (self.application, self.candidate):
+        source = Path(__file__).resolve().parents[3]
+        if sys.platform == "darwin":
+            self.owner_uid = int(os.environ.get("SUDO_UID", "0"))
+            if self.owner_uid <= 0:
+                self.skipTest("macOS fixture requires the invoking sudo user's UID")
+            account = pwd.getpwuid(self.owner_uid)
+            self.user = self.root / "user"
+            self.user.mkdir(mode=0o700)
+            os.chown(self.user, self.owner_uid, account.pw_gid)
+        else:
+            self.owner_uid, self.user = 65534, Path("/nonexistent")
+            self.assertEqual(pwd.getpwuid(self.owner_uid).pw_dir, str(self.user))
+            self.assertEqual(self.user.stat().st_uid, self.owner_uid)
+        self.home = self.user / ("candidate-instance-" + self.root.name)
+        self.fixture_driver = (
+            f"import sys;from pathlib import Path;sys.path.insert(0,{str(source)!r});"
+            "from tests.system.package_lifecycle.test_candidate_preflight import candidate_fixture;"
+            "raise SystemExit(candidate_fixture(Path(sys.argv[1]),sys.argv[2],"
+            + (f"Path({str(self.user)!r})" if sys.platform == "darwin" else "None")
+            + "))"
+        )
+        for bundle in (self.application, self.candidate):
+            resources = _resources(bundle)
             runtime = resources / "runtime/bin"
             runtime.mkdir(parents=True, mode=0o755)
+            for parent in (resources, resources / "runtime"):
+                parent.chmod(0o755)
             wrapper = runtime / "python3.14"
             wrapper.write_text(
-                "#!/bin/sh\nexec /usr/local/bin/python3.14 -I -B -c '"
-                'import sys;from pathlib import Path;sys.path.insert(0,"/core");'
-                "from tests.system.package_lifecycle.test_candidate_preflight import candidate_fixture;"
-                "raise SystemExit(candidate_fixture(Path(sys.argv[2]),sys.argv[1]))"
-                '\' "$5" "$6"\n'
+                "#!/bin/sh\nexec "
+                + shlex.join([sys.executable, "-I", "-B", "-c", self.fixture_driver])
+                + ' "$6" "$5"\n'
             )
             wrapper.chmod(0o755)
             (resources / "fixture-mode").write_text("accept")
@@ -253,15 +317,34 @@ class PackageCandidateFixture(NativePackageFixture):
 
         # Only synthetic fixture state: removing the home alone leaves a saved
         # startup consumer that correctly prevents later updates at the same path.
-        user = Path(pwd.getpwuid(uid).pw_dir)
-        self.assertEqual(user, Path({65534: "/nonexistent", 10001: "/brane-second-user"}[uid]))
+        user = self.user if sys.platform == "darwin" else Path(pwd.getpwuid(uid).pw_dir)
+        if sys.platform == "darwin":
+            self.assertEqual(user.parent, self.root)
+        else:
+            self.assertEqual(user, Path({65534: "/nonexistent", 10001: "/brane-second-user"}[uid]))
         home = user / ("candidate-instance-" + self.root.name)
-        paths = ServicePaths(home, user, "linux")
-        paths.unit.unlink(missing_ok=True)
+        paths = ServicePaths(home, user, sys.platform)
+        (paths.unit if sys.platform == "linux" else paths.plist).unlink(missing_ok=True)
         shutil.rmtree(paths.directory, ignore_errors=True)
         shutil.rmtree(home, ignore_errors=True)
 
-    def probe(self, operation, *, uid=65534, expected_returncode=0, resources=None):
+    @staticmethod
+    def as_user(uid):
+        import pwd
+
+        # Linux deliberately uses unregistered numeric UIDs to test absent-owner
+        # refusal. macOS uses only the invoking account and its native group.
+        gid = pwd.getpwuid(uid).pw_gid if sys.platform == "darwin" else uid
+
+        def enter():
+            os.setgroups([])
+            os.setgid(gid)
+            os.setuid(uid)
+
+        return enter
+
+    def probe(self, operation, *, uid=None, expected_returncode=0, resources=None):
+        uid = self.owner_uid if uid is None else uid
         if operation == "prepare":
             self.addCleanup(self.cleanup_instance, uid)
         result = subprocess.run(
@@ -270,9 +353,7 @@ class PackageCandidateFixture(NativePackageFixture):
                 "-I",
                 "-B",
                 "-c",
-                'import sys;from pathlib import Path;sys.path.insert(0,"/core");'
-                "from tests.system.package_lifecycle.test_candidate_preflight import candidate_fixture;"
-                "raise SystemExit(candidate_fixture(Path(sys.argv[1]),sys.argv[2]))",
+                self.fixture_driver,
                 str(resources or self.application),
                 operation,
             ],
@@ -285,11 +366,17 @@ class PackageCandidateFixture(NativePackageFixture):
         self.assertEqual((result.stdout, result.stderr), (b"", b""))
 
     def preflight(self, candidate=None, *, uid=0):
-        return self.native("preflight-owner", "65534", str(candidate or self.candidate), uid=uid)
+        return self.native(
+            "preflight-owner", str(self.owner_uid), str(candidate or self.candidate), uid=uid
+        )
 
     def observed(self):
         # Synthetic test fixtures only; production root code never reads these.
-        roots = [self.home, self.registry, Path("/nonexistent/.local")]
+        roots = [
+            self.home,
+            self.registry,
+            self.user / ("Library" if sys.platform == "darwin" else ".local"),
+        ]
         return {
             str(path): hashlib.sha256(path.read_bytes()).hexdigest()
             for root in roots
@@ -299,6 +386,8 @@ class PackageCandidateFixture(NativePackageFixture):
 
 
 class PackageCandidatePreflightTests(PackageCandidateFixture):
+    macos_inventory = True
+
     def test_candidate_checks_real_selected_sqlite_without_mutating_the_instance(self):
         before = self.observed()
         self.assertEqual(self.preflight(), b"1\n")
@@ -306,7 +395,7 @@ class PackageCandidatePreflightTests(PackageCandidateFixture):
         self.assertFalse(self.pending.exists())
 
     def test_candidate_release_rejection_precedes_any_instance_change(self):
-        (self.candidate / "fixture-mode").write_text("reject-release")
+        (_resources(self.candidate) / "fixture-mode").write_text("reject-release")
         before = self.observed()
         self.assertEqual(self.preflight(), b"-1\n")
         self.assertEqual(self.observed(), before)
@@ -328,13 +417,16 @@ class PackageCandidatePreflightTests(PackageCandidateFixture):
         self.assertFalse(self.pending.exists())
 
     def test_user_writable_candidate_files_are_rejected_before_code_execution(self):
-        for path in (self.candidate / "fixture-mode", self.candidate / "runtime/bin/python3.14"):
+        import pwd
+
+        resources = _resources(self.candidate)
+        for path in (resources / "fixture-mode", resources / "runtime/bin/python3.14"):
             with self.subTest(path=path.name):
                 mode = path.stat().st_mode & 0o777
                 path.chmod(mode | 0o020)
                 self.assertEqual(self.preflight(), b"-1\n")
                 path.chmod(mode)
-                os.chown(path, 65534, 65534)
+                os.chown(path, self.owner_uid, pwd.getpwuid(self.owner_uid).pw_gid)
                 self.assertEqual(self.preflight(), b"-1\n")
                 os.chown(path, 0, 0)
         self.assertEqual(self.preflight(), b"1\n")
@@ -344,19 +436,19 @@ class PackageCandidatePreflightTests(PackageCandidateFixture):
         alias.symlink_to(self.candidate, target_is_directory=True)
         for candidate in (alias, self.application, self.root, self.candidate / ".." / "candidate"):
             self.assertEqual(self.preflight(candidate), b"-1\n")
-        self.assertEqual(self.preflight(uid=65534), b"-1\n")
+        self.assertEqual(self.preflight(uid=self.owner_uid), b"-1\n")
         self.assertFalse(self.pending.exists())
 
     def test_both_leases_span_inspection_and_changed_candidate_cannot_pass(self):
         import fcntl
 
-        (self.candidate / "fixture-mode").write_text("pause")
+        (_resources(self.candidate) / "fixture-mode").write_text("pause")
         child = subprocess.Popen(
             [
                 str(self.command),
                 "--branespace-package-consumers",
                 "preflight-owner",
-                "65534",
+                str(self.owner_uid),
                 str(self.candidate),
             ],
             stdin=subprocess.DEVNULL,
@@ -370,10 +462,11 @@ class PackageCandidatePreflightTests(PackageCandidateFixture):
                 self.assertIsNone(child.poll())
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.01)
-            for image in (self.command, self.candidate / "bin/branespace"):
+            candidate_command = self.candidate / self.command.relative_to(self.application)
+            for image in (self.command, candidate_command):
                 with image.open("rb") as stream, self.assertRaises(BlockingIOError):
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            (self.candidate / "fixture-mode").write_text("changed")
+            (_resources(self.candidate) / "fixture-mode").write_text("changed")
             (self.home / "preflight-continue").touch()
             output, errors = child.communicate(timeout=15)
             self.assertEqual((child.returncode, output, errors), (0, b"-3\n", b""))

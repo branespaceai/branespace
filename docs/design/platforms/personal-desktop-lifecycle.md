@@ -13964,3 +13964,77 @@ privileged macOS run still needs interactive sudo authentication; Jump Desktop
 still reports no accessible window. Remaining macOS/Homebrew, Windows/Chocolatey
 implementation and integrated release work remain open. No release qualification,
 final artifact rebuild, source repin or public deployment was performed.
+
+## R&D checkpoint: macOS package candidate inspection (2026-10-20)
+
+The native macOS package command now admits the existing read-only candidate
+preflight. Root retains both application leases and the public consumer inventory,
+checks root-owned candidate bytes before and after observation, and executes the
+candidate only after dropping to its registered ordinary UID. The private endpoint
+checks the exact release/runtime, startup definitions and selected storage. It
+does not prepare, stop, replace, migrate or restart an instance. Package archive
+authentication remains the installation owner's responsibility; the digest-only
+response is not a transferable update-readiness receipt.
+
+macOS preflight resolves `Contents/Resources` before constructing its launch spec;
+Linux retains its application-root layout. Both private entry paths reject root
+and mismatched real/effective IDs. The native launcher fixes the read-only module,
+operation and application argument, refusing another executable name or extra
+arguments. The seven existing native candidate scenarios now also support the
+opt-in macOS fixture: it substitutes only the invoking account's temporary home,
+portable interpreter/release admission and, on Linux, loaded systemd readback.
+Native UID drop, leases, private registrations and selected SQLite are real.
+
+Focused local commands:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_app_update.DesktopAppUpdateTests.test_package_candidate_preflight_uses_platform_resources_and_retains_exact_inventory \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests.test_owner_inspection_uses_the_fixed_read_only_module_and_bundle \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests.test_consumer_inventory_refuses_user_owned_namespace_before_loading_python
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_app_update \
+  tests.unit.app.desktop.test_selection.DesktopSelectionTests.test_package_owner_uses_native_account_home_and_platform_registration_path \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_shared_application_reads_preserve_private_service_and_replacement_custody \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+```
+
+These passed three checks in 2.210 seconds and 24 in 0.216 seconds respectively;
+the new resource-path check appears in both groups. Actual native Linux candidate
+and owner-transport tests ran in `branespace-retirement-test-git-rd:20261020`, with
+no network, source mounted read-only at `/core`, UID 0 and a disposable
+`/nonexistent` tmpfs owned by UID/GID 65534. The command prefix was:
+
+```sh
+docker run --rm --user 0 --name brane-candidate-preflight-20261020 --network none \
+  --tmpfs /nonexistent:rw,exec,mode=700,uid=65534,gid=65534 \
+  --mount type=bind,source=/Users/ivansivak/.codex/worktrees/unified-instance-storage/branespace,target=/core,readonly \
+  -w /core branespace-retirement-test-git-rd:20261020 \
+  /usr/bin/timeout --kill-after=5s 150s /usr/local/bin/python3.14 -I -B \
+  -c 'import sys,unittest;sys.path.insert(0,"/core");unittest.main(module=None,argv=["unittest","-v","tests.system.package_lifecycle.test_candidate_preflight"])'
+```
+
+The first module run omitted `exec`: seven candidate checks passed, while twelve
+transport setups exposed a fixture regression that assumed every Linux test UID
+had an account entry. Preserving the deliberately absent numeric UID fixed that
+fixture. Rerunning `PackageOwnerTransportTests` passed eleven checks and failed
+the completion case: its private native helper could not execute on Docker's
+default `noexec` tmpfs. A one-case diagnostic captured that `PermissionError` in
+synthetic fixture state. Rerunning only
+`PackageOwnerTransportTests.test_native_session_completes_selected_database_and_private_registration`
+with `exec` and a 45-second bound passed in 7.344 seconds. All nineteen affected
+native scenarios therefore have passing focused results; this was not a complete
+integrated rehearsal or an exhaustive product run. The diagnostic script is
+`/private/tmp/brane-candidate-debug-20261020.py`; its container was removed.
+
+The real privileged macOS fixture remains pending an owner Terminal run:
+`sudo -n true` still requires a password. Ordinary-account native compilation and
+argument/refusal checks do not prove the root-to-user handoff on macOS. Package
+update coordination and Homebrew integration remain unfinished. Inspection of
+Homebrew `cdc1ca503231b9a96da64526774915d913c3ec9f` additionally confirms that
+`uninstall_pkgutil` ignores upgrade context, so merely replacing a vendor script
+with a `.pkg` does not resolve the earlier uninstall-before-install observation.
+No deprecated flight adapter was adopted, release artifact rebuilt or source
+coordinate repinned. Scoped Ruff, formatting, all six affected structural scopes
+and diff checks passed. The disposable containers were confirmed absent afterward.

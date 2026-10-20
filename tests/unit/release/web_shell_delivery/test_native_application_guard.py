@@ -54,36 +54,38 @@ class NativeApplicationGuardClientTests(NativeApplicationGuardFixture, unittest.
         runtime = self.app / "Contents/Resources/runtime/bin/python3.14"
         runtime.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
         command = self.binaries / "BranespaceCLI"
-        result = subprocess.run(
-            [str(command), "--branespace-package-owner-inspect"],
-            input=b"",
-            capture_output=True,
-            timeout=5,
-            check=True,
-        )
-        self.assertEqual(result.stderr, b"")
-        self.assertEqual(
-            result.stdout.decode().splitlines(),
-            [
-                "-I",
-                "-B",
-                "-m",
-                "branespace.app.runtime.custody.registrations",
-                "--package-owner-inspect",
-                str(self.app),
-            ],
-        )
-        for executable, extra in (
-            (command, ["another-home"]),
-            (command.with_name("Branespace"), []),
-        ):
-            denied = subprocess.run(
-                [str(executable), "--branespace-package-owner-inspect", *extra],
+        for operation in ("inspect", "preflight"):
+            option = "--branespace-package-owner-" + operation
+            result = subprocess.run(
+                [str(command), option],
                 input=b"",
                 capture_output=True,
                 timeout=5,
+                check=True,
             )
-            self.assertEqual((denied.returncode, denied.stdout), (126, b""))
+            self.assertEqual(result.stderr, b"")
+            self.assertEqual(
+                result.stdout.decode().splitlines(),
+                [
+                    "-I",
+                    "-B",
+                    "-m",
+                    "branespace.app.runtime.custody.registrations",
+                    "--package-owner-" + operation,
+                    str(self.app),
+                ],
+            )
+            for executable, extra in (
+                (command, ["another-home"]),
+                (command.with_name("Branespace"), []),
+            ):
+                denied = subprocess.run(
+                    [str(executable), option, *extra],
+                    input=b"",
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual((denied.returncode, denied.stdout), (126, b""))
 
     def test_native_posix_fingerprint_matches_the_macos_bundle(self):
         source = Path(desktop_app.__file__).resolve().parent.parent / "linux"

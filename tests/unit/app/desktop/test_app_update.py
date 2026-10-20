@@ -16,6 +16,42 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopAppUpdateTests(unittest.TestCase):
+    def test_package_candidate_preflight_uses_platform_resources_and_retains_exact_inventory(self):
+        import hashlib
+
+        from branespace.app.runtime.custody import direct_update, registrations
+
+        for platform in ("darwin", "linux"):
+            paths, selected = prepared(self, platform=platform)
+            candidate, installed = paths.user_home / "candidate.app", paths.user_home / "old.app"
+            shared = registrations.SharedPackageRegistration(installed, paths, selected)
+            records = shared._record("active")
+            body = str(installed).encode() + b"\n" + records
+            raw = b"branespace.package_owner_preflight.v1\n" + body
+            snapshot = Mock()
+            with (
+                self.subTest(platform=platform),
+                patch.object(registrations.sys, "platform", platform),
+                patch.object(
+                    registrations, "_package_owner_records", return_value=(paths, (records,))
+                ),
+                patch.object(application, "app_spec", return_value=selected.spec) as app_spec,
+                patch.object(direct_update, "inspect_package_update") as inspect,
+            ):
+                inspect.return_value.__enter__.return_value = (snapshot, ())
+                self.assertEqual(
+                    registrations.inspect_package_owner(candidate, raw, preflight=True),
+                    b"1\n" + hashlib.sha256(body).hexdigest().encode() + b"\n",
+                )
+                app_spec.assert_called_once_with(
+                    candidate / "Contents/Resources" if platform == "darwin" else candidate,
+                    paths.home,
+                )
+                self.assertEqual(
+                    inspect.call_args.args, (paths, installed, selected.spec, (records,))
+                )
+                snapshot.require_current.assert_called_once_with()
+
     def normal_hold(self, paths, selected):
         from uuid import uuid4
 

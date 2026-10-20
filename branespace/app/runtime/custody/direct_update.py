@@ -290,7 +290,14 @@ def inspect_package_update(
     context; leaving it is not a transferable preparation or readiness receipt.
     This function never calls the direct updater's staging/replacement workflow.
     """
-    if sys.platform != "linux" or anchor.platform != "linux" or os.getuid() == 0:
+    if (
+        type(anchor) is not ServicePaths
+        or sys.platform not in {"linux", "darwin"}
+        or anchor.platform != sys.platform
+        or os.getuid() == 0
+        or os.getuid() != os.geteuid()
+        or os.getgid() != os.getegid()
+    ):
         raise DesktopServiceError("desktop_user_required")
     with registered_package_consumers(anchor, installed, records) as snapshot:
         worker = _candidate_for_target(anchor, candidate_spec, installed)

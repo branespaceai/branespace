@@ -686,7 +686,8 @@ let python = application + "/Contents/Resources/runtime/bin/python3.14"
 if CommandLine.arguments.dropFirst().first == "--branespace-service-resume" {
     nativeServiceResume(application, python, applicationLease)
 }
-let inspectingOwner = CommandLine.arguments.dropFirst().first == "--branespace-package-owner-inspect"
+let preflightingOwner = CommandLine.arguments.dropFirst().first == "--branespace-package-owner-preflight"
+let inspectingOwner = preflightingOwner || CommandLine.arguments.dropFirst().first == "--branespace-package-owner-inspect"
 if inspectingOwner {
     guard components.last == "BranespaceCLI", CommandLine.argc == 2,
           getuid() != 0, getuid() == geteuid(), getgid() == getegid() else {
@@ -695,7 +696,7 @@ if inspectingOwner {
 }
 let arguments = inspectingOwner
     ? [python, "-I", "-B", "-m", "branespace.app.runtime.custody.registrations",
-       "--package-owner-inspect", application]
+       preflightingOwner ? "--package-owner-preflight" : "--package-owner-inspect", application]
     : [python, "-I", "-B", "-m", "branespace"] + CommandLine.arguments.dropFirst()
 var pointers = arguments.map { strdup($0) }
 guard pointers.allSatisfy({ $0 != nil }) else {
