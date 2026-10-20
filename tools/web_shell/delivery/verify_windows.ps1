@@ -32,8 +32,9 @@ foreach ($pin in $AllowedSignerSha256) {
     if ($pin -cnotmatch "\A$hex\z") { throw 'The signer policy contains an invalid certificate pin.' }
 }
 
-# Hold the selected local ancestors and files without write/delete sharing while
-# native path-based verifiers run. Native object checks reject reparse points,
+# Hold selected ancestors, catalog and executable without write/delete sharing.
+# Acquire and rehash the manifest after the native catalog reader returns.
+# Native object checks reject reparse points,
 # hard links and named streams. This is not isolation from host administrators.
 if (-not ('Branespace.WindowsDownloadInputs' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -146,7 +147,6 @@ function Assert-Signer($Signature) {
 
 $inputs = New-Object Branespace.WindowsDownloadInputs($Directory)
 try {
-    $manifestStream = $inputs.Open('payload.json', 4096)
     $catalogStream = $inputs.Open('payload.cat', 16777216)
     $archiveStream = $inputs.Open('application.zip', $ExpectedArchiveBytes)
     $installerStream = $inputs.Open('BranespaceInstaller.exe', 67108864)
@@ -155,6 +155,10 @@ try {
     $installerPath = Join-Path $inputs.Root 'BranespaceInstaller.exe'
     $catalogSigner = Assert-Signer (Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $catalogPath)
     $catalog = Microsoft.PowerShell.Security\Test-FileCatalog -CatalogFilePath $catalogPath -Path $manifestPath -Detailed
+    # Windows PowerShell 5.1's catalog reader conflicts with a held read handle.
+    # Its manifest read is not trusted: the immutable signed catalog supplies the
+    # digest, compared again below against bytes held through parsing and use.
+    $manifestStream = $inputs.Open('payload.json', 4096)
     if ($catalog.Status -ne 'Valid' -or $catalog.HashAlgorithm -ne 'SHA256' -or
         $catalog.CatalogItems.Count -ne 1 -or $catalog.PathItems.Count -ne 1 -or
         -not $catalog.CatalogItems.ContainsKey('payload.json') -or
