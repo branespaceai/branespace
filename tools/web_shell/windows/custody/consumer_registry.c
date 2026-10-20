@@ -319,6 +319,56 @@ done:
     if (descriptor) LocalFree(descriptor);
     bw_consumers_release(s); return result;
 }
+/* Explicit same-owner retry may discard a recognized unpublished prefix. It
+ * never promotes that prefix, changes a committed record or infers completion. */
+int bw_consumer_discard_pending(const wchar_t *application, const struct bw_consumer *facts) {
+    BwConsumerSnapshot *s = NULL;
+    int result = acquire(application, 0, 0, &s);
+    HANDLE original = INVALID_HANDLE_VALUE, pending = INVALID_HANDLE_VALUE;
+    if (result != BW_CONSUMERS_OK) return result;
+    result = BW_CONSUMERS_UNAVAILABLE;
+    wchar_t name[256], path[PATH_CAPACITY];
+    if (!owner_record(&s->principals, facts) || strcmp(facts->state, "preparing") ||
+        !bw_consumer_name(facts, name) || !staged(s, name, path)) goto done;
+    pending = open_file(path, GENERIC_READ | DELETE, FILE_SHARE_READ, OPEN_EXISTING, NULL);
+    if (pending == INVALID_HANDLE_VALUE) {
+        result = GetLastError() == ERROR_FILE_NOT_FOUND ? BW_CONSUMERS_ABSENT : BW_CONSUMERS_CHANGED;
+        goto done;
+    }
+    result = BW_CONSUMERS_CHANGED;
+    BY_HANDLE_FILE_INFORMATION info;
+    char raw[BW_CONSUMER_RECORD_LIMIT], candidate[BW_CONSUMER_RECORD_LIMIT];
+    DWORD received = 0;
+    if (!bw_facts(pending, 0) || !registry_acl(pending, &s->principals, s->principals.user) ||
+        !GetFileInformationByHandle(pending, &info) || info.nFileSizeHigh || info.nFileSizeLow >= sizeof(raw) ||
+        !ReadFile(pending, raw, info.nFileSizeLow, &received, NULL) || received != info.nFileSizeLow) goto done;
+    struct bw_consumer base, expected = *facts;
+    original = read_record(s, name, &base, 0);
+    if (original != INVALID_HANDLE_VALUE) {
+        memcpy(expected.state, base.state, sizeof(expected.state));
+        if (!equal(&expected, &base)) goto done;
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
+    const char *states[] = {"preparing", "active", "retiring"};
+    int recognized = 0;
+    for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
+        expected = *facts;
+        if (FAILED(StringCchCopyA(expected.state, sizeof(expected.state), states[i]))) goto done;
+        if (!transition(&s->principals, original == INVALID_HANDLE_VALUE ? NULL : &base, &expected)) continue;
+        int size = bw_consumer_encode(&expected, candidate);
+        if (size > 0 && received <= (DWORD)size && !memcmp(raw, candidate, received)) recognized = 1;
+    }
+    if (!recognized) goto done;
+    result = BW_CONSUMERS_UNAVAILABLE;
+    FILE_DISPOSITION_INFO deletion = {TRUE};
+    if (!SetFileInformationByHandle(pending, FileDispositionInfo, &deletion, sizeof(deletion)) ||
+        !CloseHandle(pending)) goto done;
+    pending = INVALID_HANDLE_VALUE;
+    if (file_exists(path) == 0) result = BW_CONSUMERS_OK;
+done:
+    if (pending != INVALID_HANDLE_VALUE) CloseHandle(pending);
+    if (original != INVALID_HANDLE_VALUE) CloseHandle(original);
+    bw_consumers_release(s); return result;
+}
 static int compare(const void *a, const void *b) {
     const struct bw_consumer *left = a, *right = b;
     int account = strcmp(left->sid, right->sid);

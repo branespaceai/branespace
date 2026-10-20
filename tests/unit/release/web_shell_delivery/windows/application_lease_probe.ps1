@@ -95,6 +95,9 @@ function RunConsumer([string]$operation, [string]$expected, [int]$account=-1, [s
     if ($extra) { $arguments += ' "' + $extra + '"' }
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $consumerExe; $start.Arguments = $arguments
+    $start.WorkingDirectory = [Environment]::SystemDirectory
+    $start.EnvironmentVariables.Clear()
+    $start.EnvironmentVariables['SYSTEMROOT'] = [IO.Directory]::GetParent([Environment]::SystemDirectory).FullName
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
     if ($account -ge 0) {
@@ -472,7 +475,7 @@ try {
             Name=$accountName; Sid=$account.SID
             Credential=(New-Object Management.Automation.PSCredential(('.\'+$accountName),$password))
         }
-        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account.SID
+        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account
     }
     $null = RunConsumer 'init' '^-1$' 0
     $null = RunConsumer 'freeze' '^-1$' 0
@@ -518,9 +521,21 @@ try {
     Record 'pending-update-blocks-ordinary-inventory-operations'
     $recordName = $consumerAccounts[0].Sid.Value + '-ai.branespace.desktop.000000000000000000000001'
     $recordPath = Join-Path $consumerRegistry $recordName
+    $null = RunConsumer 'partial-known' '^1$' 0
+    $null = RunConsumer 'observe' '^-5$' 0
+    $null = RunConsumer 'repair' '^1$' 0
+    $null = RunConsumer 'repair' '^2$' 0
+    $null = RunConsumer 'observe' '^1 active$' 0
+    $null = RunConsumer 'partial-unknown' '^1$' 0
+    $null = RunConsumer 'repair' '^-3$' 0
+    if (-not [IO.File]::Exists($recordPath+'.next')) { throw 'Unknown partial record was discarded.' }
+    Remove-Item -LiteralPath ($recordPath+'.next')
+    Record 'explicit-owner-retry-discards-only-recognized-unpublished-prefix'
     [IO.File]::WriteAllText(($recordPath+'.next'), 'partial fixture')
     $null = RunConsumer 'observe' '^-5$' 0
     $null = RunConsumer 'freeze' '^-1$'
+    $null = RunConsumer 'repair' '^-3$' 0
+    if (-not [IO.File]::Exists($recordPath+'.next')) { throw 'Foreign-owned partial record was discarded.' }
     Remove-Item -LiteralPath ($recordPath+'.next')
     Set-Content -LiteralPath $recordPath -Stream extra -Value 'fixture'
     $null = RunConsumer 'observe' '^-3$' 0

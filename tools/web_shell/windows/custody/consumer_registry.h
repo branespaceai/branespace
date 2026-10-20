@@ -25,6 +25,8 @@ int bw_consumer_initialize(const wchar_t *application);
 int bw_consumer_observe(const wchar_t *application, const char *registration, struct bw_consumer *record);
 int bw_consumer_change(const wchar_t *application,
     const struct bw_consumer *before, const struct bw_consumer *after);
+/* Explicit current-owner retry removes only a recognized unpublished prefix. */
+int bw_consumer_discard_pending(const wchar_t *application, const struct bw_consumer *facts);
 /* Elevated installer freezes a bounded inventory. Hold it through native update
  * admission; a snapshot is not proof of settlement and never runs a command. */
 int bw_consumers_freeze(const wchar_t *application, int resume, BwConsumerSnapshot **snapshot);

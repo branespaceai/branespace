@@ -125,7 +125,7 @@ service build commands are:
 
 ```sh
 x86_64-w64-mingw32-windres BranespaceService.rc -O coff -o manifest.o
-x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -Wconversion -O2 -static-libgcc -municode -mwindows BranespaceService.c application_lease.c manifest.o -lshell32 -ladvapi32 -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp -o BranespaceService.exe
+x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -Wconversion -O2 -static-libgcc -municode -mwindows BranespaceService.c application_lease.c application_files.c manifest.o -lshell32 -ladvapi32 -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp -o BranespaceService.exe
 x86_64-w64-mingw32-objdump -p BranespaceService.exe
 ```
 

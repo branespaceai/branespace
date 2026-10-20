@@ -9,6 +9,39 @@
 #include "consumer_registry.h"
 #include "application_files.h"
 
+/* Test-only interrupted publication: create a private .next prefix as the
+ * ordinary account. The product API never manufactures a partial record. */
+static int partial_fixture(const wchar_t *application, struct bw_consumer *facts, int known) {
+    struct bw_principals p = {0};
+    struct bw_namespace space = {0};
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    int result = BW_CONSUMERS_UNAVAILABLE;
+    wchar_t name[256], path[PATH_CAPACITY], sddl[1024];
+    if (!bw_principals(&p) || !bw_namespace_open(application, &p, &space, 0) ||
+        !bw_consumer_name(facts, name)) goto done;
+    const wchar_t *leaf = wcsrchr(space.application, L'\\');
+    if (!leaf || FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%.*s\\.%s.branespace-consumers\\%s.next",
+        (int)(leaf - space.application), space.application, leaf + 1, name)) ||
+        FAILED(StringCchPrintfW(sddl, 1024, L"O:%hsD:P(A;;FA;;;%hs)(A;;FA;;;BA)(A;;FA;;;SY)", facts->sid, facts->sid)) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, NULL)) goto done;
+    SECURITY_ATTRIBUTES security = {sizeof(security), descriptor, FALSE};
+    file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, &security, CREATE_NEW,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH, NULL);
+    if (file == INVALID_HANDLE_VALUE) goto done;
+    char raw[BW_CONSUMER_RECORD_LIMIT];
+    memcpy(facts->state, "retiring", 9);
+    int size = bw_consumer_encode(facts, raw);
+    DWORD written = 0, length = known ? (DWORD)(size / 2) : 7;
+    if (size > 0 && WriteFile(file, known ? raw : "invalid", length, &written, NULL) &&
+        written == length && FlushFileBuffers(file)) result = BW_CONSUMERS_OK;
+done:
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (descriptor) LocalFree(descriptor);
+    bw_namespace_close(&space); bw_free_principals(&p);
+    return result;
+}
+
 int wmain(int argc, wchar_t **argv) {
     if (argc < 3 || argc > 5) return 91;
     int result = BW_CONSUMERS_UNAVAILABLE;
@@ -40,7 +73,10 @@ int wmain(int argc, wchar_t **argv) {
         memset(before.selection_sha256, 'a', 64); memset(before.definition_sha256, 'b', 64);
         memcpy(before.state, "preparing", 10);
         after = before;
-        if (!wcscmp(argv[1], L"create")) result = bw_consumer_change(argv[2], NULL, &after);
+        if (!wcscmp(argv[1], L"repair")) result = bw_consumer_discard_pending(argv[2], &before);
+        else if (!wcscmp(argv[1], L"partial-known") || !wcscmp(argv[1], L"partial-unknown"))
+            result = partial_fixture(argv[2], &after, !wcscmp(argv[1], L"partial-known"));
+        else if (!wcscmp(argv[1], L"create")) result = bw_consumer_change(argv[2], NULL, &after);
         else if (!wcscmp(argv[1], L"activate")) {
             memcpy(after.state, "active", 7);
             result = bw_consumer_change(argv[2], &before, &after);
