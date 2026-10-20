@@ -332,7 +332,9 @@ def _capture(anchor: ServicePaths, application: Path) -> tuple[RegisteredConsume
             # An interrupted unpublished entry or retired operator directory
             # is harmless only if it has no saved startup definition below.
             continue
-        paths = ServicePaths(selected.spec.app_home, anchor.user_home, anchor.platform)
+        paths = ServicePaths(
+            selected.spec.app_home, anchor.user_home, anchor.platform, anchor.local_state_home
+        )
         if paths.directory != entry:
             raise DesktopServiceError("registration_changed")
         known.add(name)
@@ -351,14 +353,22 @@ def _capture(anchor: ServicePaths, application: Path) -> tuple[RegisteredConsume
         if paths.home.is_relative_to(application):
             raise DesktopServiceError("registration_changed")
         selected.require_home()
-        startup_file, expected = _startup_definition(paths, selected)
-        try:
-            raw = read_bytes(startup_file)
-        except OSError as error:
-            raise DesktopServiceError("registration_changed") from error
-        if raw != expected:
-            raise DesktopServiceError("registration_changed")
+        if anchor.platform == "win32":
+            windows.WindowsUserTask(paths).require_definition(selected)
+            raw = windows.definition(paths, selected)
+        else:
+            startup_file, expected = _startup_definition(paths, selected)
+            try:
+                raw = read_bytes(startup_file)
+            except OSError as error:
+                raise DesktopServiceError("registration_changed") from error
+            if raw != expected:
+                raise DesktopServiceError("registration_changed")
         consumers.append(RegisteredConsumer(paths, selected, _digest(raw)))
+    if anchor.platform == "win32":
+        if set(windows.task_names(anchor)) - known:
+            raise DesktopServiceError("registration_changed")
+        return tuple(consumers)
     # Saved orphan startup entries cannot disappear from an update merely because
     # their private selection was lost. Live manager state remains a separate
     # check by the installation owner before it prepares an update.
@@ -466,9 +476,19 @@ class RegistrationSnapshot:
         return _digest(
             json_bytes(
                 {
-                    "schema": "branespace.desktop_consumer_snapshot.v1",
+                    **(
+                        {
+                            "schema": "branespace.windows_desktop_consumer_snapshot.v1",
+                            "user_profile": str(self._anchor.user_home),
+                            "local_state": str(self._anchor.local_state_home),
+                        }
+                        if self._anchor.platform == "win32"
+                        else {
+                            "schema": "branespace.desktop_consumer_snapshot.v1",
+                            "uid": os.getuid(),
+                        }
+                    ),
                     "application": str(self._application),
-                    "uid": os.getuid(),
                     "consumers": [consumer.evidence() for consumer in consumers],
                 }
             )
@@ -622,9 +642,15 @@ def registered_consumers(anchor: ServicePaths, application: Path):
 
     Call require_current immediately before the owning operation uses the digest.
     No package mutation, startup, storage admission or complete inventory claim
-    follows from this snapshot alone. Windows and shared-package inventories are separate.
+    follows from this snapshot alone. The shared package inventory is separate.
     """
-    if (
+    if anchor.platform == "win32":
+        if sys.platform != "win32" or windows.user_paths() != (
+            anchor.user_home,
+            anchor.local_state_home,
+        ):
+            raise DesktopServiceError("registration_inventory_unavailable")
+    elif (
         anchor.platform not in {"darwin", "linux"}
         or os.name != "posix"
         or os.getuid() == 0

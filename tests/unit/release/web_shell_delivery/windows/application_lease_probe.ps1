@@ -659,6 +659,71 @@ client.remove_retired()
 assert client.phase() is None
 assert not home.exists() and not paths.directory.exists()
 print("ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED")
+
+# Private inventory uses real bootstrap identity, files, locks and native tasks.
+# No database, Core, Shell or selected runtime is opened by this fixture.
+from contextlib import contextmanager
+from dataclasses import replace
+from branespace.app.runtime.custody.registrations import registered_consumers
+from branespace.app.runtime.desktop import windows
+from branespace.app.runtime.desktop.files import (
+    DesktopServiceError, json_bytes, registration_locked, write_bytes,
+)
+from branespace.app.runtime.desktop.selection import save
+from branespace.bootstrap.home.installed_runtime import (
+    InstalledRuntimeMetadata, persist_installed_runtime_metadata,
+)
+
+@contextmanager
+def rejected(code):
+    try:
+        yield
+    except DesktopServiceError as error:
+        assert str(error) == code, (str(error), code)
+    else:
+        raise AssertionError("Expected closed private inventory failure: " + code)
+
+metadata = persist_installed_runtime_metadata(home,
+    InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued())
+selection = replace(selection, installation_id=metadata.installation_id)
+paths.prepare()
+save(paths, selection)
+client = SharedPackageRegistration.for_selection(paths, selection)
+client.prepare()
+agent = windows.WindowsUserTask(paths)
+agent.publish(selection)
+client.activate()
+assert paths.label in windows.task_names(paths)
+assert agent._request("inspect", selection)["instances"] == 0
+with registered_consumers(paths, application) as snapshot:
+    assert len(snapshot.consumers) == 1 and snapshot.consumers[0].selection == selection
+    assert len(snapshot.sha256) == 64
+    snapshot.require_current()
+    with rejected("service_busy"), registration_locked(paths.directory.parent):
+        raise AssertionError("Private registration custody was not retained")
+    changed = replace(selection, spec=replace(selection.spec,
+        expected_compatibility_record_sha256="sha256:" + "b" * 64))
+    write_bytes(paths.selection, json_bytes(changed.payload()), replace=True)
+    with rejected("registration_changed"):
+        snapshot.require_current()
+    write_bytes(paths.selection, json_bytes(selection.payload()), replace=True)
+    snapshot.require_current()
+with rejected("registration_inventory_unavailable"):
+    snapshot.require_current()
+windows.remove_file(paths.selection)
+with rejected("registration_changed"), registered_consumers(paths, application):
+    raise AssertionError("A hidden orphan startup task was ignored")
+save(paths, selection)
+agent.remove()
+with rejected("registration_changed"), registered_consumers(paths, application):
+    raise AssertionError("A missing native task was accepted")
+client.retire()
+client.remove_retired()
+windows.remove_file(paths.selection)
+with registered_consumers(paths, application) as snapshot:
+    assert not snapshot.consumers
+assert paths.label not in windows.task_names(paths)
+print("PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME")
 '@
     $clientScript = Join-Path $guardShared 'bin\inventory-client.py'
     [IO.File]::WriteAllText($clientScript, $clientSource, [Text.UTF8Encoding]::new($false))
@@ -680,7 +745,7 @@ print("ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED")
             if (-not $client.WaitForExit(30000)) { throw 'Native Python inventory client exceeded its wait.' }
             if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) { throw 'Python inventory client output did not settle.' }
             [IO.File]::WriteAllText((Join-Path $work ('python-client-'+$i+'.err')), $errors.Result)
-            if ($client.ExitCode -ne 0 -or $output.Result.Trim() -cne 'ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED') {
+            if ($client.ExitCode -ne 0 -or ($output.Result -replace "`r",'').Trim() -cne "ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED`nPRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME") {
                 throw ('Python inventory client {0}: exit={1}; diagnostics={2}' -f $i,$client.ExitCode,$errors.Result)
             }
         } finally {
@@ -690,6 +755,7 @@ print("ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED")
     }
     $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
     Record 'actual-python-registration-adapter-rehearsed-under-both-ordinary-accounts'
+    Record 'private-windows-inventory-detects-drift-orphan-and-missing-native-tasks'
 
     $result.stage = 'actual-service-launcher'
     $files = [ordered]@{}

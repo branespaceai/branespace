@@ -253,6 +253,88 @@ try {
 )
 
 
+_TASK_INVENTORY_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+try {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+  if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'closed' }
+  $scheduler = New-Object -ComObject 'Schedule.Service'
+  $scheduler.Connect()
+  $names = [Collections.Generic.List[string]]::new()
+  # Include disabled and hidden tasks. The native service limits enumeration to
+  # readable tasks; explicitly ignore another account's readable registrations.
+  foreach ($task in $scheduler.GetFolder('\').GetTasks(1)) {
+    if (-not $task.Name.StartsWith('ai.branespace.desktop.', [StringComparison]::OrdinalIgnoreCase)) { continue }
+    $security = [Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(1))
+    if ($security.Owner.Value -cne $identity.User.Value) { continue }
+    if ($names.Count -ge 1024 -or $task.Name -cnotmatch '\Aai\.branespace\.desktop\.[0-9a-f]{24}\z') { throw 'closed' }
+    $names.Add($task.Name)
+  }
+  [Console]::Out.WriteLine((@{names=@($names.ToArray())} | ConvertTo-Json -Compress))
+} catch {
+  [Console]::Out.WriteLine('{"error":"registration_inventory_unavailable"}')
+  exit 1
+}
+"""
+
+
+def task_names(paths) -> tuple[str, ...]:
+    """Read this ordinary account's native startup names, including orphans.
+
+    The caller retains private registration custody. This performs no publish,
+    start, stop or repair; each selected task still needs exact native readback.
+    """
+    import base64
+    import json
+    import re
+    import subprocess
+
+    user, local, system = _native_paths()
+    if paths.platform != "win32" or (user, local) != (paths.user_home, paths.local_state_home):
+        raise DesktopServiceError("registration_inventory_unavailable")
+    try:
+        result = subprocess.run(
+            [
+                str(system / "WindowsPowerShell/v1.0/powershell.exe"),
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-EncodedCommand",
+                base64.b64encode(_TASK_INVENTORY_SCRIPT.encode("utf-16-le")).decode("ascii"),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            timeout=15,
+            check=False,
+            creationflags=0x08000000,
+            cwd=str(system),
+            env={"SYSTEMROOT": str(system.parent), "PATH": str(system)},
+        )
+        if result.returncode or len(result.stdout) > 65536:
+            raise ValueError("Native task inventory is unavailable")
+        value = json.loads(result.stdout)
+        if (
+            type(value) is not dict
+            or set(value) != {"names"}
+            or type(value["names"]) is not list
+            or len(value["names"]) > 1024
+            or any(
+                type(name) is not str
+                or re.fullmatch(r"ai\.branespace\.desktop\.[0-9a-f]{24}", name) is None
+                for name in value["names"]
+            )
+            or len(set(value["names"])) != len(value["names"])
+        ):
+            raise ValueError("Native task inventory is invalid")
+        return tuple(sorted(value["names"]))
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        raise DesktopServiceError("registration_inventory_unavailable") from error
+
+
 def _native_paths() -> tuple[Path, Path, Path]:
     """OS-derived paths for this unelevated process user, not environment aliases."""
     import ctypes as c
