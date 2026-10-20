@@ -152,7 +152,7 @@ class AptBridgeTests(native_update.PackageTransactionFixture):
             f'DPkg::Pre-Install-Pkgs {{ "{pre}"; }};\n'
             f'DPkg::Tools::Options::{self.bridge}::Version "3";\n'
             f'DPkg::Tools::Options::{self.bridge}::InfoFD "0";\n'
-            f'DPkg::Post-Invoke {{ "{post}"; }};\n'
+            f'APT::Install::Post-Invoke-Success {{ "{post}"; }};\n'
         )
         return (*self.apt, "-c", str(config), "install", str(self.package(self.candidate, "2")))
 
@@ -206,7 +206,7 @@ class AptBridgeTests(native_update.PackageTransactionFixture):
             "".join(
                 line
                 for line in config.read_text().splitlines(keepends=True)
-                if not line.startswith("DPkg::Post-Invoke")
+                if not line.startswith("APT::Install::Post-Invoke-Success")
             )
         )
         self.run_command(*command)

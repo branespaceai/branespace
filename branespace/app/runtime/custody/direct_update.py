@@ -193,7 +193,7 @@ def _candidate_for_target(anchor, spec, target):
     return worker
 
 
-def _inspect_consumer_plans(spec, snapshot, *, target, update_id):
+def _inspect_consumer_plans(spec, snapshot, *, target, update_id, replace_unchanged=False):
     """Same-user preflight shared by direct and native package update owners.
 
     The caller has already admitted the candidate's exact release/runtime. These
@@ -203,7 +203,7 @@ def _inspect_consumer_plans(spec, snapshot, *, target, update_id):
         raise DesktopServiceError("service_registration_required")
     for consumer in snapshot.consumers:
         require_no_registration_update(consumer.paths)
-    if all(
+    if not replace_unchanged and all(
         _replacement(consumer.selection, spec, target) == consumer.selection
         for consumer in snapshot.consumers
     ):
@@ -297,7 +297,7 @@ def inspect_package_update(
         if worker.lstat().st_uid != 0:
             raise DesktopServiceError("invalid_app_bundle")
         inspected = _inspect_consumer_plans(
-            candidate_spec, snapshot, target=installed, update_id=update_id
+            candidate_spec, snapshot, target=installed, update_id=update_id, replace_unchanged=True
         )
         snapshot.require_current()
         yield snapshot, inspected

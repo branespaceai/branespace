@@ -215,6 +215,9 @@ class LinuxNativeGuardClientTests(unittest.TestCase):
             valid.replace(b'"application":', b'"unexpected":'),
             valid.replace(b"Branespace", b"Brane\xc0\xafspace", 1),
             valid.replace(b'"owner":"direct"', b'"owner":"direct"\x00'),
+            valid.replace(
+                self.intent.candidate_sha256.encode(), self.intent.previous_sha256.encode()
+            ),
         ]
         for raw in requests:
             with self.subTest(raw_length=len(raw)):
@@ -235,6 +238,14 @@ class LinuxNativeGuardClientTests(unittest.TestCase):
         )
         self.assertEqual((result.returncode, result.stdout), (75, b""))
         self.assertFalse(self.marker.exists())
+
+    def test_identical_digest_intents_are_only_valid_for_native_package_owners(self):
+        with self.assertRaisesRegex(DesktopServiceError, "invalid_application_update"):
+            replace(self.intent, candidate_sha256=self.intent.previous_sha256)
+        for owner in ("apt", "dnf"):
+            intent = replace(self.intent, owner=owner, candidate_sha256=self.intent.previous_sha256)
+            self.assertEqual(intent.previous_sha256, intent.candidate_sha256)
+            self.assertNotEqual(intent.selection_digest, self.intent.selection_digest)
 
     def test_lost_completion_reply_can_only_be_read_back(self):
         with self.client() as client:

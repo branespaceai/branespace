@@ -233,7 +233,7 @@ std::string hook_configuration(const std::string &name) {
     return "DPkg::Pre-Install-Pkgs { \"" + command + " pre\"; };\n" +
         "DPkg::Tools::Options::" + command + "::Version \"3\";\n" +
         "DPkg::Tools::Options::" + command + "::InfoFD \"0\";\n" +
-        "DPkg::Post-Invoke { \"" + command + " post\"; };\n";
+        "APT::Install::Post-Invoke-Success { \"" + command + " post\"; };\n";
 }
 
 DebStageResult stage_deb(const DebStageRequest &request) {

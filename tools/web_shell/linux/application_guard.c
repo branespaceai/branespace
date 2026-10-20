@@ -162,7 +162,8 @@ _Noreturn void branespace_linux_application_guard(int argc, char **argv) {
     if (*cursor || (strcmp(mode, "begin") && strcmp(mode, "resume")) || application[0] != '/' ||
         (strcmp(owner, "direct") && strcmp(owner, "apt") && strcmp(owner, "dnf")) || !uuid(update) ||
         !lower_hex(previous, 64) || !lower_hex(candidate, 64) || !lower_hex(registrations, 64) ||
-        !strcmp(previous, candidate) || strcmp(schema, "branespace.application_guard_request.v1")) fail();
+        (!strcmp(owner, "direct") && !strcmp(previous, candidate)) ||
+        strcmp(schema, "branespace.application_guard_request.v1")) fail();
     int package = strcmp(owner, "direct") != 0;
     if ((getuid() == 0 && !package) || (package && !package_parent(application))) fail();
     char quoted[FRAME_LIMIT + 1];

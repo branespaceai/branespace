@@ -63,7 +63,9 @@ class ApplicationUpdateIntent:
                 )
                 and type(self.update_id) is str
                 and str(UUID(self.update_id)) == self.update_id
-                and self.previous_sha256 != self.candidate_sha256
+                # Native package reinstall still owns a real file transaction.
+                # Direct exchange recovery distinguishes its two bundle digests.
+                and (self.owner in {"apt", "dnf"} or self.previous_sha256 != self.candidate_sha256)
                 and all(
                     type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value)
                     for value in (

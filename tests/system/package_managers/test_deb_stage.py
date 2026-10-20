@@ -234,7 +234,7 @@ class DebStageTests(unittest.TestCase):
             'DPkg::Pre-Install-Pkgs { "/usr/libexec/branespace-rd-apt pre"; };\n'
             'DPkg::Tools::Options::/usr/libexec/branespace-rd-apt::Version "3";\n'
             'DPkg::Tools::Options::/usr/libexec/branespace-rd-apt::InfoFD "0";\n'
-            'DPkg::Post-Invoke { "/usr/libexec/branespace-rd-apt post"; };\n'
+            'APT::Install::Post-Invoke-Success { "/usr/libexec/branespace-rd-apt post"; };\n'
         )
         workspace, result = self.stage(self.package())
         self.assertEqual(result.stdout.decode().splitlines()[-1], "1")

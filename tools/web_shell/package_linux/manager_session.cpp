@@ -121,7 +121,7 @@ std::optional<PendingPackageUpdate> ManagerSession::pending(
             "Branespace pending package identity is invalid");
     }
     offset += 36; literal("\"}");
-    require(offset == raw->size() && value.previous_sha256 != value.candidate_sha256,
+    require(offset == raw->size(),
         "Branespace pending package update is invalid");
     value.candidate = candidates / value.update_id / "application";
     protected_path(value.candidate);

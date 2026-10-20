@@ -745,9 +745,24 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
             self.verify.call_args.kwargs["core_wheel_path"], self.plan.after.spec.core_wheel_path
         )
 
+    def test_same_release_reinstall_retains_selection_but_requires_its_new_update_hold(self):
+        self.plan = replace(
+            self.plan, after=self.plan.before, storage_after=self.plan.storage_before
+        )
+        self.capture.return_value = self.plan.storage_before
+        self.select.return_value = Mock(binding=self.plan.storage_before)
+        original = self.paths.selection.read_bytes()
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            with patch.object(registrations, "write_bytes") as write_selection:
+                self.assertEqual(self.publish(snapshot, custody), "selected")
+                write_selection.assert_not_called()
+            self.assertTrue(registration_update.registration_update_pending(self.paths))
+            self.assertEqual(self.journal()["update_id"], self.plan.update_id)
+            self.assertEqual(self.journal()["before_sha256"], self.journal()["after_sha256"])
+            self.assertEqual(self.paths.selection.read_bytes(), original)
+
     def test_registration_cannot_change_home_paths_pairing_or_database(self):
         changes = (
-            {"after": self.plan.before},
             {"after": replace(self.plan.after, installation_id=str(uuid4()))},
             {"after": replace(self.plan.after, interpreter=self.paths.home / "python")},
             {

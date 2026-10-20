@@ -84,17 +84,17 @@ def candidate_fixture(resources, operation):
 
         return storage_probe(home, operation)
     if operation.startswith("verify:"):
-        _, update_id, expected = operation.split(":")
+        _, update_id, expected, *release = operation.split(":")
+        assert len(release) <= 1
+        release = release[0] if release else ("b" if expected in {"completed", "selected"} else "a")
+        assert release in {"a", "b"}
         paths = ServicePaths(home, user, "linux")
         state = read_json(
             paths.directory.parent.parent / "package-updates" / update_id / "state.json"
         )
         assert state["phase"] == expected, state
         selected = load(paths)
-        assert (
-            selected.spec.expected_compatibility_record_sha256
-            == "sha256:" + ("b" if expected in {"completed", "selected"} else "a") * 64
-        )
+        assert selected.spec.expected_compatibility_record_sha256 == "sha256:" + release * 64
         assert registration_update.registration_update_pending(paths) == (expected == "selected")
         if expected != "selected":
             shared = registrations.SharedPackageRegistration.for_selection(paths, selected)

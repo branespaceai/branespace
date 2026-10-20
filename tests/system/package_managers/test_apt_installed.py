@@ -5,6 +5,7 @@ The actual installed configuration selects the hook, transaction and candidate.
 """
 
 import hashlib
+import json
 import os
 import shutil
 import socket
@@ -282,6 +283,63 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         self.assertFalse(self.pending.exists())
         self.assertTrue((self.workspace / "under-hold").exists())
         self.assertEqual((self.application / "version").read_text(), "2")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_healthy_reinstall_keeps_the_same_release_and_both_private_instances(self):
+        self.prepare_transaction()
+        self.run_command(*self.apt, "install", "branespace-rd=2")
+        first_update, _ = self.new_attempt()
+        self.request()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2")
+        update_id, journal = self.new_attempt()
+        self.assertNotEqual(update_id, first_update)
+        request = (journal / "request").read_bytes().splitlines()
+        intent = json.loads(request[2])
+        self.assertEqual(intent["previous_sha256"], intent["candidate_sha256"])
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_busy_owner_postpones_identical_reinstall_before_dpkg(self):
+        self.prepare_transaction()
+        self.run_command(*self.apt, "install", "branespace-rd=2")
+        (self.workspace / "under-hold").unlink()
+        self.probe("starting", uid=65534)
+        self.request()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2", success=False)
+        _, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "inspecting\n")
+        self.assertFalse((self.workspace / "under-hold").exists())
+        self.assertFalse(self.pending.exists())
+        self.probe("stopped", uid=65534)
+        self.request()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2")
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_interrupted_identical_reinstall_recovers_its_original_hold(self):
+        self.prepare_transaction()
+        self.run_command(*self.apt, "install", "branespace-rd=2")
+        rejected = self.workspace / "reject-dpkg"
+        rejected.touch()
+        self.request()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2", success=False)
+        update_id, journal = self.new_attempt()
+        request = (journal / "request").read_bytes()
+        self.assertTrue(self.pending.exists())
+        intent = json.loads(request.splitlines()[2])
+        self.assertEqual(intent["previous_sha256"], intent["candidate_sha256"])
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":stopped:b", uid=uid)
+        rejected.unlink()
+        self.run_command(*self.apt, "install", "--reinstall", "branespace-rd=2")
+        self.assertEqual((journal / "request").read_bytes(), request)
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
         for uid in (10001, 65534):
             self.probe("verify:" + update_id + ":completed", uid=uid)
 

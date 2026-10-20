@@ -87,7 +87,6 @@ void prepare() {
     directory("/var"); directory("/var/lib");
     directory(candidates.parent_path(), true); directory(candidates, true);
     const auto pending = ManagerSession::pending(application, candidates, "apt");
-    require(!transaction->reinstall || pending.has_value(), "Branespace reinstall requires an unfinished update to recover");
     const auto id = identifier();
     const auto sha256 = apt::authenticate_deb(selected, candidates / (id + ".authentication"));
     const auto staged = apt::stage_deb({selected.package, candidates / id, sha256,
@@ -105,6 +104,9 @@ void prepare() {
 }
 
 void complete() {
+    // Only APT::Install::Post-Invoke-Success calls this entrypoint. Dpkg's
+    // unconditional Post-Invoke also runs after a failed same-version reinstall,
+    // when the old files and configured version can still match the candidate.
     const auto pending = ManagerSession::pending(application, candidates, "apt");
     if (!pending || !apt::owns(pending->candidate)) return;
     apt::verify_deb_installation(pending->candidate, package_name);

@@ -4,6 +4,7 @@ Only the application release and systemd readback remain fixture substitutions.
 No fixture plugin, transaction-arguments file or alternate plugin path drives DNF.
 """
 
+import json
 import os
 from pathlib import Path
 
@@ -90,6 +91,95 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
         self.assertIn((journal / "state").read_text(), {"held\n", "admitting\n"})
         for uid in (10001, 65534):
             self.probe("verify:" + update_id + ":stopped", uid=uid)
+
+    def test_healthy_reinstall_keeps_the_same_release_and_both_private_instances(self):
+        hooked, after = self.prepare_transaction()
+        self.request()
+        self.run_command(*hooked, "install", str(after))
+        first_update, _ = self.new_attempt()
+        self.request()
+        self.run_command(*hooked, "reinstall", str(after))
+        update_id, journal = self.new_attempt()
+        self.assertNotEqual(update_id, first_update)
+        intent = json.loads((journal / "request").read_bytes().splitlines()[2])
+        self.assertEqual(intent["previous_sha256"], intent["candidate_sha256"])
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_interrupted_identical_reinstall_recovers_its_original_hold(self):
+        hooked, after = self.prepare_transaction()
+        self.request()
+        self.run_command(*hooked, "install", str(after))
+        rejected = self.workspace / "reject-rpm"
+        rejected.touch()
+        self.request()
+        self.run_command(*hooked, "reinstall", str(after), success=False)
+        update_id, journal = self.new_attempt()
+        original = (journal / "request").read_bytes()
+        intent = json.loads(original.splitlines()[2])
+        self.assertEqual(intent["previous_sha256"], intent["candidate_sha256"])
+        self.assertTrue(self.pending.exists())
+        self.assertNotEqual((journal / "state").read_text(), "completed\n")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":stopped:b", uid=uid)
+        rejected.unlink()
+        self.run_command(*hooked, "reinstall", str(after))
+        self.assertEqual((journal / "request").read_bytes(), original)
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_busy_owner_postpones_identical_reinstall_before_rpm(self):
+        hooked, after = self.prepare_transaction()
+        self.request()
+        self.run_command(*hooked, "install", str(after))
+        (self.workspace / "pre-under-hold").unlink()
+        self.probe("starting", uid=65534)
+        self.request()
+        self.run_command(*hooked, "reinstall", str(after), success=False)
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "inspecting\n")
+        self.assertFalse(self.pending.exists())
+        self.assertFalse((self.workspace / "pre-under-hold").exists())
+        self.probe("verify:" + update_id + ":cancelled:b", uid=10001)
+        self.probe("stopped", uid=65534)
+        self.request()
+        self.run_command(*hooked, "reinstall", str(after))
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_disabled_or_mutable_history_is_refused_before_owner_contact(self):
+        hooked, after = self.prepare_transaction()
+        self.assert_rejected_before_contact(
+            (*hooked, "--setopt=history_record=0"), after, "requires native DNF transaction history"
+        )
+        directory = self.workspace / "unsafe-history"
+        directory.mkdir()
+        directory.chmod(0o777)
+        self.assert_rejected_before_contact(
+            (*hooked, "--setopt=transaction_history_dir=" + str(directory)),
+            after,
+            "DNF history ancestry is not protected",
+        )
+
+    def test_empty_native_history_confirms_only_the_current_transaction(self):
+        hooked, after = self.prepare_transaction()
+        directory = self.workspace / "empty-history"
+        directory.mkdir(mode=0o755)
+        self.request()
+        self.run_command(
+            *hooked, "--setopt=transaction_history_dir=" + str(directory), "install", str(after)
+        )
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
 
     def test_explicit_retry_restores_failed_rpm_and_completes_original_update(self):
         hooked, after = self.prepare_transaction()

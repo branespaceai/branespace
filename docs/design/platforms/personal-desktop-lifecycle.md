@@ -13057,3 +13057,94 @@ integrated rehearsals are still open. A missing post-hook grants no completion:
 pending native/private state still requires explicit recovery. No release
 artifact, compatibility lock, live home or production deployment changed. No
 release qualification was entered; the five-part goal remains active.
+
+## R&D checkpoint: ordinary APT/DNF reinstall (2026-10-20)
+
+An explicit native reinstall now uses a fresh update identity even when the old
+and candidate application digests match. It still authenticates and stages the
+package, settles every registered owner, retains native file custody, and verifies
+private completion. Private selections and public release registrations are read
+back without redundant writes when unchanged. Direct bundle exchange retains its
+distinct-digest requirement and its existing already-installed no-op.
+
+The real failure scenarios exposed a completion defect: both package managers
+invoke their ordinary post hook after a failed native transaction. With identical
+reinstall bytes, the old installation could pass the previous version/byte checks
+and incorrectly release the hold. The failing APT and DNF logs are retained as
+`identical-reinstall-failure-before-fix.log` in their temporary runner directories.
+
+APT completion now uses `APT::Install::Post-Invoke-Success`, whose native
+[success path](https://raw.githubusercontent.com/Debian/apt/3.0.3/apt-private/private-install.cc)
+follows the package-manager result. Both the packaged configuration and independent
+DEB staging enforce that hook. The original manager identity, installed dpkg state,
+application bytes and integration bytes are still independently required.
+
+DNF's [native transaction flow](https://raw.githubusercontent.com/rpm-software-management/dnf5/5.4.6.0/libdnf5/base/transaction.cpp)
+holds its transaction lock across preparation, RPM execution, history completion
+and the post hook. The adapter snapshots the preceding native history ID and
+requires exactly one fresh successful history record with the current transaction's
+exact package coordinates and actions. It uses libdnf5's public history interface;
+no SQL or extra Branespace database is introduced. Disabled history or unprotected
+history paths are refused before contacting private owners. Empty native history
+is supported. Missing, failed or mismatched evidence preserves the existing hold.
+
+Actual signed package-manager checks used two ordinary-account SQLite homes.
+Healthy reinstall retained both selections; busy owners prevented native unpack;
+an injected native failure retained both private stopped states and the package
+hold. A subsequent explicit reinstall recovered the original update identity and
+completed both accounts. APT also refused a foreign post-hook, retained custody
+when its success hook was absent, and rejected nonconforming staged integration.
+DNF also refused disabled/mutable history and completed from a fresh empty history.
+
+The focused commands included:
+
+```text
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_interrupted_identical_reinstall_recovers_its_original_hold \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_healthy_reinstall_keeps_the_same_release_and_both_private_instances
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_busy_owner_postpones_identical_reinstall_before_dpkg \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_foreign_post_hook_cannot_finish_another_live_transaction \
+  tests.system.package_managers.test_deb_stage.DebStageTests.test_native_hook_requires_the_complete_fixed_configuration
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_interrupted_identical_reinstall_recovers_its_original_hold \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_missing_post_hook_keeps_successfully_unpacked_files_under_hold
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_interrupted_identical_reinstall_recovers_its_original_hold \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_busy_owner_postpones_identical_reinstall_before_rpm \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_disabled_or_mutable_history_is_refused_before_owner_contact \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_empty_native_history_confirms_only_the_current_transaction
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run-unprivileged.py \
+  tests.unit.release.web_shell_delivery.test_linux_package.LinuxPackagePreparationTests.test_native_deb_includes_exact_hook_and_dependencies
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_selection.NormalUpdateRegistrationTests \
+  tests.unit.app.desktop.test_selection.LinuxNormalUpdateRegistrationTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_exact_installed_candidate_is_a_noop_without_database_access \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+The three APT groups passed in 45.944, 41.199 and 41.466 seconds; the four DNF
+checks passed in 80.448 seconds. The real unprivileged DEB build and independent
+inspection passed in 6.887 seconds. All 38 private-registration checks and the
+three direct-update/architecture checks passed. The two ordinary-user Linux
+guard checks also passed: identical digests are accepted only for native package
+owners, and malformed/direct identical-digest requests remain refused. Focused
+Ruff, formatting, structure and diff checks passed. A test fixture's old assumption
+that every stopped update must still select release 1 was corrected to assert the
+explicit expected release; the rerun verified both actual private stopped states.
+
+These are disposable R&D results on APT 3.0.3 and libdnf5 5.4.6.0, not release
+qualification. Release admission and loaded systemd state remain fixture
+substitutions; real running-service and reboot rehearsals remain open. The DNF
+fixture container was stopped after use. Native package removal, damaged-hook
+recovery and the remaining cross-platform integrated workflows are still pending.
+No live home, release artifact, compatibility lock or production deployment changed.
+The five-part goal remains active.

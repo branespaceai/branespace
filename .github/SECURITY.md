@@ -359,6 +359,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   staging; ordinary-user release admission remains with the native coordinator.
   It retains that coordinator through RPM replacement and verifies the installed
   RPM identity, application and both fixed integration files before completion.
+  Because DNF also invokes its post hook after RPM failure, completion requires
+  one fresh successful native history record with the exact transaction packages
+  and actions. The ordinary native DNF transaction lock spans both callbacks;
+  disabled or unprotected history is refused before contacting instance owners.
   Failed or uncertain work preserves the holds. An explicit DNF retry or reinstall
   can recover the original unfinished update: its closed pending record identifies
   the retained candidate, and its captured whole RPM must match the package now
@@ -367,7 +371,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   prepare/stop. Changed or unavailable evidence refuses replacement. If native
   file completion already occurred, DNF directs unfinished owners to the existing
   private desktop repair instead of suggesting an inapplicable reinstall. Healthy
-  reinstall, downgrade and removal remain refused pending their separate paths.
+  reinstall uses a new update identity and the same owner settlement and native
+  holds, even when the release bytes are unchanged. Downgrade and removal remain
+  refused pending their separate paths.
   The R&D RPM builder includes the hook and native loader dependencies derived
   from its exact ELF bytes. Independent package inspection pins the hook digest
   and verifies those dependencies without loading the library. Its postinstall
@@ -375,7 +381,7 @@ Branespace is currently a local-first, same-user, trusted-host system:
   coordinator owns existing registrations. Disposable installed-hook tests do not
   qualify releases, other DNF versions or running services.
   The internal APT bridge retains the same native coordinator and ordinary-user
-  custody between separate pre-install and post-invoke hooks. It binds the
+  custody between separate pre-install and success-only post-invoke hooks. It binds the
   original apt/apt-get process with a pidfd, verifies the bounded native hook
   ancestry (including APT's post-hook fork), and accepts completion only from
   that manager's root hook through a private local socket. It drops inherited
@@ -408,15 +414,21 @@ Branespace is currently a local-first, same-user, trusted-host system:
   current-root APT/dpkg operation, then holds all registered owners through the
   existing coordinator. Before completion it verifies the exact installed dpkg
   name/version/architecture/configured status and the retained hook/configuration
-  bytes. Root does not inspect private homes or execute candidate Python.
+  bytes. Completion is wired only to `APT::Install::Post-Invoke-Success`:
+  dpkg's unconditional post hook also runs on failure, when an old installation
+  could still match identical reinstall bytes. Root does not inspect private homes
+  or execute candidate Python.
   Explicit retry/reinstall authenticates the incoming DEB again and requires the
   original retained package and application digests. It restores the original
   pending update rather than repeating private preparation. Because bridge cleanup
   after manager exit is asynchronous, restoration first waits on that actual
   root peer's pidfd; it sends no phase command or signal. After exclusive native
   restoration, only a same-inode, root-owned, unserved stale socket can be removed.
-  Failed or uncertain transactions retain their holds. Healthy reinstall,
-  downgrade, removal and damaged/missing-hook recovery remain separate work.
+  Failed or uncertain transactions retain their holds. Healthy reinstall uses a
+  new update identity while retaining the exact private selections and shared
+  release registrations. It still settles every owner and holds package files
+  throughout replacement. Downgrade, removal and damaged/missing-hook recovery
+  remain separate work.
   The R&D DEB builder installs both fixed integration files, derives native
   dependencies with dpkg-shlibdeps, and initializes the registry only on first
   install. Independent inspection pins the hook digest, checks its ELF architecture,

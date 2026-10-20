@@ -210,15 +210,18 @@ class SharedPackageRegistration:
             or self._facts[:4] != replacement._facts[:4]
             or self._facts[5:] != replacement._facts[5:]
             or self._facts[1] != str(os.getuid())
-            or self._facts[4] == replacement._facts[4]
         ):
             raise DesktopServiceError("registration_changed")
         old, new = self._record("active"), replacement._record("active")
         current = self._request("observe", self._registration)
-        if current == (1, old):
+        if current == (1, new):
+            # Reinstall and an already committed publication need only exact
+            # readback; neither issues a redundant compare-and-swap.
+            pass
+        elif current == (1, old):
             if self._request("change", str(len(old)), str(len(new)), payload=old + new) != (1, b""):
                 raise DesktopServiceError("service_operation_unverified")
-        elif current != (1, new):
+        else:
             raise DesktopServiceError("registration_changed")
         replacement.require_active()
 

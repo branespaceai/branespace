@@ -11,11 +11,16 @@
 #include <libdnf5/repo/repo.hpp>
 #include <libdnf5/rpm/package.hpp>
 #include <libdnf5/transaction/transaction_item_action.hpp>
+#include <libdnf5/transaction/transaction.hpp>
 #include <algorithm>
 #include <cerrno>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
+#include <utility>
+#include <vector>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -75,10 +80,61 @@ class Branespace final : public libdnf5::plugin::IPlugin {
     std::unique_ptr<ManagerSession> update;
     std::optional<branespace::package_linux::RpmStageResult> staged;
     std::optional<branespace::package_linux::RpmStageRequest> selected;
+    std::int64_t previous_history = 0;
+
+    void protected_history() {
+        const auto &config = get_base().get_config();
+        const fs::path directory = config.get_transaction_history_dir_option().get_value();
+        require(config.get_history_record_option().get_value() && directory.is_absolute() &&
+            fs::canonical(directory) == directory,
+            "Branespace requires native DNF transaction history");
+        for (auto path = directory;; path = path.parent_path()) {
+            struct stat value{};
+            require(!lstat(path.c_str(), &value) && S_ISDIR(value.st_mode) && value.st_uid == 0 &&
+                (!(value.st_mode & 0022) || (path != directory && (value.st_mode & S_ISVTX))),
+                "DNF history ancestry is not protected by its installation owner");
+            if (path == path.root_path()) break;
+        }
+        for (const char *suffix : {"", "-wal", "-shm", "-journal"}) {
+            const auto path = directory / (std::string("transaction_history.sqlite") + suffix);
+            struct stat value{};
+            if (lstat(path.c_str(), &value)) {
+                require(errno == ENOENT, "DNF history could not be inspected");
+                continue;
+            }
+            require(S_ISREG(value.st_mode) && value.st_uid == 0 && value.st_nlink == 1 &&
+                !(value.st_mode & 0022), "DNF history is not protected by its installation owner");
+        }
+    }
+
+    void successful_transaction(const libdnf5::base::Transaction &transaction) {
+        // DNF invokes post_transaction even when RPM fails. Old installed bytes
+        // cannot establish success, especially for an identical-version reinstall.
+        // Its native transaction lock spans both callbacks and history completion.
+        protected_history();
+        auto records = get_base().get_transaction_history()->list_transactions(
+            previous_history + 1, std::numeric_limits<std::int64_t>::max());
+        require(records.size() == 1 && records.front().get_state() == libdnf5::transaction::TransactionState::OK,
+            "Native DNF has not confirmed this package transaction succeeded");
+        auto fact = [](const auto &package, auto action) {
+            return std::make_tuple(package.get_name(), package.get_epoch(), package.get_version(),
+                package.get_release(), package.get_arch(), action);
+        };
+        using Fact = decltype(fact(std::declval<libdnf5::rpm::Package>(),
+            libdnf5::transaction::TransactionItemAction::INSTALL));
+        std::vector<Fact> expected, actual;
+        for (const auto &item : transaction.get_transaction_packages())
+            expected.push_back(fact(item.get_package(), item.get_action()));
+        for (const auto &item : records.front().get_packages())
+            actual.push_back(fact(item, item.get_action()));
+        std::sort(expected.begin(), expected.end());
+        std::sort(actual.begin(), actual.end());
+        require(actual == expected, "Native DNF completion differs from this package transaction");
+    }
 
     void prepare(const libdnf5::base::Transaction &transaction) {
         std::optional<libdnf5::rpm::Package> incoming;
-        bool outgoing = false, reinstall = false;
+        bool outgoing = false;
         using Action = libdnf5::transaction::TransactionItemAction;
         for (const auto &item : transaction.get_transaction_packages()) {
             const auto package = item.get_package();
@@ -89,7 +145,6 @@ class Branespace final : public libdnf5::plugin::IPlugin {
                 require(!incoming && (action == Action::INSTALL || action == Action::UPGRADE || action == Action::REINSTALL),
                     "Branespace package downgrade requires explicit recovery");
                 incoming = package;
-                reinstall = action == Action::REINSTALL;
             } else {
                 require(libdnf5::transaction::transaction_item_action_is_outbound(action),
                     "Unsupported Branespace package operation");
@@ -129,14 +184,17 @@ class Branespace final : public libdnf5::plugin::IPlugin {
                     "Branespace has retained package state; inspect it before reinstalling");
             return;  // First install has no existing application or private consumers.
         }
+        protected_history();
+        const auto history = get_base().get_transaction_history()->list_transaction_ids();
+        previous_history = history.empty() ? 0 : history.back();
+        require(previous_history >= 0 && previous_history < std::numeric_limits<std::int64_t>::max(),
+            "Native DNF history identity is invalid");
         owned_directory("/var"); owned_directory("/var/lib");
         const auto root = fs::path("/var/lib") / package_name;
         owned_directory(root, true);
         const auto candidates = root / "package-candidates";
         owned_directory(candidates, true);
         const auto pending = ManagerSession::pending(application, candidates, "dnf");
-        require(!reinstall || pending.has_value(),
-            "Branespace package reinstall requires an unfinished update to recover");
         const auto id = identifier();
         const auto epoch = incoming->get_epoch();
         std::size_t parsed = 0;
@@ -170,9 +228,10 @@ public:
         catch (const Rejected &) { throw; }
         catch (const std::exception &error) { throw Rejected(error.what()); }
     }
-    void post_transaction(const libdnf5::base::Transaction &) override {
+    void post_transaction(const libdnf5::base::Transaction &transaction) override {
         if (!update) return;
         try {
+            successful_transaction(transaction);
             branespace::package_linux::verify_rpm_installation(*selected, *staged);
             update->complete();
         }

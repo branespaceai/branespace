@@ -148,7 +148,7 @@ int branespace_package_update_intent(const struct brane_package_update *update,
     if (!update || !inventory || !intent || !update->application || !update->candidate || !update->owner ||
         (strcmp(update->owner, "apt") && strcmp(update->owner, "dnf")) || !identifier(update->update_id) ||
         !hex(update->previous_sha256, 64) || !hex(update->candidate_sha256, 64) ||
-        !hex(inventory->sha256, 64) || !strcmp(update->previous_sha256, update->candidate_sha256)) return 0;
+        !hex(inventory->sha256, 64)) return 0;
     size_t a = strnlen(update->application, PATH_MAX), b = strnlen(update->candidate, PATH_MAX);
     if (!a || a >= PATH_MAX || !b || b >= PATH_MAX ||
         (!strncmp(update->application, update->candidate, b) &&

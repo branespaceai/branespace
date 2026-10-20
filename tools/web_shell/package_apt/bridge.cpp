@@ -164,7 +164,7 @@ bool same_manager(int socket, pid_t manager, int manager_fd, const struct stat &
     Descriptor parent_fd(process_handle(parent));
     auto manager_or_fork = [&](pid_t process) {
         if (process == manager) return alive(manager_fd);
-        // APT's Post-Invoke RunScripts forks once before system(). Admit exactly
+        // APT's Post-Invoke-Success RunScripts forks before system(). Admit exactly
         // that live direct child with the original manager's executable inode.
         Descriptor process_fd(process_handle(process));
         Descriptor image(open(("/proc/" + std::to_string(process) + "/exe").c_str(), O_RDONLY | O_CLOEXEC));

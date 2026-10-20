@@ -69,10 +69,11 @@ class RegistrationUpdatePlan:
         ):
             raise DesktopServiceError("invalid_update_registration")
         # This bounded phase supports an in-place release at the existing paths.
+        # Reinstall may retain the exact selection. It still needs the owning
+        # update's settlement, storage custody, journal and completion proof.
         # It neither retargets a registration nor changes setup/pairing semantics.
         if (
-            self.before == self.after
-            or self.after
+            self.after
             != replace(
                 self.before,
                 spec=replace(

@@ -69,7 +69,7 @@ def configuration(package_name: str) -> str:
         f'DPkg::Pre-Install-Pkgs {{ "{command} pre"; }};\n'
         f'DPkg::Tools::Options::{command}::Version "3";\n'
         f'DPkg::Tools::Options::{command}::InfoFD "0";\n'
-        f'DPkg::Post-Invoke {{ "{command} post"; }};\n'
+        f'APT::Install::Post-Invoke-Success {{ "{command} post"; }};\n'
     )
 
 
