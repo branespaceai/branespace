@@ -16,7 +16,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[5]
 SOURCE = ROOT / "tools/web_shell/windows"
 
 

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
 
 
 @unittest.skipUnless(sys.platform == "darwin", "native macOS image capture")

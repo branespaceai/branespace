@@ -15872,3 +15872,75 @@ cases remain explicitly excluded. Both workflows remain regression checks with
 no release-signing or deployment credentials. The supported Homebrew lifecycle
 hook, proposed Windows distribution boundary and complete release qualification
 remain open. Nothing was published or admitted as a release.
+
+
+### R&D checkpoint: versioned Linux packages and staging handoff, 2026-10-20
+
+The unsigned Linux builder, archive verifier and staging repository preparer
+now accept `--package-name branespace --package-revision N`. They derive the
+application version from the selected compatibility lock; they do not accept a
+second arbitrary release version. The default `branespace-rd` identity retains
+its fixed disposable labels and paths. This implements the existing ADR-162
+Linux acquisition boundary without changing instance or signing authority.
+
+A release `0.1.0rc1` with package revision `2` becomes DEB `0.1.0~rc1-2` and
+RPM version `0.1.0~rc1`, release `2`. Stable releases omit the tilde suffix.
+Both native managers verified ordering across alpha, beta, release candidate,
+package rebuild and stable/patch releases. Package metadata, payload paths,
+menu/command entries and the compiled APT/DNF integration all use the same
+closed package identity. Wrong identities, mismatched revisions and malformed
+release records are rejected. RPM reinspection after signing now preserves the
+same selected identity instead of reverting to the disposable name.
+
+For example, inspect the selected application before preparation:
+
+```bash
+python -B -m tools.web_shell.delivery.linux_package inspect \
+  --application /absolute/private/application \
+  --package-name branespace --package-revision 1
+```
+
+Pass those same two package options to `linux_package prepare`,
+`linux_package_inspection` and `linux_repository`, along with their existing
+explicit application/package/native-hook hashes. Repository preparation still
+requires full application admission before accessing the selected signing key.
+Neither the normal name nor a successful archive check grants publication or
+release qualification. Final package legal metadata is still part of release
+preparation, not established by these inert archive fixtures.
+
+Focused checks completed:
+
+- Linux preparation/archive/repository/installer unit discovery: 51 cases,
+  four platform/opt-in native skips, 0.140 seconds.
+- Mac package/installer imports and desktop architecture checks: 40 cases,
+  0.555 seconds. Delivery tests are now grouped by platform to keep the strict
+  directory/file limits; executable imports and CI selectors were updated.
+- Disposable Docker driver checks: 10 cases, including preservation of archive
+  failure logs and removal of the exact container before any lifecycle test.
+- Actual unprivileged DEB preparation, catalog signing and verification: six
+  cases, 14.155 seconds. An initial image lacked `gpgv`; its failure remains at
+  `/private/tmp/branespace-linux-named-apt-repository-20261020`. The corrected
+  result is at `/private/tmp/branespace-linux-named-apt-repository-fixed-20261020`.
+- Actual unprivileged RPM preparation, signing, reinspection and signed catalog:
+  six cases, 9.196 seconds, retained at
+  `/private/tmp/branespace-linux-named-dnf-repository-20261020`.
+- Source-policy guard passed. Test discovery inventory was refreshed for the
+  moved/current tests and validates 21,970 IDs; this imports but does not execute
+  the complete suite. No compatibility lock or dependency pin was regenerated.
+
+The native archives contain inert application bytes and substitute application
+release admission. Signatures use temporary test keys, never operator keys.
+No package is installed by these archive checks, and their containers were
+removed. Private Linux CI now runs these checks before starting its bounded
+PAM login session, then proceeds to the existing two-user service lifecycle.
+The APT dependency image explicitly installs `gpgv`.
+
+Web staging preparation accepts these exact normal-package coordinate records
+and can include an explicitly selected bootstrap after checking its version,
+architecture, repository URL and key fingerprint pins. Actual Core-rendered
+scripts and both signed test repositories reached the converter CLI successfully:
+`/private/tmp/brane-linux-real-plan-composition-w_p2x_jc/composition-result.json`.
+All 50 focused Web delivery cases passed in 1.309 seconds. The scripts were not
+executed and nothing was uploaded. The Web deployment runbook gives the commands.
+Supported Homebrew upgrade integration, the proposed Windows distribution
+boundary and full release qualification remain separate outstanding work.

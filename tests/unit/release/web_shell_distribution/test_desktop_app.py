@@ -244,7 +244,9 @@ class DesktopAppPackagingTests(unittest.TestCase):
 class DesktopCommandLauncherTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+        from tests.unit.release.web_shell_delivery.posix.fixtures import (
+            NativeApplicationGuardFixture,
+        )
 
         # Reuse the complete native build so launcher tests link the same
         # package/control entries as the production CLI.
@@ -860,7 +862,9 @@ class DesktopCommandLauncherTests(unittest.TestCase):
 class DesktopWindowLocationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+        from tests.unit.release.web_shell_delivery.posix.fixtures import (
+            NativeApplicationGuardFixture,
+        )
 
         NativeApplicationGuardFixture.setUpClass.__func__(cls)
         root = Path(cls.build.name)

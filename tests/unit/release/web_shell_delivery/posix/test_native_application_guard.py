@@ -12,7 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.runtime.desktop import bundles
-from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
 from tools.web_shell.distribution import desktop_app
 
 

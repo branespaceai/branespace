@@ -79,7 +79,7 @@ and its redistribution obligations remain packaging inputs to review.
 The portable C encoder test runs via:
 
 ```sh
-python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -v
+python -B -m unittest tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher -v
 ```
 
 Five additional tests require Windows and an explicitly supplied fixture bundle
@@ -162,7 +162,7 @@ combined local command also passed the existing portable encoder case, with five
 Windows-only cases skipped:
 
 ```sh
-python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_launcher_build tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -q
+python -B -m unittest tests.unit.release.web_shell_delivery.windows.test_windows_launcher_build tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher -q
 ```
 
 Two real CLI failure probes passed: a destination conflict preserved every output
@@ -315,7 +315,7 @@ and its [active-process count](https://learn.microsoft.com/en-us/windows/win32/a
 Run focused checks with:
 
 ```sh
-python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_commands -q
+python -B -m unittest tests.unit.release.web_shell_delivery.windows.test_windows_commands -q
 ```
 
 On macOS, **13 portable cases passed and 4 Windows cases skipped**. Portable

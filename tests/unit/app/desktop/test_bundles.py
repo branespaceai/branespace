@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from branespace.app.runtime.desktop import bundles
 from branespace.app.runtime.desktop.files import DesktopServiceError
-from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
 
 
 class LocalBundleTests(unittest.TestCase):

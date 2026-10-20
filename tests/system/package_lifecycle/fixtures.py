@@ -93,7 +93,9 @@ class NativePackageFixture(unittest.TestCase):
                 raise unittest.SkipTest("Linux package-owner integration")
             from unittest.mock import patch
 
-            from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+            from tests.unit.release.web_shell_delivery.posix.fixtures import (
+                NativeApplicationGuardFixture,
+            )
 
             with patch("tempfile.tempdir", "/private/tmp"):
                 NativeApplicationGuardFixture.setUpClass.__func__(cls)

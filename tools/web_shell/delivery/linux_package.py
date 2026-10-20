@@ -1,9 +1,10 @@
-"""Prepare unsigned R&D Debian/RPM packages from an explicitly selected application.
+"""Prepare unsigned Debian/RPM packages from an explicitly selected application.
 
-No candidate code is executed. This command never signs, downloads, installs,
-registers services or opens an instance. Fixed branespace-rd coordinates reserve
-the output for disposable tests. Preparation includes the native APT or DNF5
-update hook. Public release labels and lifecycle qualification remain separate work.
+No candidate code is executed. The command never signs, downloads, installs,
+registers services or opens an instance. The default branespace-rd identity stays
+reserved for disposable tests. Explicit branespace preparation derives its version
+from the selected release lock and requires a native package revision. Neither
+identity constitutes release qualification or publication approval.
 """
 
 from __future__ import annotations
@@ -23,6 +24,11 @@ from branespace.app.runtime.web_shell.runtime_support import validate_observatio
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.delivery.linux_coordinates import (
+    RND_COORDINATES,
+    PackageCoordinates,
+    package_identity,
+)
 from tools.web_shell.delivery.linux_package_payload import copy_payload, inventory, inventory_digest
 from tools.web_shell.linux.desktop_entry import entry_contents
 from tools.web_shell.linux.native import file_facts, inspect_elf
@@ -30,16 +36,16 @@ from tools.web_shell.native.commands import run_step
 from tools.web_shell.package_apt import build as apt_build
 from tools.web_shell.package_linux import dnf_build
 
-TARGET = Path("/opt/branespace-rd")
-COMMAND = Path("/usr/bin/branespace-rd")
-MENU = Path("/usr/share/applications/branespace-rd.desktop")
+TARGET = RND_COORDINATES.target
+COMMAND = RND_COORDINATES.command
+MENU = RND_COORDINATES.menu
 
 
-def initialize_consumers_script() -> str:
+def initialize_consumers_script(identity: PackageCoordinates = RND_COORDINATES) -> str:
     """Fixed native initialization only; never run Python as the package owner."""
     return (
         "set -eu\n"
-        f'result=$("{TARGET}/bin/branespace" --branespace-package-consumers initialize)\n'
+        f'result=$("{identity.target}/bin/branespace" --branespace-package-consumers initialize)\n'
         'if [ "$result" != 1 ]; then\n'
         "    printf '%s\\n' 'Branespace package registration could not be initialized.' >&2\n"
         "    exit 1\n"
@@ -47,17 +53,17 @@ def initialize_consumers_script() -> str:
     )
 
 
-def deb_postinst() -> str:
+def deb_postinst(identity: PackageCoordinates = RND_COORDINATES) -> str:
     return (
         '#!/bin/sh\nset -eu\ncase "${1-}" in\n'
         '    configure) [ -z "${2-}" ] || exit 0 ;;\n'
         "    abort-upgrade|abort-remove|abort-deconfigure) exit 0 ;;\n"
         "    *) exit 1 ;;\n"
-        "esac\n" + initialize_consumers_script()
+        "esac\n" + initialize_consumers_script(identity)
     )
 
 
-def rpm_postinstall() -> str:
+def rpm_postinstall(identity: PackageCoordinates = RND_COORDINATES) -> str:
     # RPM passes the number of installed package instances. During an upgrade
     # the DNF coordinator already owns the registry and replacement hold.
     return (
@@ -65,17 +71,19 @@ def rpm_postinstall() -> str:
         "    1) ;;\n"
         "    2) exit 0 ;;\n"
         "    *) exit 1 ;;\n"
-        "esac\n" + initialize_consumers_script()
+        "esac\n" + initialize_consumers_script(identity)
     )
 
 
-def rpm_scripts() -> str:
+def rpm_scripts(identity: PackageCoordinates = RND_COORDINATES) -> str:
     # --scripts exposes both the interpreter and every executable scriptlet.
     # Admit precisely this block; additional hooks/interpreters remain rejected.
-    return "postinstall scriptlet (using /bin/sh):\n" + rpm_postinstall()
+    return "postinstall scriptlet (using /bin/sh):\n" + rpm_postinstall(identity)
 
 
-def coordinates(app: Path) -> dict:
+def coordinates(
+    app: Path, *, package_name: str = "branespace-rd", package_revision: int | None = None
+) -> dict:
     """Project the already selected v2 Linux requirements without widening them."""
 
     def read(name):
@@ -109,7 +117,13 @@ def coordinates(app: Path) -> dict:
             path = app / name
             if path.is_symlink() or not path.is_file() or not path.stat().st_mode & 0o111:
                 raise ReleaseValidationError("Package application launcher is missing")
+        identity = PackageCoordinates(
+            package_name,
+            lock["release"]["version"] if package_name == "branespace" else None,
+            package_revision,
+        )
         return {
+            "package_coordinates": identity.record(),
             "architecture": profile["architecture"],
             "glibc_minimum": profile["operating_system"]["libc"]["minimum"],
             "systemd_minimum": profile["service"]["minimum"],
@@ -120,18 +134,19 @@ def coordinates(app: Path) -> dict:
 
 
 def rpm_spec(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
+    identity = package_identity(facts)
     arch = {"arm64": "aarch64", "x86_64": "x86_64"}[facts["architecture"]]
-    return f"""# Disposable package fixture, not a release license declaration.
+    return f"""# Unsigned package preparation; not release qualification or publication approval.
 %global debug_package %{{nil}}
 %global __os_install_post %{{nil}}
 %global _build_id_links none
 %global _binary_payload w1.gzdio
 %global _binary_filedigest_algorithm 8
-Name: branespace-rd
-Version: 0.0.0
-Release: 0.rd1
-Summary: Disposable Branespace package rehearsal
-License: R&D fixture; see bundled license notices
+Name: {identity.name}
+Version: {identity.native_version}
+Release: {identity.rpm_release}
+Summary: Branespace personal AI operating space
+License: R&D preparation; see bundled license notices
 BuildArch: {arch}
 AutoReqProv: no
 Requires: glibc >= {facts["glibc_minimum"]}, systemd >= {facts["systemd_minimum"]}
@@ -141,42 +156,43 @@ Requires: dnf5 >= 5.4.6.0, libdnf5 >= 5.4.6.0, rpm-libs >= 6.0.2
 {"".join(f"Requires: {row}\n" for row in native_requires)}
 
 %description
-Private installation/update R&D only; not qualified or eligible for distribution.
+Prepared application package; qualification and publication approval are separate.
 First-party code retains AGPL-3.0-only; third-party notices remain unchanged.
 No instances or services are registered. Existing instances use normal update controls.
 
 %install
 mkdir -p "%{{buildroot}}/opt" "%{{buildroot}}/usr/bin" "%{{buildroot}}/usr/share/applications"
-cp -a --no-preserve=ownership "$RPM_SOURCE_DIR/payload" "%{{buildroot}}{TARGET}"
-ln -s "{TARGET}/bin/branespace" "%{{buildroot}}{COMMAND}"
-install -m 644 "$RPM_SOURCE_DIR/branespace-rd.desktop" "%{{buildroot}}{MENU}"
-install -D -m 644 "$RPM_SOURCE_DIR/branespace-rd.so" "%{{buildroot}}{dnf_build.PLUGIN}"
-install -D -m 644 "$RPM_SOURCE_DIR/branespace-rd.conf" "%{{buildroot}}{dnf_build.CONFIGURATION}"
+cp -a --no-preserve=ownership "$RPM_SOURCE_DIR/payload" "%{{buildroot}}{identity.target}"
+ln -s "{identity.target}/bin/branespace" "%{{buildroot}}{identity.command}"
+install -m 644 "$RPM_SOURCE_DIR/{identity.name}.desktop" "%{{buildroot}}{identity.menu}"
+install -D -m 644 "$RPM_SOURCE_DIR/{identity.name}.so" "%{{buildroot}}{identity.dnf_plugin}"
+install -D -m 644 "$RPM_SOURCE_DIR/{identity.name}.conf" "%{{buildroot}}{identity.dnf_configuration}"
 
 %post -p /bin/sh
-{rpm_postinstall()}
+{rpm_postinstall(identity)}
 %files
 %defattr(-,root,root,-)
-{TARGET}
-{COMMAND}
-{MENU}
-{dnf_build.PLUGIN}
-{dnf_build.CONFIGURATION}
+{identity.target}
+{identity.command}
+{identity.menu}
+{identity.dnf_plugin}
+{identity.dnf_configuration}
 """
 
 
 def deb_control(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
+    identity = package_identity(facts)
     arch = {"arm64": "arm64", "x86_64": "amd64"}[facts["architecture"]]
     dependencies = apt_build.validate_requirements(native_requires)
     return (
-        "Package: branespace-rd\nVersion: 0.0.0~rd1\nSection: utils\nPriority: optional\n"
+        f"Package: {identity.name}\nVersion: {identity.deb_version}\nSection: utils\nPriority: optional\n"
         f"Architecture: {arch}\nMaintainer: Branespace <noreply@branespace.ai>\n"
         f"Depends: libc6 (>= {facts['glibc_minimum']}), systemd (>= {facts['systemd_minimum']}), "
         "libgcc-s1, libstdc++6, zlib1g, libx11-6, libxft2, libfontconfig1, libfreetype6, "
         "libxrender1, xdg-utils, dbus, apt (>= 3.0.3)"
         + (", " + ", ".join(dependencies) if dependencies else "")
-        + "\nDescription: Disposable Branespace installation/update rehearsal\n"
-        " Private R&D only; not qualified or eligible for distribution.\n"
+        + "\nDescription: Branespace personal AI operating space\n"
+        " Qualification and publication approval are separate from package preparation.\n"
         " First-party AGPL-3.0-only and third-party notices remain unchanged.\n"
         " No instances or services are registered. Existing instances use normal update controls.\n"
     )
@@ -229,15 +245,18 @@ def _archive_command(
 
 
 def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path, Path]:
+    identity = package_identity(facts)
     for name in ("SOURCES", "SPECS", "BUILD", "BUILDROOT", "RPMS", "SRPMS"):
         (workspace / name).mkdir(mode=0o700)
     payload = workspace / "SOURCES/payload"
     copy_payload(app, payload, selected)
-    _write(workspace / "SOURCES/branespace-rd.desktop", entry_contents(TARGET), public=True)
+    _write(
+        workspace / f"SOURCES/{identity.name}.desktop", entry_contents(identity.target), public=True
+    )
     native = workspace / "dnf-build"
     native.mkdir(mode=0o700)
-    plugin = workspace / "SOURCES/branespace-rd.so"
-    dnf_build.build_plugin(plugin, workspace=native)
+    plugin = workspace / f"SOURCES/{identity.name}.so"
+    dnf_build.build_plugin(plugin, workspace=native, package_name=identity.name)
     inspect_elf(
         plugin,
         workspace=native,
@@ -247,11 +266,11 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     if not 0 < plugin.stat().st_size <= dnf_build.MAX_PLUGIN_BYTES:
         raise ReleaseValidationError("DNF integration exceeds its native package bound")
     _write(
-        workspace / "SOURCES/branespace-rd.conf",
-        dnf_build.configuration("branespace-rd"),
+        workspace / f"SOURCES/{identity.name}.conf",
+        dnf_build.configuration(identity.name),
         public=True,
     )
-    spec = workspace / "SPECS/branespace-rd.spec"
+    spec = workspace / f"SPECS/{identity.name}.spec"
     _write(spec, rpm_spec(facts, dnf_build.rpm_requirements(plugin, workspace=native)))
     run_step(
         ["/usr/bin/rpmbuild", "-bb", "--define", f"_topdir {workspace}", str(spec)],
@@ -273,7 +292,7 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
             .decode()
             .strip()
         )
-        if observed != (rpm_scripts().strip() if query == "scripts" else ""):
+        if observed != (rpm_scripts(identity).strip() if query == "scripts" else ""):
             raise ReleaseValidationError("RPM contains unadmitted runtime scripts or triggers")
     provides = (
         run_step(
@@ -284,7 +303,10 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         .decode()
         .splitlines()
     )
-    if any(not line.startswith("branespace-rd") for line in provides):
+    if any(
+        not (line.startswith(identity.name + " ") or line.startswith(identity.name + "("))
+        for line in provides
+    ):
         raise ReleaseValidationError("RPM exports private runtime libraries")
     # Validate the complete header before extracting this locally built archive.
     paths = workspace / "rpm-paths.txt"
@@ -295,11 +317,11 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         destination=paths,
     )
     names = set(read_regular_input(paths, label="RPM file list").decode().splitlines())
-    expected = {str(TARGET / name) for name in selected} | {
-        str(COMMAND),
-        str(MENU),
-        str(dnf_build.PLUGIN),
-        str(dnf_build.CONFIGURATION),
+    expected = {str(identity.target / name) for name in selected} | {
+        str(identity.command),
+        str(identity.menu),
+        str(identity.dnf_plugin),
+        str(identity.dnf_configuration),
     }
     if names != expected:
         raise ReleaseValidationError("RPM contains unexpected installation paths")
@@ -339,8 +361,9 @@ def _debian_checksums(payload: Path) -> str:
 
 
 def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path, Path]:
-    hook = workspace / "branespace-rd-apt"
-    apt_build.build_hook(hook, workspace=workspace)
+    identity = package_identity(facts)
+    hook = workspace / f"{identity.name}-apt"
+    apt_build.build_hook(hook, workspace=workspace, package_name=identity.name)
     inspect_elf(
         hook,
         workspace=workspace,
@@ -352,16 +375,16 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     dependencies = apt_build.debian_requirements(hook, workspace=workspace)
     payload = workspace / "payload"
     (payload / "opt").mkdir(parents=True, mode=0o700)
-    copy_payload(app, payload / TARGET.relative_to("/"), selected)
-    for path in (COMMAND, MENU, apt_build.HOOK, apt_build.CONFIGURATION):
+    copy_payload(app, payload / identity.target.relative_to("/"), selected)
+    for path in (identity.command, identity.menu, identity.apt_hook, identity.apt_configuration):
         (payload / path.relative_to("/")).parent.mkdir(parents=True, exist_ok=True)
-    (payload / COMMAND.relative_to("/")).symlink_to(TARGET / "bin/branespace")
-    _write(payload / MENU.relative_to("/"), entry_contents(TARGET), public=True)
-    (payload / apt_build.HOOK.relative_to("/")).write_bytes(hook.read_bytes())
-    (payload / apt_build.HOOK.relative_to("/")).chmod(0o755)
+    (payload / identity.command.relative_to("/")).symlink_to(identity.target / "bin/branespace")
+    _write(payload / identity.menu.relative_to("/"), entry_contents(identity.target), public=True)
+    (payload / identity.apt_hook.relative_to("/")).write_bytes(hook.read_bytes())
+    (payload / identity.apt_hook.relative_to("/")).chmod(0o755)
     _write(
-        payload / apt_build.CONFIGURATION.relative_to("/"),
-        apt_build.configuration("branespace-rd"),
+        payload / identity.apt_configuration.relative_to("/"),
+        apt_build.configuration(identity.name),
         public=True,
     )
     control = payload / "DEBIAN"
@@ -369,7 +392,7 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     _write(control / "control", deb_control(facts, dependencies), public=True)
     checksums = _debian_checksums(payload)
     _write(control / "md5sums", checksums, public=True)
-    _write(control / "postinst", deb_postinst(), public=True)
+    _write(control / "postinst", deb_postinst(identity), public=True)
     (control / "postinst").chmod(0o755)
     # Ancestor directories belong to the OS; no private-mode /opt or /usr in the archive.
     for name in (
@@ -385,7 +408,7 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         "etc/apt/apt.conf.d",
     ):
         (payload / name).chmod(0o755)
-    package = workspace / "branespace-rd.deb"
+    package = workspace / f"{identity.name}.deb"
     run_step(
         [
             "/usr/bin/dpkg-deb",
@@ -412,9 +435,9 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         raise ReleaseValidationError("Debian archive metadata changed")
     if (extracted / "DEBIAN/md5sums").read_text() != checksums:
         raise ReleaseValidationError("Debian archive checksums changed")
-    if (extracted / "DEBIAN/postinst").read_text() != deb_postinst():
+    if (extracted / "DEBIAN/postinst").read_text() != deb_postinst(identity):
         raise ReleaseValidationError("Debian archive initialization changed")
-    expected = {str(TARGET.relative_to("/") / name) for name in selected} | {
+    expected = {str(identity.target.relative_to("/") / name) for name in selected} | {
         "opt",
         "usr",
         "usr/bin",
@@ -428,17 +451,25 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         "DEBIAN/control",
         "DEBIAN/md5sums",
         "DEBIAN/postinst",
-        str(COMMAND.relative_to("/")),
-        str(MENU.relative_to("/")),
-        str(apt_build.HOOK.relative_to("/")),
-        str(apt_build.CONFIGURATION.relative_to("/")),
+        str(identity.command.relative_to("/")),
+        str(identity.menu.relative_to("/")),
+        str(identity.apt_hook.relative_to("/")),
+        str(identity.apt_configuration.relative_to("/")),
     }
     if {p.relative_to(extracted).as_posix() for p in extracted.rglob("*")} != expected:
         raise ReleaseValidationError("Debian archive contains unexpected installation paths")
     return package, extracted
 
 
-def prepare(*, app: Path, workspace: Path, expected_sha256: str, package_format: str) -> dict:
+def prepare(
+    *,
+    app: Path,
+    workspace: Path,
+    expected_sha256: str,
+    package_format: str,
+    package_name: str = "branespace-rd",
+    package_revision: int | None = None,
+) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         raise ReleaseValidationError("Prepare Linux packages as an unprivileged Linux user")
     if package_format not in {"deb", "rpm"}:
@@ -463,7 +494,8 @@ def prepare(*, app: Path, workspace: Path, expected_sha256: str, package_format:
     selected = inventory(app)
     if inventory_digest(selected) != expected_sha256:
         raise ReleaseValidationError("Application differs from the explicitly inspected digest")
-    facts = coordinates(app)
+    facts = coordinates(app, package_name=package_name, package_revision=package_revision)
+    identity = package_identity(facts)
     workspace.mkdir(mode=0o700)
     try:
         _write(
@@ -471,32 +503,39 @@ def prepare(*, app: Path, workspace: Path, expected_sha256: str, package_format:
         )
         build = _rpm if package_format == "rpm" else _deb
         package, extracted = build(app, workspace, facts, selected)
-        if inventory(extracted / TARGET.relative_to("/")) != selected or inventory(app) != selected:
+        if (
+            inventory(extracted / identity.target.relative_to("/")) != selected
+            or inventory(app) != selected
+        ):
             raise ReleaseValidationError("Built package changed the selected application")
-        if os.readlink(extracted / COMMAND.relative_to("/")) != str(TARGET / "bin/branespace"):
+        if os.readlink(extracted / identity.command.relative_to("/")) != str(
+            identity.target / "bin/branespace"
+        ):
             raise ReleaseValidationError("Built package changed its command target")
-        if (extracted / MENU.relative_to("/")).read_text() != entry_contents(TARGET):
+        if (extracted / identity.menu.relative_to("/")).read_text() != entry_contents(
+            identity.target
+        ):
             raise ReleaseValidationError("Built package changed its desktop entry")
         integration = {}
         if package_format == "rpm":
-            built = file_facts(workspace / "SOURCES/branespace-rd.so", label="Built DNF hook")
+            built = file_facts(workspace / f"SOURCES/{identity.name}.so", label="Built DNF hook")
             unpacked = file_facts(
-                extracted / dnf_build.PLUGIN.relative_to("/"), label="Packaged DNF hook"
+                extracted / identity.dnf_plugin.relative_to("/"), label="Packaged DNF hook"
             )
-            configuration = extracted / dnf_build.CONFIGURATION.relative_to("/")
+            configuration = extracted / identity.dnf_configuration.relative_to("/")
             if built != unpacked or configuration.read_text() != dnf_build.configuration(
-                "branespace-rd"
+                identity.name
             ):
                 raise ReleaseValidationError("Built package changed its DNF integration")
             integration["dnf_plugin_sha256"] = built.sha256
         else:
-            built = file_facts(workspace / "branespace-rd-apt", label="Built APT hook")
+            built = file_facts(workspace / f"{identity.name}-apt", label="Built APT hook")
             unpacked = file_facts(
-                extracted / apt_build.HOOK.relative_to("/"), label="Packaged APT hook"
+                extracted / identity.apt_hook.relative_to("/"), label="Packaged APT hook"
             )
-            configuration = extracted / apt_build.CONFIGURATION.relative_to("/")
+            configuration = extracted / identity.apt_configuration.relative_to("/")
             if built != unpacked or configuration.read_text() != apt_build.configuration(
-                "branespace-rd"
+                identity.name
             ):
                 raise ReleaseValidationError("Built package changed its APT integration")
             integration["apt_hook_sha256"] = built.sha256
@@ -537,6 +576,11 @@ def main() -> int:
     build.add_argument("--workspace", required=True, type=Path)
     build.add_argument("--expected-application-sha256", required=True)
     build.add_argument("--format", choices=("deb", "rpm"), required=True)
+    for command in (inspect, build):
+        command.add_argument(
+            "--package-name", choices=("branespace-rd", "branespace"), default="branespace-rd"
+        )
+        command.add_argument("--package-revision", type=int)
     args = parser.parse_args()
     try:
         if args.action == "inspect":
@@ -544,7 +588,11 @@ def main() -> int:
             result = {
                 "application_sha256": inventory_digest(captured),
                 "entries": len(captured),
-                **coordinates(args.application),
+                **coordinates(
+                    args.application,
+                    package_name=args.package_name,
+                    package_revision=args.package_revision,
+                ),
             }
         else:
             result = prepare(
@@ -552,6 +600,8 @@ def main() -> int:
                 workspace=args.workspace,
                 expected_sha256=args.expected_application_sha256,
                 package_format=args.format,
+                package_name=args.package_name,
+                package_revision=args.package_revision,
             )
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"Linux package preparation failed: {error}\n")

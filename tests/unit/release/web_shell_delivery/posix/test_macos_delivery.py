@@ -323,7 +323,7 @@ class MacOSInstallerCommandTests(unittest.TestCase):
         self.helper.write_bytes(b"inert independently signed helper fixture")
         self.output = self.root / "install.sh"
         self.tool = (
-            Path(__file__).resolve().parents[4] / "tools/web_shell/delivery/macos_installer.py"
+            Path(__file__).resolve().parents[5] / "tools/web_shell/delivery/macos_installer.py"
         )
 
     def command(self, *extra):

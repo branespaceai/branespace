@@ -152,7 +152,7 @@ def native_resume_fixture(root_path, real_python):
     from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
 
     args = sys.argv[1:]
-    source = Path(__file__).resolve().parents[4]
+    source = Path(__file__).resolve().parents[5]
     prefix = ["-I", "-B", "-m", "branespace.app.runtime.custody.native_resume"]
     service = args[:7] == ["-I", "-B", "-m", "branespace", "shell", "service", "run"]
     if args[:4] != prefix and not service:
@@ -218,7 +218,7 @@ def native_resume_fixture(root_path, real_python):
                 "-B",
                 "-c",
                 f"import sys;sys.path.insert(0,{str(source)!r});"
-                "from tests.unit.release.web_shell_delivery.fixtures import native_core_fixture;"
+                "from tests.unit.release.web_shell_delivery.posix.fixtures import native_core_fixture;"
                 "sys.exit(native_core_fixture(sys.argv[1:]))",
                 *command[command.index("--core-child") + 1 :],
             ]

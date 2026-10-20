@@ -199,6 +199,40 @@ def rehearse(
             "-c",
             "import sys; assert sys.version_info[:2] == (3, 14), sys.version",
         )
+        # Archive checks precede PAM login so they do not consume its session lifetime.
+        archive_case = (
+            "test_native_deb_includes_exact_hook_and_dependencies"
+            if manager == "apt"
+            else "test_native_rpm_includes_exact_installed_dnf_hook"
+        )
+        with (output / "package-archives.log").open("w") as log:
+            archives = subprocess.run(
+                [
+                    docker,
+                    "exec",
+                    "--user=10001:10001",
+                    "--workdir=/core",
+                    "--env=BRANESPACE_DISPOSABLE_PACKAGE_TEST=1",
+                    identifier,
+                    PYTHON,
+                    "-B",
+                    "-m",
+                    "unittest",
+                    "-v",
+                    "tests.unit.release.web_shell_delivery.linux.test_coordinates",
+                    "tests.unit.release.web_shell_delivery.linux.test_package."
+                    "LinuxPackagePreparationTests." + archive_case,
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=120,
+            )
+        run("cp", identifier + ":/var/tmp", str(output / "package-archives"), timeout=45)
+        report["package_archive_checks"] = archives.returncode == 0
+        if archives.returncode:
+            raise RuntimeError(
+                "Native package/repository preparation failed; see package-archives.log"
+            )
         # Source transfer may finish before PID 1 exposes its control socket.
         # Retry only the read-only readiness probe, never a service mutation.
         wait_for_system_manager(run, identifier)

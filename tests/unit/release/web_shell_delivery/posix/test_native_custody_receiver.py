@@ -33,7 +33,9 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from tests.unit.release.web_shell_delivery import test_native_application_guard as guard_fixture
+from tests.unit.release.web_shell_delivery.posix import (
+    test_native_application_guard as guard_fixture,
+)
 
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native POSIX custody transport")

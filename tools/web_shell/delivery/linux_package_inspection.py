@@ -22,6 +22,11 @@ from typing import BinaryIO
 from branespace.app.runtime.desktop.files import directory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
+from tools.web_shell.delivery.linux_coordinates import (
+    RND_COORDINATES,
+    PackageCoordinates,
+    package_identity,
+)
 from tools.web_shell.delivery.linux_package_payload import MAX_BYTES, inventory, inventory_digest
 from tools.web_shell.linux.native import inspect_elf
 from tools.web_shell.native.commands import run_step
@@ -247,6 +252,7 @@ def payload_selection(
     selected: dict,
     *,
     debian: bool,
+    identity: PackageCoordinates = RND_COORDINATES,
     expected_dnf_plugin_sha256: str | None = None,
     expected_apt_hook_sha256: str | None = None,
 ) -> dict:
@@ -259,12 +265,14 @@ def payload_selection(
     ):
         _reject("Select the exact built native hook digest for this package format only")
     result = {
-        (package.TARGET.relative_to("/") / name).as_posix(): record
+        (identity.target.relative_to("/") / name).as_posix(): record
         for name, record in selected.items()
     }
-    result[str(package.COMMAND.relative_to("/"))] = {"link": str(package.TARGET / "bin/branespace")}
-    result[str(package.MENU.relative_to("/"))] = _bytes_record(
-        package.entry_contents(package.TARGET).encode()
+    result[str(identity.command.relative_to("/"))] = {
+        "link": str(identity.target / "bin/branespace")
+    }
+    result[str(identity.menu.relative_to("/"))] = _bytes_record(
+        package.entry_contents(identity.target).encode()
     )
     if debian:
         result.update(
@@ -284,22 +292,22 @@ def payload_selection(
                 )
             }
         )
-        result[str(apt_build.HOOK.relative_to("/"))] = {
+        result[str(identity.apt_hook.relative_to("/"))] = {
             "sha256": expected_apt_hook_sha256,
             "maximum_size": apt_build.MAX_HOOK_BYTES,
             "mode": 0o755,
         }
-        result[str(apt_build.CONFIGURATION.relative_to("/"))] = _bytes_record(
-            apt_build.configuration("branespace-rd").encode()
+        result[str(identity.apt_configuration.relative_to("/"))] = _bytes_record(
+            apt_build.configuration(identity.name).encode()
         )
     else:
-        result[str(dnf_build.PLUGIN.relative_to("/"))] = {
+        result[str(identity.dnf_plugin.relative_to("/"))] = {
             "sha256": expected_dnf_plugin_sha256,
             "maximum_size": dnf_build.MAX_PLUGIN_BYTES,
             "mode": 0o644,
         }
-        result[str(dnf_build.CONFIGURATION.relative_to("/"))] = _bytes_record(
-            dnf_build.configuration("branespace-rd").encode()
+        result[str(identity.dnf_configuration.relative_to("/"))] = _bytes_record(
+            dnf_build.configuration(identity.name).encode()
         )
     return result
 
@@ -416,6 +424,8 @@ def _rpm_files(stream: BinaryIO, expected: dict) -> None:
 def _rpm_header(
     artifact: Path, workspace: Path, facts: dict, expected: dict, native_requires: tuple[str, ...]
 ) -> None:
+    identity = package_identity(facts)
+
     def query(option: str, label: str) -> str:
         return (
             run_step(
@@ -426,7 +436,7 @@ def _rpm_header(
         )
 
     arch = {"arm64": "aarch64", "x86_64": "x86_64"}[facts["architecture"]]
-    identity = run_step(
+    observed_identity = run_step(
         [
             "/usr/bin/rpm",
             "-qp",
@@ -437,9 +447,12 @@ def _rpm_header(
         workspace=workspace,
         label="rpm-identity",
     ).decode()
-    if identity != f"branespace-rd\n0\n0.0.0\n0.rd1\n{arch}":
+    if (
+        observed_identity
+        != f"{identity.name}\n0\n{identity.native_version}\n{identity.rpm_release}\n{arch}"
+    ):
         _reject("Native RPM package coordinates differ")
-    if query("--scripts", "rpm-scripts") != package.rpm_scripts().strip():
+    if query("--scripts", "rpm-scripts") != package.rpm_scripts(identity).strip():
         _reject("Native RPM contains unadmitted installation behavior")
     for field in (
         "triggers",
@@ -461,8 +474,8 @@ def _rpm_header(
         _reject("Native RPM installation paths are relocatable")
     isa = {"aarch64": "aarch-64", "x86_64": "x86-64"}[arch]
     if set(query("--provides", "rpm-provides").splitlines()) != {
-        "branespace-rd = 0.0.0-0.rd1",
-        f"branespace-rd({isa}) = 0.0.0-0.rd1",
+        f"{identity.name} = {identity.native_version}-{identity.rpm_release}",
+        f"{identity.name}({isa}) = {identity.native_version}-{identity.rpm_release}",
     }:
         _reject("Native RPM exports unadmitted package identities")
     rows = _spool(
@@ -508,6 +521,8 @@ def inspect_package(
     expected_package_sha256: str,
     expected_dnf_plugin_sha256: str | None = None,
     expected_apt_hook_sha256: str | None = None,
+    package_name: str = "branespace-rd",
+    package_revision: int | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         _reject("Inspect native packages as an unprivileged Linux user")
@@ -528,7 +543,8 @@ def inspect_package(
     selected = inventory(app)
     if inventory_digest(selected) != expected_application_sha256:
         _reject("Application differs from the selected inventory")
-    facts = package.coordinates(app)
+    facts = package.coordinates(app, package_name=package_name, package_revision=package_revision)
+    identity = package_identity(facts)
     workspace.mkdir(mode=0o700)
     captured = workspace / ("application." + package_format)
     try:
@@ -536,6 +552,7 @@ def inspect_package(
         expected = payload_selection(
             selected,
             debian=package_format == "deb",
+            identity=identity,
             expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
             expected_apt_hook_sha256=expected_apt_hook_sha256,
         )
@@ -550,7 +567,7 @@ def inspect_package(
             with data.open("rb") as stream, hook.open("xb") as native:
                 hook.chmod(0o600)
                 checksums = inspect_tar(
-                    stream, expected, capture=(str(apt_build.HOOK.relative_to("/")), native)
+                    stream, expected, capture=(str(identity.apt_hook.relative_to("/")), native)
                 )
             inspect_elf(
                 hook,
@@ -563,7 +580,10 @@ def inspect_package(
                 ".": {"directory": True, "mode": 0o755},
                 "control": _bytes_record(package.deb_control(facts, requirements).encode()),
                 "md5sums": _bytes_record(_debian_checksums(checksums)),
-                "postinst": {**_bytes_record(package.deb_postinst().encode()), "mode": 0o755},
+                "postinst": {
+                    **_bytes_record(package.deb_postinst(identity).encode()),
+                    "mode": 0o755,
+                },
             }
             control = _payload(
                 ["/usr/bin/dpkg-deb", "--ctrl-tarfile", str(captured)],
@@ -579,7 +599,7 @@ def inspect_package(
             with data.open("rb") as stream, plugin.open("xb") as native:
                 plugin.chmod(0o600)
                 inspect_cpio(
-                    stream, expected, capture=(str(dnf_build.PLUGIN.relative_to("/")), native)
+                    stream, expected, capture=(str(identity.dnf_plugin.relative_to("/")), native)
                 )
             requirements = dnf_build.rpm_requirements(plugin, workspace=workspace)
             _rpm_header(captured, workspace, facts, expected, requirements)
@@ -630,6 +650,10 @@ def main() -> int:
     parser.add_argument(
         "--expected-apt-hook-sha256", help="Required for DEB: exact built native APT hook"
     )
+    parser.add_argument(
+        "--package-name", choices=("branespace-rd", "branespace"), default="branespace-rd"
+    )
+    parser.add_argument("--package-revision", type=int)
     print(json.dumps(inspect_package(**vars(parser.parse_args())), indent=2))
     return 0
 

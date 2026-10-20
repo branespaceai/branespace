@@ -201,7 +201,7 @@ jobs:
           from pathlib import Path
 
           root = Path(os.environ["RUNNER_TEMP"]) / "package-rehearsal"
-          for name in ("summary.json", "command-error.log", "manager.log", "container-state.json", "container-host.json", "session.log", "rehearsal.log", "native.log", "service.log", "core.log", "service-10002.log", "core-10002.log"):
+          for name in ("summary.json", "package-archives.log", "command-error.log", "manager.log", "container-state.json", "container-host.json", "session.log", "rehearsal.log", "native.log", "service.log", "core.log", "service-10002.log", "core-10002.log"):
               path = root / name
               if path.is_file():
                   print(f"{name}:\n{path.read_text(errors='backslashreplace')[-12000:]}")
@@ -277,8 +277,13 @@ jobs:
         # Inert images and native-command fixtures; no Apple submission or signing.
         run: >-
           python -B -m unittest -v
-          tests.unit.release.web_shell_delivery.test_macos_package
-          tests.unit.release.web_shell_delivery.test_macos_delivery.MacOSInstallerCommandTests
+          tests.unit.release.web_shell_delivery.posix.test_macos_package
+          tests.unit.release.web_shell_delivery.linux.test_coordinates
+          tests.unit.release.web_shell_delivery.linux.test_installer
+          tests.unit.release.web_shell_delivery.linux.test_archive
+          tests.unit.release.web_shell_delivery.linux.test_repository
+          tests.unit.release.web_shell_delivery.linux.test_package
+          tests.unit.release.web_shell_delivery.posix.test_macos_delivery.MacOSInstallerCommandTests
 
       - name: Exercise disposable root-to-user install, update, cancellation and repair
         # Real native file replacement and ordinary-user handoff under /private/tmp.

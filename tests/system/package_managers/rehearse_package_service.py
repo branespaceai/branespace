@@ -39,7 +39,7 @@ if (
 from tests.system.package_lifecycle.fixtures import NativePackageFixture
 from tests.system.package_managers.test_apt_installed import AptInstalledTransactionTests
 from tests.system.package_managers.test_dnf_installed import DnfInstalledTransactionTests
-from tests.unit.release.web_shell_delivery.test_native_custody_restart import (
+from tests.unit.release.web_shell_delivery.posix.test_native_custody_restart import (
     NativeCustodyRestartTests,
 )
 

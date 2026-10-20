@@ -142,6 +142,7 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
         diagnostics_timeout=False,
         removal_failure=False,
         login_prerequisite_failure=False,
+        archive_failure=False,
     ):
         calls = []
 
@@ -157,8 +158,14 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
                 return SimpleNamespace(stdout=CONTAINER + "\n")
             if "systemctl" in command and "show" in command:
                 return SimpleNamespace(returncode=0, stdout="260.1\n", stderr="")
-            if (operation == "start" and not login_prerequisite_failure) or "systemctl" in command:
+            if not archive_failure and (
+                (operation == "start" and not login_prerequisite_failure) or "systemctl" in command
+            ):
                 raise subprocess.CalledProcessError(1, command, output="bounded failure", stderr="")
+            if archive_failure and "unittest" in command:
+                self.assertIn("--user=10001:10001", command)
+                kwargs["stdout"].write("native package fixture rejected\n")
+                return SimpleNamespace(returncode=1)
             if operation == "cp" and diagnostics_timeout:
                 raise subprocess.TimeoutExpired(command, kwargs["timeout"])
             return SimpleNamespace(
@@ -179,6 +186,18 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
             starts = [command for command in calls if "systemctl" in command and "start" in command]
             self.assertEqual(len(starts), 1)
             self.assertFalse(any("systemd-run" in command for command in calls))
+        if archive_failure:
+            self.assertFalse(report["package_archive_checks"])
+            self.assertEqual(
+                (self.output / "package-archives.log").read_text(),
+                "native package fixture rejected\n",
+            )
+            self.assertFalse(
+                any(
+                    "/core/tests/system/package_managers/rehearse_package_service.py" in command
+                    for command in calls
+                )
+            )
         return report
 
     def test_failed_start_retains_diagnostic_and_removes_exact_container(self):
@@ -187,6 +206,9 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
         self.output = self.root / "login-prerequisite-output"
         self.assertTrue(self.failed_run(login_prerequisite_failure=True)["container_removed"])
         self.assertEqual((self.output / "command-error.log").read_text(), "bounded failure")
+
+        self.output = self.root / "archive-failure-output"
+        self.assertTrue(self.failed_run(archive_failure=True)["container_removed"])
 
     def test_create_timeout_uses_captured_container_id_for_cleanup(self):
         self.assertTrue(self.failed_run(create_timeout=True)["container_removed"])

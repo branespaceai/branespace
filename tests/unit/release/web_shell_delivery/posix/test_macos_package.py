@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.unit.release.web_shell_delivery.fixtures import coordinates
+from tests.unit.release.web_shell_delivery.posix.fixtures import coordinates
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import macos_package
 from tools.web_shell.delivery.macos_release import release_coordinates

@@ -45,9 +45,13 @@ from branespace.bootstrap.home.installed_runtime import (
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.app.runtime.web_shell_supervisor_fixtures import _spec
-from tests.unit.release.web_shell_delivery import test_native_application_guard as guard_fixture
-from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
-from tests.unit.release.web_shell_delivery.test_native_custody_receiver import NativeHolderFixture
+from tests.unit.release.web_shell_delivery.posix import (
+    test_native_application_guard as guard_fixture,
+)
+from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
+from tests.unit.release.web_shell_delivery.posix.test_native_custody_receiver import (
+    NativeHolderFixture,
+)
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
 
 
@@ -309,10 +313,10 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         self.interpreter.parent.mkdir(parents=True)
         self.release_root = resources / "release"
         self.release_root.mkdir()
-        source = Path(__file__).resolve().parents[4]
+        source = Path(__file__).resolve().parents[5]
         driver = (
             f"import sys;sys.path.insert(0,{str(source)!r});"
-            "from tests.unit.release.web_shell_delivery.fixtures import native_resume_fixture;"
+            "from tests.unit.release.web_shell_delivery.posix.fixtures import native_resume_fixture;"
             f"native_resume_fixture({str(self.root)!r},{sys.executable!r})"
         )
         self.interpreter.write_text(
@@ -370,7 +374,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
                     "integration_contract_path",
                 )
             },
-            plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
+            plugin_source_roots=(Path(__file__).resolve().parents[5] / "plugins",),
         )
         (self.root / "user").mkdir(mode=0o700)
         self.paths = ServicePaths(self.home, self.root / "user", sys.platform)
@@ -641,7 +645,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
         )
         self.spec = replace(
             _spec(self.root),
-            plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
+            plugin_source_roots=(Path(__file__).resolve().parents[5] / "plugins",),
         )
         self.launches = []
 
@@ -688,7 +692,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
             patch.object(supervisor, "verify_web_shell_release", return_value=release)
         )
         spawn = processes._popen
-        source = Path(__file__).resolve().parents[4]
+        source = Path(__file__).resolve().parents[5]
 
         def from_source(command, **kwargs):
             # Exercise the actual changed source, not the development venv's

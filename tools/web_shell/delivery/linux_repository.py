@@ -24,6 +24,7 @@ from pathlib import Path
 from branespace.app.runtime.desktop.files import directory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
+from tools.web_shell.delivery.linux_coordinates import package_identity
 from tools.web_shell.delivery.linux_package_inspection import inspect_package
 from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
 from tools.web_shell.native.commands import run_step
@@ -185,6 +186,8 @@ def prepare_repository(
     valid_until: int,
     expected_dnf_plugin_sha256: str | None = None,
     expected_apt_hook_sha256: str | None = None,
+    package_name: str = "branespace-rd",
+    package_revision: int | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         raise ReleaseValidationError("Prepare the repository as an unprivileged Linux user")
@@ -233,7 +236,10 @@ def prepare_repository(
             expected_package_sha256=expected_package_sha256,
             expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
             expected_apt_hook_sha256=expected_apt_hook_sha256,
+            package_name=package_name,
+            package_revision=package_revision,
         )
+        identity = package_identity(facts)
         _verify_release(app, workspace, expected_application_sha256)
 
         # Key access/signing follows both archive and full installed-release admission.
@@ -303,6 +309,8 @@ def prepare_repository(
                 expected_application_sha256=expected_application_sha256,
                 expected_package_sha256=_digest(rpm),
                 expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
+                package_name=package_name,
+                package_revision=package_revision,
             )
             rpm.rename(packages / (_digest(rpm) + ".rpm"))
             run_step(
@@ -338,7 +346,8 @@ def prepare_repository(
         result = {
             "mode": "R&D",
             "channel": "staging",
-            "package": "branespace-rd",
+            "package": identity.name,
+            "package_coordinates": identity.record(),
             "package_format": package_format,
             "architecture": facts["architecture"],
             "input_package_sha256": expected_package_sha256,
@@ -390,6 +399,10 @@ def main() -> int:
     parser.add_argument(
         "--valid-until", type=int, required=True, help="UTC Unix timestamp; signed APT expiry."
     )
+    parser.add_argument(
+        "--package-name", choices=("branespace-rd", "branespace"), default="branespace-rd"
+    )
+    parser.add_argument("--package-revision", type=int)
     result = prepare_repository(**vars(parser.parse_args()))
     print(json.dumps({key: value for key, value in result.items() if key != "objects"}, indent=2))
     return 0

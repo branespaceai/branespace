@@ -15,7 +15,7 @@ from branespace.bootstrap.home.installed_runtime import (
     persist_installed_runtime_metadata,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
+from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
 
 
 def prepared(test, *, platform="darwin"):
@@ -170,7 +170,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         from pathlib import Path
 
         from branespace.bootstrap.home.installed_runtime import replace_installed_runtime_metadata
-        from tests.unit.release.web_shell_delivery.test_native_custody_restart import (
+        from tests.unit.release.web_shell_delivery.posix.test_native_custody_restart import (
             NativeCustodyRestartTests,
         )
 
@@ -185,7 +185,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         source = Path(__file__).resolve().parents[4]
         driver = (
             f"import sys;sys.path.insert(0,{str(source)!r});"
-            "from tests.unit.release.web_shell_delivery.fixtures import native_resume_fixture;"
+            "from tests.unit.release.web_shell_delivery.posix.fixtures import native_resume_fixture;"
             f"native_resume_fixture({str(self.root)!r},{sys.executable!r})"
         )
         for bundle in (self.app, self.candidate):

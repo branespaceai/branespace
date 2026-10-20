@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.unit.release.web_shell_delivery.fixtures import coordinates
+from tests.unit.release.web_shell_delivery.posix.fixtures import coordinates
 from tools.web_shell.delivery.macos_installer import render_package_bootstrap
 from tools.web_shell.delivery.macos_release import DeliveryError, release_coordinates
 

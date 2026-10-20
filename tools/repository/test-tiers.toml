@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 21941
-test_id_sha256 = "c65f30f2cd7c3c1fc853eefe3384960cdd3de078df1e09970db54094664b5034"
+test_count = 21970
+test_id_sha256 = "3c6ec2e91410aff8624f2cfe030f7d58f529d3590d45c7661c1146bc053cb16d"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 3801
-test_id_sha256 = "4e5452641608ea895769d08f0119b3faeb8e4620123daf1d2c92ecd833f921be"
+test_count = 3830
+test_id_sha256 = "4c55b54abf5a6ffbff9ae27aa11ce516e08b0ce96128715884e5636d4516b4e2"
 
 [lanes.contract]
 test_count = 1013
@@ -16,8 +16,8 @@ test_count = 664
 test_id_sha256 = "5f60a12ac0de0853990d7139bee9b98e890ab801a90c543c06d0b0b6e301ce00"
 
 [lanes.fast]
-test_count = 5478
-test_id_sha256 = "012a4aa9440c8cc2ca186e5f6bf670cc51a7791115b513812c1e8b6bd2f9999b"
+test_count = 5507
+test_id_sha256 = "5c8e820ad13d2313da21b065cb8370016a86a604aa1316bb4a6b8f144e89da81"
 
 [lanes.integration]
 test_count = 15381
@@ -1769,16 +1769,20 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_browser.test_web_shell_browser_parent_death" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_primitives" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_process_custody" = "unit"
-"tests.unit.release.web_shell_delivery.test_linux_package" = "unit"
-"tests.unit.release.web_shell_delivery.test_macos_delivery" = "unit"
-"tests.unit.release.web_shell_delivery.test_macos_package" = "unit"
-"tests.unit.release.web_shell_delivery.test_native_application_guard" = "unit"
-"tests.unit.release.web_shell_delivery.test_native_custody_receiver" = "unit"
-"tests.unit.release.web_shell_delivery.test_native_custody_restart" = "unit"
-"tests.unit.release.web_shell_delivery.test_windows_commands" = "unit"
-"tests.unit.release.web_shell_delivery.test_windows_desktop" = "unit"
-"tests.unit.release.web_shell_delivery.test_windows_launcher_build" = "unit"
-"tests.unit.release.web_shell_delivery.test_windows_quiet_launcher" = "unit"
+"tests.unit.release.web_shell_delivery.linux.test_archive" = "unit"
+"tests.unit.release.web_shell_delivery.linux.test_coordinates" = "unit"
+"tests.unit.release.web_shell_delivery.linux.test_installer" = "unit"
+"tests.unit.release.web_shell_delivery.linux.test_package" = "unit"
+"tests.unit.release.web_shell_delivery.linux.test_repository" = "unit"
+"tests.unit.release.web_shell_delivery.posix.test_macos_delivery" = "unit"
+"tests.unit.release.web_shell_delivery.posix.test_macos_package" = "unit"
+"tests.unit.release.web_shell_delivery.posix.test_native_application_guard" = "unit"
+"tests.unit.release.web_shell_delivery.posix.test_native_custody_receiver" = "unit"
+"tests.unit.release.web_shell_delivery.posix.test_native_custody_restart" = "unit"
+"tests.unit.release.web_shell_delivery.windows.test_windows_commands" = "unit"
+"tests.unit.release.web_shell_delivery.windows.test_windows_desktop" = "unit"
+"tests.unit.release.web_shell_delivery.windows.test_windows_launcher_build" = "unit"
+"tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_app" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_dependencies" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_runtime" = "unit"
