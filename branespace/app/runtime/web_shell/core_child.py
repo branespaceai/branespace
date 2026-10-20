@@ -26,9 +26,6 @@ from branespace.app.runtime.web_shell.protocol import (
     send_core_ready_v2_frame,
     start_parent_death_watcher,
 )
-from branespace.app.server.application.main import (
-    create_server_app,
-)
 from branespace.app.server.application.web_shell_core_child import (
     SupervisedRuntimeRolloverLatch,
     WebShellCoreChildError,
@@ -57,6 +54,8 @@ def _core_child_main(argv: list[str] | None = None) -> int:
 
 
 def _run_admitted_core_child(args: argparse.Namespace) -> int:
+    from branespace.app.server.application.main import create_server_app
+
     listener = _adopt_bound_loopback_listener(
         args.listen_fd,
         allow_accepting=args.listener_already_active,

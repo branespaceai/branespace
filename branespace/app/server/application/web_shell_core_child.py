@@ -10,9 +10,6 @@ from collections.abc import Callable
 from types import FrameType
 from typing import Any
 
-from branespace.app.server.application.main import (
-    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
-)
 from branespace.app.server.application.retained_listener import RetainedListenerServer
 
 # A planned runtime change lets finite requests finish before lifespan teardown.
@@ -91,6 +88,10 @@ def serve_web_shell_core_child(
     begin_request_drain: Callable[[], None] | None = None,
 ) -> bool:
     """Serve one already-bound loopback listener and publish readiness once started."""
+
+    from branespace.app.server.application.main import (
+        SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+    )
 
     try:
         import uvicorn

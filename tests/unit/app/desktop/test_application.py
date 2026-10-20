@@ -1,6 +1,8 @@
 import contextlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
@@ -24,6 +26,25 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopApplicationTests(unittest.TestCase):
+    def test_update_control_import_does_not_load_the_http_server(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                "import sys;sys.path.insert(0,sys.argv[1]);"
+                "from branespace.app.runtime.custody import direct_update;"
+                "assert 'branespace.app.server.application.main' not in sys.modules;"
+                "assert not any(name.startswith('branespace.app.server.features.') for name in sys.modules)",
+                str(Path(__file__).resolve().parents[4]),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def unregistered(self):
         paths, selected = prepared(self)
         paths.selection.unlink()

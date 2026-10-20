@@ -159,7 +159,7 @@ class WebShellSupervisorTests(unittest.TestCase):
             patch("branespace.app.runtime.web_shell.core_child._require_supervision_pipe"),
             patch("branespace.app.runtime.web_shell.core_child.start_parent_death_watcher"),
             patch(
-                "branespace.app.runtime.web_shell.core_child.create_server_app",
+                "branespace.app.server.application.main.create_server_app",
                 side_effect=create_app,
             ),
             patch(
@@ -231,7 +231,7 @@ class WebShellSupervisorTests(unittest.TestCase):
             patch("branespace.app.runtime.web_shell.core_child._require_supervision_pipe"),
             patch("branespace.app.runtime.web_shell.core_child.start_parent_death_watcher"),
             patch(
-                "branespace.app.runtime.web_shell.core_child.create_server_app",
+                "branespace.app.server.application.main.create_server_app",
                 side_effect=create_app,
             ),
             patch(
