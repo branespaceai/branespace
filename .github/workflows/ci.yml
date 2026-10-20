@@ -186,10 +186,12 @@ jobs:
       - name: Exercise signed update, active work, next login and removal for two users
         # No signing/deployment secrets or host mounts enter this offline test.
         # Real systemd, native hooks and SQLite; source/release admission are fixtures.
+        # AppArmor exception affects only this container on the ephemeral hosted VM:
+        # systemd needs mount propagation for its own generator/service namespaces.
         run: >-
           python -B tools/development/linux_package_rehearsal.py run
           ${{ matrix.manager }} "$RUNNER_TEMP/package-rehearsal"
-          --image branespace-package-ci --two-users
+          --image branespace-package-ci --two-users --apparmor-unconfined
 
       - name: Show the disposable result and bounded failure diagnostics
         if: always()

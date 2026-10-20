@@ -92,7 +92,7 @@ def source_snapshot(root: Path, destination: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def container_command(image: str, name: str) -> list[str]:
+def container_command(image: str, name: str, *, apparmor_unconfined=False) -> list[str]:
     if re.fullmatch(r"sha256:[a-f0-9]{64}", image) is None:
         raise ValueError("Resolve the prepared image to its immutable local ID first")
     return [
@@ -110,6 +110,7 @@ def container_command(image: str, name: str) -> list[str]:
         "--cgroupns=private",
         "--cap-add=SYS_ADMIN",
         "--cap-add=SYS_PTRACE",
+        *(["--security-opt=apparmor=unconfined"] if apparmor_unconfined else []),
         "--memory=3g",
         "--cpus=2",
         "--pids-limit=512",
@@ -132,13 +133,22 @@ def container_command(image: str, name: str) -> list[str]:
     ]
 
 
-def rehearse(root: Path, manager: str, image: str, output: Path, *, two_users=False) -> int:
+def rehearse(
+    root: Path,
+    manager: str,
+    image: str,
+    output: Path,
+    *,
+    two_users=False,
+    apparmor_unconfined=False,
+) -> int:
     docker = shutil.which("docker")
     if docker is None:
         raise ValueError("Docker is required")
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     name = "brane-package-rnd-" + uuid4().hex
     report = {"qualified": False, "manager": manager, "container": name, "outcome": "failed"}
+    report["container_apparmor_unconfined"] = apparmor_unconfined
     identifier = None
     start = time.monotonic()
 
@@ -151,7 +161,7 @@ def rehearse(root: Path, manager: str, image: str, output: Path, *, two_users=Fa
         image_id = run("image", "inspect", "--format", "{{.Id}}", image).stdout.strip()
         report["image_id"] = image_id
         report["source_sha256"] = source_snapshot(root, output / "source.tar")
-        command = container_command(image_id, name)
+        command = container_command(image_id, name, apparmor_unconfined=apparmor_unconfined)
         command[1:1] = ["--cidfile", str(output / "container.id")]
         created = run(*command)
         identifier = created.stdout.strip()
@@ -275,16 +285,28 @@ def main(argv=None):
     parser.add_argument("--core-root", type=Path, default=ROOT)
     parser.add_argument("--image")
     parser.add_argument("--two-users", action="store_true")
+    parser.add_argument(
+        "--apparmor-unconfined",
+        action="store_true",
+        help="Disable AppArmor for this test container only; use only on a disposable host",
+    )
     args = parser.parse_args(argv)
     root = args.core_root.resolve(strict=True)
     if args.operation == "prepare":
-        if args.image or args.two_users:
+        if args.image or args.two_users or args.apparmor_unconfined:
             parser.error("Build preparation does not execute a rehearsal")
         prepare_context(root, args.manager, args.output)
         return 0
     if not args.image:
         parser.error("Execution requires an explicitly prepared --image")
-    return rehearse(root, args.manager, args.image, args.output, two_users=args.two_users)
+    return rehearse(
+        root,
+        args.manager,
+        args.image,
+        args.output,
+        two_users=args.two_users,
+        apparmor_unconfined=args.apparmor_unconfined,
+    )
 
 
 if __name__ == "__main__":

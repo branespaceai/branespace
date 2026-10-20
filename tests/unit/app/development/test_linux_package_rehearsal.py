@@ -85,6 +85,12 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
             )
         )
         self.assertFalse(any("TOKEN" in value or "SECRET" in value for value in command))
+        self.assertFalse(any(value.startswith("--security-opt") for value in command))
+        explicit = runner.container_command(IMAGE, "fixture", apparmor_unconfined=True)
+        self.assertEqual(
+            [value for value in explicit if value not in command],
+            ["--security-opt=apparmor=unconfined"],
+        )
         with self.assertRaises(ValueError):
             runner.container_command("mutable:latest", "fixture")
 
