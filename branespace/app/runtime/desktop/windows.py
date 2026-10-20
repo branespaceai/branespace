@@ -138,10 +138,14 @@ _TASK_DEFINITION = r"""
 _TASK_SCRIPT = (
     r"""
 $ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $failure = 'service_operation_unverified'
 try {
+  # Load the OS module directly; cold-account command discovery can exceed the deadline.
+  $utility = "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
+  Microsoft.PowerShell.Core\Import-Module -Name $utility
   $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $owner = $identity.User.Value
@@ -246,7 +250,8 @@ try {
   }
   [Console]::Out.WriteLine(($result | ConvertTo-Json -Compress))
 } catch {
-  [Console]::Out.WriteLine((@{error=$failure} | ConvertTo-Json -Compress))
+  # The failure is a closed code and must remain reportable if module loading fails.
+  [Console]::Out.WriteLine('{"error":"' + $failure + '"}')
   exit 1
 }
 """
@@ -255,8 +260,11 @@ try {
 
 _TASK_INVENTORY_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 try {
+  $utility = "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
+  Microsoft.PowerShell.Core\Import-Module -Name $utility
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $principal = [Security.Principal.WindowsPrincipal]::new($identity)
   if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'closed' }

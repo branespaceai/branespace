@@ -694,48 +694,7 @@ save(paths, selection)
 client = SharedPackageRegistration.for_selection(paths, selection)
 client.prepare()
 agent = windows.WindowsUserTask(paths)
-# Test-only phase markers locate a cold native-task stall without changing its
-# timeout, task definition, publication rules or retry behavior.
-for statement, stage in (
-    ("$ErrorActionPreference = 'Stop'", "entry"),
-    ("  $request = [Console]::In.ReadToEnd() | ConvertFrom-Json", "read-request"),
-    ("  $scheduler = New-Object -ComObject 'Schedule.Service'", "construct-scheduler"),
-    ("  $scheduler.Connect()", "connect-scheduler"),
-    ("  $folder = $scheduler.GetFolder('\\')", "open-folder"),
-    ("  $definition = $scheduler.NewTask(0)", "construct-task"),
-    ("  $task = $null", "lookup-task"),
-    ("    $task = $folder.RegisterTaskDefinition($request.name, $definition, 18, $owner, $null, 3, $security)", "publish-task"),
-    ("    RequireTask $task", "verify-task"),
-    ("  [Console]::Out.WriteLine(($result | ConvertTo-Json -Compress))", "reply"),
-):
-    windows._TASK_SCRIPT = windows._TASK_SCRIPT.replace(statement,
-        '[Console]::Error.WriteLine("task-stage:' + stage + '")\n' + statement)
-windows._TASK_SCRIPT = windows._TASK_SCRIPT.replace(
-    "  $request = [Console]::In.ReadToEnd() | ConvertFrom-Json",
-    '  $requestBytes = [Console]::In.ReadToEnd()\n'
-    '  [Console]::Error.WriteLine("task-stage:request-eof")\n'
-    '  $request = $requestBytes | ConvertFrom-Json\n'
-    '  [Console]::Error.WriteLine("task-stage:request-decoded")')
-import subprocess
-from unittest.mock import patch
-native_run = subprocess.run
-
-def diagnostic_run(*args, **kwargs):
-    task = Path(args[0][0]).name.lower() == "powershell.exe"
-    if task:
-        kwargs["stderr"] = subprocess.PIPE
-    try:
-        return native_run(*args, **kwargs)
-    except subprocess.TimeoutExpired as error:
-        raw = error.stderr or b""
-        if isinstance(raw, bytes):
-            raw = raw.decode("utf-8", errors="replace")
-        stages = [line for line in raw.splitlines() if line.startswith("task-stage:")]
-        print("NATIVE_TASK_TIMEOUT_STAGES=" + repr(stages[-20:]), file=sys.stderr)
-        raise
-
-with patch.object(subprocess, "run", side_effect=diagnostic_run):
-    agent.publish(selection)
+agent.publish(selection)
 client.activate()
 assert paths.label in windows.task_names(paths)
 assert agent._request("inspect", selection)["instances"] == 0
