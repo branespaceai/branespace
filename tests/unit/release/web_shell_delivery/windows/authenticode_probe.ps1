@@ -107,6 +107,20 @@ try {
         throw 'Verified observation differs from the selected fixture.'
     }
     Record 'native-catalog-and-installer-signatures-verified-with-complete-hashes'
+    Stage 'reject-signed-invalid-manifests'
+    $canonicalManifest = [IO.File]::ReadAllText($manifest, $utf8)
+    $invalidManifests = [ordered]@{
+        'signed-lookalike-schema-rejected' = $canonicalManifest.Replace('branespace.windows_download.v1', 'branespaceXwindows_downloadXv1')
+        'signed-duplicate-property-rejected' = $canonicalManifest.Replace('"version":"0.1.0rc1",', '"version":"0.1.0rc1","version":"0.1.0rc1",')
+        'signed-extra-property-rejected' = $canonicalManifest.Replace('}', ',"extra":true}')
+    }
+    foreach ($name in $invalidManifests.Keys) {
+        [IO.File]::WriteAllText($manifest, $invalidManifests[$name], $utf8)
+        SignCatalog
+        Reject $name { & $verify @selected } 'payload manifest is invalid'
+    }
+    [IO.File]::WriteAllText($manifest, $canonicalManifest, $utf8)
+    SignCatalog
     $changed = $selected.Clone(); $changed.AllowedSignerSha256 = @('b' * 64)
     Reject 'wrong-publisher-rejected' { & $verify @changed } 'signing certificate is not allowed'
     $changed = $selected.Clone(); $changed.ExpectedCompatibilitySha256 = 'b' * 64

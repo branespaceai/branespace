@@ -177,7 +177,7 @@ try {
     $text = (New-Object System.Text.UTF8Encoding($false, $true)).GetString($raw)
     # A canonical closed JSON object avoids duplicate/case-folded property keys
     # and keeps this bootstrap compatible with Windows PowerShell 5.1.
-    $pattern = '\A\{"schema":"branespace.windows_download.v1","version":"(?<version>' + $version +
+    $pattern = '\A\{"schema":"branespace\.windows_download\.v1","version":"(?<version>' + $version +
         ')","architecture":"(?<architecture>x86_64)","compatibility_sha256":"(?<compatibility>' + $hex +
         ')","archive_sha256":"(?<archive>' + $hex + ')","archive_bytes":(?<archiveBytes>[1-9][0-9]{0,18}),' +
         '"installer_sha256":"(?<installer>' + $hex + ')","installer_bytes":(?<installerBytes>[1-9][0-9]{0,18})\}\n\z'
