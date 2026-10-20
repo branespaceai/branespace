@@ -42,6 +42,29 @@ done:
     return result;
 }
 
+/* Replacement keeps the exact old object readable until verification ends;
+ * subsequent opens must resolve the newly published record. */
+static int activate_held(const wchar_t *application, const struct bw_consumer *before,
+                         const struct bw_consumer *after) {
+    wchar_t name[256], path[PATH_CAPACITY];
+    const wchar_t *leaf = wcsrchr(application, L'\\');
+    if (!leaf || !bw_consumer_name(before, name) ||
+        FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%.*s\\.%s.branespace-consumers\\%s",
+            (int)(leaf - application), application, leaf + 1, name))) return BW_CONSUMERS_UNAVAILABLE;
+    HANDLE retained = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+        NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (retained == INVALID_HANDLE_VALUE) return BW_CONSUMERS_UNAVAILABLE;
+    int result = bw_consumer_change(application, before, after);
+    if (result == BW_CONSUMERS_OK) {
+        char raw[BW_CONSUMER_RECORD_LIMIT], expected[BW_CONSUMER_RECORD_LIMIT];
+        DWORD count = 0;
+        int size = bw_consumer_encode(before, expected);
+        if (!size || !ReadFile(retained, raw, sizeof(raw), &count, NULL) ||
+            count != (DWORD)size || memcmp(raw, expected, count)) result = BW_CONSUMERS_CHANGED;
+    }
+    CloseHandle(retained); return result;
+}
+
 int wmain(int argc, wchar_t **argv) {
     if (argc < 3 || argc > 5) return 91;
     int result = BW_CONSUMERS_UNAVAILABLE;
@@ -79,7 +102,7 @@ int wmain(int argc, wchar_t **argv) {
         else if (!wcscmp(argv[1], L"create")) result = bw_consumer_change(argv[2], NULL, &after);
         else if (!wcscmp(argv[1], L"activate")) {
             memcpy(after.state, "active", 7);
-            result = bw_consumer_change(argv[2], &before, &after);
+            result = activate_held(argv[2], &before, &after);
         } else if (!wcscmp(argv[1], L"retire")) {
             memcpy(before.state, "active", 7); memcpy(after.state, "retiring", 9);
             result = bw_consumer_change(argv[2], &before, &after);

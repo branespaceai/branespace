@@ -7,6 +7,7 @@
 #define _UNICODE
 #endif
 #define _WIN32_WINNT 0x0A00
+#define NTDDI_VERSION 0x0A000002 /* FileRenameInfoEx: Windows 10 RS1 or later. */
 #include "consumer_registry.h"
 #include "application_files.h"
 #include <aclapi.h>
@@ -262,10 +263,15 @@ static int rename_record(HANDLE file, const wchar_t *path, int replace) {
     size_t bytes = wcslen(path) * sizeof(wchar_t), size = sizeof(FILE_RENAME_INFO) + bytes;
     FILE_RENAME_INFO *rename = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
     if (!rename) return 0;
-    rename->ReplaceIfExists = replace ? TRUE : FALSE;
+    /* Keep the checked old record open until publication and readback. The
+     * legacy rename class refuses an open target even with share-delete. */
+    rename->Flags = replace ? FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS : 0;
     rename->FileNameLength = (DWORD)bytes;
     memcpy(rename->FileName, path, bytes);
-    int result = SetFileInformationByHandle(file, FileRenameInfo, rename, (DWORD)size) != 0;
+    int result = SetFileInformationByHandle(file, FileRenameInfoEx, rename, (DWORD)size) != 0;
+#ifdef BRANESPACE_LEASE_TEST_TRACE
+    if (!result) fprintf(stderr, "consumer_rename_failure=%lu\n", GetLastError());
+#endif
     HeapFree(GetProcessHeap(), 0, rename); return result;
 }
 int bw_consumer_change(const wchar_t *application, const struct bw_consumer *before, const struct bw_consumer *after) {
