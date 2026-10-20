@@ -15326,3 +15326,143 @@ passed. Discovery reconciled exactly the three new native cases: **21,933 tests,
 release build, compatibility lock or dependent repository was regenerated.
 Homebrew lifecycle integration, Windows/Chocolatey assembly and update handling,
 full integrated lifecycle rehearsal and release signing/delivery CI remain open.
+
+### Repeatable Windows native CI checkpoint — 2026-10-20
+
+R&D scope: run the existing native Windows storage and operational-file tests
+against a complete current checkout in an ephemeral hosted VM. This makes those
+checks independent of access to the owner's remote desktop. It does not exercise
+personal desktop login or qualify a release.
+
+Commit `1923e2b16d9f9ac5adb68c062b353d6997c888d0` adds a ten-minute bounded
+Windows Server 2025 x64 / CPython 3.14.5 job. It reuses package versions from the
+existing development lock as constraints, resolving Windows wheels for the test
+environment. It does not claim that macOS wheel hashes authenticate Windows
+wheels, regenerate a release lock, or provide a Windows release dependency
+receipt. The job installs Core and its server dependencies, checks the installed
+dependency graph, and runs these exact selectors:
+
+```text
+tests.unit.app.desktop.test_windows.WindowsOperationalNativeTests
+tests.integration.substrate.restore.windows.test_archive
+tests.integration.substrate.restore.windows.test_objects
+tests.integration.substrate.restore.windows.test_database_files
+tests.integration.substrate.restore.windows.test_anchor
+tests.integration.substrate.restore.windows.test_update_inspection
+```
+
+[Private CI run 39436824448](https://github.com/branespaceai/branespace/actions/runs/39436824448)
+passed: **37 native tests in 89.724 seconds, no skips**. This includes private
+publication, locking and changed-path refusal; streaming physical-file archives;
+SQLite backup-file replacement; recovery-anchor settlement; and short-home
+inspection, committed-admission recovery without replay, and unknown-outcome
+refusal. All four Web Shell shards and the source-policy job also passed. The
+separate broad macOS job remained opt-in and was not run. The previous bounded CI
+run at `88d2c193ec6b91e19a8f467799cf11c73fdc83a6` also passed.
+
+The retained native log is
+`/private/tmp/branespace-windows-ci-39436824448.log`. Local verification checked
+workflow YAML, embedded Python and Bash syntax, six selectors discovering 37
+cases, pinned Actions, read-only repository permission, and `git diff --check`.
+No application, signing or production credentials are supplied to these jobs.
+Hosted Windows executes as an
+administrator, as [GitHub documents](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#administrative-privileges);
+this result does not replace the non-administrator Task Scheduler and interactive
+login rehearsal.
+
+A refreshed real-Core/native-launcher rehearsal was prepared separately at
+`/private/tmp/branespace-windows-runner-20261020`. Its transfer archive hashes to
+`966e1bc4b00436e55b5dc48f40d507542af35ec2485591592491cbe2b14590d3`;
+preparation verifies all 3,715 Core source files before executing them in a fresh
+runtime copy. The payload was saved in the dedicated Windows test profile, but
+the Mac locked before the start command could run. That rehearsal remains
+**unexecuted**. The earlier Task Scheduler launch remains pending a real
+CodexBuddy desktop session. No existing instance or server application was changed.
+
+### Proposed Windows distribution boundary — awaiting owner approval
+
+Status: **Proposed, non-authoritative**. The existing normal-update decision
+already covers settlement, package ownership, per-user storage admission,
+interruption recovery and retirement. This proposal adds only Windows download
+authentication and the Windows counterpart of shared application-input ownership.
+It does not authorize production publication or release qualification.
+
+The concrete consumer is the requested PowerShell installer and Chocolatey
+package. The current shared-input amendment explicitly names macOS/Linux;
+Windows readers currently admit only private current-user application inputs.
+The current acquisition amendments cover Apple Developer ID and Linux repository
+signatures. Neither establishes a Windows publisher identity or admits an
+administrator-owned Windows application tree.
+
+Proposed decision:
+
+1. The official HTTPS bootstrap and the selected Chocolatey source are initial
+   trust inputs. They acquire an explicit immutable release with a required
+   SHA-256 digest. Before executing the native Branespace installer or candidate
+   launcher, require Windows Authenticode verification and an owner-configured
+   allowed signing identity. A display-name string is not publisher proof.
+   Candidate payloads must match an authenticated manifest covering their exact
+   bytes, architecture and existing compatibility selection; a signed executable
+   beside an unauthenticated archive is insufficient. Vendor-authored entrypoints
+   are signed by the Branespace identity. Third-party runtime files retain their
+   notices and are covered by the authenticated payload manifest.
+2. Signing authority remains separate from Cloudflare, the plugin Registry,
+   normal tests and ordinary build jobs. Staging and production have separate
+   configured signer policies and release coordinates. Disposable test keys
+   cannot authorize production. A new signer requires an explicit owner-controlled
+   trust update; a downloaded feed cannot change it. Missing or failed native
+   verification stops acquisition without disabling Windows protections. Native
+   signing does not promise SmartScreen reputation, channel freshness, rollback
+   prevention or safety of arbitrary plugins.
+3. Shared Windows application readers admit a dedicated package tree whose
+   owner is Administrators or SYSTEM and whose effective protected access allows
+   modification only by those trusted host principals. Ordinary users may read
+   and execute its application files. Reject writable-by-ordinary-user ancestors
+   or contents, substituted identities, unexpected reparse paths, named streams
+   and unsupported file objects; preserve explicitly admitted runtime containment
+   rules. Existing private personal application ownership remains a distinct
+   accepted profile. Do not loosen the private readers for instance data,
+   credentials, selections, locks, service records or recovery state.
+4. Chocolatey and the PowerShell bootstrap call the same native installation
+   owner. Application files belong to that installer, outside Chocolatey's
+   replaceable recipe directory. Its authenticated acquisition and existing
+   normal-update coordinator run before replacing those files. Package scripts
+   do not open private databases, execute user-supplied commands as administrator,
+   or treat forceful process termination as idle readiness. Cross-user signalling
+   uses verified native peer identity; per-user coordinators retain their own
+   instance authority. Dormant registrations reconcile the exact verified update
+   on next launch under the already accepted normal-update policy.
+5. A successful install creates no instance or browser authority. The user opens
+   Branespace to choose their database and finish onboarding. An ordinary update
+   preserves that selection, identity and stable origin, and restarts only
+   previously running instances after verified settlement. Busy or unknown work
+   postpones replacement. Uninstall retires startup registrations and removes
+   application files while retaining private instance data. These are existing
+   ADR-162/175 requirements, not new permissions granted by signing.
+
+The tradeoff is that Windows distribution needs a usable code-signing identity
+and native shared-file custody before it is ready. HTTPS-only downloads would
+avoid that provisioning but put all application authentication in the bootstrap
+and hosting path. An exclusively per-user package avoids shared-file handling
+but does not meet the requested ordinary administrator-managed Chocolatey
+installation. A separate application trust service is unnecessary for this
+bounded extension. No permanent privileged service or new datastore is proposed.
+
+The [Chocolatey installer helper](https://docs.chocolatey.org/en-us/create/functions/install-chocolateypackage/)
+supports native installers, explicit hashes and failure exit codes. That is an
+integration mechanism, not evidence that Branespace's complete lifecycle already
+works. The first empirical slice after approval is an inert signed fixture:
+verify identity and exact payload, create a shared read-only application tree,
+then prove a non-administrator can read/run it and cannot alter it. Subsequent
+slices exercise the existing update/retirement protocol through the real package
+commands, including busy refusal and interruption. No full release build is
+needed to answer those questions.
+
+ADR admission: requested Windows distribution creates present pressure; publisher
+trust and shared code ownership are durable choices with explicit alternatives.
+ADR-162 already owns both boundaries. This should be a bounded amendment, with
+Current Decision Spine and executable boundary checks updated after approval;
+no new ADR number, retired identity, normative companion or kernel abstraction
+is proposed. The existing browser-binding companion and ADR-175 database
+ownership are unchanged. Implementation acceptance, release qualification,
+signing-provider purchases and public publication remain separate.
