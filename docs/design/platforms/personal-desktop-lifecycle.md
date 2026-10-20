@@ -16253,3 +16253,62 @@ replacement/repair and PowerShell/Chocolatey integration remain open. The
 sequential Agent worker's existing POSIX restriction is unchanged. This is
 focused component conformance, not a complete Windows installation rehearsal
 or release qualification; no release artifacts or compatibility pins changed.
+
+
+### Windows persistent installer hold — R&D, 2026-10-21
+
+The native installer guard now reserves application-file custody for both an
+existing installation and a fresh absent target. For an existing installation,
+both fixed entry images must yield write custody before the guard creates its
+pending record. A running image or descendant-held application lease postpones
+without creating a new record. A fresh install reserves the protected parent
+namespace before publishing files. Neither path opens an instance or database.
+
+The pending record has a protected Administrators/SYSTEM-write, Users-read ACL.
+The guard writes the exact bounded request with write-through access, reads it
+back and flushes its file buffers. Its handle excludes a second writer; trusted
+parent handles exclude namespace replacement. Normal close and controller loss
+retain the record. Explicit resume requires identical bytes and current native
+path/access checks, including recovery while the application directory is absent.
+Initial mode cannot adopt an existing application or replace an earlier record.
+Partial records, named streams, reparse points and private-owner paths are refused
+without repair. The API deliberately has no clear/completion operation yet:
+verified application publication and consumer settlement must own that step.
+The ordinary launchers do not compile the installer mutation functions.
+
+The first hosted guard run failed in the fixture's `ReadAllText` call: its sharing
+mode conflicted with the guard's existing write access. The fixture now opens a
+read-only stream with compatible sharing; the guard still excludes other writers.
+The preserved failure is `/private/tmp/brane-windows-guard-first-39508521612.log`.
+No product ACL or file-sharing constraint was relaxed for that correction.
+
+Private run [39509119399](https://github.com/branespaceai/branespace/actions/runs/39509119399),
+source `59a6b1528`, passed the existing-install guard scenarios. The subsequent
+[initial-install run](https://github.com/branespaceai/branespace/actions/runs/39509552719),
+source `6dd2e9612`, also passed absent-target reservation, retained initial recovery,
+refusal to adopt an existing target and blocked startup of newly published fixture
+entries. Both runs included competing controllers, exact/mismatched recovery,
+controller loss, both entry-image gates, absent-application recovery and malformed
+record refusal. They also passed the 18 acquisition and six image-relocation
+checks. The latest native Python invocation ran **33 tests: 32 passed, one
+portable-only skip**, in 2.528 seconds, using:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher tests.unit.release.web_shell_delivery.windows.test_windows_application_lease tests.unit.app.runtime.test_web_shell_protocol tests.system.computer.windows.test_native_process
+```
+
+Logs remain at `/private/tmp/brane-windows-guard-pass-39509119399.log` and
+`/private/tmp/brane-windows-initial-guard-pass-39509552719.log`. The installer guard
+also compiled with MinGW's `-Wall -Wextra -Werror -Wconversion`; the hosted run
+compiled with MSVC `/W4 /WX`. Thirteen portable launcher-build tests passed in
+0.314 seconds. Scoped structure checks and `git diff --check` passed without
+exclusions. Review checked that stale/malformed state cannot release the hold,
+that recovery cannot substitute a different request, and that runtime builds
+contain no installer mutation API. The tests remove only their disposable records;
+this is not a product recovery or completion path.
+
+This is component conformance, not release qualification or a complete Windows
+installer. Shared consumer registration, same-user coordination, authenticated
+file replacement and explicit verified completion/repair remain to be connected,
+followed by PowerShell/Chocolatey and complete assembly/signing. No release
+artifact, compatibility pin, production deployment or private instance changed.

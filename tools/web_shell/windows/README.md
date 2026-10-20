@@ -44,9 +44,22 @@ comes from the OS rather than copying the ambient environment. The complete
 native replacement coordinator remains open; this does not yet enable Windows
 package updates.
 
-The native installer still needs complete file-replacement and consumer
-coordination, PowerShell/Chocolatey integration and application assembly/signing.
-Those components must pass an integrated rehearsal before qualification.
+The installer-only [native guard](application_guard.h) now acquires exclusive
+write custody of both entry images before creating a protected pending record.
+Initial installation reserves an absent application path before publication.
+Explicit recovery can rejoin only the exact retained request, including the gap
+where application files are absent. Normal close or controller loss leaves the
+record in place; no current guard operation removes it or claims completion.
+Malformed records, additional streams, reparse paths and ordinary-user-owned
+application paths are rejected. This code is excluded from ordinary runtime builds.
+
+The [focused Windows run](https://github.com/branespaceai/branespace/actions/runs/39509552719)
+passed these guard scenarios and the existing acquisition, relocation and
+launcher checks. It exercised disposable hosted fixtures, not a complete signed
+application update. The native installer still needs consumer registration and
+coordination, verified file replacement/completion/repair, PowerShell/Chocolatey
+integration and application assembly/signing. Those components must pass an
+integrated rehearsal before qualification.
 
 ## Personal-service entry
 
