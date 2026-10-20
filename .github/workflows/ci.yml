@@ -222,6 +222,78 @@ jobs:
           print("\n".join(lines[-40:]) or "No recent kernel denial was reported.")
           PYCODE
 
+  macos-packages:
+    name: macOS / ${{ matrix.architecture }} native package lifecycle (unqualified)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: arm64
+          - runner: macos-15-intel
+            architecture: x64
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_INPUT: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      TEST_ARCHITECTURE: ${{ matrix.architecture }}
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install the native regression Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+          architecture: ${{ matrix.architecture }}
+
+      - name: Reuse development versions for the native test dependencies
+        run: |
+          python - <<'PYCODE'
+          import os
+          import platform
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          assert sys.platform == "darwin", sys.platform
+          expected_machine = {"arm64": "arm64", "x64": "x86_64"}[os.environ["TEST_ARCHITECTURE"]]
+          assert platform.machine() == expected_machine, platform.machine()
+          assert sys.version_info[:3] == (3, 14, 5), sys.version
+          lock = tomllib.loads(Path("docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text())
+          # Versions only: the ephemeral runner uses its own native wheels.
+          constraints = Path(os.environ["RUNNER_TEMP"]) / "native-test-constraints.txt"
+          constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
+          PYCODE
+          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" setuptools
+          python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server]'
+          python -m pip check
+
+      - name: Exercise disposable root-to-user install, update, cancellation and repair
+        # Real native file replacement and ordinary-user handoff under /private/tmp.
+        # Application authentication is a fixture; no signing credentials, real
+        # /Applications installation or release qualification is involved.
+        run: |
+          native_python=$(python -c 'import sys; print(sys.executable)')
+          sudo -n env BRANESPACE_TEST_MACOS_PACKAGE=1 "$native_python" -B - <<'PYCODE'
+          import os
+          import unittest
+
+          assert os.geteuid() == 0 and int(os.environ["SUDO_UID"]) > 0
+          suite = unittest.defaultTestLoader.loadTestsFromNames([
+              "tests.system.package_lifecycle.test_initial_package.MacInitialPackageTests",
+              "tests.system.package_lifecycle.test_package_update.MacPackageTransactionTests",
+          ])
+          expected = suite.countTestCases()
+          assert expected > 0
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          raise SystemExit(0 if result.wasSuccessful() and not result.skipped and result.testsRun == expected else 1)
+          PYCODE
+
   # Explicit broad regression, never an automatic push/PR or release qualification.
   macos-arm64-python314:
     if: github.event_name == 'workflow_dispatch' && inputs.extended_regression
