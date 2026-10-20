@@ -30,6 +30,11 @@ public static class BranespaceLeaseTestNative {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern uint GetShortPathName(string path, StringBuilder output, uint capacity);
 }
 '@
+$guardProcess = $null
+$guardShared = Join-Path $env:ProgramFiles ('Branespace guard fixture ' + [guid]::NewGuid().ToString('N'))
+$guardMarker = Join-Path $env:ProgramFiles ('.' + [IO.Path]::GetFileName($guardShared) + '.branespace-update-pending')
+$guardRetained = $guardShared + '.retained'
+$guardAlias = $guardShared + '.junction'
 function Record([string]$check) {
     $script:result.stage = $check
     $script:result.checks += $check
@@ -71,6 +76,32 @@ function NewFixture([string]$path, [bool]$isShared, [bool]$service=$false) {
     SetFixtureAccess $bin $isShared $true
     SetFixtureAccess $path $isShared $true
     return $exe
+}
+function StartGuard([string]$application, [string]$intent, [string]$mode='begin') {
+    $null = $stopEvent.Reset()
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = Join-Path $work 'GuardProbe.exe'
+    $start.Arguments = '{0} "{1}" "{2}" "{3}"' -f $mode,$application,$intent,$eventName
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $script:guardProcess = [Diagnostics.Process]::Start($start)
+}
+function GuardHeld {
+    $line = $guardProcess.StandardOutput.ReadLineAsync()
+    if (-not $line.Wait(10000) -or $line.Result -cne 'held') {
+        if (-not $guardProcess.HasExited) { $guardProcess.Kill(); $null = $guardProcess.WaitForExit(5000) }
+        throw ('Guard did not hold: {0}; {1}' -f $guardProcess.ExitCode,$guardProcess.StandardError.ReadToEnd())
+    }
+}
+function GuardExit([int]$expected) {
+    if (-not $guardProcess.WaitForExit(5000) -or $guardProcess.ExitCode -ne $expected) {
+        if (-not $guardProcess.HasExited) { $guardProcess.Kill(); $null = $guardProcess.WaitForExit(5000) }
+        throw ('Guard exited {0}, expected {1}; {2}' -f $guardProcess.ExitCode,$expected,$guardProcess.StandardError.ReadToEnd())
+    }
+    $guardProcess.Dispose()
+    $script:guardProcess = $null
 }
 function StartFixture([string]$exe, [bool]$hold=$false, [string]$arguments='') {
     $null = $stopEvent.Reset()
@@ -116,6 +147,7 @@ try {
     $commands = @(
         ('@call "{0}" >nul' -f $vcvars),
         ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"{0}" "{1}" "{0}\application_lease.c" advapi32.lib /Fe:"{2}\BranespaceService.exe" /Fo:"{2}\\"' -f $source,$probe,$work),
+        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" "{1}\application_guard_probe.c" "{0}\application_lease.c" advapi32.lib /Fe:"{2}\GuardProbe.exe" /Fo:"{2}\\"' -f $source,$tests,$work),
         ('@rc /nologo /i"{0}" /fo"{1}\service.res" "{0}\BranespaceService.rc"' -f $source,$bundle),
         ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" "{0}\BranespaceService.c" "{0}\application_lease.c" "{1}\service.res" advapi32.lib shell32.lib /Fe:"{1}\BranespaceService.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
         ('@rc /nologo /i"{0}" /fo"{1}\desktop.res" "{0}\Branespace.rc"' -f $source,$bundle),
@@ -252,6 +284,102 @@ try {
     } finally { Remove-Item -LiteralPath $sharedMarker }
     Record 'actual-shared-service-hold-blocks-long-and-short-entry-before-child'
 
+    $result.stage = 'installer-native-application-hold'
+    $guardExe = NewFixture $guardShared $true
+    $guardGui = Join-Path $guardShared 'bin\Branespace.exe'
+    Copy-Item -LiteralPath $guardExe -Destination $guardGui
+    SetFixtureAccess $guardGui $true $false
+    $beforeGuardHash = (Get-FileHash -LiteralPath $guardExe -Algorithm SHA256).Hash
+    StartFixture $guardExe $true
+    $line = $process.StandardOutput.ReadLineAsync()
+    if (-not $line.Wait(5000) -or $line.Result -notmatch '^ready ') { throw 'The running guard fixture did not start.' }
+    StartGuard $guardShared 'exact-request-A'
+    GuardExit 75
+    if ([IO.File]::Exists($guardMarker)) { throw 'Busy admission left a new pending marker.' }
+    $null = $stopEvent.Set()
+    ExpectExit 0
+    Record 'busy-native-application-postpones-before-pending-record'
+
+    StartGuard $guardShared 'exact-request-A'
+    GuardHeld
+    if ([IO.File]::ReadAllText($guardMarker) -cne 'exact-request-A') { throw 'Guard request bytes changed.' }
+    $recordAcl = [IO.File]::GetAccessControl($guardMarker)
+    if (-not $recordAcl.AreAccessRulesProtected -or $recordAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne 'S-1-5-32-544') { throw 'The installer marker is not protected and administrator-owned.' }
+    Record 'exclusive-entry-gates-precede-protected-persistent-request'
+    foreach ($entry in @($guardExe,$guardGui)) {
+        $started = $null
+        try { $started = [Diagnostics.Process]::Start($entry) } catch [ComponentModel.Win32Exception] { }
+        if ($null -ne $started) {
+            $null = $started.WaitForExit(5000)
+            $started.Dispose()
+            throw 'A gated application entry was executable.'
+        }
+    }
+    Record 'both-native-entry-images-refuse-start-during-write-custody'
+    # A second controller must not gain the same hold. Retain the first process
+    # separately; the helper only ever stops processes this fixture created.
+    $firstGuard = $guardProcess
+    $guardProcess = $null
+    try {
+        StartGuard $guardShared 'exact-request-A' 'resume'
+        GuardExit 75
+    } finally { $guardProcess = $firstGuard }
+    Record 'second-controller-cannot-rejoin-a-live-guard'
+    $null = $stopEvent.Set()
+    GuardExit 0
+    if ([IO.File]::ReadAllText($guardMarker) -cne 'exact-request-A') { throw 'Normal close erased the incomplete update.' }
+    StartFixture $guardExe
+    ExpectExit 75
+    Record 'guard-exit-retains-startup-hold-without-claiming-completion'
+    StartGuard $guardShared 'different-request-B'
+    GuardExit 76
+    StartGuard $guardShared 'different-request-B' 'resume'
+    GuardExit 76
+    if ([IO.File]::ReadAllText($guardMarker) -cne 'exact-request-A') { throw 'Mismatched recovery changed the pending request.' }
+    Record 'fresh-and-mismatched-attempts-preserve-original-request'
+
+    StartGuard $guardShared 'exact-request-A' 'resume'
+    GuardHeld
+    $guardProcess.Kill()
+    $null = $guardProcess.WaitForExit(5000)
+    $guardProcess.Dispose(); $guardProcess = $null
+    StartFixture $guardExe
+    ExpectExit 75
+    StartGuard $guardShared 'exact-request-A' 'resume'
+    GuardHeld
+    $null = $stopEvent.Set()
+    GuardExit 0
+    Record 'interrupted-controller-can-rejoin-only-the-exact-retained-hold'
+
+    Move-Item -LiteralPath $guardShared -Destination $guardRetained
+    try {
+        StartGuard $guardShared 'exact-request-A' 'resume'
+        GuardHeld
+        $null = $stopEvent.Set()
+        GuardExit 0
+    } finally { Move-Item -LiteralPath $guardRetained -Destination $guardShared }
+    Record 'recovery-holds-original-namespace-through-absent-application-gap'
+    if ((Get-FileHash -LiteralPath $guardExe -Algorithm SHA256).Hash -cne $beforeGuardHash) { throw 'Guard inspection modified an application image.' }
+
+    $null = New-Item -ItemType Junction -Path $guardAlias -Target $guardShared
+    try {
+        StartGuard $guardAlias 'exact-request-A' 'resume'
+        GuardExit 71
+    } finally { [IO.Directory]::Delete($guardAlias) }
+    StartGuard $privateApp 'exact-request-A'
+    GuardExit 71
+    Record 'installer-refuses-reparse-and-ordinary-owner-application-paths'
+    Set-Content -LiteralPath $guardMarker -Stream extra -Value 'fixture'
+    StartGuard $guardShared 'exact-request-A' 'resume'
+    GuardExit 76
+    Remove-Item -LiteralPath $guardMarker -Stream extra
+    Record 'recovery-rejects-named-streams-without-repair'
+    [IO.File]::WriteAllText($guardMarker, '')
+    StartGuard $guardShared 'exact-request-A' 'resume'
+    GuardExit 76
+    if ((Get-Item -LiteralPath $guardMarker).Length -ne 0) { throw 'Recovery rewrote a partial record.' }
+    Record 'partial-pending-record-remains-held-for-explicit-repair'
+
     $result.stage = 'actual-service-launcher'
     $files = [ordered]@{}
     foreach ($name in @('BranespaceService.exe','QuietProbe.exe','QuietArguments.exe')) {
@@ -302,7 +430,13 @@ try {
     }
     if ($duplicate -ne [IntPtr]::Zero) { $null = [BranespaceLeaseTestNative]::CloseHandle($duplicate) }
     $stopEvent.Dispose()
-    foreach ($directory in @($shared,$sharedService)) {
+    if ($null -ne $guardProcess) {
+        if (-not $guardProcess.HasExited) { $guardProcess.Kill(); $null = $guardProcess.WaitForExit(5000) }
+        $guardProcess.Dispose()
+    }
+    if ([IO.Directory]::Exists($guardAlias)) { [IO.Directory]::Delete($guardAlias) }
+    if ([IO.File]::Exists($guardMarker)) { Remove-Item -LiteralPath $guardMarker -Force }
+    foreach ($directory in @($shared,$sharedService,$guardShared,$guardRetained)) {
         if ([IO.Directory]::Exists($directory)) { Remove-Item -LiteralPath $directory -Recurse -Force }
     }
     $report = $result | ConvertTo-Json -Depth 4
