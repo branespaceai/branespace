@@ -677,13 +677,67 @@ $name=[Console]::In.ReadToEnd(); $s=New-Object -ComObject 'Schedule.Service'; $s
 $f=$s.GetFolder('\'); $t=$f.GetTask($name); $d=$t.Definition
 $d.RegistrationInfo.Description='Altered disposable test definition'
 $owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$null=$f.RegisterTaskDefinition($name,$d,4,$owner,$null,3,$t.GetSecurityDescriptor(5))
+$null=$f.RegisterTaskDefinition($name,$d,20,$owner,$null,3,$t.GetSecurityDescriptor(5))
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_changed_task_refused()
+
+    def assert_changed_task_refused(self):
         for operation in ("inspect", "publish", "start", "cancel", "remove"):
             with (
                 self.subTest(operation=operation),
                 self.assertRaisesRegex(files.DesktopServiceError, "^registration_changed$"),
             ):
                 windows._task_request(self.paths, operation, self.selection)
+        self.assertFalse(self.paths.home.exists())
+
+    def test_changed_action_is_not_overwritten_started_or_stopped(self):
+        windows._task_request(self.paths, "publish", self.selection)
+        result = self.script(r"""$ErrorActionPreference='Stop'
+$name=[Console]::In.ReadToEnd(); $s=New-Object -ComObject 'Schedule.Service'; $s.Connect()
+$f=$s.GetFolder('\'); $t=$f.GetTask($name); $d=$t.Definition
+$d.Actions.Item(1).Arguments+=' --unexpected'
+$owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$null=$f.RegisterTaskDefinition($name,$d,20,$owner,$null,3,$t.GetSecurityDescriptor(5))
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_changed_task_refused()
+
+    def test_extra_owner_ace_is_rejected_without_repairing_task_security(self):
+        windows._task_request(self.paths, "publish", self.selection)
+        result = self.script(r"""$ErrorActionPreference='Stop'
+$name=[Console]::In.ReadToEnd(); $s=New-Object -ComObject 'Schedule.Service'; $s.Connect()
+$f=$s.GetFolder('\'); $t=$f.GetTask($name)
+$owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+# Redundant read access for the same owner widens no authority, but must fail
+# the exact three-entry ACL check. The original definition is unchanged.
+$security='O:'+$owner+'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;'+$owner+')(A;;FR;;;'+$owner+')'
+$t.SetSecurityDescriptor($security,16)
+$security=[Security.AccessControl.RawSecurityDescriptor]::new($t.GetSecurityDescriptor(5))
+if ($security.DiscretionaryAcl.Count -ne 4) {throw 'Test ACL not changed'}
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_changed_task_refused()
+        result = self.script(r"""$ErrorActionPreference='Stop'
+$name=[Console]::In.ReadToEnd(); $s=New-Object -ComObject 'Schedule.Service'; $s.Connect()
+$t=$s.GetFolder('\').GetTask($name)
+$security=[Security.AccessControl.RawSecurityDescriptor]::new($t.GetSecurityDescriptor(5))
+if ($security.DiscretionaryAcl.Count -ne 4) {throw 'Task ACL was repaired'}
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_disabled_registration_remains_inspectable_and_cannot_be_started(self):
+        windows._task_request(self.paths, "publish", self.selection)
+        result = self.script(r"""$ErrorActionPreference='Stop'
+$name=[Console]::In.ReadToEnd(); $s=New-Object -ComObject 'Schedule.Service'; $s.Connect()
+$t=$s.GetFolder('\').GetTask($name); $t.Enabled=$false
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        observed = windows._task_request(self.paths, "inspect", self.selection)
+        self.assertTrue(observed["registered"])
+        self.assertFalse(observed["enabled"])
+        self.assertEqual(observed["instances"], 0)
+        with self.assertRaisesRegex(files.DesktopServiceError, "^service_start_unverified$"):
+            windows._task_request(self.paths, "start", self.selection)
+        self.assertFalse(windows._task_request(self.paths, "remove", self.selection)["registered"])
         self.assertFalse(self.paths.home.exists())

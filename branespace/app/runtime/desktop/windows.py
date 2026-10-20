@@ -115,6 +115,12 @@ try {
   $definition.RegistrationInfo.Author = $owner
   $definition.RegistrationInfo.Description = 'Branespace personal instance'
   $definition.RegistrationInfo.URI = '\' + $request.name
+  # Supply the identifiers and XML security field that registration otherwise
+  # inserts. Keep exact comparison rather than ignoring any returned fields.
+  $definition.Principal.Id = 'Author'
+  $definition.Actions.Context = 'Author'
+  $security = 'O:' + $owner + 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;' + $owner + ')'
+  $definition.RegistrationInfo.SecurityDescriptor = $security
   $definition.Principal.UserId = $owner
   $definition.Principal.LogonType = 3
   $definition.Principal.RunLevel = 0
@@ -135,7 +141,8 @@ try {
   $settings.RunOnlyIfNetworkAvailable = $false
   $settings.IdleSettings.StopOnIdleEnd = $false
   $trigger = $definition.Triggers.Create(9)
-  $trigger.UserId = $owner
+  # Task Scheduler serializes a logon trigger as the resolved account name.
+  $trigger.UserId = $identity.Name
   $trigger.Enabled = $true
   $action = $definition.Actions.Create(0)
   $action.Path = $request.executable
@@ -181,9 +188,10 @@ try {
   $task = $null
   try { $task = $folder.GetTask($request.name) } catch { if (-not (IsMissing $_)) { throw } }
   if ($null -eq $task -and $request.operation -eq 'publish') {
-    $security = 'O:' + $owner + 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;' + $owner + ')'
-    # TASK_CREATE, never CREATE_OR_UPDATE: an existing task is not overwritten.
-    $task = $folder.RegisterTaskDefinition($request.name, $definition, 2, $owner, $null, 3, $security)
+    # TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE. The owner already has its
+    # explicit ACE; the default augmentation adds a duplicate and loses DACL
+    # protection. Never CREATE_OR_UPDATE: an existing task is not overwritten.
+    $task = $folder.RegisterTaskDefinition($request.name, $definition, 18, $owner, $null, 3, $security)
   }
   if ($null -eq $task) {
     if ($request.operation -ne 'inspect') { $failure = 'registration_changed'; throw 'closed' }

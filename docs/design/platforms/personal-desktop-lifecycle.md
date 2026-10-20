@@ -15250,3 +15250,79 @@ Homebrew's supported lifecycle integration, full Windows/Chocolatey installation
 and update rehearsal, cross-platform integrated lifecycle checks and release
 signing/delivery automation remain open. Nothing here qualifies a release,
 repins another repository or publishes a production endpoint.
+
+### R&D checkpoint: hosted CI and native Windows registration — 2026-10-20
+
+Private [CI run 39429060702](https://github.com/branespaceai/branespace/actions/runs/39429060702)
+at `72f8dca0f940ab83799b1a4150c6f69ffe9d1bb5` passed source policy, Shell
+typechecking and all four Shell shards: **4,062 passed, one skipped**. The broad
+macOS regression remained opt-in and was skipped. This closes the preceding
+checkpoint's hosted-CI uncertainty; it is not release-delivery automation or
+qualification. The downloaded log is retained at
+`/private/tmp/branespace-ci-39429060702-full.log`.
+
+The dedicated non-administrator Windows shell became available. A fresh disposable
+copy under `C:\Users\CodexBuddy\branespace-rnd\desktop-native-20261020` retained
+all attempted source bytes, stdout/stderr and results. The actual Windows pipe
+reader passed its exact-response, oversize-response and deadline/child-exit
+subcases (**one test, 1.153 seconds**). An initial fixture lacked the application
+reader's private parent ACL; the fixture now uses the existing private-file
+publisher. No application-reader permission check was relaxed.
+
+Fifteen shared desktop-window cases passed using real Windows Tk widgets and
+controlled Core-response doubles. One accidentally included Linux-only repair
+expectation failed: Windows intentionally displays review rather than the
+unimplemented Linux package-repair action. This is recorded as **15 passed, one
+inapplicable case failed**, not a green full GUI suite. The original output is
+retained in `window-tests.log`; its runner also initially decoded Windows stderr
+with the wrong codec after saving that output. Full app launch is still separate.
+
+The first two real Task Scheduler registration cases both failed: the task was
+created, but immediately rejected as `registration_changed`. Disposable diagnostics
+showed that registration added principal/action identifiers and XML security
+metadata, resolved the logon trigger SID to the account name, and appended a
+redundant owner read ACE while losing DACL protection. The adapter now supplies
+those metadata explicitly from the current OS identity and uses
+`TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE`. The full XML comparison and protected,
+exact three-principal DACL checks are unchanged; there is no normalization that
+ignores unexpected fields or rewrites existing tasks. Microsoft's
+[registration flags](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/ne-taskschd-task_creation)
+and [XML security descriptor](https://learn.microsoft.com/en-us/windows/win32/taskschd/registrationinfo-securitydescriptor)
+document the relevant API behavior.
+
+The corrected source passed **five native tests in 24.135 seconds**: exact and
+idempotent registration/removal, altered description, altered executable
+arguments, redundant owner ACE rejection without repair, and inspection/removal
+of a disabled task with startup refused. No task executed in these five tests;
+all unique task registrations were cleaned up. The runtime SHA-256 is
+`92350f928b7ede24bfe0a704ff811e25d333708f0ea5f461a439eb7c5fb728e9`.
+The exact class was extracted into `scheduler_fixed.py`; retained results are
+`scheduler-fixed-tests.log`, `scheduler-fixed-result.json` and separate captured
+stdout/stderr in that Windows directory. Local transfer/preparation scripts remain
+under `/private/tmp/branespace-windows-desktop-rnd-20261020`.
+
+A separate task-to-native-launcher probe used the previously verified C launcher
+and synthetic child, checked their hashes and preserved current task policy.
+It did **not** launch: Windows returned `SCHED_S_TASK_HAS_NOT_RUN` (`0x41303`),
+zero instances, and no synthetic child report after the bounded wait. The task
+was cancelled and removed; no Core or instance was started. `quser` showed only
+Administrator's desktop session, while the shell identity was CodexBuddy. The
+interactive-token launch still needs a full test-user session; the current
+Run-as shell does not establish that prerequisite. This is an unpassed native
+composition check, not evidence of completed login or reboot behavior.
+
+Focused local verification used:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tests.unit.app.desktop.test_windows.WindowsOperationalLogicTests tests.unit.app.desktop.test_windows.WindowsTaskLogicTests tests.architecture.application.test_desktop_service_boundary
+/Users/ivansivak/dev/projects/branespace/.venv/bin/ruff check --no-cache branespace/app/runtime/desktop/windows.py tests/unit/app/desktop/test_windows.py
+/Users/ivansivak/dev/projects/branespace/.venv/bin/ruff format --check --no-cache branespace/app/runtime/desktop/windows.py tests/unit/app/desktop/test_windows.py
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B tools/repository/architecture_guard.py --check
+```
+
+The **30 logic/architecture tests passed**; lint, formatting and source policy
+passed. Discovery reconciled exactly the three new native cases: **21,933 tests,
+1,785 modules**, with no removed IDs or lane reassignment. No full product suite,
+release build, compatibility lock or dependent repository was regenerated.
+Homebrew lifecycle integration, Windows/Chocolatey assembly and update handling,
+full integrated lifecycle rehearsal and release signing/delivery CI remain open.
