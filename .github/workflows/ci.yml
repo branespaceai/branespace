@@ -199,7 +199,7 @@ jobs:
           from pathlib import Path
 
           root = Path(os.environ["RUNNER_TEMP"]) / "package-rehearsal"
-          for name in ("summary.json", "command-error.log", "rehearsal.log"):
+          for name in ("summary.json", "command-error.log", "manager.log", "rehearsal.log"):
               path = root / name
               if path.is_file():
                   print(f"{name}:\n{path.read_text(errors='backslashreplace')[-12000:]}")
