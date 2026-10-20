@@ -99,6 +99,7 @@ def container_command(image: str, name: str) -> list[str]:
         "create",
         "--pull=never",
         "--init=false",
+        "--tty",
         "--log-driver=local",
         "--log-opt=max-size=2m",
         "--log-opt=max-file=2",
@@ -127,7 +128,7 @@ def container_command(image: str, name: str) -> list[str]:
         image,
         "/bin/sh",
         "-c",
-        "mount -o remount,rw /sys/fs/cgroup && exec /usr/lib/systemd/systemd",
+        "mount -o remount,rw /sys/fs/cgroup && exec /usr/lib/systemd/systemd --log-level=debug",
     ]
 
 

@@ -71,6 +71,7 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
         for value in (
             "--network=none",
             "--init=false",
+            "--tty",
             "--log-driver=local",
             "--cgroupns=private",
             "--pull=never",
