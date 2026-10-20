@@ -358,6 +358,10 @@ class PackageCandidateFixture(NativePackageFixture):
             f"probe_trace=open({str(diagnostic)!r},'x');"
             "faulthandler.dump_traceback_later(10,file=probe_trace);" + self.fixture_driver
         )
+        # Preparation initializes a fresh real database in a cold Python child.
+        # Loaded hosted Intel runners can need more than 15s for required storage
+        # imports. This is fixture setup, not the native update/control protocol.
+        timeout_seconds = 30 if operation == "prepare" else 15
         try:
             result = subprocess.run(
                 [
@@ -372,7 +376,7 @@ class PackageCandidateFixture(NativePackageFixture):
                 env={"PATH": "/usr/bin:/bin"},
                 preexec_fn=self.as_user(uid),
                 capture_output=True,
-                timeout=15,
+                timeout=timeout_seconds,
             )
         except subprocess.TimeoutExpired as error:
             stack = (
@@ -382,7 +386,8 @@ class PackageCandidateFixture(NativePackageFixture):
             )
             errors = (error.stderr or b"")[-4000:].decode(errors="backslashreplace")
             self.fail(
-                f"Candidate fixture {operation} exceeded 15 seconds.\n{stack[-12000:]}\n{errors}"
+                f"Candidate fixture {operation} exceeded {timeout_seconds} seconds.\n"
+                f"{stack[-12000:]}\n{errors}"
             )
         finally:
             diagnostic.unlink(missing_ok=True)

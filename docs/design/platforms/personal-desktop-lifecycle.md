@@ -15743,3 +15743,58 @@ This is owner-operated R&D preparation. Results explicitly remain
 uploaded to application storage, installed, published, or admitted as a release.
 Real release authorization, the final qualification gates, CI signing custody,
 Homebrew lifecycle integration and Windows distribution remain separate work.
+
+
+### R&D checkpoint: package-bootstrap CLI and fixture timing, 2026-10-20
+
+The existing `macos_installer.py` renderer now exposes the already-tested shared
+package path through an explicit `--package-helper` option. Supply the
+`Contents/MacOS/BranespaceCLI` from the exact signed app in the final notarized
+image; ordinary rendering without that option keeps the interactive installer.
+This closes the need for an ad-hoc Python wrapper around `render_package_bootstrap`:
+
+```bash
+python -B tools/web_shell/delivery/macos_installer.py \
+  --release /absolute/private/release-records \
+  --expected-compatibility-sha256 sha256:EXACT_COMPATIBILITY_SHA256 \
+  --bundle-build EXPLICIT_BUILD_NUMBER \
+  --image /absolute/private/notarization-output/Branespace.dmg \
+  --image-url https://STAGING_SITE/downloads/VERSION/macos-OS/ARCH/BUILD/Branespace.dmg \
+  --team-id APPLE_TEAM_ID \
+  --package-helper /absolute/private/signed-app/Contents/MacOS/BranespaceCLI \
+  --output /absolute/private/new-install.sh
+```
+
+Replace the explicit placeholders with the selected release coordinates. The
+command renders a script only; it does not upload, mount, execute, sign or install
+an application. It captures both final image and native helper hashes. When later
+invoked, the generated script uses the existing authenticated package installer
+and requests macOS administrator authorization for installation. Its
+`--verify-only --image /absolute/local/Branespace.dmg` mode remains available for
+ordinary-account verification before installation. This does not resolve
+Homebrew's separate lifecycle-hook requirement.
+
+Five real CLI subprocess tests passed in 0.296 seconds with inert inputs:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.test_macos_delivery.MacOSInstallerCommandTests
+```
+
+They check exact final-image/helper pins, shell syntax, explicit package versus
+interactive mode, missing/linked helper refusal, changed compatibility records
+and existing-output preservation. No native installation was repeated for this
+argument-wiring change; the earlier privileged bootstrap result remains separate.
+The credential-free macOS CI step also includes these five checks.
+
+Private Core run
+[39465847883](https://github.com/branespaceai/branespace/actions/runs/39465847883)
+passed the new 24 packaging/notarization checks on Intel in 0.996 seconds, but its
+native job stopped after eight cases during fixture setup. The retained trace
+shows required SQLite conversation/agent-domain imports while initializing a
+fresh database; the earlier unnecessary HTTP import is absent. This is distinct
+from native candidate inspection or update settlement. The harness now allows
+30 seconds only for `probe("prepare")`, retaining its ten-second diagnostic
+snapshot; other probe calls retain 15 seconds. No runtime deadline, permission,
+database admission or update behavior changed. The failed log is retained at
+`/private/tmp/branespace-macos-ci-39465847883-x64.log`; a subsequent hosted native
+run is needed to validate the revised fixture budget.
