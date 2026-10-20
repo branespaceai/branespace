@@ -15580,3 +15580,44 @@ retained locally as `/private/tmp/branespace-linux-ci-39448981035-{apt,dnf}.log`
 The source/runtime admission and initial pairing remain explicit fixture seams;
 this is R&D conformance, not release qualification. No compatibility lock,
 production signing key, public package or production Worker changed.
+
+
+### R&D checkpoint: ordinary Windows sign-in starts Core and Shell, 2026-10-20
+
+The owner completed the disposable Windows Server 2025 rehearsal in CodexBuddy's
+own non-administrator desktop. Demand startup through Task Scheduler, cooperative
+stop, a real sign-out/sign-in, automatic login startup, and cooperative stop and
+exact task removal passed. Each start produced one quiet runner in a Windows Job
+with one Core and one Shell child, unchanged installation identity and shell
+origin, a responsive native control endpoint, and the expected HTTP fixture.
+Both children exited successfully; temporary runtime files and startup locks
+were released. Removal retained the instance data. No server reboot, other-user
+sign-out, IIS operation or MSSQL operation was needed.
+
+The first demand-start check exposed an inspection defect: the hidden task had
+state `running` and healthy Core/Shell children, but `GetInstances(0)` returned
+zero in three subsequent observations. Enumeration through
+[`GetRunningTasks(1)`](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskservice-getrunningtasks)
+returned the running hidden instance. The Windows adapter now counts only the
+exact registered task path in that hidden-inclusive collection, for inspection,
+start exclusion and removal exclusion. Registration identity, ACL validation,
+ordinary-user execution and cooperative shutdown rules are unchanged.
+
+Six native Task Scheduler tests passed in 28.943 seconds, including a bounded
+inert hidden executable that must count as running and refuse a second start or
+removal. Changed definitions/actions, an extra ACL entry, disabled startup and
+idempotent registration/removal remain covered. Thirty focused local logic and
+architecture checks also passed:
+
+```text
+python -B -m unittest -v tests.unit.app.desktop.test_windows.WindowsTaskLogicTests tests.unit.app.desktop.test_windows.WindowsOperationalLogicTests tests.architecture.application.test_desktop_service_boundary
+```
+
+The remote fixture retains `login-result.json`, `task-state-diagnostic.json` and
+`login-fixed-result.json` under its `branespace-rnd/quiet-runner-20261020` directory.
+The corrected fixed PowerShell script was loaded only in the rehearsal driver;
+its SHA-256 is `9c17fde8caf8913ca3d25311b73e41b49dc8a2caccd08a063fb02bf821447cbf`.
+All 3,715 copied application-source hashes still matched. The driver preserves
+`task_script_fixture_override: true` and `qualified: false`; application release
+admission and HTML assets remain fixtures. This closes the ordinary-account
+login-startup R&D check, not signed Windows distribution or release qualification.

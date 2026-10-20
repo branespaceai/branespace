@@ -166,6 +166,15 @@ try {
     $document.LoadXml($copy.XmlText)
     return $document.DocumentElement.OuterXml
   }
+  function InstanceCount($task) {
+    # GetInstances(0) can omit a hidden task even while its action is running.
+    # Enumerate with TASK_ENUM_HIDDEN, retaining only this exact registered path.
+    $count = 0
+    foreach ($instance in $scheduler.GetRunningTasks(1)) {
+      if ($instance.Path -ceq $task.Path) { $count++ }
+    }
+    return $count
+  }
   function RequireTask($task) {
     $script:failure = 'registration_changed'
     if ((CanonicalXml $task.Xml) -cne (CanonicalXml $definition.XmlText)) { throw 'closed' }
@@ -202,14 +211,14 @@ try {
       'inspect' { }
       'publish' { }
       'start' {
-        if (-not $task.Enabled -or $task.State -notin @(1,3) -or $task.GetInstances(0).Count -ne 0) {
+        if (-not $task.Enabled -or $task.State -notin @(1,3) -or (InstanceCount $task) -ne 0) {
           $failure = 'service_start_unverified'; throw 'closed'
         }
         $null = $task.Run($null)
       }
       'cancel' { $task.Stop(0) }
       'remove' {
-        if ($task.State -in @(2,4) -or $task.GetInstances(0).Count -ne 0) {
+        if ($task.State -in @(2,4) -or (InstanceCount $task) -ne 0) {
           $failure = 'service_stop_unverified'; throw 'closed'
         }
         $task.Enabled = $false
@@ -226,7 +235,7 @@ try {
     } else {
       RequireTask $task
       $result = @{registered=$true; enabled=[bool]$task.Enabled; state=[int]$task.State;
-                  instances=[int]$task.GetInstances(0).Count}
+                  instances=[int](InstanceCount $task)}
     }
   }
   [Console]::Out.WriteLine(($result | ConvertTo-Json -Compress))

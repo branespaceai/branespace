@@ -1,4 +1,4 @@
-"""Windows personal desktop custody and opt-in disposable task registration."""
+"""Windows personal desktop custody and opt-in disposable task lifecycle."""
 
 import os
 import subprocess
@@ -629,12 +629,16 @@ try {$t=$f.GetTask($name)} catch {
   $e=$_.Exception; while($null -ne $e.InnerException){$e=$e.InnerException}
   if($e.HResult -ne -2147024894){throw}
 }
-if($null -ne $t){if($t.GetInstances(0).Count -ne 0){throw 'Test task unexpectedly running'}; $f.DeleteTask($name,0)}
+if($null -ne $t){
+  if($t.State -in @(2,4)){throw 'Test task unexpectedly active'}
+  foreach($r in $s.GetRunningTasks(1)){if($r.Path -ceq $t.Path){throw 'Test task unexpectedly running'}}
+  $f.DeleteTask($name,0)
+}
 """
         result = self.script(script)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def script(self, code):
+    def script(self, code, *, input_value=None):
         import base64
 
         _user, _local, system = windows._native_paths()
@@ -647,12 +651,79 @@ if($null -ne $t){if($t.GetInstances(0).Count -ne 0){throw 'Test task unexpectedl
                 "-EncodedCommand",
                 base64.b64encode(code.encode("utf-16-le")).decode("ascii"),
             ],
-            input=self.paths.label,
+            input=self.paths.label if input_value is None else input_value,
             capture_output=True,
             encoding="utf-8",
             timeout=15,
             creationflags=0x08000000,
         )
+
+    def test_hidden_running_task_is_counted_and_cannot_be_started_or_removed_again(self):
+        import json
+        import time
+
+        # A bounded inert GUI-subsystem executable exercises Task Scheduler itself;
+        # it creates no Core, Shell, installation, browser session or database.
+        source = r"""
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+public static class BranespaceTaskFixture {
+  public static int Main(string[] args) {
+    if (args.Length != 2 || args[0] != "--home") return 2;
+    File.WriteAllText(args[1] + ".ready", "ready");
+    var clock = Stopwatch.StartNew();
+    while (!File.Exists(args[1] + ".stop") && clock.Elapsed.TotalSeconds < 45) Thread.Sleep(100);
+    return File.Exists(args[1] + ".stop") ? 0 : 3;
+  }
+}
+"""
+        compiled = self.parent / "inert-task.exe"
+        result = self.script(
+            r"""$ErrorActionPreference='Stop'
+$request=[Console]::In.ReadToEnd()|ConvertFrom-Json
+Add-Type -TypeDefinition $request.source -OutputAssembly $request.output -OutputType WindowsApplication
+""",
+            input_value=json.dumps({"source": source, "output": str(compiled)}),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        from branespace.bootstrap.windows.custody import private_directory
+
+        with private_directory(self.app / "bin") as retained:
+            retained.publish(
+                "BranespaceService.exe", compiled.read_bytes(), 16 * 1024 * 1024, replace=True
+            )
+        ready, stop = Path(str(self.paths.home) + ".ready"), Path(str(self.paths.home) + ".stop")
+        windows._task_request(self.paths, "publish", self.selection)
+        try:
+            windows._task_request(self.paths, "start", self.selection)
+            deadline = time.monotonic() + 15
+            while not ready.exists():
+                self.assertLess(time.monotonic(), deadline, "Inert task did not start")
+                time.sleep(0.1)
+            observed = windows._task_request(self.paths, "inspect", self.selection)
+            self.assertEqual((observed["state"], observed["instances"]), (4, 1))
+            for operation, code in (
+                ("start", "service_start_unverified"),
+                ("remove", "service_stop_unverified"),
+            ):
+                with (
+                    self.subTest(operation=operation),
+                    self.assertRaisesRegex(files.DesktopServiceError, "^" + code + "$"),
+                ):
+                    windows._task_request(self.paths, operation, self.selection)
+        finally:
+            stop.write_text("stop")
+            deadline = time.monotonic() + 60
+            while True:
+                observed = windows._task_request(self.paths, "inspect", self.selection)
+                if observed["state"] not in {2, 4} and observed["instances"] == 0:
+                    break
+                self.assertLess(time.monotonic(), deadline, "Inert task did not settle")
+                time.sleep(0.1)
+        self.assertFalse(self.paths.home.exists())
+        self.assertFalse(windows._task_request(self.paths, "remove", self.selection)["registered"])
 
     def test_registration_is_exact_idempotent_and_removes_without_touching_instance(self):
         original = windows._task_request(self.paths, "publish", self.selection)
