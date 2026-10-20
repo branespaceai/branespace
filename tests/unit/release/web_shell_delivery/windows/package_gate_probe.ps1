@@ -15,17 +15,22 @@ $source = Join-Path $work 'InertGate.cs'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($source, @'
 using System;
+using System.Threading;
 public class InertGate {
-    public static int Main() {
+    public static int Main(string[] args) {
         Console.WriteLine("ready");
         Console.Out.Flush();
-        return Console.OpenStandardInput().ReadByte() == 1 ? 0 : 91;
+        using (EventWaitHandle stop = EventWaitHandle.OpenExisting(args[0])) {
+            return stop.WaitOne(30000) ? 0 : 91;
+        }
     }
 }
 '@, $utf8)
 $result = [ordered]@{ qualified=$false; passed=$false; stage='compile'; checks=@() }
 $process = $null
 $gate = $null
+$eventName = 'Local\BranespaceInertGate-' + [Guid]::NewGuid().ToString('N')
+$stopEvent = New-Object Threading.EventWaitHandle($false, [Threading.EventResetMode]::ManualReset, $eventName)
 function Record([string]$name) {
     $script:result.stage = $name
     $script:result.checks += $name
@@ -33,13 +38,14 @@ function Record([string]$name) {
 }
 function StartFixture([string]$path) {
     $start = New-Object Diagnostics.ProcessStartInfo
+    $null = $stopEvent.Reset()
     $start.FileName = $path
+    $start.Arguments = $eventName
     # A working directory outside the image tree prevents a CWD lock from
     # masquerading as the executable file gate being investigated.
     $start.WorkingDirectory = $work
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
-    $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     return [Diagnostics.Process]::Start($start)
@@ -47,13 +53,13 @@ function StartFixture([string]$path) {
 function Ready($child) {
     $line = $child.StandardOutput.ReadLineAsync()
     if (-not $line.Wait(10000) -or $line.Result -cne 'ready' -or $child.HasExited) {
-        throw 'Inert fixture did not reach its bounded ready state.'
+        $exit = if ($child.HasExited) { $child.ExitCode } else { 'pending' }
+        $stderr = if ($child.HasExited) { $child.StandardError.ReadToEnd() } else { '' }
+        throw ("Inert fixture was not ready; exited={0}, code={1}, stderr={2}" -f $child.HasExited, $exit, $stderr)
     }
 }
 function StopFixture($child) {
-    # A byte protocol avoids PowerShell/.NET stdin encoding preambles.
-    $child.StandardInput.BaseStream.WriteByte(1)
-    $child.StandardInput.BaseStream.Flush()
+    $null = $stopEvent.Set()
     if (-not $child.WaitForExit(10000) -or $child.ExitCode -ne 0) {
         throw ("Inert fixture did not exit cleanly; exited={0}, code={1}." -f $child.HasExited, $(if ($child.HasExited) { $child.ExitCode } else { 'pending' }))
     }
@@ -117,6 +123,7 @@ try {
         $process.Dispose()
     }
     if ($null -ne $gate) { $gate.Dispose() }
+    $stopEvent.Dispose()
     $report = $result | ConvertTo-Json -Depth 4
     $report | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-gate-result.json')
     Write-Host $report
