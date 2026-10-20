@@ -77,6 +77,15 @@ function NewFixture([string]$path, [bool]$isShared, [bool]$service=$false) {
     SetFixtureAccess $path $isShared $true
     return $exe
 }
+function ReadGuardRequest {
+    # The read handle must permit the existing installer's write access. Its
+    # own share-read-only handle still excludes every competing writer.
+    $stream = [IO.File]::Open($guardMarker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $reader = New-Object IO.StreamReader($stream)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}
 function StartGuard([string]$application, [string]$intent, [string]$mode='begin') {
     $null = $stopEvent.Reset()
     $start = New-Object Diagnostics.ProcessStartInfo
@@ -302,7 +311,7 @@ try {
 
     StartGuard $guardShared 'exact-request-A'
     GuardHeld
-    if ([IO.File]::ReadAllText($guardMarker) -cne 'exact-request-A') { throw 'Guard request bytes changed.' }
+    if ((ReadGuardRequest) -cne 'exact-request-A') { throw 'Guard request bytes changed.' }
     $recordAcl = [IO.File]::GetAccessControl($guardMarker)
     if (-not $recordAcl.AreAccessRulesProtected -or $recordAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne 'S-1-5-32-544') { throw 'The installer marker is not protected and administrator-owned.' }
     Record 'exclusive-entry-gates-precede-protected-persistent-request'
@@ -327,7 +336,7 @@ try {
     Record 'second-controller-cannot-rejoin-a-live-guard'
     $null = $stopEvent.Set()
     GuardExit 0
-    if ([IO.File]::ReadAllText($guardMarker) -cne 'exact-request-A') { throw 'Normal close erased the incomplete update.' }
+    if ((ReadGuardRequest) -cne 'exact-request-A') { throw 'Normal close erased the incomplete update.' }
     StartFixture $guardExe
     ExpectExit 75
     Record 'guard-exit-retains-startup-hold-without-claiming-completion'
@@ -335,7 +344,7 @@ try {
     GuardExit 76
     StartGuard $guardShared 'different-request-B' 'resume'
     GuardExit 76
-    if ([IO.File]::ReadAllText($guardMarker) -cne 'exact-request-A') { throw 'Mismatched recovery changed the pending request.' }
+    if ((ReadGuardRequest) -cne 'exact-request-A') { throw 'Mismatched recovery changed the pending request.' }
     Record 'fresh-and-mismatched-attempts-preserve-original-request'
 
     StartGuard $guardShared 'exact-request-A' 'resume'
