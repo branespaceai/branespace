@@ -15055,3 +15055,75 @@ native alias identity and disposable fixture cleanup. Other database adapters,
 complete installed Windows/Chocolatey updates, reboot/startup behavior and release
 qualification were not exercised by this checkpoint. No release artifacts,
 compatibility lock, dependent-repository pins or public publication changed.
+
+
+### Private CI bring-up and test discovery — 2026-10-20
+
+R&D scope: activate bounded feedback on the private Core branch, repair test
+collection left behind by prior refactors, and inspect actual CI failures. This
+is neither release qualification nor a finished release-delivery pipeline.
+
+Core Actions is now enabled. Readback confirmed selected actions only, full-SHA
+pinning, the three exact checkout/setup-node/setup-python revisions used by the
+workflow, read-only default workflow permissions, and no approving PR reviews.
+No production deployment, signing credential, public publication, dependent pin
+or compatibility lock was changed. The broad macOS regression/artifact job now
+requires an explicit dispatch with `extended_regression=true`; push/PR checks do
+not run it. The current workflow is on `codex/macos-package-coordinator-rnd`, not
+merged into the default branch.
+
+The first hosted run, [39419327815](https://github.com/branespaceai/branespace/actions/runs/39419327815),
+used commit `03887a364e378e42678c22e02acdb71b1021c217`. Lint, formatting, guard
+unit tests and Shell typechecking passed. The repository guard reported eight
+existing structure violations. Shell interaction tests completed in 443.40
+seconds: **4,039 passed, 23 failed, one skipped**. The broad macOS job was skipped.
+The failure log is retained locally at
+`/private/tmp/branespace-ci-39419327815-failures.log`. The Shell job has subsequently
+been split into four complete Vitest shards, each bounded at ten minutes, with
+fail-fast disabled so all failures remain visible. Hosted execution of those
+shards is recorded separately below when complete.
+
+The ordinary test manifest now discovers **21,930 unique tests in 1,784 modules**,
+including 125 previously missing module assignments. Existing categories and the
+single live-test override were preserved. Six import/ownership errors were
+corrected: Memory fixtures now use the selected corpus and current binding;
+reused test classes are accessed through module namespaces to avoid duplicate
+unittest discovery; the obsolete MySQL JSON archive-codec test now checks the
+binary fingerprint used by native recovery. No retired private database or
+archive compatibility API was restored.
+
+Focused checks:
+
+- `python -B tools/repository/test_tiers.py validate`: passed. This collects and
+  validates IDs; it does not execute all 21,930 tests.
+- Thirteen focused Memory, binary-fingerprint and public SQLite backup/restore
+  scenarios passed across the initial run and one corrected fixture rerun. The
+  initial run passed twelve and exposed the retired generic Memory fixture;
+  its corrected exact case passed in 1.371 seconds.
+- `npm run test:interaction -- --maxWorkers=2 src/bootstrap/trustedShellBootstrap.test.ts src/bridge/authority/trustedShellSession.test.ts src/host/app/ShellRoot.routing.test.ts`:
+  **85 passed**. Exact surface lists include the already implemented fixed
+  Registry/restart operations. Recovery tests cover the existing 75-second
+  window and require explicit restart confirmation while ordinary commands stay
+  unavailable.
+- `npm run test:interaction -- --maxWorkers=2 src/styles/foundation/theme-contract.test.ts src/bridge/connections/staticMcpRecipientClient.test.ts`:
+  **14 passed**. Kobalte's pinned runtime owns its popper-height CSS property;
+  Vitest is allowed only in UIKit test modules. The MCP test verifies the extra
+  public status probe carries no bearer and no uncertain command is retried.
+- Shell typechecking, focused Ruff checks and `git diff --check`: passed.
+
+The first formatting commit preserved every affected production Python AST; its
+moved HTTP authorization class was also AST-identical. The associated focused
+HTTP/guard run passed 42 tests. Review of this checkpoint retained exact command
+allowlists, the uncertainty boundary, and all test categories. Native Oracle,
+PostgreSQL, MySQL and SQL Server recovery were not rerun for the test-import
+corrections. Full Python regression and artifact construction were not run.
+
+Remaining source-policy failures are the kernel services, Shell bridge/contracts,
+Agentic artifacts/semantic directory limits and three oversized test files.
+Twelve other Shell assertion failures reproduce locally in contextual reader,
+conversation restore/synchronization, and spatial tests. Three additional hosted
+five-second timeouts did not reproduce in the focused local run; they remain
+unresolved until the hosted sharded run is inspected. No limits or assertions
+were waived. Homebrew lifecycle integration, the complete Windows/Chocolatey
+workflow, full disposable installation/update rehearsals and release-delivery
+CI remain open stage-1 work.

@@ -56,9 +56,13 @@ jobs:
         run: python -B tools/repository/architecture_guard.py --check
 
   shell-web:
-    name: Web Shell / Node 24 regression
+    name: Web Shell / Node 24 (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: shell/web
@@ -86,7 +90,7 @@ jobs:
         run: npm run typecheck
 
       - name: Run Shell interaction regressions
-        run: npm run test:interaction -- --maxWorkers=2
+        run: npm run test:interaction -- --maxWorkers=2 --shard=${{ matrix.shard }}/4
 
   # Explicit broad regression, never an automatic push/PR or release qualification.
   macos-arm64-python314:

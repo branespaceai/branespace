@@ -16,19 +16,15 @@ from branespace.app.cli.main import main
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.backups import personal, personal_restore
 from branespace.bootstrap.storage.runtime import personal_storage_runtime
-from tests.integration.substrate.restore.sqlite.test_personal_backup import (
-    SQLitePersonalBackupTests,
-)
-from tests.integration.substrate.restore.sqlite.test_personal_restore import (
-    SQLitePersonalRestoreTests,
-)
+from tests.integration.substrate.restore.sqlite import test_personal_backup as backup_tests
+from tests.integration.substrate.restore.sqlite import test_personal_restore as restore_tests
 
 
 @unittest.skipUnless(os.name in {"posix", "nt"}, "personal archive custody requires a native host")
 class PersonalBackupCLITests(unittest.TestCase):
-    setUp = SQLitePersonalBackupTests.setUp
-    artifact = SQLitePersonalBackupTests.artifact
-    later_message = SQLitePersonalRestoreTests.later_message
+    setUp = backup_tests.SQLitePersonalBackupTests.setUp
+    artifact = backup_tests.SQLitePersonalBackupTests.artifact
+    later_message = restore_tests.SQLitePersonalRestoreTests.later_message
 
     def cli(self, *arguments, expected=0):
         result = subprocess.run(
@@ -211,8 +207,8 @@ class PersonalBackupCLITests(unittest.TestCase):
 class InstalledBackupCLITests(unittest.TestCase):
     """Real Core, native idle protocol and archive; only the OS manager is replaced."""
 
-    artifact = SQLitePersonalBackupTests.artifact
-    verify_completion = SQLitePersonalBackupTests.verify_completion
+    artifact = backup_tests.SQLitePersonalBackupTests.artifact
+    verify_completion = backup_tests.SQLitePersonalBackupTests.verify_completion
 
     def setUp(self):
         from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
@@ -226,7 +222,7 @@ class InstalledBackupCLITests(unittest.TestCase):
         with patch.object(
             tempfile, "tempdir", "/tmp" if os.name == "posix" else tempfile.gettempdir()
         ):
-            SQLitePersonalBackupTests.setUp(self)
+            backup_tests.SQLitePersonalBackupTests.setUp(self)
         self.sources = CONVERSATION_PLUGIN_SOURCE_ROOT
         user = self.root / "desktop-user"
         if os.name == "nt":

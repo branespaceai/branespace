@@ -32,10 +32,10 @@ from tests.support.memory.profiles.profile_routes import _profile_route_and_prov
 
 from . import memory_observe_invocation_runtime as runtime_fixture
 from .memory_observe_invocation_facts import (
+    _corpus_rows,
     _inference_calls,
     _memory_events,
     _memory_outcome,
-    _private_rows,
 )
 
 _SCHEMA = '{"additionalProperties":false,"properties":{"keep":{"type":"boolean"}},"required":["keep"],"type":"object"}'
@@ -206,7 +206,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
                             **substituted_arguments, currentness=captured
                         )
             self.assertEqual(_inference_calls(fixture), ())
-            self.assertEqual(_private_rows(fixture), ())
+            self.assertEqual(_corpus_rows(fixture), ())
 
     def test_real_observation_releases_only_complete_value_and_commits_exact_new_binding(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -218,7 +218,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
             result = runtime_fixture._invoke(fixture, mode="complete")
             self.assertEqual(result.invocation_state, "succeeded")
             self.assertEqual(result.response.disposition, "declined")
-            self.assertEqual(_private_rows(fixture), (("declined",),))
+            self.assertEqual(_corpus_rows(fixture), (("declined",),))
             self.assertEqual(len(_inference_calls(fixture)), 1)
             self.assertEqual(_memory_outcome(fixture).payload["outcome_state"], "success")
 
@@ -248,7 +248,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
                     self.assertIn(result.invocation_state, {"provider_failed", "response_invalid"})
                     self.assertIsNone(result.response)
                     self.assertEqual(len(_inference_calls(fixture)), before + 1)
-                    self.assertEqual(_private_rows(fixture), ())
+                    self.assertEqual(_corpus_rows(fixture), ())
                     self.assertNotEqual(
                         _memory_events(fixture)[-1].payload["outcome_state"], "success"
                     )
@@ -263,7 +263,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
                     # observation uncertainty fence; no inference/write was admitted.
                     self.assertEqual(result.invocation_state, "outcome_unknown")
                     self.assertIsNone(result.response)
-                    self.assertEqual(_private_rows(fixture), ())
+                    self.assertEqual(_corpus_rows(fixture), ())
                     self.assertEqual(_inference_calls(fixture), ())
                     self.assertEqual(
                         Path(str(fixture.mode_path) + ".schema-errors")

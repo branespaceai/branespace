@@ -156,6 +156,7 @@ describe("trusted Web Shell session expiry", () => {
     const session = await trustedSession(fetchImpl);
 
     expect(Object.keys(session.commands).sort()).toEqual([
+      "acquireRegistryPlugin",
       "activatePlugin",
       "addPluginRegistry",
       "agentDebugger",
@@ -260,6 +261,7 @@ describe("trusted Web Shell session expiry", () => {
       "prepareProvider",
       "previewMemoryRebuild",
       "probePluginRegistry",
+      "probeRegistryAcquisition",
       "queryDomainRecords",
       "queryMemoryItems",
       "queryPagedSpatialSemanticRecordNeighborhood",
@@ -305,6 +307,7 @@ describe("trusted Web Shell session expiry", () => {
       "startMemoryRebuild",
       "startRelevanceReindex",
       "tombstoneDomainRecord",
+      "trustRegistryAcquisition",
       "updateConnection",
       "updatePluginRegistry",
       "updateRemoteSource",

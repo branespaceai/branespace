@@ -138,6 +138,8 @@ describe("trusted Web Shell bootstrap", () => {
       "commands",
       "invalidate",
       "isActive",
+      "preferenceScope",
+      "requestRuntimeRestart",
       "runtimeGenerationId",
       "subscribeInvalidation",
       "supervisorLifetimeId",

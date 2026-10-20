@@ -8,12 +8,16 @@ from pathlib import Path
 from threading import Event, Thread
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
 import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
 import branespace.app.services.memory.revectorizations.execution.runner as revectorization_runner
 import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.memory.operation_contracts.observations import (
+    _seal_memory_observe_envelope,
+)
 from branespace.app.services.memory.operation_coordination.active_generation import (
     profile_database_admission,
 )
@@ -29,6 +33,7 @@ from branespace.app.services.memory.operation_databases.profile_database_facets 
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseContext,
 )
+from branespace.app.services.memory.provider_databases.corpus_binding import observe_corpus_binding
 from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _MemoryRevectorizationJobAcquisitionLane,
 )
@@ -48,12 +53,14 @@ from tests.integration.memory.operations.database_facets.memory_operation_databa
 )
 from tests.integration.memory.profile_data.operation_facets.memory_profile_operation_database_facet_support import (
     _claim_observe_lane,
-    _read_memory_item_keys,
+    _corpus_binding,
+    _read_memory_items,
     _release_and_stop,
+    _retain_memory_item,
     _set_exact_authority,
 )
+from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_database import (
-    _build_database_fixture,
     _observe_participant,
 )
 from tests.support.memory.profiles.profile_coordination import _build_join_fixture
@@ -131,11 +138,18 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
+            fixture = plan_fixtures._build_fixture(Path(tmpdir), with_provider_databases=True)
             mounted = _mount(fixture)
             participant = _observe_participant(fixture)
             operation = _open_memory_operation_database_facet(
-                _prepare_observe_facet(fixture, mounted, participant)
+                _prepare_observe_facet(fixture, mounted, participant),
+                corpus_binding=observe_corpus_binding(
+                    participant,
+                    _seal_memory_observe_envelope(
+                        text_inputs=("Synthetic fence probe",), causal_exclusion_id=str(uuid4())
+                    ),
+                    None,
+                ),
             )
             operation.__enter__()
             context = operation.provider_context
@@ -156,10 +170,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
             def successful_write(database: Any) -> int:
                 self.assertEqual(len(successful_trackers), 1)
                 self.assertTrue(successful_trackers[0].active)
-                return database.execute(
-                    "INSERT INTO bridge_probe(probe_key, probe_value) VALUES (?, ?)",
-                    ("fenced-generic-observe", 1),
-                )
+                return _retain_memory_item(database, "fenced-generic-observe")
 
             with patch.object(
                 database_facets,
@@ -177,9 +188,9 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
             )
             attempted = Event()
             trackers: list[_TrackedFence] = []
-            private_transactions = 0
+            provider_transactions = 0
             callback_called = False
-            original_private_transaction = MemoryProviderDatabaseContext.with_transaction
+            original_provider_transaction = MemoryProviderDatabaseContext.with_transaction
 
             def acquire_exclusive(**kwargs: Any) -> _TrackedFence:
                 self.assertEqual(kwargs["app_home"], fixture.app_home)
@@ -192,21 +203,18 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                 trackers.append(tracker)
                 return tracker
 
-            def record_private_transaction(
+            def record_provider_transaction(
                 database_context: MemoryProviderDatabaseContext,
                 work: Any,
             ) -> Any:
-                nonlocal private_transactions
-                private_transactions += 1
-                return original_private_transaction(database_context, work)
+                nonlocal provider_transactions
+                provider_transactions += 1
+                return original_provider_transaction(database_context, work)
 
             def forbidden_write(database: Any) -> None:
                 nonlocal callback_called
                 callback_called = True
-                database.execute(
-                    "INSERT INTO bridge_probe(probe_key, probe_value) VALUES (?, ?)",
-                    ("stale-generic-observe", 1),
-                )
+                _retain_memory_item(database, "stale-generic-observe")
 
             try:
                 with (
@@ -218,7 +226,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                     patch.object(
                         MemoryProviderDatabaseContext,
                         "with_transaction",
-                        new=record_private_transaction,
+                        new=record_provider_transaction,
                     ),
                 ):
                     thread, finished, outcome = _start_thread(
@@ -239,7 +247,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                 )
                 self.assertNotIn("result", outcome)
                 self.assertFalse(callback_called)
-                self.assertEqual(private_transactions, 0)
+                self.assertEqual(provider_transactions, 0)
                 self.assertEqual(len(trackers), 1)
                 self.assertEqual(trackers[0].release_calls, 1)
                 self.assertFalse(trackers[0].active)
@@ -271,7 +279,9 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                     lane_custody=custody,
                     admitted_lane=lane,
                 )
-                operation = _open_memory_profile_operation_database_facet(prepared)
+                operation = _open_memory_profile_operation_database_facet(
+                    prepared, corpus_binding=_corpus_binding(prepared)
+                )
                 operation.__enter__()
                 context = operation.provider_context
                 provider_plugin_id = participant.provider.provider_plugin_id
@@ -283,9 +293,9 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                 )
                 attempted = Event()
                 trackers: list[_TrackedFence] = []
-                private_transactions = 0
+                provider_transactions = 0
                 callback_called = False
-                original_private_transaction = MemoryProviderDatabaseContext.with_transaction
+                original_provider_transaction = MemoryProviderDatabaseContext.with_transaction
 
                 def acquire_exclusive(**kwargs: Any) -> _TrackedFence:
                     self.assertEqual(kwargs["app_home"], joined.fixture.memory.app_home)
@@ -298,21 +308,18 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                     trackers.append(tracker)
                     return tracker
 
-                def record_private_transaction(
+                def record_provider_transaction(
                     database_context: MemoryProviderDatabaseContext,
                     work: Any,
                 ) -> Any:
-                    nonlocal private_transactions
-                    private_transactions += 1
-                    return original_private_transaction(database_context, work)
+                    nonlocal provider_transactions
+                    provider_transactions += 1
+                    return original_provider_transaction(database_context, work)
 
                 def forbidden_write(database: Any) -> None:
                     nonlocal callback_called
                     callback_called = True
-                    database.execute(
-                        "INSERT INTO memory_items(item_key) VALUES (?)",
-                        ("stale-profile-observe",),
-                    )
+                    _retain_memory_item(database, "stale-profile-observe")
 
                 with (
                     patch.object(
@@ -323,7 +330,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                     patch.object(
                         MemoryProviderDatabaseContext,
                         "with_transaction",
-                        new=record_private_transaction,
+                        new=record_provider_transaction,
                     ),
                 ):
                     thread, finished, outcome = _start_thread(
@@ -344,9 +351,9 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                 )
                 self.assertNotIn("result", outcome)
                 self.assertFalse(callback_called)
-                self.assertEqual(private_transactions, 0)
+                self.assertEqual(provider_transactions, 0)
                 self.assertEqual(
-                    _read_memory_item_keys(joined, provider_plugin_id),
+                    _read_memory_items(joined, provider_plugin_id),
                     (),
                 )
                 self.assertEqual(len(trackers), 1)

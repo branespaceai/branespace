@@ -11,6 +11,10 @@ import type {
   PluginLifecycleMutationResult,
 } from "../../contracts/plugins/pluginLifecycle";
 
+vi.mock("../../bridge/operational/runtimeRestartClient", () => ({
+  restartBranespace: vi.fn(async () => {}),
+}));
+
 vi.mock("../../bridge/operational/statusClient", () => ({
   fetchKernelStatus: vi.fn(async () => ({ healthy: true, checks: [] })),
 }));
@@ -73,6 +77,7 @@ vi.mock("./OverlayHost", () => ({
 }));
 
 import { ShellRoot, shellApplicationForPath } from "./ShellRoot";
+import { restartBranespace } from "../../bridge/operational/runtimeRestartClient";
 
 const activeDisposers: Array<() => void> = [];
 
@@ -119,7 +124,7 @@ describe("ShellRoot application routing", () => {
     expect(host.querySelector<HTMLElement>("[data-shell-surface-host]")?.dataset.preferenceScope).toBe("app_home:/tmp/test-home");
   });
 
-  it("renders a command-free recovery panel for a persisted runtime hold", () => {
+  it("keeps ordinary commands unavailable during a runtime hold and requires restart confirmation", () => {
     const message =
       "Branespace is still finishing a plugin update. Wait a moment, then reload this page. If this message returns, quit and reopen Branespace completely.";
     const host = renderShell("/", {
@@ -133,7 +138,18 @@ describe("ShellRoot application routing", () => {
     expect(panel?.textContent).toContain(message);
     expect(panel?.textContent).not.toContain("Core");
     expect(host.querySelector("[data-shell-surface-host]")).toBeNull();
-    expect(host.querySelector("button")).toBeNull();
+    const restart = host.querySelector<HTMLButtonElement>("button")!;
+    expect(restart.textContent).toBe("Restart Branespace…");
+    expect(restartBranespace).not.toHaveBeenCalled();
+    restart.click();
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain("Active work will be interrupted");
+    expect(restartBranespace).not.toHaveBeenCalled();
+    const cancel = [...dialog.querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.textContent === "Cancel")!;
+    cancel.click();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(restartBranespace).not.toHaveBeenCalled();
   });
 
   it.each(["absent", "failed"] as const)("offers reconnection for %s authority without repeating setup", (state) => {
@@ -290,7 +306,7 @@ describe("ShellRoot application routing", () => {
       const settled = surface.reconcileManagedRuntime!({
         kind: "mutation", operation: "activate", options, verify: async () => false,
       }).then((value) => { outcome = value; }, (error) => { failure = error; });
-      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(development ? 15_000 : 75_001);
       await settled;
 
       expect(activatePlugin).toHaveBeenCalledOnce();
@@ -353,7 +369,9 @@ describe("ShellRoot application routing", () => {
       });
 
       first.invalidate();
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(74_999);
+      expect(host.querySelector("[data-managed-runtime-held-guidance]")).toBeNull();
+      await vi.advanceTimersByTimeAsync(2);
 
       const guidance = host.querySelector(
         "[data-managed-runtime-held-guidance]",

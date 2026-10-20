@@ -207,10 +207,15 @@ describe("private static-MCP recipient consent", () => {
       f.session.commands.authorizeRemoteCatalog(f.command),
     ).rejects.toMatchObject({ outcome: "outcome_unknown" });
     expect(f.session.isActive()).toBe(false);
+    expect(f.fetchImpl).toHaveBeenCalledTimes(3);
+    const [probeUrl, probeOptions] = f.fetchImpl.mock.calls[2]!;
+    expect(String(probeUrl)).toMatch(/\/api\/v1\/status$/);
+    expect(probeOptions?.method ?? "GET").toBe("GET");
+    expect(new Headers(probeOptions?.headers).has("Authorization")).toBe(false);
     await expect(
       f.session.commands.authorizeRemoteCatalog(f.command),
     ).rejects.toMatchObject({ outcome: "outcome_unknown" });
-    expect(f.fetchImpl).toHaveBeenCalledTimes(2);
+    expect(f.fetchImpl).toHaveBeenCalledTimes(3);
   });
 
   test("refuses a copied, foreign or changed review before sending", async () => {

@@ -3,12 +3,9 @@
 import unittest
 from importlib import import_module
 
+from tests.integration.relevance.native_vectors import test_cleanup as cleanup_tests
 from tests.integration.relevance.native_vectors.fixture import NativeMessageVectorFixture
-from tests.integration.relevance.native_vectors.test_cleanup import (
-    NativeCleanupContract,
-    OracleNativeCleanupTests,
-    PostgreSQLNativeCleanupTests,
-)
+from tests.integration.relevance.native_vectors.test_cleanup import NativeCleanupContract
 from tests.integration.substrate.restore.native_vectors.fixture import NativeRecoveryFixture
 from tests.integration.substrate.restore.oracle_native.fixture import NativeOracleRecoveryFixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
@@ -73,8 +70,8 @@ class PostgreSQLNativeCleanupRecoveryTests(
 ):
     engine_module = "branespace.data_layer.postgresql"
     provisioner_name = "PostgreSQLNativeVectorLayoutProvisioner"
-    native_manifest = PostgreSQLNativeCleanupTests.native_manifest
-    steps = PostgreSQLNativeCleanupTests.steps
+    native_manifest = cleanup_tests.PostgreSQLNativeCleanupTests.native_manifest
+    steps = cleanup_tests.PostgreSQLNativeCleanupTests.steps
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
@@ -83,8 +80,8 @@ class OracleNativeCleanupRecoveryTests(
 ):
     engine_module = "branespace.data_layer.oracle"
     provisioner_name = "OracleNativeVectorLayoutProvisioner"
-    native_manifest = OracleNativeCleanupTests.native_manifest
-    steps = OracleNativeCleanupTests.steps
+    native_manifest = cleanup_tests.OracleNativeCleanupTests.native_manifest
+    steps = cleanup_tests.OracleNativeCleanupTests.steps
 
     def retire_fixture_job(self, job_id):
         # The recovery fixture owns full schema teardown. Never mutate old

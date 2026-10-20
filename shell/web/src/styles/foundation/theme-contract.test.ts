@@ -43,7 +43,7 @@ describe("canonical UIKit boundary", () => {
   test("every CSS custom property without a fallback has an owner", () => {
     const definitions = new Set(css.flatMap(({text}) => [...text.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1])));
     // Browser/renderer-computed geometry, not a second palette.
-    const runtime = new Set(["--spatial-reader-x", "--spatial-reader-y", "--spatial-reader-z", "--spatial-reader-scale", "--spatial-reader-opacity", "--spatial-reader-rotate", "--spatial-reader-preview-scale", "--kb-accordion-content-height", "--kb-toast-swipe-move-x", "--kb-progress-fill-width"]);
+    const runtime = new Set(["--spatial-reader-x", "--spatial-reader-y", "--spatial-reader-z", "--spatial-reader-scale", "--spatial-reader-opacity", "--spatial-reader-rotate", "--spatial-reader-preview-scale", "--kb-accordion-content-height", "--kb-toast-swipe-move-x", "--kb-progress-fill-width", "--kb-popper-content-available-height"]);
     const missing = css.flatMap(({path,text}) => [...text.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)]
       .filter(m => !definitions.has(m[1]) && !runtime.has(m[1]!)).map(m => `${relative(root,path)}: ${m[1]}`));
     expect([...new Set(missing)]).toEqual([]);
@@ -58,7 +58,8 @@ describe("canonical UIKit boundary", () => {
         if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
           const spec = node.moduleSpecifier.text;
           const valid = spec.startsWith(".") ? resolve(dirname(path), spec).startsWith(kit + "/")
-            : /^(solid-js|@kobalte\/core)(\/|$)/.test(spec);
+            : /^(solid-js|@kobalte\/core)(\/|$)/.test(spec)
+              || (spec === "vitest" && /\.test\.tsx?$/.test(path));
           if (!valid) violations.push(`${relative(root, path)}: ${spec}`);
         }
         ts.forEachChild(node, visit);

@@ -10,9 +10,9 @@ from branespace.app.services.agents.scheduling.service import ScheduledTasks
 from branespace.app.services.agents.sessions.personal.storage import PersonalExecutionStorage
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
+from tests.integration.agents.pending_inputs import test_scheduled_tasks as scheduling_tests
 from tests.integration.agents.pending_inputs.test_scheduled_tasks import (
     Calendar,
-    ScheduledTaskTests,
     SelectedSchedulingContract,
 )
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
@@ -54,10 +54,10 @@ class NativeScheduleHistoryContract:
         self.fixture.service = self.service
 
     def save(self):
-        return ScheduledTaskTests.save(self.fixture)
+        return scheduling_tests.ScheduledTaskTests.save(self.fixture)
 
     def due(self):
-        return ScheduledTaskTests.due(self.fixture)
+        return scheduling_tests.ScheduledTaskTests.due(self.fixture)
 
     def test_history_transition_requires_new_intent_and_retains_old_receipts(self):
         original = self.save()
