@@ -15621,3 +15621,46 @@ All 3,715 copied application-source hashes still matched. The driver preserves
 `task_script_fixture_override: true` and `qualified: false`; application release
 admission and HTML assets remain fixtures. This closes the ordinary-account
 login-startup R&D check, not signed Windows distribution or release qualification.
+
+
+### R&D checkpoint: Intel macOS package CI passes, 2026-10-20
+
+Private CI source `04dbc35da3f1341b9be0ed6ab698c9c2d48da2ee`, run
+[39460703347](https://github.com/branespaceai/branespace/actions/runs/39460703347),
+passed all 15 native macOS x64 package checks in 339.378 seconds: initial
+publication, ordinary-owner update coordination, cancellation, active-work
+postponement, retained connections and explicit interrupted-update repair. This
+is the complete focused job, not a package installation-time claim. Source
+policy, four Web Shell shards, Windows native checks and both two-user APT/DNF
+rehearsals also passed. Apple Silicon remains queued at this checkpoint; the
+explicit broad regression job was not requested and was skipped.
+
+The earlier Intel failure occurred in fixture preparation. A bounded child stack
+showed HTTP feature imports still executing after ten seconds. Importing package
+update controls unnecessarily imported the HTTP application and 91 server feature
+modules through the supervised child adapter. Those two application imports now
+occur only when actually starting/serving Core. A fresh-process regression failed
+before the correction and passes afterward. Storage admission, permissions,
+process supervision and all product/test deadlines are unchanged.
+
+Focused local verification covered 82 behavior checks and 55 architecture checks:
+
+```text
+python -B -m unittest -v tests.unit.app.desktop.test_application tests.unit.app.runtime.test_web_shell_supervisor tests.unit.app.server.test_web_shell_core_child tests.unit.app.development.test_storage_runtime_admission
+python -B -m unittest -q tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_desktop_service_boundary
+```
+
+Four loopback-listener checks and the architecture fixture writes initially hit
+the tool sandbox; rerunning with the required local access passed. Ruff,
+formatting, diff and affected-directory/file limits passed. The successful Intel
+log is retained at `/private/tmp/branespace-macos-ci-39460703347-x64.log`.
+
+The preceding Linux CI boot race is also corrected: its disposable runner first
+observes the systemd bus/version before starting login services. It does not retry
+the service-start effect. Ten focused runner tests and both subsequent hosted
+APT/DNF jobs passed. The previous failure diagnostics remain retained.
+
+This is R&D conformance. Application authentication remains a fixture in the
+macOS job. No compatibility lock, final application artifact, public package or
+production deployment was changed; Homebrew integration, Windows distribution
+trust/custody and the release-delivery workflow remain open.
