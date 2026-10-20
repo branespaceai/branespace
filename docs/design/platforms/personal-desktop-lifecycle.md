@@ -13713,3 +13713,70 @@ a graphical desktop or whole-host reboot qualification. The active-work case is
 finite HTTP intake, not a model/tool workload. Those broader workflows, multiple
 live user accounts and remaining platform/distribution work stay open. No live
 instance, source pins, canonical release artifacts or public deployment changed.
+
+### R&D checkpoint: Homebrew vendor lifecycle and receipt failures, 2026-10-20
+
+The reproducible observer in
+[the Homebrew lifecycle observer](../../../tools/web_shell/homebrew/rehearse.py)
+uses a copied Homebrew checkout, a private local tap and inert shell fixtures.
+It changes no installed application, service or instance. Source was Homebrew
+`cdc1ca503231b9a96da64526774915d913c3ec9f`, with its installed portable Ruby
+`4.0.7`; the Git archive SHA-256 was
+`f6ed4752c93a5816a116d579fc8b009d0ad5800a26468ad08ac4965e9830bc58`.
+The nonstandard prefix makes this manager-ordering evidence, not supported-prefix
+or release qualification. Busy work and uncertain replacement are simulated by
+the fixture; no Core runtime, storage adapter or native update guard is exercised.
+
+The experiment establishes the following constraints for the remaining macOS
+vendor installer and Homebrew integration:
+
+| Path | Observed result |
+| --- | --- |
+| Stock `installer script` plus `uninstall script` | Upgrade runs the old removal script before the new installer. The new installer sees the old synthetic application already removed. |
+| Custom Installer artifact with its own removal method | Installation and upgrade run, but JSON receipt reconstruction loses the custom removal method. Uninstall reports success and removes the cask receipt while vendor files remain. This approach is rejected. |
+| Cask-local lifecycle adapter retained through a legacy Ruby flight | Explicit successor/upgrade context distinguishes upgrade/reinstall from removal. An idle upgrade and same-version reinstall avoid premature removal. Busy upgrade returns failure with old bytes unchanged; Homebrew reruns the old installer. |
+| Failed removal with default individual-cask trust | The first removal refusal preserves the application and installed recipe. Homebrew nevertheless removes its trust entry; the next uninstall skips the vendor handler and reports success while vendor files remain. |
+| Explicit trust of the disposable tap | The removal handler remains available after refusal, including `--force`; a later idle uninstall removes the synthetic application and recipe. This is a separate observation, not a cure for the default-trust result. |
+| New installer changes vendor files, then fails | Homebrew reruns the old installer. The fixture's independent pending marker refuses that invocation; rollback then loses the installed recipe. Later upgrade/uninstall commands fail as not installed without reaching the vendor. A fresh install reaches the vendor but the marker still refuses replacement. |
+
+The last case demonstrates why manager receipt state cannot substitute for the
+approved native update intent and explicit repair. The experiment does not prove
+that real application, database, startup or cross-account recovery is complete.
+It also does not authorize adding a new permanent authority or changing ADR-162.
+
+Homebrew's [Cask Cookbook](https://docs.brew.sh/Cask-Cookbook) documents that
+structured flights deny outbound Unix control sockets, while vendor installer
+scripts run without that sandbox. Legacy Ruby flights remain temporarily
+available for third-party taps and produce a deprecation warning; official taps
+reject them. The experimental adapter additionally uses an internal artifact
+method. It is **not adopted as a product cask**. A maintained integration choice,
+real native macOS coordination, interrupted repair and installed workflows still
+need completion before a Homebrew path can be offered to users. No global
+Homebrew class, sandbox setting or installed tap was patched.
+
+Actual commands and retained local outputs:
+
+```text
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m tools.web_shell.homebrew.rehearse --workspace /private/tmp/branespace-homebrew-lifecycle-20261020-b
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m tools.web_shell.homebrew.rehearse --workspace /private/tmp/branespace-homebrew-lifecycle-20261020-c --case uncertain
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v tools.web_shell.homebrew.test_rehearse
+```
+
+The full observer completed ten recorded observations. Review of its last case
+found that the first report attributed a refusal to the fixture even though the
+manager had stopped before invoking it. The focused `-c` run refines that case
+into three observations, checks the lost recipe explicitly, and adds a fresh
+install that actually reaches the vendor. The original `-b` result is retained;
+its last interpretation is superseded by `-c/observations.json`, not silently
+counted as independent vendor-guard evidence. Earlier loader and retry failures
+remain under `/private/tmp/branespace-homebrew-owner-20261020` and
+`/private/tmp/branespace-homebrew-lifecycle-20261020`.
+
+Three observer fault tests passed: command failures retain logs/results, an
+expired budget starts no command, and timeout terminates an owned process group
+whose child ignores TERM. The first sandboxed test invocation could not execute
+read-only `ps`; the rerun with process inspection passed in 0.611 seconds.
+Scoped Ruff, formatting, structural and diff checks passed. The copied manager
+prefixes and caches were removed after preserving logs, recipes and receipts.
+There was no product-suite run, source repin, release build or public deployment.
+Windows/Chocolatey execution remains pending a visible Jump Desktop test shell.
