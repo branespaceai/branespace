@@ -372,8 +372,19 @@ Branespace is currently a local-first, same-user, trusted-host system:
   file completion already occurred, DNF directs unfinished owners to the existing
   private desktop repair instead of suggesting an inapplicable reinstall. Healthy
   reinstall uses a new update identity and the same owner settlement and native
-  holds, even when the release bytes are unchanged. Downgrade and removal remain
-  refused pending their separate paths.
+  holds, even when the release bytes are unchanged. Downgrade remains refused.
+  DNF's terminal removal phase requires an empty frozen consumer registry and
+  exclusive native executable leases before RPM can remove files. Registered or
+  unsettled consumers still postpone; automatic cross-user retirement is not yet
+  wired into this removal path. A distinct removal intent binds the manager,
+  installed package coordinates and inventory. Its durable startup hold survives
+  a failed transaction; an explicit retry may resume only that exact removal.
+  Completion additionally requires fresh successful native DNF history, absence
+  from the RPM database, absent fixed integration files and absent application,
+  while retaining the unchanged empty inventory. Unrecognized remaining files
+  are not deleted to force completion. Private homes are never opened. If RPM
+  removed the hook but completion is uncertain, its hold remains for explicit
+  repair; ordinary reinstall is not asserted to recover that state.
   The R&D RPM builder includes the hook and native loader dependencies derived
   from its exact ELF bytes. Independent package inspection pins the hook digest
   and verifies those dependencies without loading the library. Its postinstall

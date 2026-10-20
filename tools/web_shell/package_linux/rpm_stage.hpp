@@ -32,6 +32,8 @@ void verify_retained_rpm(const RpmStageRequest &, const std::filesystem::path &w
 // Check native RPM database identity and the fixed installed DNF integration
 // before publishing application completion. No code is loaded by this check.
 void verify_rpm_installation(const RpmStageRequest &, const RpmStageResult &);
+// Fresh native database readback plus absence of fixed package integration.
+void verify_rpm_removal(const std::string &name);
 
 }
 #endif

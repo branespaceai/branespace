@@ -63,27 +63,35 @@ def build_plugin(destination: Path, *, workspace: Path, package_name="branespace
             timeout=10,
         ).decode()
     )
-    fingerprint = workspace / "fingerprint.o"
-    if fingerprint.exists() or fingerprint.is_symlink():
-        raise ReleaseValidationError("DNF build workspace is not new")
-    run_step(
-        [
-            "/usr/bin/cc",
-            "-std=c11",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-O2",
-            "-fPIC",
-            "-c",
-            str(sources.parent / "linux/fingerprint.c"),
-            "-o",
-            str(fingerprint),
-        ],
-        workspace=workspace,
-        label="dnf-fingerprint-build",
-        timeout=30,
-    )
+    objects = []
+    for source in (
+        sources.parent / "linux/fingerprint.c",
+        sources.parent / "native/application_guard.c",
+        sources / "consumer_registry.c",
+        sources.parent / "package_retirement/guard.c",
+    ):
+        output = workspace / (source.stem + ".o")
+        if output.exists() or output.is_symlink():
+            raise ReleaseValidationError("DNF build workspace is not new")
+        run_step(
+            [
+                "/usr/bin/cc",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                "-fPIC",
+                "-c",
+                str(source),
+                "-o",
+                str(output),
+            ],
+            workspace=workspace,
+            label="dnf-" + source.stem + "-build",
+            timeout=30,
+        )
+        objects.append(str(output))
     run_step(
         [
             "/usr/bin/g++",
@@ -100,7 +108,7 @@ def build_plugin(destination: Path, *, workspace: Path, package_name="branespace
             str(sources / "dnf_plugin.cpp"),
             str(sources / "manager_session.cpp"),
             str(sources / "rpm_stage.cpp"),
-            str(fingerprint),
+            *objects,
             *flags,
             "-o",
             str(destination),

@@ -13148,3 +13148,69 @@ fixture container was stopped after use. Native package removal, damaged-hook
 recovery and the remaining cross-platform integrated workflows are still pending.
 No live home, release artifact, compatibility lock or production deployment changed.
 The five-part goal remains active.
+
+### R&D checkpoint: DNF terminal file removal, 2026-10-20
+
+This implements the final file-removal phase of ADR-162's accepted uninstall
+boundary. It does not yet coordinate automatic retirement of registered owners.
+DNF can now remove an installation whose native consumer registry is already
+empty. The native hook freezes that inventory and acquires exclusive executable
+leases before RPM starts. Live files, registered consumers and partial retirement
+records postpone before removal; root does not inspect private homes or load
+application Python.
+
+A separate `branespace.package_removal.v1` intent binds the operation identity,
+manager, application, installed RPM coordinates and inventory. It uses the existing
+durable native application guard, with a distinct schema so an interrupted update
+cannot become removal authority. After a failed RPM removal, an explicit repeat
+of the same removal resumes its original intent. Changed coordinates, malformed
+evidence or a different operation cannot release that hold.
+
+Completion requires the current DNF transaction's successful native history,
+fresh absence from the RPM database, absent fixed integration files, absent
+application directory and the unchanged empty inventory. The mapped DNF plugin
+retains native custody through its post callback even after RPM removes its file.
+Unrecognized application files remain untouched and prevent a completion claim.
+The same protected, read-only native receipt mechanism records removal before
+the durable startup block is cleared; its removal schema grants no update,
+private-service or storage authority.
+
+The initial native reproduction failed at the former unconditional removal
+rejection. The corrected terminal-phase scenario passed in 4.177 seconds. All
+six focused removal cases subsequently passed: empty-inventory success, live
+executable postponement, active/retiring consumer rejection, failed RPM removal
+and exact retry, changed pending coordinates, and leftover application files.
+That run also discovered four imported pre-existing candidate/update cases;
+all ten passed in 44.619 seconds. Imports were then scoped to modules, and
+discovery confirmed exactly six removal cases without changing their behavior.
+Two installed-hook reinstall regressions with ordinary-account SQLite homes
+passed in 49.366 seconds. A native RPM build and independent byte/dependency
+inspection under UID 10001 passed in 3.768 seconds.
+
+Focused commands:
+
+```text
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_removal
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_healthy_reinstall_keeps_the_same_release_and_both_private_instances \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_interrupted_identical_reinstall_recovers_its_original_hold
+
+docker exec --user 10001:10001 -e BRANESPACE_DISPOSABLE_PACKAGE_TEST=1 \
+  branespace-rpm-fedora-rd-20261016 /usr/bin/timeout --kill-after=5s 90s \
+  /usr/bin/python3.14 -I -B -c 'import sys,unittest;sys.path.insert(0,"/core");unittest.main(module=None,argv=["unittest","-v","tests.unit.release.web_shell_delivery.test_linux_package.LinuxPackagePreparationTests.test_native_rpm_includes_exact_installed_dnf_hook"])'
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+Both architecture checks passed. Focused Ruff, formatting, structure and diff
+checks passed. The review checked that failure does not clear custody, update
+and removal intents cannot be interchanged, and native removal cannot delete
+leftover files or private data to manufacture success. This is disposable R&D
+on libdnf5 5.4.6.0, not release qualification or full uninstall completion.
+Automatic same-user/cross-user registration retirement, APT removal, recovery
+after the hook itself is missing, and the remaining platform rehearsals are
+still pending. No release bytes, compatibility locks or live homes changed.

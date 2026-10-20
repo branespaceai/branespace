@@ -235,6 +235,26 @@ void verify_retained_rpm(const RpmStageRequest &request, const fs::path &workspa
     capture_package(original.package, original.sha256, -1);
 }
 
+void verify_rpm_removal(const std::string &name) {
+    require(getuid() == 0 && geteuid() == 0 && (name == "branespace-rd" || name == "branespace"),
+        "RPM removal verification requires its installation owner");
+    Rpm rpm;
+    rpm.transaction = rpmtsCreate();
+    require(rpm.transaction && !rpmtsOpenDB(rpm.transaction, O_RDONLY),
+        "Installed RPM database is unavailable");
+    rpm.installed = rpmtsInitIterator(rpm.transaction, RPMDBI_NAME, name.c_str(), name.size());
+    require(!rpm.installed || !rpmdbNextIterator(rpm.installed),
+        "Branespace is still present in the installed RPM database");
+    for (const auto &path : {
+        fs::path("/usr/lib64/libdnf5/plugins") / (name + ".so"),
+        fs::path("/etc/dnf/libdnf5-plugins") / (name + ".conf")}) {
+        ancestry(path.parent_path());
+        struct stat value{};
+        require(lstat(path.c_str(), &value) == -1 && errno == ENOENT,
+            "Branespace package integration is still present after removal");
+    }
+}
+
 void verify_rpm_installation(const RpmStageRequest &request, const RpmStageResult &staged) {
     const auto &name = request.name;
     require(getuid() == 0 && geteuid() == 0 && staged.dnf_integration &&

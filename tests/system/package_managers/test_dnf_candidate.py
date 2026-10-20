@@ -277,6 +277,7 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
             f"cp -a '{source}' '%{{buildroot}}{self.application}'\n"
             + integration_install
             + scripts
+            + getattr(self, "extra_package_scripts", "")
             + f"%files\n%defattr(-,root,root,-)\n{self.application}\n"
             + integration_files
         )

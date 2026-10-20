@@ -2,6 +2,7 @@
 // in the retained native coordinator, never in this privileged plugin.
 #include "manager_session.hpp"
 #include "rpm_stage.hpp"
+#include "../package_retirement/guard.h"
 #include <libdnf5/base/base.hpp>
 #include <libdnf5/base/transaction.hpp>
 #include <libdnf5/base/transaction_package.hpp>
@@ -78,6 +79,8 @@ std::string identifier() {
 
 class Branespace final : public libdnf5::plugin::IPlugin {
     std::unique_ptr<ManagerSession> update;
+    std::unique_ptr<brane_package_removal, decltype(&branespace_package_removal_close)>
+        removal{nullptr, branespace_package_removal_close};
     std::optional<branespace::package_linux::RpmStageResult> staged;
     std::optional<branespace::package_linux::RpmStageRequest> selected;
     std::int64_t previous_history = 0;
@@ -133,8 +136,8 @@ class Branespace final : public libdnf5::plugin::IPlugin {
     }
 
     void prepare(const libdnf5::base::Transaction &transaction) {
-        std::optional<libdnf5::rpm::Package> incoming;
-        bool outgoing = false;
+        std::optional<libdnf5::rpm::Package> incoming, outgoing;
+        bool removing = false;
         using Action = libdnf5::transaction::TransactionItemAction;
         for (const auto &item : transaction.get_transaction_packages()) {
             const auto package = item.get_package();
@@ -146,21 +149,37 @@ class Branespace final : public libdnf5::plugin::IPlugin {
                     "Branespace package downgrade requires explicit recovery");
                 incoming = package;
             } else {
-                require(libdnf5::transaction::transaction_item_action_is_outbound(action),
+                require(!outgoing && libdnf5::transaction::transaction_item_action_is_outbound(action),
                     "Unsupported Branespace package operation");
-                outgoing = true;
+                outgoing = package;
+                removing = action == Action::REMOVE;
             }
         }
         if (!incoming && !outgoing) return;
-        require(incoming.has_value(),
-            "Branespace package removal requires completed instance retirement; this hook does not yet provide it");
-        require(!update && getuid() == 0 && geteuid() == 0 && getgid() == getegid(),
+        require(!update && !removal && getuid() == 0 && geteuid() == 0 && getgid() == getegid(),
             "Branespace package transaction requires its native installation owner");
         const auto &config = get_base().get_config();
         const auto &flags = config.get_tsflags_option().get_value();
         require(config.get_installroot_option().get_value() == "/" &&
             std::all_of(flags.begin(), flags.end(), [](const auto &flag) { return flag == "nodocs"; }),
             "Branespace updates require the current system root and an ordinary RPM transaction");
+        const fs::path application = fs::path("/opt") / package_name;
+        if (!incoming) {
+            require(removing, "Unsupported Branespace package removal operation");
+            remember_history();
+            const auto coordinates = outgoing->get_name() + "-" + outgoing->get_epoch() + ":" +
+                outgoing->get_version() + "-" + outgoing->get_release() + "." + outgoing->get_arch();
+            brane_package_removal *held = nullptr;
+            const auto result = branespace_package_removal_begin(application.c_str(), "dnf",
+                coordinates.c_str(), identifier().c_str(), &held);
+            removal.reset(held);
+            require(result != BRANE_REMOVAL_UNSETTLED,
+                "Branespace removal is postponed: startup registrations still require retirement");
+            require(result != BRANE_REMOVAL_BUSY, "Branespace removal is postponed: application files are in use");
+            require(result == BRANE_REMOVAL_READY,
+                "Branespace removal could not establish exact empty inventory and native file custody");
+            return;
+        }
         const auto repo = incoming->get_repo();
         require(repo.is_valid() && repo->get_type() == libdnf5::repo::Repo::Type::AVAILABLE,
             "Branespace updates require a configured signed repository");
@@ -175,7 +194,6 @@ class Branespace final : public libdnf5::plugin::IPlugin {
         utsname host{};
         require(!uname(&host) && incoming->get_arch() == host.machine,
             "Branespace package architecture does not match this host");
-        const fs::path application = fs::path("/opt") / package_name;
         const auto marker = application.parent_path() / ("." + package_name + ".branespace-update-pending");
         if (!fs::exists(fs::symlink_status(application)) && !fs::exists(fs::symlink_status(marker))) {
             for (const char *suffix : {".branespace-consumers", ".branespace-update-pending",
@@ -184,11 +202,7 @@ class Branespace final : public libdnf5::plugin::IPlugin {
                     "Branespace has retained package state; inspect it before reinstalling");
             return;  // First install has no existing application or private consumers.
         }
-        protected_history();
-        const auto history = get_base().get_transaction_history()->list_transaction_ids();
-        previous_history = history.empty() ? 0 : history.back();
-        require(previous_history >= 0 && previous_history < std::numeric_limits<std::int64_t>::max(),
-            "Native DNF history identity is invalid");
+        remember_history();
         owned_directory("/var"); owned_directory("/var/lib");
         const auto root = fs::path("/var/lib") / package_name;
         owned_directory(root, true);
@@ -216,6 +230,14 @@ class Branespace final : public libdnf5::plugin::IPlugin {
         }
     }
 
+    void remember_history() {
+        protected_history();
+        const auto history = get_base().get_transaction_history()->list_transaction_ids();
+        previous_history = history.empty() ? 0 : history.back();
+        require(previous_history >= 0 && previous_history < std::numeric_limits<std::int64_t>::max(),
+            "Native DNF history identity is invalid");
+    }
+
 public:
     using IPlugin::IPlugin;
     libdnf5::PluginAPIVersion get_api_version() const noexcept override { return {2, 0}; }
@@ -229,13 +251,23 @@ public:
         catch (const std::exception &error) { throw Rejected(error.what()); }
     }
     void post_transaction(const libdnf5::base::Transaction &transaction) override {
-        if (!update) return;
+        if (!update && !removal) return;
         try {
             successful_transaction(transaction);
+            if (removal) {
+                branespace::package_linux::verify_rpm_removal(package_name);
+                require(branespace_package_removal_complete(removal.get()) == 1,
+                    "Branespace removal completion could not be verified");
+                return;
+            }
             branespace::package_linux::verify_rpm_installation(*selected, *staged);
             update->complete();
         }
         catch (const std::exception &error) {
+            if (removal)
+                throw Rejected(std::string(error.what()) +
+                    ". Removal is incomplete. If the package is still installed, repeat the same dnf remove; "
+                    "otherwise the retained hold requires explicit repair.");
             const auto marker = fs::path("/opt") / ("." + package_name + ".branespace-update-pending");
             const char *next = fs::exists(fs::symlink_status(marker)) ?
                 ". Retry installation of the same package version. If DNF says it is already installed, "
@@ -244,7 +276,7 @@ public:
             throw Rejected(std::string(error.what()) + next);
         }
     }
-    void finish() noexcept override { update.reset(); }
+    void finish() noexcept override { update.reset(); removal.reset(); }
 };
 }
 
