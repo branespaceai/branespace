@@ -444,7 +444,7 @@ done:
 }
 
 int branespace_windows_update_guard(const wchar_t *application,
-    const void *intent, DWORD length, int resume, BranespaceWindowsUpdateGuard **output) {
+    const void *intent, DWORD length, enum branespace_windows_guard_mode mode, BranespaceWindowsUpdateGuard **output) {
     struct principals identities = {0};
     PSECURITY_DESCRIPTOR descriptor = NULL;
     HANDLE app = INVALID_HANDLE_VALUE;
@@ -453,13 +453,17 @@ int branespace_windows_update_guard(const wchar_t *application,
     int result = BRANESPACE_GUARD_INVALID, phase = 0;
     if (!output) return result;
     *output = NULL;
-    if (!intent || !length || length > sizeof(captured) || (resume != 0 && resume != 1)) return result;
+    if (!intent || !length || length > sizeof(captured) ||
+        (mode != BRANESPACE_GUARD_BEGIN && mode != BRANESPACE_GUARD_RESUME &&
+         mode != BRANESPACE_GUARD_INITIAL)) return result;
+    int resume = mode == BRANESPACE_GUARD_RESUME;
     memcpy(captured, intent, length);
     guard = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*guard));
     phase = 1;
     if (!guard || !principals(&identities)) goto done;
     phase = 2;
-    if (!guard_parent(guard, application, &identities, &app, resume)) goto done;
+    if (!guard_parent(guard, application, &identities, &app, mode != BRANESPACE_GUARD_BEGIN) ||
+        (mode == BRANESPACE_GUARD_INITIAL && app != INVALID_HANDLE_VALUE)) goto done;
     phase = 3;
     if (resume) {
         guard->record = guard_open(guard->marker, GENERIC_READ | GENERIC_WRITE,
@@ -475,7 +479,7 @@ int branespace_windows_update_guard(const wchar_t *application,
         }
     }
     phase = 4;
-    result = guard_images(guard, &identities, app, resume);
+    result = guard_images(guard, &identities, app, mode != BRANESPACE_GUARD_BEGIN);
     if (result != BRANESPACE_GUARD_OK) goto done;
     result = BRANESPACE_GUARD_REVIEW;
     phase = 5;

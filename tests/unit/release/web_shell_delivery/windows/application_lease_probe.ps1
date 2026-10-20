@@ -294,11 +294,36 @@ try {
     Record 'actual-shared-service-hold-blocks-long-and-short-entry-before-child'
 
     $result.stage = 'installer-native-application-hold'
+    # Initial installation reserves the absent target before publishing files.
+    StartGuard $guardShared 'initial-request' 'initial'
+    GuardHeld
+    if ([IO.Directory]::Exists($guardShared) -or (ReadGuardRequest) -cne 'initial-request') { throw 'Initial custody created an application or changed its request.' }
+    $null = $stopEvent.Set()
+    GuardExit 0
+    StartGuard $guardShared 'initial-request' 'initial'
+    GuardExit 76
+    StartGuard $guardShared 'initial-request' 'resume'
+    GuardHeld
+    $null = $stopEvent.Set()
+    GuardExit 0
+    Record 'initial-hold-precedes-publication-and-survives-an-absent-target'
     $guardExe = NewFixture $guardShared $true
     $guardGui = Join-Path $guardShared 'bin\Branespace.exe'
     Copy-Item -LiteralPath $guardExe -Destination $guardGui
     SetFixtureAccess $guardGui $true $false
     $beforeGuardHash = (Get-FileHash -LiteralPath $guardExe -Algorithm SHA256).Hash
+    StartGuard $guardShared 'initial-request' 'initial'
+    GuardExit 71
+    StartFixture $guardExe
+    ExpectExit 75
+    StartGuard $guardShared 'initial-request' 'resume'
+    GuardHeld
+    $null = $stopEvent.Set()
+    GuardExit 0
+    Record 'published-entry-remains-blocked-until-installer-verifies-completion'
+    # Disposable fixture cleanup only. There is no product completion/clear API.
+    if ((ReadGuardRequest) -cne 'initial-request') { throw 'Initial recovery changed the record.' }
+    Remove-Item -LiteralPath $guardMarker
     StartFixture $guardExe $true
     $line = $process.StandardOutput.ReadLineAsync()
     if (-not $line.Wait(5000) -or $line.Result -notmatch '^ready ') { throw 'The running guard fixture did not start.' }
