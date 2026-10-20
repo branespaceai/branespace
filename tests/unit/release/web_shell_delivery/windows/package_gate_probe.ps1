@@ -103,12 +103,34 @@ try {
     $gate = [IO.File]::Open($executable, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, $share)
     RejectStart $executable
     Record 'installer-write-custody-prevents-new-image-loading'
+    # The hosted OS rejects renaming a directory with this open descendant.
+    # Confirm that observed constraint instead of assuming a POSIX tree exchange.
+    $result.stage = 'inspect-parent-rename'
+    $parentRejected = $false
+    try { [IO.Directory]::Move($application, $retained) } catch {
+        if (-not (NativeSharingFailure $_)) { throw }
+        $parentRejected = $true
+    }
+    if (-not $parentRejected -or -not [IO.Directory]::Exists($application) -or
+        [IO.Directory]::Exists($retained)) { throw 'Parent rename did not retain the expected source tree.' }
+    Record 'held-image-prevents-parent-directory-rename'
+
+    # FileShare.Delete permits moving the held file itself. Its native gate
+    # must continue to exclude execution by the new name without a handle gap.
+    $retiredImages = Join-Path $work 'retired-images'
+    $null = New-Item -ItemType Directory -Path $retiredImages
+    $retiredImage = Join-Path $retiredImages 'InertGate.exe'
+    $result.stage = 'move-held-image'
+    [IO.File]::Move($executable, $retiredImage)
+    if ([IO.File]::Exists($executable)) { throw 'The retired image still has its old name.' }
+    RejectStart $retiredImage
+    Record 'held-image-moves-without-permitting-execution'
     [IO.Directory]::Move($application, $retained)
-    RejectStart (Join-Path $retained 'InertGate.exe')
-    Record 'image-gate-survives-parent-directory-rename'
+    RejectStart $retiredImage
+    Record 'remaining-tree-moves-while-retired-image-stays-gated'
     $gate.Dispose()
     $gate = $null
-    $process = StartFixture (Join-Path $retained 'InertGate.exe')
+    $process = StartFixture $retiredImage
     Ready $process
     StopFixture $process
     $process = $null
