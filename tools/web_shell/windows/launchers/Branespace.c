@@ -15,6 +15,7 @@
 
 #include "desktop_arguments.h"
 #include "application_lease.h"
+#include "consumer_command.h"
 
 #define LAUNCH_FAILED 71
 
@@ -29,6 +30,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD result = LAUNCH_FAILED;
+    int inventory = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-consumers");
     HANDLE null_io = INVALID_HANDLE_VALUE, job = NULL, lease = INVALID_HANDLE_VALUE;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     BOOL attributes_ready = FALSE;
@@ -41,8 +43,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     DWORD size = GetModuleFileNameW(NULL, module, COMMAND_LIMIT);
     if (!size || size >= COMMAND_LIMIT) goto done;
     size = GetLongPathNameW(module, module, COMMAND_LIMIT);
-    if (!size || size >= COMMAND_LIMIT ||
-        !desktop_command(module, argc, (const wchar_t *const *)argv,
+    if (!size || size >= COMMAND_LIMIT) goto done;
+    if (inventory) {
+        if (!desktop_application(module, application)) goto done;
+        result = (DWORD)bw_consumer_command(application, argc, argv);
+        goto done;
+    }
+    if (!desktop_command(module, argc, (const wchar_t *const *)argv,
                          application, python, script, command) ||
         !regular_file(python) || !regular_file(script)) goto done;
     int custody = branespace_windows_application_lease(application, &lease);
@@ -96,6 +103,7 @@ done:
     if (attributes) HeapFree(GetProcessHeap(), 0, attributes);
     if (null_io != INVALID_HANDLE_VALUE) CloseHandle(null_io);
     if (argv) LocalFree(argv);
+    if (inventory) return (int)result;
     if (result == BRANESPACE_LEASE_PENDING) MessageBoxW(NULL,
         L"A Branespace update is unfinished. Complete or repair it with the installation owner before opening Branespace.",
         L"Branespace", MB_OK | MB_ICONINFORMATION);

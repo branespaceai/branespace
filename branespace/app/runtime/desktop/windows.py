@@ -95,22 +95,7 @@ def locked(path: Path):
 
 # Task Scheduler is a Windows component. This fixed script uses its local COM
 # API; the only variable inputs arrive as bounded JSON on stdin, never as code.
-_TASK_SCRIPT = r"""
-$ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$failure = 'service_operation_unverified'
-try {
-  $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-  $owner = $identity.User.Value
-  $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-  if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    $failure = 'desktop_user_required'; throw 'closed'
-  }
-  $scheduler = New-Object -ComObject 'Schedule.Service'
-  $scheduler.Connect()
-  $folder = $scheduler.GetFolder('\')
+_TASK_DEFINITION = r"""
   $definition = $scheduler.NewTask(0)
   $definition.RegistrationInfo.Author = $owner
   $definition.RegistrationInfo.Description = 'Branespace personal instance'
@@ -149,6 +134,27 @@ try {
   $action.Arguments = $request.arguments
   $action.WorkingDirectory = $request.working_directory
 
+"""
+_TASK_SCRIPT = (
+    r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$failure = 'service_operation_unverified'
+try {
+  $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $owner = $identity.User.Value
+  $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+  if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    $failure = 'desktop_user_required'; throw 'closed'
+  }
+  $scheduler = New-Object -ComObject 'Schedule.Service'
+  $scheduler.Connect()
+  $folder = $scheduler.GetFolder('\')
+"""
+    + _TASK_DEFINITION
+    + r"""
   function IsMissing($errorRecord) {
     $cause = $errorRecord.Exception
     while ($null -ne $cause.InnerException) { $cause = $cause.InnerException }
@@ -244,6 +250,7 @@ try {
   exit 1
 }
 """
+)
 
 
 def _native_paths() -> tuple[Path, Path, Path]:
@@ -323,6 +330,48 @@ def _require_task_inputs(interpreter: Path, executable: Path) -> None:
             raise DesktopServiceError("invalid_app_bundle")
 
 
+def _task_definition(paths, selection):
+    import subprocess
+
+    if paths.platform != "win32":
+        raise DesktopServiceError("invalid_selection")
+    user, local, system = _native_paths()
+    if user != paths.user_home or local != paths.local_state_home:
+        raise DesktopServiceError("registration_changed")
+    executable = _task_executable(selection.interpreter)
+    payload = {
+        "name": paths.label,
+        "executable": str(executable),
+        "arguments": subprocess.list2cmdline(["--home", str(paths.home)]),
+        "working_directory": str(user),
+    }
+    # Task Scheduler expands environment references in exec-action fields.
+    # Do not allow a literal selected path to turn into another path on login.
+    if any("%" in payload[key] for key in ("executable", "arguments", "working_directory")):
+        raise DesktopServiceError("invalid_selection")
+    return payload, system
+
+
+def definition(paths, selection) -> bytes:
+    """Bind the fixed native task construction and its exact variable inputs.
+
+    Native inspection still verifies the resulting XML and security descriptor.
+    Only this digest reaches the public consumer inventory, never the paths.
+    """
+    import hashlib
+
+    from .files import json_bytes
+
+    payload, _system = _task_definition(paths, selection)
+    return json_bytes(
+        {
+            "schema": "branespace.windows_startup_definition.v1",
+            "construction_sha256": hashlib.sha256(_TASK_DEFINITION.encode("utf-8")).hexdigest(),
+            "parameters": payload,
+        }
+    )
+
+
 def _task_request(paths, operation: str, selection) -> dict[str, object]:
     import base64
     import json
@@ -336,21 +385,9 @@ def _task_request(paths, operation: str, selection) -> dict[str, object]:
         "remove",
     }:
         raise DesktopServiceError("service_operation_unverified")
-    user, local, system = _native_paths()
-    if user != paths.user_home or local != paths.local_state_home:
-        raise DesktopServiceError("registration_changed")
-    executable = _task_executable(selection.interpreter)
-    payload = {
-        "name": paths.label,
-        "operation": operation,
-        "executable": str(executable),
-        "arguments": subprocess.list2cmdline(["--home", str(paths.home)]),
-        "working_directory": str(user),
-    }
-    # Task Scheduler expands environment references in exec-action fields.
-    # Do not allow a literal selected path to turn into another path on login.
-    if any("%" in payload[key] for key in ("executable", "arguments", "working_directory")):
-        raise DesktopServiceError("invalid_selection")
+    payload, system = _task_definition(paths, selection)
+    payload = {**payload, "operation": operation}
+    executable = Path(payload["executable"])
     if operation in {"publish", "start"}:
         _require_task_inputs(selection.interpreter, executable)
     # Inspect, stop and remove must still reconcile the exact registered action

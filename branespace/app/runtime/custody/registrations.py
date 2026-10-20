@@ -18,7 +18,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.runtime.desktop import launchd, systemd
+from branespace.app.runtime.desktop import launchd, systemd, windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     directory,
@@ -66,17 +66,51 @@ class SharedPackageRegistration:
     def __init__(self, command: Path, paths: ServicePaths, selection: DesktopSelection):
         self._command = command
         self._registration = paths.label
+        self._platform = paths.platform
+        self._system = windows._native_paths()[2] if paths.platform == "win32" else None
         self._facts = (
-            "branespace.package_consumer.v1",
-            str(os.getuid()),
+            "branespace.windows_package_consumer.v1"
+            if paths.platform == "win32"
+            else "branespace.package_consumer.v1",
+            self._process_owner(),
             paths.label,
             selection.installation_id,
             _digest(json_bytes(selection.payload())),
-            _digest(_startup_definition(paths, selection)[1]),
+            _digest(
+                windows.definition(paths, selection)
+                if paths.platform == "win32"
+                else _startup_definition(paths, selection)[1]
+            ),
         )
+
+    def _process_owner(self) -> str:
+        if self._platform != "win32":
+            return str(os.getuid())
+        code, raw = self._request("owner")
+        if (
+            code != 1
+            or re.fullmatch(rb"S-1-(?:[0-9]+-){1,15}[0-9]+", raw) is None
+            or len(raw) >= 184
+        ):
+            raise DesktopServiceError("package_registration_unavailable")
+        return raw.decode("ascii")
 
     @classmethod
     def for_selection(cls, paths: ServicePaths, selection: DesktopSelection):
+        if paths.platform == "win32":
+            from branespace.app.runtime.desktop import inputs_windows
+
+            service = windows._task_executable(selection.interpreter)
+            application = service.parents[1]
+            if not inputs_windows.shared_directory(application):
+                return None
+            if selection.spec.compatibility_record_path.parent.parent != application:
+                raise DesktopServiceError("invalid_app_bundle")
+            command = service.with_name("Branespace.exe")
+            windows._require_task_inputs(selection.interpreter, service)
+            if not inputs_windows.read_bytes(command, 16 * 1024 * 1024).startswith(b"MZ"):
+                raise DesktopServiceError("invalid_app_bundle")
+            return cls(command, paths, selection)
         if paths.platform not in {"linux", "darwin"}:
             return None
         manager = systemd if paths.platform == "linux" else launchd
@@ -105,14 +139,22 @@ class SharedPackageRegistration:
         return ("\n".join((*self._facts, state)) + "\n").encode("ascii")
 
     def _request(self, *arguments: str, payload: bytes = b"") -> tuple[int, bytes]:
+        context = (
+            {
+                "env": {"SYSTEMROOT": str(self._system.parent), "PATH": str(self._system)},
+                "cwd": str(self._system),
+                "creationflags": 0x08000000,
+            }
+            if self._platform == "win32"
+            else {"env": {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, "cwd": "/"}
+        )
         try:
             result = subprocess.run(
                 [str(self._command), "--branespace-package-consumers", *arguments],
                 input=payload,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
-                cwd="/",
+                **context,
                 timeout=15,
                 check=False,
             )
@@ -210,7 +252,7 @@ class SharedPackageRegistration:
             or self._command != replacement._command
             or self._facts[:4] != replacement._facts[:4]
             or self._facts[5:] != replacement._facts[5:]
-            or self._facts[1] != str(os.getuid())
+            or self._facts[1] != self._process_owner()
         ):
             raise DesktopServiceError("registration_changed")
         old, new = self._record("active"), replacement._record("active")

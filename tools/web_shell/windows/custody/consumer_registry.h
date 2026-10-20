@@ -21,17 +21,19 @@ typedef struct bw_consumer_snapshot BwConsumerSnapshot;
 int bw_consumer_encode(const struct bw_consumer *record, char raw[BW_CONSUMER_RECORD_LIMIT]);
 int bw_consumer_decode(const char *raw, size_t length, struct bw_consumer *record);
 int bw_consumer_name(const struct bw_consumer *record, wchar_t name[256]);
-int bw_consumer_initialize(const wchar_t *application);
 int bw_consumer_observe(const wchar_t *application, const char *registration, struct bw_consumer *record);
 int bw_consumer_change(const wchar_t *application,
     const struct bw_consumer *before, const struct bw_consumer *after);
 /* Explicit current-owner retry removes only a recognized unpublished prefix. */
 int bw_consumer_discard_pending(const wchar_t *application, const struct bw_consumer *facts);
+#ifdef BRANESPACE_WINDOWS_INSTALLER
+int bw_consumer_initialize(const wchar_t *application);
 /* Elevated installer freezes a bounded inventory. Hold it through native update
  * admission; a snapshot is not proof of settlement and never runs a command. */
 int bw_consumers_freeze(const wchar_t *application, int resume, BwConsumerSnapshot **snapshot);
 const struct bw_consumer *bw_consumers_records(const BwConsumerSnapshot *snapshot, size_t *count);
 const char *bw_consumers_digest(const BwConsumerSnapshot *snapshot);
 int bw_consumers_current(const BwConsumerSnapshot *snapshot);
+#endif
 void bw_consumers_release(BwConsumerSnapshot *snapshot);
 #endif

@@ -123,6 +123,12 @@ def directory(path: Path) -> None:
         pass
 
 
+def shared_directory(path: Path) -> bool:
+    """Classify only after native path, identity and access checks succeed."""
+    with _root(path) as (_api, _handle, profile):
+        return profile == "shared"
+
+
 def read_bytes(path: Path, maximum: int) -> bytes:
     with _root(path.parent) as (api, parent, profile):
         validate_windows_component(path.name)

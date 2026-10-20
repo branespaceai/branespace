@@ -179,6 +179,11 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
             "application_files.h",
             "arguments.h",
             "desktop_arguments.h",
+            "consumer_command.c",
+            "consumer_command.h",
+            "consumer_registry.c",
+            "consumer_registry.h",
+            "consumer_record.c",
             "Branespace.rc",
             "Branespace.manifest",
         )
@@ -198,7 +203,7 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
                 "preparation"
                 if name.endswith(".py")
                 else "custody"
-                if name.startswith("application_")
+                if name.startswith(("application_", "consumer_"))
                 else "launchers"
             )
             / name,
@@ -244,6 +249,11 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
                 stem + ".c",
                 "application_lease.c",
                 "application_files.c",
+                *(
+                    ["consumer_command.c", "consumer_registry.c", "consumer_record.c"]
+                    if entrypoint == "desktop"
+                    else []
+                ),
                 "manifest.o",
                 "-lshell32",
                 "-ladvapi32",

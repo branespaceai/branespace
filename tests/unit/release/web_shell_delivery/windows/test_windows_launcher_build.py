@@ -193,7 +193,7 @@ class WindowsLauncherPreparationTests(unittest.TestCase):
                     "preparation"
                     if name.endswith(".py")
                     else "custody"
-                    if name.startswith("application_")
+                    if name.startswith(("application_", "consumer_"))
                     else "launchers"
                 )
                 / name

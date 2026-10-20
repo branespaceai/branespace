@@ -11,7 +11,9 @@
 #include "consumer_registry.h"
 #include "application_files.h"
 #include <aclapi.h>
+#ifdef BRANESPACE_WINDOWS_INSTALLER
 #include <bcrypt.h>
+#endif
 #include <sddl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,10 +32,12 @@ struct bw_consumer_snapshot {
     int locked;
 };
 
+#ifdef BRANESPACE_WINDOWS_INSTALLER
 static int administrator(const struct bw_principals *p) {
     BOOL member = FALSE;
     return CheckTokenMembership(NULL, p->administrators, &member) && member;
 }
+#endif
 static int file_exists(const wchar_t *path) {
     DWORD flags = GetFileAttributesW(path);
     if (flags != INVALID_FILE_ATTRIBUTES) return 1;
@@ -150,6 +154,7 @@ done:
     bw_consumers_release(s);
     return result;
 }
+#ifdef BRANESPACE_WINDOWS_INSTALLER
 int bw_consumer_initialize(const wchar_t *application) {
     BwConsumerSnapshot *s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*s));
     PSECURITY_DESCRIPTOR descriptor = NULL;
@@ -187,6 +192,7 @@ done:
     bw_consumers_release(s);
     return result;
 }
+#endif
 static HANDLE read_record(const BwConsumerSnapshot *s, const wchar_t *name, struct bw_consumer *record,
                           int changing) {
     wchar_t path[PATH_CAPACITY], expected[256];
@@ -375,6 +381,7 @@ done:
     if (original != INVALID_HANDLE_VALUE) CloseHandle(original);
     bw_consumers_release(s); return result;
 }
+#ifdef BRANESPACE_WINDOWS_INSTALLER
 static int compare(const void *a, const void *b) {
     const struct bw_consumer *left = a, *right = b;
     int account = strcmp(left->sid, right->sid);
@@ -451,3 +458,5 @@ int bw_consumers_current(const BwConsumerSnapshot *s) {
     if (check.records) HeapFree(GetProcessHeap(), 0, check.records);
     return same;
 }
+
+#endif /* Installer-only all-account inventory. */

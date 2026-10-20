@@ -10,6 +10,28 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopRunnerTests(unittest.TestCase):
+    def test_windows_login_requires_active_shared_registration_before_core(self):
+        from branespace.app.runtime.custody.registrations import SharedPackageRegistration
+
+        paths, selected = prepared(self)
+        paths = replace(paths, platform="win32", local_state_home=paths.user_home / "local")
+        shared = MagicMock()
+        shared.require_active.side_effect = DesktopServiceError("package_registration_incomplete")
+        with (
+            patch.object(runner, "load", return_value=selected),
+            patch.object(runner, "read_state", return_value={"state": "stopped", "attempts": []}),
+            patch.object(runner, "record") as record,
+            patch.object(
+                SharedPackageRegistration, "for_selection", return_value=shared
+            ) as inventory,
+            patch.object(runner, "start_web_shell") as start,
+        ):
+            self.assertEqual(runner._run_owned(paths), 0)
+        inventory.assert_called_once_with(paths, selected)
+        shared.require_active.assert_called_once()
+        start.assert_not_called()
+        self.assertEqual(record.call_args.kwargs["reason"], "startup_failed")
+
     def test_resumed_service_reports_readiness_only_after_supervisor_start(self):
         paths, selected = prepared(self)
         session = MagicMock()

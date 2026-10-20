@@ -89,12 +89,14 @@ function ReadGuardRequest {
         try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
     } finally { $stream.Dispose() }
 }
-function RunConsumer([string]$operation, [string]$expected, [int]$account=-1, [string]$extra='') {
+function RunConsumer([string]$operation, [string]$expected, [int]$account=-1, [string]$extra='', [bool]$native=$false, [string]$payload='') {
     $prefix = Join-Path $work ('consumer-' + [guid]::NewGuid().ToString('N'))
-    $arguments = '{0} "{1}"' -f $operation,$guardShared
+    $arguments = if ($native) {'--branespace-package-consumers ' + $operation} else {'{0} "{1}"' -f $operation,$guardShared}
     if ($extra) { $arguments += ' "' + $extra + '"' }
     $start = New-Object Diagnostics.ProcessStartInfo
-    $start.FileName = $consumerExe; $start.Arguments = $arguments
+    $start.FileName = if ($native) {$guardGui} else {$consumerExe}
+    $start.Arguments = $arguments
+    $start.RedirectStandardInput = $native
     $start.WorkingDirectory = [Environment]::SystemDirectory
     $start.EnvironmentVariables.Clear()
     $start.EnvironmentVariables['SYSTEMROOT'] = [IO.Directory]::GetParent([Environment]::SystemDirectory).FullName
@@ -106,6 +108,7 @@ function RunConsumer([string]$operation, [string]$expected, [int]$account=-1, [s
         $start.LoadUserProfile = $true
     }
     $child = [Diagnostics.Process]::Start($start)
+    if ($native) { $child.StandardInput.Write($payload); $child.StandardInput.Close() }
     $readOutput = $child.StandardOutput.ReadToEndAsync()
     $readError = $child.StandardError.ReadToEndAsync()
     try {
@@ -193,11 +196,11 @@ try {
         ('@set "BRANESPACE_CUSTODY_SOURCE={0}"' -f $custody),
         ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{1}" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" advapi32.lib /Fe:"{2}\BranespaceService.exe" /Fo:"{2}\\"' -f $source,$probe,$work),
         ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{1}\application_guard_probe.c" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" advapi32.lib /Fe:"{2}\GuardProbe.exe" /Fo:"{2}\\"' -f $source,$tests,$work),
-        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /I"%BRANESPACE_CUSTODY_SOURCE%" "{0}\consumer_registry_probe.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_registry.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_record.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" advapi32.lib bcrypt.lib /Fe:"{1}\ConsumerProbe.exe" /Fo:"{1}\\"' -f $tests,$work),
+        ('@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_LEASE_TEST_TRACE /DBRANESPACE_WINDOWS_INSTALLER /I"%BRANESPACE_CUSTODY_SOURCE%" "{0}\consumer_registry_probe.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_registry.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_record.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" advapi32.lib bcrypt.lib /Fe:"{1}\ConsumerProbe.exe" /Fo:"{1}\\"' -f $tests,$work),
         ('@rc /nologo /i"{0}" /fo"{1}\service.res" "{0}\BranespaceService.rc"' -f $source,$bundle),
         ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{0}\BranespaceService.c" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" "{1}\service.res" advapi32.lib shell32.lib /Fe:"{1}\BranespaceService.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
         ('@rc /nologo /i"{0}" /fo"{1}\desktop.res" "{0}\Branespace.rc"' -f $source,$bundle),
-        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{0}\Branespace.c" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" "{1}\desktop.res" advapi32.lib shell32.lib user32.lib /Fe:"{1}\Branespace.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
+        ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{0}\Branespace.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_command.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_registry.c" "%BRANESPACE_CUSTODY_SOURCE%\consumer_record.c" "%BRANESPACE_CUSTODY_SOURCE%\application_lease.c" "%BRANESPACE_CUSTODY_SOURCE%\application_files.c" "{1}\desktop.res" advapi32.lib shell32.lib user32.lib /Fe:"{1}\Branespace.exe" /Fo:"{1}\\" /link /SUBSYSTEM:WINDOWS' -f $source,$bundle),
         ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{1}\quiet_probe.c" user32.lib /Fe:"{2}\QuietProbe.exe" /Fo:"{2}\\"' -f $source,$tests,$bundle),
         ('@cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"%BRANESPACE_CUSTODY_SOURCE%" "{1}\quiet_arguments.c" shell32.lib /Fe:"{2}\QuietArguments.exe" /Fo:"{2}\\"' -f $source,$tests,$bundle)
     )
@@ -551,6 +554,47 @@ try {
     $null = RunConsumer 'remove' '^1$' 1
     $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
     Record 'exact-owner-retirement-preserves-other-account-and-restores-empty-inventory'
+
+    # Invoke the real GUI entry as an anonymous-pipe client. There is no Python
+    # or desktop script in this application: these operations stay native.
+    Copy-Item -LiteralPath (Join-Path $bundle 'Branespace.exe') -Destination $guardGui -Force
+    SetFixtureAccess $guardGui $true $false
+    if ([IO.Directory]::Exists((Join-Path $guardShared 'runtime'))) { throw 'Inventory fixture unexpectedly contains Python.' }
+    $null = RunConsumer 'owner' '^-1$' -1 '' $true
+    $null = RunConsumer 'initialize' '^-1$' 0 '' $true
+    $null = RunConsumer 'freeze' '^-1$' 0 '' $true
+    $label = 'ai.branespace.desktop.000000000000000000000002'
+    $frames = @()
+    for ($i = 0; $i -lt 2; $i++) {
+        $sid = $consumerAccounts[$i].Sid.Value
+        $null = RunConsumer 'owner' ('^1\n' + [regex]::Escape($sid) + '$') $i '' $true
+        $frame = "branespace.windows_package_consumer.v1`n$sid`n$label`n12345678-1234-1234-1234-123456789abc`n" + ('a' * 64) + "`n" + ('b' * 64) + "`n"
+        $before = $frame + "preparing`n"; $after = $frame + "active`n"
+        $null = RunConsumer ('change 0 ' + $before.Length) '^1$' $i '' $true $before
+        $null = RunConsumer ('change {0} {1}' -f $before.Length,$after.Length) '^1$' $i '' $true ($before+$after)
+        $null = RunConsumer 'observe' ('^1\n' + [regex]::Escape($after.TrimEnd()) + '$') $i $label $true
+        $frames += $frame
+    }
+    $null = RunConsumer 'freeze' '^1 2 [0-9a-f]{64}$'
+    $wrong = $frames[1] + "active`n"
+    $null = RunConsumer ('change {0} 0' -f $wrong.Length) '^-1$' 0 '' $true $wrong
+    $null = RunConsumer 'change 0 01' '^-1$' 0 '' $true 'x'
+    $null = RunConsumer 'change 0 512' '^-1$' 0 '' $true ''
+    $null = RunConsumer 'change 0 2' '^-1$' 0 '' $true 'x'
+    $null = RunConsumer 'change 0 1' '^-1$' 0 '' $true 'xx'
+    $null = RunConsumer 'observe' '^-1$' 0 $label $true 'extra'
+    [IO.File]::WriteAllText($guardMarker, 'fixture-pending')
+    SetFixtureAccess $guardMarker $true $false
+    $null = RunConsumer 'observe' '^-4$' 0 $label $true
+    Remove-Item -LiteralPath $guardMarker
+    for ($i = 0; $i -lt 2; $i++) {
+        $before = $frames[$i] + "active`n"; $after = $frames[$i] + "retiring`n"
+        $null = RunConsumer ('change {0} {1}' -f $before.Length,$after.Length) '^1$' $i '' $true ($before+$after)
+        $null = RunConsumer ('change {0} 0' -f $after.Length) '^1$' $i '' $true $after
+        $null = RunConsumer 'observe' '^2$' $i $label $true
+    }
+    $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
+    Record 'real-native-entry-enforces-owner-framing-and-holds-without-loading-python'
 
     $result.stage = 'actual-service-launcher'
     $files = [ordered]@{}
