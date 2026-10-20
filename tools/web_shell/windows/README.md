@@ -34,9 +34,15 @@ Both native entrypoints now acquire an application-file handle before loading
 Python. They reject unsafe private/shared input paths and a pending update,
 including a pending name reached through a DOS short alias. The runtime never
 clears that marker. The explicit child handle list retains the read lease in the
-launcher and its direct interpreter child. Propagation through later Core/worker
-spawns and the complete native replacement coordinator remain to be integrated;
-this does not yet enable Windows package updates.
+launcher and its direct interpreter child. Core/Shell, computer-worker and
+isolated HTTPS child launches retain that same file identity through explicit
+handle lists. Each spawn reasserts read-only sharing on the inherited object;
+it does not reopen an application by pathname. Closing the parent's temporary
+handle leaves the child's copy in force. Failed launch cleanup retains the
+existing exact process receipt. The HTTPS child's Windows system directory
+comes from the OS rather than copying the ambient environment. The complete
+native replacement coordinator remains open; this does not yet enable Windows
+package updates.
 
 The native installer still needs complete file-replacement and consumer
 coordination, PowerShell/Chocolatey integration and application assembly/signing.
@@ -115,12 +121,12 @@ address flags. The original image imported `KERNEL32.dll`, `msvcrt.dll` and
 `SHELL32.dll`.
 Its embedded manifest requests `asInvoker`, without UIAccess. The current
 application-custody build also imports `ADVAPI32.dll` for token and ACL checks.
-These facts are
-build evidence, not proof of Windows behavior or publisher authentication.
+These facts are build evidence, not proof of Windows behavior or publisher authentication.
 The current-user task rehearsal is recorded above. Complete shared installation,
 GUI onboarding qualification, Windows signing, legal notices, other architectures
-and release qualification remain open. No system compiler is needed by the eventual end user; the build toolchain
-and its redistribution obligations remain packaging inputs to review.
+and release qualification remain open. No system compiler is needed by the
+eventual end user; the build toolchain and its redistribution obligations remain
+packaging inputs to review.
 
 The portable C encoder test runs via:
 

@@ -16203,3 +16203,53 @@ next implementation slice. Native multi-user replacement/repair, authenticated
 PowerShell/Chocolatey installation and complete Windows signing/assembly remain
 open. No production publication, dependent-repository repin or release
 qualification occurred.
+
+
+### Windows descendant application custody — R&D, 2026-10-21
+
+The native service and desktop entries now hand the exact image handle and
+volume/file identity to their direct interpreter. Core/Shell, the Windows
+computer worker and the isolated HTTPS child propagate a scoped read handle
+through their existing explicit handle lists. Each spawn reasserts sharing on
+the inherited file object; it neither reopens the application by pathname nor
+grants installation, storage, plugin or effect authority. A failed post-launch
+cleanup retains the existing process receipt for owned-child cleanup.
+
+Private run [39506718613](https://github.com/branespaceai/branespace/actions/runs/39506718613),
+source `419eba5b2`, passed all acquisition, relocation and native-entry probes.
+Its Python invocation ran **33 tests: 32 passed, one portable-only skip**, in
+3.682 seconds. It used:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher tests.unit.release.web_shell_delivery.windows.test_windows_application_lease tests.unit.app.runtime.test_web_shell_protocol tests.system.computer.windows.test_native_process
+```
+
+The new checks exercise two real generations of the Core/Shell spawn adapter,
+the native computer-worker adapter, a plain isolated child, writer exclusion,
+release after the last child exits, stale/closed identities, streams, hard
+links, failed launch and unchanged closed-environment behavior. Both native
+entrypoints compile under MSVC and MinGW. The plain child also exercises local
+name resolution with the OS-derived Windows system directory. The real service's
+inert interpreter confirms the C-to-child handle/identity handoff.
+
+The first two-generation fixture passed an empty Windows environment rather than
+the real Shell's system-directory environment and failed before readiness. The
+corrected fixture uses the real environment helper and retains child diagnostics.
+The isolated HTTPS launch now supplies that OS directory explicitly as well.
+The failed and passing logs remain at
+`/private/tmp/brane-windows-descendant-first-39506183445.log` and
+`/private/tmp/brane-windows-descendant-pass-39506718613.log`.
+
+Local focused process/architecture checks passed **44 discovered tests with 11
+native-only skips**. The existing macOS descriptor check plus seven HTTPS deadline,
+capacity and cleanup regressions passed together (11.811 seconds); their log is
+`/private/tmp/brane-process-custody-local-20261021.log`. An earlier combined run
+hit the capacity fixture's three-second wait; its focused rerun and the subsequent
+whole seven-test module passed without changing the timeout. Affected-file Ruff,
+formatting, diff checks and structure checks passed with no new exclusions.
+
+Windows shared consumer registration, cooperative package coordination,
+replacement/repair and PowerShell/Chocolatey integration remain open. The
+sequential Agent worker's existing POSIX restriction is unchanged. This is
+focused component conformance, not a complete Windows installation rehearsal
+or release qualification; no release artifacts or compatibility pins changed.
