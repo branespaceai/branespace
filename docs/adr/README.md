@@ -1293,6 +1293,21 @@ TUF service and deferral are the alternatives. The existing acquisition owner ad
 this bounded extension, so no new/retired identity, companion or LEGACY-MAP change
 is needed. Acceptance authorizes implementation, not qualification or public release.
 
+The owner-approved 2026-10-20 Windows distribution amendment extends ADR-162's
+existing acquisition and shared-input boundaries. Native Authenticode and an
+owner-pinned signer authenticate an exact payload manifest before execution.
+Staging/production signer policies remain separate; downloaded feeds cannot
+replace trust. Administrators/SYSTEM may own protected read-only application
+files; private instance, credential, service and recovery custody is unchanged.
+PowerShell and Chocolatey use one native installation owner outside the recipe
+directory and retain normal-update settlement and retirement. The requested
+Windows package paths are present pressure; publisher trust and code ownership
+are durable. HTTPS-only authentication and personal-only installation are the
+alternatives. This is a bounded amendment to the existing owner, with no new or
+retired ADR, LEGACY-MAP change, kernel abstraction or companion. ADR-175 and the
+browser-binding companion remain unchanged. Approval permits implementation;
+qualification, certificate purchases and public publication remain separate.
+
 ADR-162's 2026-10-14 packaging clarification makes the prepared personal runtime's
 pinned public TLS roots explicit at application entry and clean-exec child launch.
 Missing prepared trust fails closed, and connection-specific CA configuration

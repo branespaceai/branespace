@@ -23,6 +23,7 @@ Amended by ADR-175 on 2026-10-18: normal updates may capture a required personal
 Owner-approved download amendment, 2026-10-14: separate macOS application acquisition authenticates an exact release before executing it; local replacement grants no acquisition authority.
 Owner-approved Linux acquisition amendment, 2026-10-19: native APT/DNF repository verification extends application-download trust to explicit Linux package versions, with owner-controlled OpenPGP keys and separately pinned staging/production feeds. The macOS boundary and normal-update custody remain unchanged.
 Owner-approved ownership amendment, 2026-10-15: distributed application inputs may be root-owned and publicly readable on macOS/Linux instead of requiring current-user ownership and private metadata; private instance/service custody is unchanged.
+Owner-approved Windows distribution amendment, 2026-10-20: Authenticode with an owner-pinned signer authenticates exact application payloads; administrator-owned read-only application inputs extend shared installation to Windows without changing private instance custody or normal-update authority.
 Owner-approved Windows amendment, 2026-10-15: local-only, explicitly user-protected named pipes replace the Windows native-control deferral; verified peer identity and bounded I/O preserve the existing installed-runtime authority.
 
 Amends: ADR-040, ADR-042, ADR-126
@@ -107,6 +108,16 @@ Publication verifies package identity, architecture, exact bytes and the full re
 Repository eligibility is scoped to Branespace package names. The native manager owns shared application files and ordinary OS dependency resolution; acquisition grants no instance creation, database choice, startup registration, browser pairing, storage maintenance, plugin publication or effect replay. Acquisition does not grant installation ownership; an independent installer cannot overwrite package-managed files. Installed compatibility verification and normal-update custody still apply. Same-user native compromise remains excluded.
 
 HTTPS plus adjacent hashes lacks independent feed authentication; a separate application TUF service would duplicate native verification for APT/DNF. Deferral leaves requested Linux installation unavailable. Native signatures are the bounded choice, with signer and initial-bootstrap compromise outside their protection. This amendment does not authorize production publication or declare release qualification. The browser companion is unchanged; no acquisition companion, kernel abstraction or new ADR identity is added.
+
+### Windows application distribution (2026-10-20 amendment)
+
+The official HTTPS bootstrap and explicitly selected Chocolatey source are initial trust inputs for an explicit immutable release with a required SHA-256 digest. Before executing a native installer or candidate entrypoint, require successful Windows Authenticode verification and an owner-configured allowed signing identity; a publisher display name is insufficient. An authenticated manifest binds the complete payload bytes, architecture and existing compatibility selection. A signed executable beside an unauthenticated archive is insufficient. Branespace-authored entrypoints carry the Branespace signature; third-party runtime files retain their notices and are covered by the authenticated manifest.
+Signing authority remains separate from Cloudflare, plugin Registry signing and ordinary build/test jobs. Staging and production use separate signer policies and coordinates; disposable test keys cannot authorize production. A new signer requires an explicit owner-controlled trust update, never a downloaded feed decision. Failed or unavailable native verification stops acquisition without weakening Windows protections. This does not promise SmartScreen reputation, channel freshness, rollback prevention or plugin safety.
+
+Windows application readers additionally admit a dedicated package tree owned by Administrators or SYSTEM, whose effective protected access permits modification only by those trusted host principals. Ordinary users may read and execute application files. Reject writable-by-ordinary-user ancestors or contents, substituted identities, unexpected reparse paths, named streams and unsupported file objects; explicitly admitted runtime containment remains unchanged. The existing private personal application profile remains separate. Instance data, credentials, selections, locks, service records and recovery state retain private current-user custody through their existing readers.
+PowerShell and Chocolatey use the same native installation owner, with application files outside Chocolatey's replaceable recipe directory. Authentication and the existing normal-update coordinator precede replacement. Package scripts neither open private databases nor execute user-supplied commands as administrator. Verified native cross-user signalling preserves each user's instance authority; forceful termination is not idle readiness. Dormant registrations reconcile the exact verified update under the existing normal-update policy. Install creates no instance or browser authority; updates preserve database choice, identity and origin, while uninstall retains private instance data.
+
+Windows publisher verification and shared-file custody require a usable signing identity and native conformance evidence. HTTPS-only checksums would place all authentication in the bootstrap and hosting path; exclusively personal files would avoid shared custody but not meet ordinary administrator-managed Chocolatey installation. No new privileged service, datastore, ADR number or normative companion is introduced. ADR-175 storage authority and this ADR's browser-binding companion are unchanged. Acceptance authorizes implementation, not release qualification, certificate purchases or public publication.
 
 ### One Durable Credential Per Browser Profile
 
@@ -252,18 +263,13 @@ Restoration itself creates no pairing, bearer, presenter or permission grant; Or
 
 ### HTTP And Compatibility Boundary
 
-The companion fixes the exact additive v2 endpoints, binary signing frame,
-schemas, bounds, errors, idempotency, quotas, event payloads, and projection.
-Every mutating or allocating request requires exact expected Origin, exact
-proxy-validated external Host, strict method and media type, bounded body, and
-closed fields before challenge allocation or mutation. All authority responses
-and errors are `no-store`. CORS is not authentication.
+The companion fixes additive v2 endpoints, binary signing frames, schemas, bounds, errors, idempotency, quotas, event payloads and projection.
+Mutating or allocating requests require exact expected Origin and proxy-validated external Host, strict method/media type, bounded body and closed fields before challenge allocation or mutation.
+All authority responses and errors are `no-store`. CORS is not authentication.
 
-Existing ADR-042 v1 launch and generation-bound HMAC reattachment contracts remain byte-exact,
-including their timestamp equality rules. The first stable-origin cutover requires one fresh v2
-trusted launch because a new origin cannot read a prior random-port IndexedDB record; no cross-origin
-storage migration or silent v1 reinterpretation is claimed. A v2 Shell never
-falls back to v1 because registration, renewal, or coordinator validation failed.
+ADR-042 v1 launch and generation-bound HMAC reattachment remain byte-exact, including timestamp equality.
+The stable-origin cutover requires a fresh v2 trusted launch because a new origin cannot read a prior random-port IndexedDB record.
+No cross-origin storage migration or silent v1 reinterpretation is claimed; failed registration, renewal or coordinator validation never permits v2 to fall back to v1.
 
 In-place amendment, 2026-09-13: normal Vite entry uses durable v2 binding instead of expiring v1 reattachment.
 Explicit `serve --shell-url` may establish existing home metadata at that exact fixed `127.0.0.1` origin;
@@ -275,13 +281,9 @@ endpoints remain compatibility contracts. Development has no retained listeners 
 claim and is not installed-runtime continuity qualification. This closes the observed eight-hour lockout
 without extending ephemeral credential lifetime.
 
-The Shell origin uses pinned first-party assets, strict CSP, no third-party
-scripts, safe rendering, and ADR-153 opaque sandboxing. Non-extractability
-prevents private-key export but cannot prevent same-origin compromised code
-from invoking `sign()`. Plain HTTP loopback also does not authenticate Core to
-the browser against a malicious same-user native process that can impersonate
-the exact absent origin; such same-user native compromise and root or kernel
-compromise remain outside the local-personal threat boundary.
+The Shell origin uses pinned first-party assets, strict CSP, safe rendering, no third-party scripts and ADR-153 opaque sandboxing.
+Non-extractability prevents private-key export, not `sign()` by compromised same-origin code. Plain HTTP loopback does not authenticate Core against a malicious same-user native process impersonating the exact absent origin.
+Same-user native, root and kernel compromise remain outside the local-personal threat boundary.
 
 ## Alternatives Considered
 

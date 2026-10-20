@@ -36,6 +36,37 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
             " ".join((ROOT / ".github/SECURITY.md").read_text().split()),
         )
 
+    def test_windows_distribution_preserves_publisher_and_private_instance_boundaries(self):
+        adr = " ".join(
+            (
+                ROOT
+                / "docs/adr/decisions/surfaces"
+                / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Owner-approved Windows distribution amendment, 2026-10-20",
+            "Windows Authenticode verification and an owner-configured allowed signing identity",
+            "An authenticated manifest binds the complete payload bytes",
+            "disposable test keys cannot authorize production",
+            "never a downloaded feed decision",
+            "owned by Administrators or SYSTEM",
+            "Reject writable-by-ordinary-user ancestors or contents",
+            "Instance data, credentials, selections, locks, service records and recovery state",
+            "outside Chocolatey's replaceable recipe directory",
+            "forceful termination is not idle readiness",
+            "not release qualification, certificate purchases or public publication",
+        ):
+            self.assertIn(clause, adr)
+        self.assertIn(
+            "2026-10-20 Windows distribution amendment", (ROOT / "docs/adr/README.md").read_text()
+        )
+        self.assertIn(
+            "accepted Windows distribution boundary", (ROOT / ".github/SECURITY.md").read_text()
+        )
+
     def test_windows_native_control_admission_retains_existing_authority(self):
         adr = " ".join(
             (

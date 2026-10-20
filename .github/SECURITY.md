@@ -295,6 +295,17 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - The supported HTTP node binds to loopback. Remote exposure, Core-managed TLS,
   and a hostile network boundary are not supported. ADR-170's signed push ingress
   for channel plugins is the one exception; see the Teams channel entry.
+- ADR-162's accepted Windows distribution boundary requires native Authenticode,
+  an owner-pinned signer and an authenticated manifest covering complete payload
+  bytes before candidate execution. Staging/production signer policies stay
+  separate; downloaded feeds cannot replace trust. Administrators/SYSTEM-owned
+  application inputs require protected effective access, rejecting ordinary-user
+  modification, substituted objects, unexpected reparse paths and named streams.
+  Private instance/service readers keep their existing current-user custody.
+  PowerShell and Chocolatey share one native installation owner outside the
+  replaceable recipe directory, retaining normal-update settlement and recovery.
+  This approved boundary requires native implementation evidence; it is not a
+  claim of release readiness, SmartScreen reputation or hostile-host containment.
 - Personal desktop login startup wraps the existing installed supervisor as the
   same OS user. Registration pins one prepared installation and exact release;
   automatic startup neither issues browser pairing nor initializes storage.

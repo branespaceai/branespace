@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 
+from tools.web_shell.delivery.linux_coordinates import RND_COORDINATES
 from tools.web_shell.delivery.linux_package import deb_postinst
 from tools.web_shell.package_apt import build as apt_build
 
@@ -31,14 +32,19 @@ from ..package_lifecycle import test_package_update as native_update
     "explicit disposable native APT integration fixture only",
 )
 class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
+    package_coordinates = RND_COORDINATES
+    package_versions = {"1": "1", "2": "2"}
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         workspace = cls.binary.parents[2] / "apt-integration"
         workspace.mkdir(mode=0o700)
-        cls.installed_hook = workspace / "branespace-rd-apt"
+        cls.installed_hook = workspace / cls.package_coordinates.apt_hook.name
         try:
-            apt_build.build_hook(cls.installed_hook, workspace=workspace)
+            apt_build.build_hook(
+                cls.installed_hook, workspace=workspace, package_name=cls.package_coordinates.name
+            )
         except Exception:
             # Retain useful bounded compiler output in the disposable runner log.
             for log in sorted(workspace.glob("*.log")):
@@ -85,11 +91,11 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         )
 
     def application_location(self):
-        return Path("/opt/branespace-rd")
+        return self.package_coordinates.target
 
     @property
     def candidates(self):
-        return Path("/var/lib/branespace-rd/package-candidates")
+        return Path("/var/lib") / self.package_coordinates.name / "package-candidates"
 
     def setUp(self):
         self.assertTrue(Path("/.dockerenv").exists())
@@ -159,31 +165,33 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         return result.stdout.decode()
 
     def package(self, source, version):
+        identity = self.package_coordinates
+        package_version = self.package_versions[version]
         payload = self.workspace / ("payload-" + version)
         control = payload / "DEBIAN"
         control.mkdir(parents=True)
         (control / "control").write_text(
-            f"Package: branespace-rd\nVersion: {version}\nArchitecture: {self.arch}\n"
+            f"Package: {identity.name}\nVersion: {package_version}\nArchitecture: {self.arch}\n"
             "Maintainer: Fixture <fixture@example.invalid>\nDescription: installed APT integration fixture\n"
         )
         (payload / "opt").mkdir()
-        shutil.copytree(source, payload / "opt/branespace-rd")
-        hook = payload / apt_build.HOOK.relative_to("/")
+        shutil.copytree(source, payload / identity.target.relative_to("/"))
+        hook = payload / identity.apt_hook.relative_to("/")
         hook.parent.mkdir(parents=True)
         shutil.copyfile(self.installed_hook, hook)
         hook.chmod(0o755)
-        config = payload / apt_build.CONFIGURATION.relative_to("/")
+        config = payload / identity.apt_configuration.relative_to("/")
         config.parent.mkdir(parents=True)
-        config.write_text(apt_build.configuration("branespace-rd"))
+        config.write_text(apt_build.configuration(identity.name))
         postinst = control / "postinst"
         postinst.write_text(
             (
                 "#!/bin/sh\nset -eu\n"
                 f"if test -f '{self.workspace}/tamper-integration'; then\n"
-                f"  printf changed > '{apt_build.CONFIGURATION}'\n"
+                f"  printf changed > '{identity.apt_configuration}'\n"
                 "fi\n"
             )
-            + deb_postinst().removeprefix("#!/bin/sh\n")
+            + deb_postinst(identity).removeprefix("#!/bin/sh\n")
         )
         postinst.chmod(0o755)
         if version == "2":
@@ -200,7 +208,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
             script = control / name
             script.write_text(body)
             script.chmod(0o755)
-        package = self.workspace / f"branespace-rd_{version}_{self.arch}.deb"
+        package = self.workspace / f"{identity.name}_{package_version}_{self.arch}.deb"
         self.run_command("dpkg-deb", "--build", "--root-owner-group", str(payload), str(package))
         return package
 
@@ -214,7 +222,8 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         published = repo / "pool" / package.name
         shutil.copyfile(package, published)
         index.write_text(
-            f"Package: branespace-rd\nVersion: 2\nArchitecture: {self.arch}\n"
+            f"Package: {self.package_coordinates.name}\n"
+            f"Version: {self.package_versions['2']}\nArchitecture: {self.arch}\n"
             f"Filename: pool/{package.name}\nSize: {package.stat().st_size}\n"
             f"SHA256: {hashlib.sha256(package.read_bytes()).hexdigest()}\n"
             "Description: native package update fixture\n\n"
@@ -257,11 +266,11 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
     def prepare_transaction(self):
         before, after = self.package(self.application, "1"), self.package(self.candidate, "2")
         self.run_command(*self.apt, "install", str(before))
-        self.addCleanup(self.run_command, "dpkg", "--purge", "branespace-rd")
+        self.addCleanup(self.run_command, "dpkg", "--purge", self.package_coordinates.name)
         self.repository(after)
         self.assertEqual(
-            self.run_command("dpkg-query", "-S", str(apt_build.HOOK)).strip(),
-            "branespace-rd: " + str(apt_build.HOOK),
+            self.run_command("dpkg-query", "-S", str(self.package_coordinates.apt_hook)).strip(),
+            f"{self.package_coordinates.name}: {self.package_coordinates.apt_hook}",
         )
 
     def request(self):

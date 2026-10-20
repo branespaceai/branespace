@@ -15379,9 +15379,10 @@ the Mac locked before the start command could run. That rehearsal remains
 **unexecuted**. The earlier Task Scheduler launch remains pending a real
 CodexBuddy desktop session. No existing instance or server application was changed.
 
-### Proposed Windows distribution boundary — awaiting owner approval
+### Windows distribution boundary — approved 2026-10-20
 
-Status: **Proposed, non-authoritative**. The existing normal-update decision
+Status: **Owner approved; implementation in progress**. This design remains
+non-authoritative; the accepted ADR-162 amendment owns the decision. The existing normal-update decision
 already covers settlement, package ownership, per-user storage admission,
 interruption recovery and retirement. This proposal adds only Windows download
 authentication and the Windows counterpart of shared application-input ownership.
@@ -15394,7 +15395,7 @@ The current acquisition amendments cover Apple Developer ID and Linux repository
 signatures. Neither establishes a Windows publisher identity or admits an
 administrator-owned Windows application tree.
 
-Proposed decision:
+Approved scope:
 
 1. The official HTTPS bootstrap and the selected Chocolatey source are initial
    trust inputs. They acquire an explicit immutable release with a required
@@ -16092,3 +16093,32 @@ and does not deploy the Registry signer or production Workers. The broader goal
 remains open: the supported Homebrew upgrade/uninstall gap, proposed Windows
 application-distribution boundary, remaining application-release orchestration
 and explicit release qualification are not resolved by this web deployment.
+
+
+### Normal Linux package lifecycle and Windows boundary checkpoint — R&D, 2026-10-20
+
+The complete two-user Linux rehearsal now uses the ordinary `branespace` package
+and derived `0.1.0~rc1-1` to `0.1.0~rc2-1` upgrade coordinates. Native APT and RPM
+readback confirms both installed versions. The existing R&D unit fixtures retain
+their separate package name. Both offline disposable containers passed seven
+stages: running Core/Shell, active HTTP request postponement, signed upgrade,
+restart, automatic startup on another real PAM login, busy removal postponement,
+and removal retaining each user's data. Origins and installation identities were
+preserved. APT completed in 153.376 seconds; DNF in 140.532 seconds. Both containers
+were removed. Reports and source snapshot hashes are retained under
+`/private/tmp/brane-normal-apt-lifecycle-20261020` and
+`/private/tmp/brane-normal-dnf-lifecycle-20261020`. Each container also passed its
+six native archive/coordinate checks. The 15 local runner/coordinate checks
+passed with one native-only skip; Ruff and diff checks passed. Synthetic release
+admission and runtime assembly remain explicit test seams; this is not qualification.
+
+The owner approved the Windows distribution boundary. ADR-162, the Current
+Decision Spine and security guidance now record native Authenticode plus an
+owner-pinned signer, authenticated complete payloads, and protected shared
+application files without changing private instance authority. All 47 focused
+boundary and ADR structural checks passed. The existing onboarding metadata test
+was aligned with ADR-172's already accepted scheduler addition; its stale list
+and heading predated this change. The browser companion and ADR-175 remain
+unchanged; no ADR identity was created or retired. Windows implementation,
+application release orchestration, supported Homebrew upgrade behavior and final
+qualification remain open.

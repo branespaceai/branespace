@@ -8,10 +8,14 @@ import json
 import os
 from pathlib import Path
 
+from tools.web_shell.delivery.linux_coordinates import RND_COORDINATES
+
 from . import test_dnf_candidate as candidates
 
 
 class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
+    package_coordinates = RND_COORDINATES
+
     @classmethod
     def setUpClass(cls):
         from tools.web_shell.package_linux.dnf_build import build_plugin
@@ -19,8 +23,8 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
         super().setUpClass()
         workspace = cls.binary.parents[2] / "dnf-integration"
         workspace.mkdir(mode=0o700)
-        cls.installed_plugin = workspace / "branespace-rd.so"
-        build_plugin(cls.installed_plugin, workspace=workspace)
+        cls.installed_plugin = workspace / f"{cls.package_name}.so"
+        build_plugin(cls.installed_plugin, workspace=workspace, package_name=cls.package_name)
 
     def setUp(self):
         self.assertFalse(Path("/usr/lib64/libdnf5/plugins/branespace-rd.so").exists())
@@ -29,7 +33,7 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
 
     @property
     def candidates(self):
-        return Path("/var/lib/branespace-rd/package-candidates")
+        return Path("/var/lib") / self.package_name / "package-candidates"
 
     def request(self):
         # Observation only: the installed plugin owns the actual ID/coordinates.

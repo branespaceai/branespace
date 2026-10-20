@@ -116,7 +116,7 @@ def entry(runtime, args):
         raise SystemExit("Unsupported fixture interpreter entry")
 
 
-def owner(operation):
+def owner(operation, resources):
     import http.client
     import json
     import os
@@ -141,7 +141,7 @@ def owner(operation):
 
     assert os.getuid() in {10001, 10002} and os.geteuid() == os.getuid()
     home = Path.home() / "running-package-instance"
-    resources = Path("/opt/branespace-rd")
+    assert resources == Path("/opt/branespace")
     paths = paths_for(home)
     retained = Path.home() / "running-data-fixture.json"
     physical = home / "objects/retained-fixture.bin"

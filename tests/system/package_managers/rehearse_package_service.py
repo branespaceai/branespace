@@ -8,7 +8,8 @@ The container needs its own writable cgroup namespace and native proc inspection
 it must have no host mounts, credentials or external network.
 
 Application release admission and the source runtime are explicit test seams.
-The package signature, native hooks, selected SQLite store and systemd are real.
+The ordinary branespace package identity, prerelease version ordering, package
+signature, native hooks, selected SQLite store and systemd are real.
 """
 
 import base64
@@ -42,9 +43,14 @@ from tests.system.package_managers.test_dnf_installed import DnfInstalledTransac
 from tests.unit.release.web_shell_delivery.posix.test_native_custody_restart import (
     NativeCustodyRestartTests,
 )
+from tools.web_shell.delivery.linux_coordinates import PackageCoordinates
 
 
 class ServiceScenario:
+    package_coordinates = PackageCoordinates("branespace", "0.1.0rc1", 1)
+    candidate_coordinates = PackageCoordinates("branespace", "0.1.0rc2", 1)
+    package_name = "branespace"
+
     def setUp(self):
         NativePackageFixture.setUp(self)
         for name in ("runtime/bin", "release", "plugins"):
@@ -85,8 +91,9 @@ class ServiceScenario:
                 "-c",
                 "import sys;sys.path.insert(0,'/core');"
                 "from tests.system.package_managers.service_probe import owner;"
-                "owner(sys.argv[1])",
+                "from pathlib import Path;owner(sys.argv[1],Path(sys.argv[2]))",
                 operation,
+                str(self.application),
             ],
             preexec_fn=self.as_user(uid),
             env={"HOME": pwd.getpwuid(uid).pw_dir, "PATH": "/usr/bin:/bin"},
@@ -229,6 +236,11 @@ class ServiceScenario:
 
 
 class AptScenario(ServiceScenario, AptInstalledTransactionTests):
+    package_versions = {
+        "1": ServiceScenario.package_coordinates.deb_version,
+        "2": ServiceScenario.candidate_coordinates.deb_version,
+    }
+
     def setUp(self):
         super().setUp()
         self.workspace = self.root / "apt"
@@ -254,10 +266,15 @@ class AptScenario(ServiceScenario, AptInstalledTransactionTests):
 
     def prepare_transaction(self):
         super().prepare_transaction()
-        return self.apt, "branespace-rd=2"
+        return self.apt, f"{self.package_name}={self.package_versions['2']}"
 
 
 class DnfScenario(ServiceScenario, DnfInstalledTransactionTests):
+    package_versions = {
+        "1": ServiceScenario.package_coordinates.native_version,
+        "2": ServiceScenario.candidate_coordinates.native_version,
+    }
+
     # Includes sequential settlement and real Core/Shell startup for two owners;
     # the smaller candidate-only fixture does not launch those processes.
     command_timeout_seconds = 90
@@ -272,9 +289,28 @@ Scenario = AptScenario if manager == "apt" else DnfScenario
 os.umask(0o022)
 case = Scenario()
 case.uids = (10001, 10002) if "--two-users" in sys.argv else (10001,)
-report = {"qualified": False, "manager": manager, "users": case.uids, "checks": []}
+report = {
+    "qualified": False,
+    "manager": manager,
+    "package": case.package_name,
+    "versions": case.package_versions,
+    "users": case.uids,
+    "checks": [],
+}
 out = Path("/fixture/result.json")
 started = time.monotonic()
+
+
+def installed_package(expected):
+    command = (
+        ("dpkg-query", "-W", "-f=${Package} ${Version}", case.package_name)
+        if manager == "apt"
+        else ("rpm", "-q", "--qf", "%{NAME} %{VERSION}-%{RELEASE}", case.package_name)
+    )
+    observed = case.run_command(*command).strip()
+    version = expected.deb_version if manager == "apt" else f"{expected.native_version}-1"
+    assert observed == f"{expected.name} {version}", observed
+    return observed
 
 
 def record(name, **facts):
@@ -291,6 +327,7 @@ try:
     Scenario.setUpClass()
     case.setUp()
     command, candidate = case.prepare_transaction()
+    initial_package = installed_package(case.package_coordinates)
     if len(case.uids) == 2:
         case.prepare_second_login()
     before = {uid: case.owner("prepare", uid) for uid in case.uids}
@@ -299,7 +336,7 @@ try:
     assert {int(path.read_bytes().splitlines()[1]) for path in case.registry.iterdir()} == set(
         case.uids
     )
-    record("running-native-service", users=before)
+    record("running-native-service", users=before, installed_package=initial_package)
     postponed = case.postpone_issued_http_request(
         (*command, "install", candidate), before, version="1"
     )
@@ -312,7 +349,11 @@ try:
         for role, pid in before[uid]["children"].items():
             assert after[uid]["children"][role] != pid and not Path(f"/proc/{pid}").exists()
     assert not case.pending.exists()
-    record(f"signed-{manager}-update-completed", users=after)
+    record(
+        f"signed-{manager}-update-completed",
+        users=after,
+        installed_package=installed_package(case.candidate_coordinates),
+    )
     restarted = {uid: case.owner("restart", uid) for uid in case.uids}
     for uid in case.uids:
         assert (
@@ -331,10 +372,10 @@ try:
     record("next-login-starts-updated-service-automatically", users=relogged)
     if len(case.uids) == 2:
         postponed = case.postpone_issued_http_request(
-            (*command, "remove", "branespace-rd"), relogged, version="2"
+            (*command, "remove", case.package_name), relogged, version="2"
         )
         record("issued-http-request-postpones-package-removal", **postponed)
-    case.run_command(*command, "remove", "branespace-rd")
+    case.run_command(*command, "remove", case.package_name)
     removed = {uid: case.owner("removed", uid) for uid in case.uids}
     assert not case.pending.exists()
     assert not list(case.registry.iterdir())

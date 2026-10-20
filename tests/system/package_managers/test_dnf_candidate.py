@@ -227,6 +227,7 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
     run_command = DnfCandidateTests.run_command
     repository = DnfCandidateTests.repository
     package_name = "branespace-hook-test"
+    package_versions = {"1": "1", "2": "2"}
     stage_package = False
     local_signature_check = "0"
 
@@ -237,17 +238,17 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         scripts = ""
         integration_install = integration_files = ""
         if getattr(self, "installed_plugin", None):
-            configuration = self.workspace / "branespace-rd.conf"
-            configuration.write_text("[main]\nname=branespace-rd\nenabled=yes\n")
+            configuration = self.workspace / f"{self.package_name}.conf"
+            configuration.write_text(f"[main]\nname={self.package_name}\nenabled=yes\n")
             integration_install = (
                 f"install -D -m 644 '{self.installed_plugin}' "
-                "'%{buildroot}/usr/lib64/libdnf5/plugins/branespace-rd.so'\n"
+                f"'%{{buildroot}}/usr/lib64/libdnf5/plugins/{self.package_name}.so'\n"
                 f"install -D -m 644 '{configuration}' "
-                "'%{buildroot}/etc/dnf/libdnf5-plugins/branespace-rd.conf'\n"
+                f"'%{{buildroot}}/etc/dnf/libdnf5-plugins/{self.package_name}.conf'\n"
             )
             integration_files = (
-                "/usr/lib64/libdnf5/plugins/branespace-rd.so\n"
-                "/etc/dnf/libdnf5-plugins/branespace-rd.conf\n"
+                f"/usr/lib64/libdnf5/plugins/{self.package_name}.so\n"
+                f"/etc/dnf/libdnf5-plugins/{self.package_name}.conf\n"
             )
         if version == "2":
             scripts = (
@@ -262,15 +263,15 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
                 scripts += (
                     "%post -p /bin/sh\n"
                     f"if test -f '{self.workspace}/tamper-integration'; then\n"
-                    "  printf changed > /etc/dnf/libdnf5-plugins/branespace-rd.conf\n"
-                    "fi\n" + rpm_postinstall()
+                    f"  printf changed > /etc/dnf/libdnf5-plugins/{self.package_name}.conf\n"
+                    "fi\n" + rpm_postinstall(self.package_coordinates)
                 )
         spec = top / "SPECS/fixture.spec"
         spec.write_text(
             "%global debug_package %{nil}\n%global __os_install_post %{nil}\n"
             "%global _build_id_links none\n"
             f"Name: {self.package_name}\n"
-            f"Version: {version}\n"
+            f"Version: {self.package_versions[version]}\n"
             "Release: 1\nSummary: Disposable native update fixture\n"
             "License: AGPL-3.0-only\nAutoReqProv: no\n"
             "%description\nNative package lifecycle integration only.\n"
@@ -328,7 +329,10 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
                     self.run_command("rpm", "-e", "--noscripts", self.package_name)
 
             self.addCleanup(remove_remaining_package)
-            return (*dnf, *self.repository(after)), f"{self.package_name}-2-1.{os.uname().machine}"
+            return (
+                *dnf,
+                *self.repository(after),
+            ), f"{self.package_name}-{self.package_versions['2']}-1.{os.uname().machine}"
         binary, config = self.workspace / "bin", self.workspace / "conf"
         binary.mkdir()
         config.mkdir()
@@ -380,7 +384,10 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         hooked = (*dnf, f"--setopt=pluginpath={binary}", f"--setopt=pluginconfpath={config}")
         if self.stage_package:
             hooked = (*hooked, *self.repository(after))
-            return hooked, f"{self.package_name}-2-1.{os.uname().machine}"
+            return (
+                hooked,
+                f"{self.package_name}-{self.package_versions['2']}-1.{os.uname().machine}",
+            )
         hooked = (*hooked, "--disable-repo=*")
         return hooked, after
 
@@ -447,7 +454,7 @@ class DnfStagedTransactionTests(DnfTransactionTests):
     stage_package = True
 
     def application_location(self):
-        return Path("/opt/branespace-rd")
+        return Path("/opt") / self.package_name
 
     def setUp(self):
         self.assertTrue(Path("/.dockerenv").exists(), "Disposable container only")

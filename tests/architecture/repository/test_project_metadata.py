@@ -536,14 +536,14 @@ class ProjectMetadataTests(unittest.TestCase):
             "`focus_turn_id`: null",
         ):
             self.assertNotIn(forbidden, normalized, path)
-        adr_133_path = (
-            ADR_DIRECTORY
-            / "decisions/surfaces/ADR-133-bounded-onboarding-runtime-generation-expansion.md"
+        adr_133_path = ADR_DIRECTORY / (
+            "decisions/surfaces/ADR-133-bounded-onboarding-runtime-generation-expansion.md"
         )
         adr_133 = adr_133_path.read_text(encoding="utf-8")
         self.assertIn("Amended by ADR-140 on 2026-08-26", adr_133)
         closed_runtime_match = re.search(
-            r"The operation may add only these first-party onboarding runtimes:\n\n"
+            r"The operation may add only these first-party onboarding runtimes\n"
+            r"\(including `ai\.branespace\.scheduler\.local`, added by ADR-172\):\n\n"
             r"```text\n(?P<plugin_ids>.*?)\n```",
             adr_133,
             re.DOTALL,
@@ -557,6 +557,7 @@ class ProjectMetadataTests(unittest.TestCase):
                 "ai.branespace.provider.gemini",
                 "ai.branespace.provider.anthropic",
                 "ai.branespace.relevance.local_vector",
+                "ai.branespace.scheduler.local",
             }
         )
         self.assertEqual(
