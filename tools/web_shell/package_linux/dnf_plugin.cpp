@@ -172,7 +172,10 @@ class Branespace final : public libdnf5::plugin::IPlugin {
             const auto pending = application.parent_path() / ("." + package_name + ".branespace-update-pending");
             if (!fs::exists(fs::symlink_status(pending)))
                 require(branespace_package_retire_owners(application.c_str(), operation.c_str()) == 1,
-                    "Branespace removal is postponed: startup registrations could not be retired");
+                    "Branespace removal is postponed. Let active work finish. If an affected account reports "
+                    "interrupted background startup removal, open Branespace in that account and choose "
+                    "Finish disabling background startup for that instance. Then retry dnf remove. "
+                    "Instance data has been retained.");
             const auto coordinates = outgoing->get_name() + "-" + outgoing->get_epoch() + ":" +
                 outgoing->get_version() + "-" + outgoing->get_release() + "." + outgoing->get_arch();
             brane_package_removal *held = nullptr;

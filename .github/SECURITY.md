@@ -397,7 +397,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   recovery of a partially retired account is not implemented by this removal
   path. A lost final owner acknowledgement with an actually empty registry still
   fails that attempt; only a new explicit removal may use fresh empty-inventory
-  proof.
+  proof. For interrupted private startup retirement, the affected ordinary account
+  can use the existing desktop action, Finish disabling background startup. It
+  rechecks the exact selection and stopped native definition, finishes private and
+  public registration removal, and preserves instance data. This also handles a
+  removed unit file with an unconfirmed native reload. A later explicit package
+  removal must still acquire fresh empty-inventory and file custody; the desktop
+  action grants no package-file replacement or removal authority.
   The R&D RPM builder includes the hook and native loader dependencies derived
   from its exact ELF bytes. Independent package inspection pins the hook digest
   and verifies those dependencies without loading the library. Its postinstall
@@ -463,8 +469,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   status readback requires a protected unchanged dpkg database; query failure is
   never interpreted as package absence. The bridge removes only its own unchanged
   callback and never deletes unrecognized application files. Failed removal keeps
-  the exact durable intent for an explicit matching retry. Partial private
-  retirement, downgrade and damaged/missing-hook recovery remain separate work.
+  the exact durable intent for an explicit matching retry. Interrupted private
+  retirement uses that same explicit ordinary-account desktop action; both package
+  managers provide its guidance. Automatic cross-account repair, downgrade and
+  damaged/missing-hook recovery remain separate work.
   The R&D DEB builder installs both fixed integration files, derives native
   dependencies with dpkg-shlibdeps, and initializes the registry only on first
   install. Independent inspection pins the hook digest, checks its ELF architecture,

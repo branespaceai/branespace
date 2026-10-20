@@ -46,6 +46,15 @@ def exercise(resources, home, operation):
     if operation == "retirement-reject-disable":
         (home / "reject-retirement").touch()
         return 0
+    if operation == "retirement-allow-disable":
+        (home / "reject-retirement").unlink()
+        return 0
+    if operation == "retirement-reject-reload":
+        (home / "reject-retirement-reload").touch()
+        return 0
+    if operation == "retirement-allow-reload":
+        (home / "reject-retirement-reload").unlink()
+        return 0
     if operation == "retirement-drop-completion":
         (home / "drop-retirement-completion").touch()
         return 0
@@ -56,7 +65,7 @@ def exercise(resources, home, operation):
             assert not paths.selection.exists() and not paths.unit.exists()
             assert not paths.state.exists()
         return 0
-    assert operation == "--package-owner-retirement"
+    assert operation in {"--package-owner-retirement", "retirement-finish"}
     assert os.getuid() == os.geteuid() and os.getuid() in {10001, 65534}
     enabled = True
 
@@ -87,7 +96,12 @@ def exercise(resources, home, operation):
             return subprocess.CompletedProcess(
                 [], 0 if enabled else 1, stdout="enabled\n" if enabled else "disabled\n"
             )
-        elif action != "daemon-reload":
+        elif action == "daemon-reload" and (home / "reject-retirement-reload").exists():
+            assert not service.paths.unit.exists()
+            return subprocess.CompletedProcess([], 1, stdout="")
+        elif action != "daemon-reload" and not (
+            action == "stop" and operation == "retirement-finish"
+        ):
             raise AssertionError(f"Unexpected native retirement command: {action}")
         return subprocess.CompletedProcess([], 0, stdout="")
 
@@ -106,4 +120,33 @@ def exercise(resources, home, operation):
         patch.object(systemd.SystemdUserService, "command", autospec=True, side_effect=command),
         patch.object(direct_update, "_owner_reply", side_effect=owner_reply),
     ):
+        if operation == "retirement-finish":
+            import io
+            from contextlib import redirect_stdout
+            from types import SimpleNamespace
+
+            from branespace.app.cli.commands.desktop.application import run_app_command
+            from branespace.app.runtime.desktop import application
+            from branespace.app.runtime.desktop.selection import DesktopSelection
+
+            selected = load(paths)
+            output = io.StringIO()
+            # The same portable-runtime substitution as the owning fixture;
+            # registration, native helper, CLI action and private state are real.
+            with (
+                patch.object(DesktopSelection, "require_runtime"),
+                patch.object(application, "app_spec", return_value=selected.spec),
+                redirect_stdout(output),
+            ):
+                before = application.observation(paths, selected.spec)
+                assert before["reason"] == "package_registration_retiring"
+                assert (
+                    run_app_command(
+                        SimpleNamespace(action="disable", resources=resources, home=home)
+                    )
+                    == 0
+                ), output.getvalue()
+            after = json.loads(output.getvalue())
+            assert after["state"] == "prepared" and not after["background_registered"], after
+            return 0
         return updates._package_owner_retirement_main()

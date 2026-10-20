@@ -121,6 +121,14 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
         )
         for uid in (10001, 65534):
             self.probe("retirement-check-data", uid=uid)
+        self.assertIn("Finish disabling background startup", self.log.read_text())
+        self.probe("retirement-allow-disable", uid=65534)
+        self.probe("retirement-finish", uid=65534)
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.run_command(*hooked, "remove", self.package_name)
+        self.assertFalse(self.application.exists())
+        for uid in (10001, 65534):
+            self.probe("retirement-verify", uid=uid, resources=self.candidate)
 
     def test_lost_retirement_reply_requires_a_new_explicit_removal_attempt(self):
         hooked, _ = self.prepare_transaction()

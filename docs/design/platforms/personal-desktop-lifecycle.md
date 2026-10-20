@@ -13404,3 +13404,60 @@ not qualify running-service package removal, reboot behavior or releases. Guided
 partial-retirement and missing-hook recovery remain open, alongside the remaining
 integrated platform workflows. No live home, compatibility lock or final release
 artifact changed. The five-part goal remains active in R&D.
+
+### R&D checkpoint: guided interrupted startup retirement, 2026-10-20
+
+The existing desktop **Finish disabling background startup** action now has a
+demonstrated recovery route from interrupted package removal. No new retirement
+state machine or privileged recovery endpoint was needed. In the affected
+ordinary account it invokes the existing closed desktop `disable` action,
+rechecks the selected instance and native service, removes its exact remaining
+startup records and preserves the database and physical files. The native package
+manager then performs a fresh explicit removal using its existing inventory and
+file guards. An owner's recovery cannot remove the shared application by itself.
+
+The APT and DNF failure messages now point to this action when instance-owner
+preparation/retirement cannot finish. The user route is:
+
+1. Let active work finish. In each account reporting interrupted background
+   startup removal, open the installed Branespace app and select that instance.
+2. Choose **Finish disabling background startup**. If the OS service operation
+   still fails, retain the reported state and correct that failure first.
+3. After those accounts complete retirement, repeat the explicit package removal.
+   This retains their instance data. A missing application/hook or a pending file
+   removal hold is a different recovery case and is not cleared by this action.
+
+The disposable fixture now exercises the actual desktop CLI dispatcher under the
+ordinary UID after a package-triggered failure. It observes the retiring state,
+performs `disable`, checks the resulting unregistered state, repeats native package
+removal and verifies both accounts' original database/file hashes. Portable
+runtime admission and systemd's bus remain fixture substitutions; package
+managers, native UID/peer checks, registration stores and SQLite are real.
+
+APT recovery passed both before unit-file deletion and after a failed native
+daemon reload (two tests, 38.386 seconds). DNF's interrupted owner recovery passed
+in 31.904 seconds. Three existing focused desktop/native tests also passed: the
+retiring state presents its removal action, an absent unit requires disable and
+reload confirmation, and an active or foreign job cannot be cleaned up under an
+absent unit pathname. The final APT recovery rerun passed in 22.477 seconds after
+tightening the fixture to permit a stop command only during the owner's explicit
+Finish action; automatic package retirement still forbids service-stop commands.
+Focused Ruff, formatting, structural and diff checks passed.
+
+```text
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_partial_private_retirement_prevents_dpkg_removal \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_owner_finishes_removal_after_native_reload_was_unconfirmed
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_uncertain_private_retirement_never_reaches_package_removal
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.release.linux_runtime.test_desktop_protocol.DesktopProtocolTests.test_retiring_registration_projects_only_its_removal_action \
+  tests.unit.app.desktop.test_systemd.SystemdUserServiceTests.test_absent_unit_retirement_retries_disable_and_requires_loaded_state_to_clear \
+  tests.unit.app.desktop.test_systemd.SystemdUserServiceTests.test_missing_unit_does_not_allow_cleanup_of_an_active_or_foreign_job
+```
+
+This closes guided recovery for interrupted private startup retirement. Missing
+package-hook/file-completion recovery and the integrated platform rehearsals
+remain open. These are focused R&D results, not release qualification.

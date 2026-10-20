@@ -382,6 +382,8 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
 
     def test_partial_private_retirement_prevents_dpkg_removal(self):
         self.prepare_transaction()
+        for uid in (10001, 65534):
+            self.probe("retirement-capture", uid=uid)
         self.probe("retirement-reject-disable", uid=65534)
         self.run_command(*self.apt, "remove", "branespace-rd", success=False)
         records = {path.name: path.read_bytes() for path in self.registry.iterdir()}
@@ -393,6 +395,33 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         self.assertEqual(
             records, {path.name: path.read_bytes() for path in self.registry.iterdir()}
         )
+        self.assertIn("Finish disabling background startup", self.log.read_text())
+
+        self.probe("retirement-allow-disable", uid=65534)
+        self.probe("retirement-finish", uid=65534)
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.run_command(*self.apt, "remove", "branespace-rd")
+        self.assertFalse(self.application.exists())
+        for uid in (10001, 65534):
+            self.probe("retirement-verify", uid=uid, resources=self.candidate)
+
+    def test_owner_finishes_removal_after_native_reload_was_unconfirmed(self):
+        self.prepare_transaction()
+        for uid in (10001, 65534):
+            self.probe("retirement-capture", uid=uid)
+        self.probe("retirement-reject-reload", uid=65534)
+        self.run_command(*self.apt, "remove", "branespace-rd", success=False)
+        self.assertTrue(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(len(list(self.registry.iterdir())), 1)
+        self.assertIn("Finish disabling background startup", self.log.read_text())
+        self.probe("retirement-allow-reload", uid=65534)
+        self.probe("retirement-finish", uid=65534)
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.run_command(*self.apt, "remove", "branespace-rd")
+        self.assertFalse(self.application.exists())
+        for uid in (10001, 65534):
+            self.probe("retirement-verify", uid=uid, resources=self.candidate)
 
     def test_unsafe_retained_callback_is_refused_before_any_retirement(self):
         self.prepare_transaction()

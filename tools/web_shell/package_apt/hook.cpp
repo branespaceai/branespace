@@ -142,7 +142,12 @@ int main(int argc, char **argv) {
         // or private instance diagnostics. A failed exchange is never replayed.
         const auto marker = application.parent_path() / ("." + package_name + ".branespace-update-pending");
         std::error_code ignored;
-        if (removing)
+        if (removing && !fs::exists(fs::symlink_status(marker, ignored)))
+            std::cerr << "Package removal was postponed. Let active work finish. If an affected account reports "
+                "interrupted background startup removal, open Branespace in that account and choose "
+                "Finish disabling background startup for that instance. Then retry apt-get remove. "
+                "Instance data has been retained.\n";
+        else if (removing)
             std::cerr << "Removal is incomplete. If the package remains installed, retry the same explicit apt-get remove. "
                 "Keep retained state for recovery if the package or its hook is already absent.\n";
         else if (fs::exists(fs::symlink_status(marker, ignored)))
