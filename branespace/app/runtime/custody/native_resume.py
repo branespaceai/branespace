@@ -150,7 +150,7 @@ def _selected(paths, value):
     selection.require_runtime()
     manager(paths).require_definition(selection)
     shared = SharedPackageRegistration.for_selection(paths, selection)
-    package = value["application_intent"]["owner"] in {"apt", "dnf"}
+    package = value["application_intent"]["owner"] in {"homebrew", "apt", "dnf"}
     if (shared is not None) != package:
         raise DesktopServiceError("update_registration_changed")
     if shared is not None:

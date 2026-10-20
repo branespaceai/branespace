@@ -546,8 +546,8 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
     ordinary account reconciles its original storage and selection publication.
     """
     if (
-        sys.platform != "linux"
-        or anchor.platform != "linux"
+        sys.platform not in {"darwin", "linux"}
+        or anchor.platform != sys.platform
         or os.getuid() == 0
         or os.getuid() != os.geteuid()
         or os.getgid() != os.getegid()
@@ -589,14 +589,15 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
         )
     except KeyError, TypeError, ValueError:
         raise DesktopServiceError("invalid_application_update") from None
-    target = spec.compatibility_record_path.parent.parent
+    resources = spec.compatibility_record_path.parent.parent
+    target = resources if anchor.platform == "linux" else resources.parent.parent
     if (
         raw != intent.payload()
-        or intent.owner not in {"apt", "dnf"}
+        or not intent.package_owned
         or intent.update_id != update_id
         or (target != intent.application if completed else native_intent != intent)
         or target.lstat().st_uid != 0
-        or update.application.app_spec(target, anchor.home) != spec
+        or update.application.app_spec(resources, anchor.home) != spec
         or bundles.shared_fingerprint(target) != intent.candidate_sha256
         or bundles.shared_fingerprint(intent.application) != intent.candidate_sha256
     ):

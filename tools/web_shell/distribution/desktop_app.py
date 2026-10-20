@@ -216,6 +216,7 @@ def build_app(
             native.parent / "package_linux/consumer_registry.c",
             native.parent / "package_linux/consumer_command.c",
             native.parent / "package_linux/owner_inspection.c",
+            native.parent / "package_linux/owner_update.c",
             native.parent / "linux/fingerprint.c",
         ):
             output_object = workspace / f"{implementation.stem}.o"

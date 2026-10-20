@@ -117,25 +117,21 @@ static int exact_intent(int parent, int descriptor, const char *name,
 }
 
 static mode_t completion_mode(void) {
-#if defined(__linux__)
     /* Package completion contains only public application/update coordinates.
      * Ordinary instance owners must be able to verify root's exact receipt. */
     if (getuid() == 0) return 0444;
-#endif
     return 0600;
 }
 
 static int exact_completion(int parent, int descriptor, const char *name,
                             const void *intent, size_t length) {
-#if defined(__linux__)
     struct stat value;
     if (fstat(parent, &value)) return 0;
     /* A user-owned receipt in root's namespace is not package proof, even if
      * the caller could read it. Nor can a writable namespace establish proof. */
     if (value.st_uid == 0)
-        return !(value.st_mode & 0022) &&
+        return safe_parent(parent) &&
             exact_record(parent, descriptor, name, intent, length, 0, 0444);
-#endif
     return exact_record(parent, descriptor, name, intent, length, getuid(), 0600);
 }
 

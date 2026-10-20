@@ -569,9 +569,21 @@ Branespace is currently a local-first, same-user, trusted-host system:
   inventory, fingerprints root-owned candidate bytes before and after inspection,
   and checks release/runtime, private registrations and selected storage under
   the ordinary UID. Archive authentication remains the installer's responsibility.
-  Compilation and ordinary-account launcher checks do not establish the pending
-  privileged macOS rehearsal. Update coordination remains unavailable; neither
-  inspection grants shutdown, storage maintenance or package replacement authority.
+  Neither inspection grants shutdown, storage maintenance or package replacement
+  authority. The R&D macOS update/repair transport now also runs each participant
+  under its ordinary UID. Before Python loads, its fixed native CLI entry requires
+  one Unix stream endpoint on stdin/stdout and a root peer whose kernel-reported
+  PID is its actual parent; the Python entry independently checks that same peer.
+  The native parent rejects multithreaded coordination, clears inherited authority
+  in the child, and retains candidate leases and the public request binding. Only
+  the participant opens private registrations and selected storage. Package file
+  holds and completion remain root-owned; an ordinary account can only observe an
+  exact completed, root-owned read-only receipt. Package reinstall may bind equal
+  old/new release digests; a direct exchange still requires distinct digests.
+  macOS privileged update/repair and receipt rehearsals remain pending. Native
+  compilation, ordinary-account refusal and direct-service resume tests do not
+  establish that handoff or a working Homebrew integration. macOS shared-package
+  retirement is not enabled by this transport.
   Private instance/service readers keep current-user custody. Reading the inert
   plugin catalogue grants no installation, activation or permission. Exact
   interpreter, release, compatibility and storage checks remain; root ownership

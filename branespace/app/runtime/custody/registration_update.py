@@ -366,7 +366,7 @@ def complete_stopped_registration_update(
         or application_guard.intent.update_id != plan.update_id
     ):
         raise DesktopServiceError("invalid_update_registration")
-    package = application_guard.intent.owner in {"apt", "dnf"}
+    package = application_guard.intent.package_owned
     if (package and package_records is None) or (
         not package
         and (

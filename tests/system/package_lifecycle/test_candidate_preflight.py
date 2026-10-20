@@ -119,7 +119,7 @@ def _candidate_fixture(bundle, operation):
         assert len(release) <= 1
         release = release[0] if release else ("b" if expected in {"completed", "selected"} else "a")
         assert release in {"a", "b"}
-        paths = ServicePaths(home, user, "linux")
+        paths = ServicePaths(home, user, sys.platform)
         state = read_json(
             paths.directory.parent.parent / "package-updates" / update_id / "state.json"
         )
@@ -129,7 +129,7 @@ def _candidate_fixture(bundle, operation):
         assert registration_update.registration_update_pending(paths) == (expected == "selected")
         if expected != "selected":
             shared = registrations.SharedPackageRegistration.for_selection(paths, selected)
-            pending = resources.parent / ("." + resources.name + ".branespace-update-pending")
+            pending = bundle.parent / ("." + bundle.name + ".branespace-update-pending")
             if pending.exists():
                 try:
                     shared.require_active()
@@ -163,10 +163,22 @@ def _candidate_fixture(bundle, operation):
     sys.argv = ["candidate-fixture", operation, str(bundle)]
     mode = (resources / "fixture-mode").read_text()
     if mode == "inherited-descriptor":
-        forbidden = str(resources.parent / "installer-private-fixture")
-        for descriptor in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                assert os.readlink(descriptor) != forbidden
+        if sys.platform == "linux":
+            forbidden = str(bundle.parent / "installer-private-fixture")
+            for descriptor in Path("/proc/self/fd").iterdir():
+                with suppress(FileNotFoundError):
+                    assert os.readlink(descriptor) != forbidden
+        else:
+            import errno
+            import fcntl
+
+            for descriptor in range(200, 256):
+                try:
+                    fcntl.fcntl(descriptor, fcntl.F_GETFD)
+                except OSError as error:
+                    assert error.errno == errno.EBADF
+                else:
+                    raise AssertionError("Installer descriptor survived the UID drop")
     if mode == "pause":
         # Synthetic coordination between the test's root process and its child.
         # It is outside the production inspector and contains no application data.
@@ -327,21 +339,6 @@ class PackageCandidateFixture(NativePackageFixture):
         (paths.unit if sys.platform == "linux" else paths.plist).unlink(missing_ok=True)
         shutil.rmtree(paths.directory, ignore_errors=True)
         shutil.rmtree(home, ignore_errors=True)
-
-    @staticmethod
-    def as_user(uid):
-        import pwd
-
-        # Linux deliberately uses unregistered numeric UIDs to test absent-owner
-        # refusal. macOS uses only the invoking account and its native group.
-        gid = pwd.getpwuid(uid).pw_gid if sys.platform == "darwin" else uid
-
-        def enter():
-            os.setgroups([])
-            os.setgid(gid)
-            os.setuid(uid)
-
-        return enter
 
     def probe(self, operation, *, uid=None, expected_returncode=0, resources=None):
         uid = self.owner_uid if uid is None else uid
@@ -520,10 +517,12 @@ int main(int argc, char **argv) {
 
 
 class PackageOwnerTransportTests(PackageCandidateFixture):
+    macos_inventory = True
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        root = cls.binary.parents[2]
+        root = Path(cls.build.name) if sys.platform == "darwin" else cls.binary.parents[2]
         source = root / "owner-session.c"
         source.write_text(OWNER_DRIVER)
         cls.driver = root / "owner-session"
@@ -573,11 +572,13 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
         shutil.copyfile(self.command, self.helper)
         self.helper.chmod(0o500)
 
-    def begin(self, *, mode="accept", owner="apt", uid=65534, preexec=None, pass_fds=()):
+    def begin(self, *, mode="accept", owner=None, uid=None, preexec=None, pass_fds=()):
         from branespace.app.runtime.custody.application_guard import ApplicationUpdateIntent
         from branespace.app.runtime.desktop import bundles
 
-        (self.candidate / "fixture-mode").write_text(mode)
+        owner = owner or ("homebrew" if sys.platform == "darwin" else "apt")
+        uid = self.owner_uid if uid is None else uid
+        (_resources(self.candidate) / "fixture-mode").write_text(mode)
         records = sorted(
             self.original.values(), key=lambda raw: (int(raw.splitlines()[1]), raw.splitlines()[2])
         )
@@ -635,7 +636,7 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
     def test_native_session_completes_selected_database_and_private_registration(self):
         from .test_package_guard import NativeSharedPackageGuardTests as Guard
 
-        process = self.begin(owner="dnf")
+        process = self.begin(owner="homebrew" if sys.platform == "darwin" else "dnf")
         self.assertEqual(self.line(process), "1 1")
         self.assertEqual(self.phase(process, "publish"), "0 1")
         self.assertEqual(self.phase(process, "prepare"), "1 2")
@@ -705,16 +706,19 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
 
     def test_ordinary_peer_and_pipe_invocations_cannot_load_python(self):
         marker = self.home / "unexpected-python"
-        wrapper = self.candidate / "runtime/bin/python3.14"
+        wrapper = _resources(self.candidate) / "runtime/bin/python3.14"
         wrapper.write_text(f"#!/bin/sh\nprintf 'called' > '{marker}'\n")
-        for action in (
+        command = self.candidate / self.command.relative_to(self.application)
+        actions = [
             "--branespace-package-owner-update",
             "--branespace-package-owner-repair",
-            "--branespace-package-owner-retirement",
-        ):
-            for uid in (0, 65534):
+        ]
+        if sys.platform == "linux":
+            actions.append("--branespace-package-owner-retirement")
+        for action in actions:
+            for uid in (0, self.owner_uid):
                 result = subprocess.run(
-                    [str(self.candidate / "bin/branespace"), action],
+                    [str(command), action],
                     input=b"",
                     capture_output=True,
                     preexec_fn=self.as_user(uid),
@@ -733,11 +737,11 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
                     "p=subprocess.run([sys.argv[1],sys.argv[2]],"
                     "stdin=b,stdout=b,stderr=subprocess.PIPE,timeout=5);"
                     "raise SystemExit(0 if p.returncode else 1)",
-                    str(self.candidate / "bin/branespace"),
+                    str(command),
                     action,
                 ],
                 capture_output=True,
-                preexec_fn=self.as_user(65534),
+                preexec_fn=self.as_user(self.owner_uid),
                 timeout=10,
             )
             self.assertEqual(result.returncode, 0, result.stderr.decode())

@@ -14038,3 +14038,78 @@ with a `.pkg` does not resolve the earlier uninstall-before-install observation.
 No deprecated flight adapter was adopted, release artifact rebuilt or source
 coordinate repinned. Scoped Ruff, formatting, all six affected structural scopes
 and diff checks passed. The disposable containers were confirmed absent afterward.
+
+### R&D checkpoint — macOS package-owner update transport (2026-10-20)
+
+The existing native package-owner protocol now compiles for macOS. Its root
+parent exchanges public coordinates and closed protocol states with an ordinary
+UID child, retains candidate leases, and refuses multithreaded coordination or
+unowned child-exit handling. The fixed `BranespaceCLI` update/repair entry proves
+that stdin/stdout are the same Unix stream endpoint and that its kernel-reported
+root peer is its actual parent before loading Python. The Python entry separately
+validates Darwin's versioned peer credentials and parent PID. Linux update and
+retirement share that peer validator without enabling macOS retirement.
+
+The ordinary participant resolves the bundle's `Contents/Resources`, retains
+private registrations/runtime/storage custody, and uses the existing update and
+repair journals. Package file completion is a root-owned `0444` public receipt;
+ordinary accounts may observe exact completion but cannot mutate the root file
+hold. The native guard rejects root-owned direct operations and ordinary-account
+package mutations. Homebrew reinstall admits equal old/new package digests in
+both the file guard and service-resume parser; direct exchange still requires
+distinct bundles. This implements the already Accepted normal-update boundary,
+not a new package-manager authority or an integrated Homebrew path.
+
+The direct macOS service-resume scenario passed with real Core/Shell children,
+the same supervisor PID, retained listeners/control socket, unchanged instance
+identity and completed private registration. Release admission remains a fixture
+substitution. Privileged macOS package handoff, repair, root receipt and service
+manager integration remain unproved locally: `sudo -n true` requires the owner's
+password. The portable root fixtures are prepared for an explicit Terminal run
+using only disposable `/private/tmp` trees and the invoking account's UID. They
+do not create accounts, alter `/Applications` or use the development instance.
+
+Focused verification from this worktree (Python executable abbreviated as
+`$PY`, meaning `/Users/ivansivak/dev/projects/branespace/.venv/bin/python`):
+
+```sh
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_app_update \
+  tests.unit.app.desktop.test_bundles.LocalBundleTests.test_reinstall_intent_requires_the_platform_package_owner \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_shared_application_reads_preserve_private_service_and_replacement_custody \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests.test_owner_inspection_uses_the_fixed_read_only_module_and_bundle \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardTests.test_completed_receipt_does_not_admit_changed_intent_or_candidate
+$PY -B -m unittest -v \
+  tests.unit.release.web_shell_delivery.test_native_custody_restart.NativeServiceResumeTests.test_same_pid_resumes_real_core_shell_and_completes_exact_registration
+```
+
+These groups passed 26 checks in 0.218 seconds, five in 7.498 seconds and one in
+8.546 seconds. An initial new resource-path test used the fixture's keyword-only
+platform argument positionally; that fixture error was corrected and the exact
+case plus its module passed. Native C compiled with `-Wall -Wextra -Werror`.
+
+Using the preceding checkpoint's offline, read-only `/core` Docker mount and
+executable UID-65534 `/nonexistent` tmpfs, the following Linux targets passed:
+
+- `tests.system.package_lifecycle.test_candidate_preflight`: 19 checks in
+  94.782 seconds under a 150-second timeout, image
+  `branespace-retirement-test-git-rd:20261020`.
+- `tests.system.package_lifecycle.test_package_guard`: seven then-existing checks
+  in 1.340 seconds under a 90-second timeout in that same image.
+- `tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_remove_retires_both_ordinary_accounts_and_preserves_their_data`
+  and `tests.system.package_lifecycle.test_package_guard.NativeSharedPackageGuardTests.test_native_package_reinstall_can_replace_identical_release_bytes`:
+  two checks in 18.367 seconds, image `branespace-fedora-lifecycle-rd:20261020`.
+  This run additionally supplied an executable UID-10001 `/brane-second-user`
+  tmpfs and `BRANESPACE_DISPOSABLE_PACKAGE_TEST=1`. It used Python's
+  `subprocess.run(..., timeout=180)` supervisor after the image's GNU timeout
+  invocation twice exited 125 without starting tests or producing diagnostics.
+  No product change was made for that runner failure.
+
+All 60 distinct focused checks passed. Scoped Ruff/format, diff and seven affected
+directory-structure checks passed. No exhaustive product run, benchmark,
+compatibility repin, release rebuild, qualification or public publication was
+performed. The Homebrew lifecycle-hook problem, macOS shared-package retirement,
+Windows execution/qualification and final integrated workflows remain open.

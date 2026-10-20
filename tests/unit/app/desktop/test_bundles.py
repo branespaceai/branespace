@@ -1,4 +1,6 @@
 import os
+import shlex
+import socket
 import stat
 import subprocess
 import sys
@@ -9,6 +11,7 @@ from unittest.mock import patch
 
 from branespace.app.runtime.desktop import bundles
 from branespace.app.runtime.desktop.files import DesktopServiceError
+from tests.unit.release.web_shell_delivery.fixtures import NativeApplicationGuardFixture
 
 
 class LocalBundleTests(unittest.TestCase):
@@ -55,6 +58,23 @@ class LocalBundleTests(unittest.TestCase):
             bundles.fingerprint(self.app)
         with patch.object(bundles, "MAX_ENTRIES", 1), self.assertRaises(DesktopServiceError):
             bundles.fingerprint(self.app)
+
+    def test_reinstall_intent_requires_the_platform_package_owner(self):
+        from uuid import uuid4
+
+        from branespace.app.runtime.custody.application_guard import ApplicationUpdateIntent
+
+        for platform, owners in (("darwin", {"homebrew"}), ("linux", {"apt", "dnf"})):
+            for owner in {"direct", "homebrew", "apt", "dnf"}:
+                with self.subTest(platform=platform, owner=owner), patch("sys.platform", platform):
+                    arguments = (self.app, owner, str(uuid4()), "a" * 64, "a" * 64, "b" * 64)
+                    if owner in owners:
+                        self.assertTrue(ApplicationUpdateIntent(*arguments).package_owned)
+                    else:
+                        with self.assertRaisesRegex(
+                            DesktopServiceError, "invalid_application_update"
+                        ):
+                            ApplicationUpdateIntent(*arguments)
 
     @unittest.skipUnless(sys.platform == "linux", "Native Linux tree publication")
     def test_linux_copy_and_exchange_preserve_both_exact_trees(self):
@@ -133,6 +153,67 @@ class LocalBundleTests(unittest.TestCase):
         bundles.swap(self.app, target)
         self.assertEqual(bundles.fingerprint(self.app), candidate)
         self.assertEqual(bundles.fingerprint(target), original)
+
+
+@unittest.skipUnless(sys.platform == "darwin" and os.getuid() != 0, "ordinary macOS native peer")
+class PackageOwnerPeerTests(NativeApplicationGuardFixture, unittest.TestCase):
+    def test_package_guard_does_not_grant_replacement_authority_to_an_ordinary_owner(self):
+        for mode in ("begin", "resume"):
+            raw = self.request_bytes(owner="homebrew", mode=mode)
+            result = subprocess.run(
+                [str(self.guard), "--branespace-application-guard", str(len(raw))],
+                input=raw,
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertEqual((result.returncode, result.stdout), (126, b""))
+            self.assertIn(b"installation owner", result.stderr)
+            self.assertFalse(self.marker.exists())
+
+    def test_unprivileged_requests_cannot_load_package_update_python(self):
+        marker = self.root / "unexpected-python"
+        runtime = self.resources / "runtime/bin/python3.14"
+        runtime.write_text("#!/bin/sh\nprintf called > " + shlex.quote(str(marker)) + "\n")
+        for role in ("update", "repair"):
+            option = "--branespace-package-owner-" + role
+            for name in ("BranespaceCLI", "Branespace"):
+                for extra in ([], ["unexpected"]):
+                    arguments = [str(self.binaries / name), option, *extra]
+                    with self.subTest(arguments=arguments):
+                        result = subprocess.run(
+                            arguments, input=b"", capture_output=True, timeout=5
+                        )
+                        self.assertNotEqual(result.returncode, 0)
+                        parent, child = socket.socketpair()
+                        with parent, child:
+                            result = subprocess.run(
+                                arguments,
+                                stdin=child,
+                                stdout=child,
+                                stderr=subprocess.PIPE,
+                                timeout=5,
+                            )
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(marker.exists())
+
+    def test_python_entry_independently_refuses_an_ordinary_socket_parent(self):
+        source = Path(__file__).resolve().parents[4]
+        script = (
+            f"import sys;sys.path.insert(0,{str(source)!r});"
+            "from branespace.app.runtime.custody.direct_update import _package_owner_update_main;"
+            "sys.argv=['fixture','--package-owner-update',sys.argv[1]];"
+            "raise SystemExit(_package_owner_update_main())"
+        )
+        parent, child = socket.socketpair()
+        with parent, child:
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", script, str(self.app)],
+                stdin=child,
+                stdout=child,
+                stderr=subprocess.PIPE,
+                timeout=10,
+            )
+        self.assertEqual((result.returncode, result.stderr), (1, b""))
 
 
 if __name__ == "__main__":

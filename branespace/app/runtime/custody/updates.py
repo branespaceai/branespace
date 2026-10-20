@@ -444,39 +444,18 @@ def _owner_retirement_session(stream, application):
 
 
 def _package_owner_retirement_main():
-    import socket
-    import stat
-    import struct
     import sys
+
+    from .direct_update import _package_owner_stream
 
     try:
         if (
             sys.platform != "linux"
             or len(sys.argv) != 3
             or sys.argv[1] != "--package-owner-retirement"
-            or os.getuid() == 0
-            or os.getuid() != os.geteuid()
-            or os.getgid() != os.getegid()
         ):
             return 1
-        before, after = os.fstat(0), os.fstat(1)
-        if not stat.S_ISSOCK(before.st_mode) or (before.st_dev, before.st_ino) != (
-            after.st_dev,
-            after.st_ino,
-        ):
-            return 1
-        with socket.socket(fileno=os.dup(0)) as stream:
-            pid, uid, _ = struct.unpack(
-                "3i", stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
-            )
-            if (
-                stream.family != socket.AF_UNIX
-                or stream.type != socket.SOCK_STREAM
-                or uid != 0
-                or pid <= 1
-                or pid != os.getppid()
-            ):
-                return 1
+        with _package_owner_stream() as stream:
             return _owner_retirement_session(stream, Path(sys.argv[2]))
     except Exception:
         return 1

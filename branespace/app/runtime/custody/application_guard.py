@@ -65,7 +65,7 @@ class ApplicationUpdateIntent:
                 and str(UUID(self.update_id)) == self.update_id
                 # Native package reinstall still owns a real file transaction.
                 # Direct exchange recovery distinguishes its two bundle digests.
-                and (self.owner in {"apt", "dnf"} or self.previous_sha256 != self.candidate_sha256)
+                and (self.package_owned or self.previous_sha256 != self.candidate_sha256)
                 and all(
                     type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value)
                     for value in (
@@ -80,6 +80,10 @@ class ApplicationUpdateIntent:
             valid = False
         if not valid:
             raise DesktopServiceError("invalid_application_update")
+
+    @property
+    def package_owned(self) -> bool:
+        return self.owner in {"homebrew", "apt", "dnf"}
 
     def payload(self):
         return {

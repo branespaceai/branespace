@@ -1,6 +1,10 @@
 /* Bounded native root-to-user update sessions. Root exchanges only public
  * coordinates and closed states; all private work occurs after UID drop. */
+#if defined(__linux__)
 #define _GNU_SOURCE
+#elif !defined(__APPLE__)
+#error "Package owner sessions require an admitted native platform"
+#endif
 #include "owner_update.h"
 #include "../linux/fingerprint.h"
 #include "../linux/sha256.h"
@@ -8,7 +12,14 @@
 #include "../native/application_guard.h"
 #include <errno.h>
 #include <fcntl.h>
+#if defined(__linux__)
 #include <linux/capability.h>
+#include <sys/syscall.h>
+#elif defined(__APPLE__)
+#include <libproc.h>
+#include <sys/proc_info.h>
+#include <sys/un.h>
+#endif
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -17,7 +28,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -48,28 +58,67 @@ static int identifier(const char *text) {
 
 static int child_custody(void) {
     struct sigaction action;
+    if (getuid() != 0 || geteuid() != 0 || getgid() != getegid() ||
+        sigaction(SIGCHLD, NULL, &action) || action.sa_handler != SIG_DFL ||
+        (action.sa_flags & SA_NOCLDWAIT)) return 0;
+#if defined(__linux__)
     struct __user_cap_header_struct header = {.version = _LINUX_CAPABILITY_VERSION_3, .pid = 0};
     struct __user_cap_data_struct data[2] = {{0}};
-    return getuid() == 0 && geteuid() == 0 && getgid() == getegid() &&
-        !sigaction(SIGCHLD, NULL, &action) && action.sa_handler == SIG_DFL &&
-        !(action.sa_flags & SA_NOCLDWAIT) && !syscall(SYS_capget, &header, data) &&
+    return !syscall(SYS_capget, &header, data) &&
         (data[0].effective & (1U << CAP_KILL));
+#else
+    struct proc_taskinfo task = {0};
+    return proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &task, sizeof(task)) == sizeof(task) &&
+        task.pti_threadnum == 1;
+#endif
 }
 
 int branespace_owner_update_peer(void) {
-    struct ucred peer;
     struct stat input, output;
-    int domain = 0, type = 0;
-    socklen_t peer_size = sizeof(peer), value_size = sizeof(domain);
+    struct sockaddr_storage address;
+    int type = 0;
+    socklen_t address_size = sizeof(address), value_size = sizeof(type);
     if (getuid() == 0 || getuid() != geteuid() || getgid() != getegid() ||
         fstat(STDIN_FILENO, &input) || fstat(STDOUT_FILENO, &output) ||
         !S_ISSOCK(input.st_mode) || input.st_dev != output.st_dev || input.st_ino != output.st_ino ||
-        getsockopt(STDIN_FILENO, SOL_SOCKET, SO_DOMAIN, &domain, &value_size) || domain != AF_UNIX)
+        getsockname(STDIN_FILENO, (struct sockaddr *)&address, &address_size) || address.ss_family != AF_UNIX ||
+        getsockopt(STDIN_FILENO, SOL_SOCKET, SO_TYPE, &type, &value_size) ||
+        value_size != sizeof(type) || type != SOCK_STREAM)
         return 0;
-    value_size = sizeof(type);
-    return !getsockopt(STDIN_FILENO, SOL_SOCKET, SO_TYPE, &type, &value_size) && type == SOCK_STREAM &&
-        !getsockopt(STDIN_FILENO, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) &&
+#if defined(__linux__)
+    struct ucred peer;
+    socklen_t peer_size = sizeof(peer);
+    return !getsockopt(STDIN_FILENO, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) &&
         peer_size == sizeof(peer) && peer.uid == 0 && peer.pid > 1 && peer.pid == getppid();
+#else
+    uid_t uid;
+    gid_t gid;
+    pid_t pid = 0;
+    socklen_t pid_size = sizeof(pid);
+    return !getpeereid(STDIN_FILENO, &uid, &gid) && uid == 0 &&
+        !getsockopt(STDIN_FILENO, SOL_LOCAL, LOCAL_PEERPID, &pid, &pid_size) &&
+        pid_size == sizeof(pid) && pid > 1 && pid == getppid();
+#endif
+}
+
+static int owner_pair(int pair[2]) {
+#if defined(__linux__)
+    return socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair);
+#else
+    /* child_custody has already established this native parent is single-threaded. */
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
+    return fcntl(pair[0], F_SETFD, FD_CLOEXEC) || fcntl(pair[1], F_SETFD, FD_CLOEXEC) ? -1 : 0;
+#endif
+}
+
+static int owner_command(char *destination, size_t size, const char *application) {
+    return snprintf(destination, size,
+#if defined(__APPLE__)
+        "%s/Contents/MacOS/BranespaceCLI",
+#else
+        "%s/bin/branespace",
+#endif
+        application);
 }
 
 static int transfer(int socket, void *raw, size_t size, int writing, long long deadline) {
@@ -146,7 +195,12 @@ void branespace_owner_update_close(struct brane_owner_update *session) {
 int branespace_package_update_intent(const struct brane_package_update *update,
     const struct brane_consumer_snapshot *inventory, char intent[4096]) {
     if (!update || !inventory || !intent || !update->application || !update->candidate || !update->owner ||
-        (strcmp(update->owner, "apt") && strcmp(update->owner, "dnf")) || !identifier(update->update_id) ||
+#if defined(__APPLE__)
+        strcmp(update->owner, "homebrew") ||
+#else
+        (strcmp(update->owner, "apt") && strcmp(update->owner, "dnf")) ||
+#endif
+        !identifier(update->update_id) ||
         !hex(update->previous_sha256, 64) || !hex(update->candidate_sha256, 64) ||
         !hex(inventory->sha256, 64)) return 0;
     size_t a = strnlen(update->application, PATH_MAX), b = strnlen(update->candidate, PATH_MAX);
@@ -178,8 +232,8 @@ static int owner_start(const struct brane_package_update *update,
     for (size_t i = 0; i < inventory->count; i++) if (inventory->records[i].uid == uid) owned++;
     if (!owned || owned > 64) return 0;
     char executable[PATH_MAX], installed[PATH_MAX], digest[65];
-    int length = snprintf(executable, sizeof(executable), "%s/bin/branespace", update->candidate);
-    int installed_length = snprintf(installed, sizeof(installed), "%s/bin/branespace", update->application);
+    int length = owner_command(executable, sizeof(executable), update->candidate);
+    int installed_length = owner_command(installed, sizeof(installed), update->application);
     if (length <= 0 || (size_t)length >= sizeof(executable) || installed_length <= 0 ||
         (size_t)installed_length >= sizeof(installed)) return 0;
     /* The installer runs outside both trees; these are inert-byte leases, not
@@ -208,7 +262,7 @@ static int owner_start(const struct brane_package_update *update,
     brane_sha256_init(&hash); brane_sha256_update(&hash, request, size); brane_sha256_hex(&hash, session->digest);
     strcpy(session->candidate, update->candidate);
     strcpy(session->candidate_sha256, update->candidate_sha256);
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) goto done;
+    if (owner_pair(pair)) goto done;
     pid_t parent = getpid();
     session->process = fork();
     if (session->process == 0)
@@ -256,7 +310,7 @@ int branespace_owner_retirement_start(const char *application, const char *opera
         !inventory || !inventory->count || inventory->count > BRANE_CONSUMER_LIMIT ||
         !branespace_consumer_registry_current(inventory)) return 0;
     char executable[PATH_MAX], observed[65];
-    int length = snprintf(executable, sizeof(executable), "%s/bin/branespace", application);
+    int length = owner_command(executable, sizeof(executable), application);
     if (length <= 0 || (size_t)length >= sizeof(executable) || strlen(application) >= PATH_MAX) return 0;
     session->installed_lease = branespace_candidate_application_lease(executable, application);
     int success = 0, pair[2] = {-1, -1};
@@ -278,7 +332,7 @@ int branespace_owner_retirement_start(const char *application, const char *opera
     if (!owned) goto done;
     brane_sha256 hash;
     brane_sha256_init(&hash); brane_sha256_update(&hash, request, size); brane_sha256_hex(&hash, session->digest);
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) goto done;
+    if (owner_pair(pair)) goto done;
     pid_t parent = getpid();
     session->process = fork();
     if (session->process == 0)

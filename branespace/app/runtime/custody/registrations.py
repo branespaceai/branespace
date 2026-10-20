@@ -460,11 +460,13 @@ class RegistrationSnapshot:
 
         self.require_current()
         if (
-            sys.platform != "linux"
-            or self._anchor.platform != "linux"
+            sys.platform not in {"darwin", "linux"}
+            or self._anchor.platform != sys.platform
             or os.getuid() == 0
+            or os.getuid() != os.geteuid()
+            or os.getgid() != os.getegid()
             or type(intent) is not ApplicationUpdateIntent
-            or intent.owner not in {"apt", "dnf"}
+            or not intent.package_owned
             or intent.application != self._application
             or self._application.lstat().st_uid != 0
             or type(records) is not tuple
@@ -504,7 +506,10 @@ class RegistrationSnapshot:
         expected = []
         for consumer in self.consumers:
             shared = SharedPackageRegistration.for_selection(consumer.paths, consumer.selection)
-            if shared is None or shared._command != self._application / "bin/branespace":
+            relative = (
+                "bin/branespace" if sys.platform == "linux" else "Contents/MacOS/BranespaceCLI"
+            )
+            if shared is None or shared._command != self._application / relative:
                 raise DesktopServiceError("registration_changed")
             expected.append(shared._record("active"))
         if (

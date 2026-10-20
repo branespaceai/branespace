@@ -10,7 +10,7 @@
 struct brane_package_update {
     const char *application;
     const char *candidate;
-    const char *owner; /* apt or dnf */
+    const char *owner; /* homebrew on macOS; apt or dnf on Linux */
     const char *update_id;
     const char *previous_sha256;
     const char *candidate_sha256;

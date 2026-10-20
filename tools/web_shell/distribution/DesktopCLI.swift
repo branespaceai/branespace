@@ -280,7 +280,8 @@ func nativeResumeIntent(_ value: Any?, _ held: [String: Any]) -> (String, String
           let owner = intent["owner"] as? String, ["direct", "homebrew"].contains(owner),
           intent["update_id"] as? String == held["update_id"] as? String,
           let previous = nativeDigest(intent["previous_sha256"]),
-          let candidate = nativeDigest(intent["candidate_sha256"]), previous != candidate,
+          let candidate = nativeDigest(intent["candidate_sha256"]),
+          (owner == "homebrew" || previous != candidate),
           nativeDigest(intent["registrations_sha256"]) != nil,
           let raw = nativeJSON(intent), raw.count <= 4096,
           bundleHex(SHA256.hash(data: raw)) == held["selection_digest"] as? String else { return nil }
@@ -534,7 +535,8 @@ func nativeApplicationGuard() -> Never {
           let owner = request["owner"] as? String, ["direct", "homebrew"].contains(owner),
           let update = nativeUUID(request["update_id"]),
           let previous = nativeDigest(request["previous_sha256"]),
-          let candidate = nativeDigest(request["candidate_sha256"]), previous != candidate,
+          let candidate = nativeDigest(request["candidate_sha256"]),
+          (owner == "homebrew" || previous != candidate),
           nativeDigest(request["registrations_sha256"]) != nil,
           branespace_validate_package_guard_image() == 1 else {
         fail("Application update guard request could not be admitted.")
@@ -545,6 +547,17 @@ func nativeApplicationGuard() -> Never {
     guard let payload = nativeJSON(intent), payload.count <= 4096 else {
         fail("Application update intent is invalid.")
     }
+    let package = owner == "homebrew"
+    var parentInfo = stat(), installedInfo = stat()
+    let parent = (application as NSString).deletingLastPathComponent
+    guard !(getuid() == 0 && !package),
+          !package || (lstat(parent, &parentInfo) == 0 &&
+                       parentInfo.st_mode & S_IFMT == S_IFDIR && parentInfo.st_uid == 0) else {
+        fail("Application update guard requires its installation owner.")
+    }
+    let ownerMatches = !package || (lstat(application, &installedInfo) == 0 &&
+        installedInfo.st_mode & S_IFMT == S_IFDIR && installedInfo.st_uid == 0 &&
+        installedInfo.st_mode & 0o022 == 0)
     let respond = { (state: String) in
         let response: [String: Any] = ["schema": "branespace.application_guard_result.v1",
                                       "update_id": update, "state": state, "resumed": mode == "resume"]
@@ -562,10 +575,15 @@ func nativeApplicationGuard() -> Never {
     }
     // Read back a lost completion acknowledgement. This neither repeats a
     // replacement nor clears a pending update, including a later update.
-    if mode == "resume", completed(),
+    if mode == "resume", ownerMatches, completed(),
        let observed = try? nativeBundleFingerprint(application), observed == candidate, completed() {
         respond("completed")
         exit(0)
+    }
+    // An ordinary account can read exact package completion, but cannot acquire
+    // the installer's file hold, clear a pending hold or publish its receipt.
+    guard !package || getuid() == 0 else {
+        fail("Application update guard requires its installation owner.")
     }
     var retained = [Int32](repeating: -1, count: 4)
     let result = application.withCString { path in
@@ -688,13 +706,24 @@ if CommandLine.arguments.dropFirst().first == "--branespace-service-resume" {
 }
 let preflightingOwner = CommandLine.arguments.dropFirst().first == "--branespace-package-owner-preflight"
 let inspectingOwner = preflightingOwner || CommandLine.arguments.dropFirst().first == "--branespace-package-owner-inspect"
+let repairingOwner = CommandLine.arguments.dropFirst().first == "--branespace-package-owner-repair"
+let updatingOwner = repairingOwner || CommandLine.arguments.dropFirst().first == "--branespace-package-owner-update"
+if updatingOwner {
+    guard components.last == "BranespaceCLI", CommandLine.argc == 2,
+          branespace_owner_update_peer() == 1 else {
+        fail("Package update requires its native installation owner.")
+    }
+}
 if inspectingOwner {
     guard components.last == "BranespaceCLI", CommandLine.argc == 2,
           getuid() != 0, getuid() == geteuid(), getgid() == getegid() else {
         fail("Package owner inspection requires an ordinary account.")
     }
 }
-let arguments = inspectingOwner
+let arguments = updatingOwner
+    ? [python, "-I", "-B", "-m", "branespace.app.runtime.custody.direct_update",
+       repairingOwner ? "--package-owner-repair" : "--package-owner-update", application]
+    : inspectingOwner
     ? [python, "-I", "-B", "-m", "branespace.app.runtime.custody.registrations",
        preflightingOwner ? "--package-owner-preflight" : "--package-owner-inspect", application]
     : [python, "-I", "-B", "-m", "branespace"] + CommandLine.arguments.dropFirst()

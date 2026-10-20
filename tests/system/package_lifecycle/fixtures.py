@@ -79,9 +79,16 @@ class NativePackageFixture(unittest.TestCase):
 
     @staticmethod
     def as_user(uid):
+        import pwd
+
+        try:
+            gid = pwd.getpwuid(uid).pw_gid if sys.platform == "darwin" else uid
+        except KeyError:
+            gid = uid  # Deliberately absent identity in public-inventory fixtures.
+
         def enter():
             os.setgroups([])
-            os.setgid(uid)
+            os.setgid(gid)
             os.setuid(uid)
 
         return enter

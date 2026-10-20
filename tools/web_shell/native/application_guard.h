@@ -12,7 +12,7 @@ int branespace_application_update_guard_current(const char *application, const v
  * after verified native removal with retired consumers and absent application.
  * The distinct intent schema binds which operation the receipt establishes.
  * The receipt describes application custody, not database/release qualification.
- * Linux root package completion is a root-owned read-only public receipt of
+ * macOS/Linux root package completion is a root-owned read-only public receipt of
  * these content-free coordinates; pending intents remain private to the owner. */
 int branespace_application_update_complete(const char *application, const char *update,
                                            const void *intent, size_t length,

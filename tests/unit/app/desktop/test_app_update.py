@@ -16,6 +16,80 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopAppUpdateTests(unittest.TestCase):
+    def test_package_update_session_uses_the_platform_resources(self):
+        import hashlib
+
+        from branespace.app.runtime.custody import direct_update
+
+        for platform in ("darwin", "linux"):
+            paths, selected = prepared(self, platform=platform)
+            candidate = paths.user_home / "Candidate.app"
+            raw = b"public fixture request"
+            digest = hashlib.sha256(raw).hexdigest().encode()
+            intent, records, stream = Mock(), (b"public fixture record",), Mock()
+            with (
+                self.subTest(platform=platform),
+                patch.object(direct_update.sys, "platform", platform),
+                patch.object(
+                    direct_update, "_owner_frame", side_effect=[raw, b"cancel\n" + digest + b"\n"]
+                ),
+                patch.object(
+                    direct_update, "_owner_request", return_value=(paths, intent, records)
+                ),
+                patch.object(application, "app_spec", return_value=selected.spec) as app_spec,
+                patch.object(direct_update, "package_owner_update") as participant,
+            ):
+                self.assertEqual(direct_update._owner_update_session(stream, candidate), 0)
+                app_spec.assert_called_once_with(
+                    candidate / "Contents/Resources" if platform == "darwin" else candidate,
+                    paths.home,
+                )
+                participant.assert_called_once_with(paths, selected.spec, intent, records)
+                participant.return_value.__enter__.return_value.cancel.assert_called_once_with()
+
+    def test_darwin_owner_peer_requires_exact_kernel_credentials_and_parent(self):
+        import socket
+        import stat
+        import struct
+
+        from branespace.app.runtime.custody import direct_update
+
+        for size, version, uid, pid in (
+            (76, 0, 0, 120),
+            (72, 0, 0, 120),
+            (76, 1, 0, 120),
+            (76, 0, 501, 120),
+            (76, 0, 0, 1),
+            (76, 0, 0, 119),
+        ):
+            stream = Mock(family=socket.AF_UNIX, type=socket.SOCK_STREAM)
+            stream.getsockopt.side_effect = [
+                (struct.pack("=II", version, uid) + bytes(68))[:size],
+                struct.pack("=i", pid),
+            ]
+            metadata = Mock(st_mode=stat.S_IFSOCK, st_dev=1, st_ino=2)
+            with (
+                self.subTest(size=size, version=version, uid=uid, pid=pid),
+                patch.object(direct_update.sys, "platform", "darwin"),
+                patch.object(direct_update.os, "getuid", return_value=501),
+                patch.object(direct_update.os, "geteuid", return_value=501),
+                patch.object(direct_update.os, "getppid", return_value=120),
+                patch.object(direct_update.os, "fstat", return_value=metadata),
+                patch.object(direct_update.os, "dup", return_value=42),
+                patch.object(direct_update.socket, "LOCAL_PEERCRED", 1, create=True),
+                patch.object(direct_update.socket, "socket") as factory,
+            ):
+                factory.return_value.__enter__.return_value = stream
+                if (size, version, uid, pid) == (76, 0, 0, 120):
+                    with direct_update._package_owner_stream() as actual:
+                        self.assertIs(actual, stream)
+                else:
+                    with (
+                        self.assertRaisesRegex(DesktopServiceError, "invalid_application_update"),
+                        direct_update._package_owner_stream(),
+                    ):
+                        self.fail("An invalid peer was admitted")
+
     def test_package_candidate_preflight_uses_platform_resources_and_retains_exact_inventory(self):
         import hashlib
 

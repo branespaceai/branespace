@@ -543,7 +543,7 @@ def package_owner_update(anchor, candidate_spec, intent, records):
     """
     if (
         type(intent) is not ApplicationUpdateIntent
-        or intent.owner not in {"apt", "dnf"}
+        or not intent.package_owned
         or type(records) is not tuple
         or not 1 <= len(records) <= 4096
         or any(type(raw) is not bytes or not 0 < len(raw) < 512 for raw in records)
@@ -557,9 +557,9 @@ def package_owner_update(anchor, candidate_spec, intent, records):
         snapshot.require_package_intent(intent, records)
         if plans is None:
             raise DesktopServiceError("update_selection_changed")
-        inspected = _Inspection(
-            intent, *plans, candidate_spec.compatibility_record_path.parent.parent
-        )
+        resources = candidate_spec.compatibility_record_path.parent.parent
+        worker = resources if anchor.platform == "linux" else resources.parent.parent
+        inspected = _Inspection(intent, *plans, worker)
         participant = _PackageOwnerUpdate(anchor, snapshot, inspected, records)
         try:
             yield participant
@@ -610,7 +610,7 @@ def _owner_request(raw, *, repair=False):
         raise DesktopServiceError("invalid_application_update")
     value["application"] = Path(value["application"])
     intent = ApplicationUpdateIntent(**value)
-    if intent.owner not in {"apt", "dnf"} or _canonical(intent.payload()) != encoded:
+    if not intent.package_owned or _canonical(intent.payload()) != encoded:
         raise DesktopServiceError("invalid_application_update")
     lines = body.split(b"\n")
     if lines[-1] or (len(lines) - 1) % 7 or not 1 <= (len(lines) - 1) // 7 <= 4096:
@@ -636,7 +636,7 @@ def _owner_update_session(stream, candidate, *, repair=False):
 
             factory = package_owner_repair
         with factory(
-            anchor, application.app_spec(candidate, anchor.home), intent, records
+            anchor, application.app_spec(_resources(candidate), anchor.home), intent, records
         ) as participant:
             _owner_reply(stream, "stopped" if repair else "inspected", digest)
             while True:
@@ -672,35 +672,49 @@ def _owner_update_session(stream, candidate, *, repair=False):
         return 1
 
 
-def _package_owner_update_main():
-    try:
-        if (
-            sys.platform != "linux"
-            or len(sys.argv) != 3
-            or sys.argv[1] not in {"--package-owner-update", "--package-owner-repair"}
-            or os.getuid() == 0
-            or os.getuid() != os.geteuid()
-            or os.getgid() != os.getegid()
-        ):
-            return 1
-        before, after = os.fstat(0), os.fstat(1)
-        if not stat.S_ISSOCK(before.st_mode) or (before.st_dev, before.st_ino) != (
-            after.st_dev,
-            after.st_ino,
-        ):
-            return 1
-        with socket.socket(fileno=os.dup(0)) as stream:
+@contextmanager
+def _package_owner_stream():
+    if (
+        sys.platform not in {"darwin", "linux"}
+        or os.getuid() == 0
+        or os.getuid() != os.geteuid()
+        or os.getgid() != os.getegid()
+    ):
+        raise DesktopServiceError("desktop_user_required")
+    before, after = os.fstat(0), os.fstat(1)
+    if not stat.S_ISSOCK(before.st_mode) or (before.st_dev, before.st_ino) != (
+        after.st_dev,
+        after.st_ino,
+    ):
+        raise DesktopServiceError("invalid_application_update")
+    with socket.socket(fileno=os.dup(0)) as stream:
+        if stream.family != socket.AF_UNIX or stream.type != socket.SOCK_STREAM:
+            raise DesktopServiceError("invalid_application_update")
+        if sys.platform == "linux":
             pid, uid, _ = struct.unpack(
                 "3i", stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
             )
-            if (
-                stream.family != socket.AF_UNIX
-                or stream.type != socket.SOCK_STREAM
-                or uid != 0
-                or pid <= 1
-                or pid != os.getppid()
-            ):
-                return 1
+        else:
+            # Darwin's xucred v0 is 76 bytes. Python exposes LOCAL_PEERCRED,
+            # but not the SDK's SOL_LOCAL (0) and LOCAL_PEERPID (2) constants.
+            credentials = stream.getsockopt(0, socket.LOCAL_PEERCRED, 76)
+            if len(credentials) != 76 or struct.unpack_from("=I", credentials)[0] != 0:
+                raise DesktopServiceError("invalid_application_update")
+            uid = struct.unpack_from("=I", credentials, 4)[0]
+            (pid,) = struct.unpack("=i", stream.getsockopt(0, 2, 4))
+        if uid != 0 or pid <= 1 or pid != os.getppid():
+            raise DesktopServiceError("invalid_application_update")
+        yield stream
+
+
+def _package_owner_update_main():
+    try:
+        if len(sys.argv) != 3 or sys.argv[1] not in {
+            "--package-owner-update",
+            "--package-owner-repair",
+        }:
+            return 1
+        with _package_owner_stream() as stream:
             return _owner_update_session(
                 stream, Path(sys.argv[2]), repair=sys.argv[1] == "--package-owner-repair"
             )
