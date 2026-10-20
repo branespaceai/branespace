@@ -2,6 +2,7 @@
 // is bounded by the original manager's pidfd, not a PID file or a daemon service.
 #include "bridge.hpp"
 #include "../package_linux/manager_session.hpp"
+#include "../package_retirement/apt.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <climits>
@@ -272,13 +273,25 @@ void bind_listener(int listener, int directory, const sockaddr_un &endpoint, boo
 
 void serve(int &ready, char &failure_phase, pid_t manager, int manager_fd, const struct stat &manager_image, const fs::path &application,
     const fs::path &candidate, const std::string &id, const std::string &sha256,
-    const std::optional<package_linux::PendingPackageUpdate> &pending) {
-    if (pending) {
+    const std::optional<package_linux::PendingPackageUpdate> &pending, const std::optional<RemovedPackage> &removing) {
+    if (removing) {
+        failure_phase = 'D';
+        RemovalSession::prepare_directory(application);
+    }
+    if (pending || removing) {
         failure_phase = 'W';
         await_previous_bridge(candidate, manager_fd);
     }
     failure_phase = pending ? 'R' : 'P';
-    auto session = pending ? ManagerSession::restore(application, *pending, "apt") :
+    struct Session {
+        std::unique_ptr<ManagerSession> update;
+        std::unique_ptr<RemovalSession> removal;
+        void inspect_hold() { if (removal) removal->inspect_hold(); else update->inspect_hold(); }
+        void complete() { if (removal) removal->complete(); else update->complete(); }
+        void close() { update.reset(); removal.reset(); }
+    } session;
+    if (removing) session.removal = std::make_unique<RemovalSession>(application, *removing, id);
+    else session.update = pending ? ManagerSession::restore(application, *pending, "apt") :
         ManagerSession::prepare(application, candidate, "apt", id, sha256);
     require(alive(manager_fd), "APT manager exited during preparation");
     failure_phase = 'D';
@@ -287,18 +300,18 @@ void serve(int &ready, char &failure_phase, pid_t manager, int manager_fd, const
     auto endpoint = address(directory.value);
     failure_phase = 'S';
     require(listener.value >= 3, "APT update listener is unavailable");
-    bind_listener(listener.value, directory.value, endpoint, pending.has_value());
+    bind_listener(listener.value, directory.value, endpoint, pending.has_value() || removing.has_value());
     require(!fchmodat(directory.value, "apt.sock", 0600, 0) && !listen(listener.value, 4),
         "APT update rendezvous is unavailable");
     struct SocketEntry {
         int directory;
-        std::unique_ptr<ManagerSession> &session;
-        ~SocketEntry() { session.reset(); unlinkat(directory, "apt.sock", 0); }
+        Session &session;
+        ~SocketEntry() { session.close(); unlinkat(directory, "apt.sock", 0); }
     } entry{directory.value, session};
     // No immutable receipt claims readiness: this live session and all its
     // owner handles remain present throughout unpack/configure.
     failure_phase = 'H';
-    session->inspect_hold();
+    session.inspect_hold();
     char accepted = '1';
     transfer(ready, &accepted, 1, true, milliseconds() + 10000);
     close(ready); ready = -1;
@@ -306,7 +319,7 @@ void serve(int &ready, char &failure_phase, pid_t manager, int manager_fd, const
     while (alive(manager_fd)) {
         long long now = milliseconds();
         if (now >= next_inspection) {
-            session->inspect_hold();
+            session.inspect_hold();
             next_inspection = milliseconds() + 20000;
         }
         pollfd events[]{{manager_fd, POLLIN, 0}, {listener.value, POLLIN, 0}};
@@ -338,7 +351,7 @@ void serve(int &ready, char &failure_phase, pid_t manager, int manager_fd, const
             }
         } catch (const std::exception &) { /* Invalid/disconnected peers grant no phase. */ }
         if (!admitted) continue;
-        session->complete();  // Never resend after any uncertain outcome.
+        session.complete();  // Never resend after any uncertain outcome.
         char completed[] = "completed\n";
         transfer(peer.value, completed, sizeof(completed) - 1, true, milliseconds() + 10000);
         return;
@@ -347,7 +360,8 @@ void serve(int &ready, char &failure_phase, pid_t manager, int manager_fd, const
 
 void begin(const fs::path &application, const fs::path &candidate,
     const std::string &id, const std::string &sha256,
-    const std::optional<package_linux::PendingPackageUpdate> &pending) {
+    const std::optional<package_linux::PendingPackageUpdate> &pending,
+    const std::optional<RemovedPackage> &removing = {}) {
     root();
     struct sigaction disposition{};
     require(!sigaction(SIGCHLD, nullptr, &disposition) && disposition.sa_handler == SIG_DFL &&
@@ -368,7 +382,7 @@ void begin(const fs::path &application, const fs::path &candidate,
         char failure_phase = 'I';
         try {
             isolated_child(child.value, manager_fd.value);
-            serve(ready, failure_phase, manager, manager_fd.value, manager_image, application, candidate, id, sha256, pending);
+            serve(ready, failure_phase, manager, manager_fd.value, manager_image, application, candidate, id, sha256, pending, removing);
             _exit(0);
         } catch (const std::exception &) {
             // A fixed phase code preserves actionable failure evidence without
@@ -411,6 +425,15 @@ void prepare(const fs::path &application, const fs::path &candidate,
 
 void restore(const fs::path &application, const package_linux::PendingPackageUpdate &pending) {
     begin(application, pending.candidate, pending.update_id, pending.candidate_sha256, pending);
+}
+
+void prepare_removal(const fs::path &application, const RemovedPackage &package, const std::string &operation) {
+    begin(application, RemovalSession::control_target(application), operation, {}, {}, package);
+}
+
+void complete_removal(const fs::path &application) {
+    const auto target = RemovalSession::control_target(application);
+    if (owns(target)) complete(target);
 }
 
 bool owns(const fs::path &candidate) {

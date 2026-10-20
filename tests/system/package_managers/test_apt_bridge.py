@@ -27,23 +27,15 @@ from ..package_lifecycle import test_package_update as native_update
 class AptBridgeTests(native_update.PackageTransactionFixture):
     @classmethod
     def setUpClass(cls):
+        from tools.web_shell.package_apt.build import native_objects
+
         super().setUpClass()
         source = Path(__file__).resolve().parents[3]
         build = cls.binary.parents[2]
-        fingerprint = build / "fingerprint.o"
+        objects = build / "apt-objects"
+        objects.mkdir(mode=0o700)
         cls.bridge = build / "apt-bridge"
-        for arguments in (
-            [
-                "/usr/bin/cc",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-std=c11",
-                "-c",
-                str(source / "tools/web_shell/linux/fingerprint.c"),
-                "-o",
-                str(fingerprint),
-            ],
+        result = subprocess.run(
             [
                 "/usr/bin/g++",
                 "-Wall",
@@ -52,15 +44,19 @@ class AptBridgeTests(native_update.PackageTransactionFixture):
                 "-std=c++20",
                 str(Path(__file__).with_name("apt_bridge_fixture.cpp")),
                 str(source / "tools/web_shell/package_apt/bridge.cpp"),
+                str(source / "tools/web_shell/package_apt/installed.cpp"),
+                str(source / "tools/web_shell/package_retirement/apt.cpp"),
                 str(source / "tools/web_shell/package_linux/manager_session.cpp"),
-                str(fingerprint),
+                *native_objects(objects),
+                "-lapt-pkg",
                 "-o",
                 str(cls.bridge),
             ],
-        ):
-            result = subprocess.run(arguments, capture_output=True, timeout=30)
-            if result.returncode:
-                raise AssertionError(result.stderr.decode())
+            capture_output=True,
+            timeout=30,
+        )
+        if result.returncode:
+            raise AssertionError(result.stderr.decode())
 
     def run_command(self, *arguments, success=True):
         result = subprocess.run(

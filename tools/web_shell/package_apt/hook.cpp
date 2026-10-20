@@ -22,6 +22,7 @@ namespace apt = branespace::package_apt;
 const std::string package_name{BRANE_PACKAGE_NAME};
 const fs::path application = fs::path("/opt") / package_name;
 const fs::path candidates = fs::path("/var/lib") / package_name / "package-candidates";
+bool removing = false;
 
 void directory(const fs::path &path, bool create = false) {
     if (create) {
@@ -53,7 +54,7 @@ std::string identifier() {
     return result;
 }
 
-void ordinary_transaction(const apt::Transaction &selected) {
+void ordinary_transaction(const std::string &architecture) {
     std::error_code path_error;
     const auto dpkg = fs::canonical(_config->FindFile("Dir::Bin::dpkg"), path_error);
     require(_config->FindDir("Dir") == "/" && _config->Find("RootDir").empty() &&
@@ -66,16 +67,21 @@ void ordinary_transaction(const apt::Transaction &selected) {
         require(option == "--force-confdef" || option == "--force-confold" || option == "--force-confnew",
             "Branespace refuses dpkg options that change ordinary replacement or durability");
     utsname host{};
-    require(!uname(&host) && ((selected.candidate.architecture == "arm64" && std::string(host.machine) == "aarch64") ||
-        (selected.candidate.architecture == "amd64" && std::string(host.machine) == "x86_64")),
+    require(!uname(&host) && ((architecture == "arm64" && std::string(host.machine) == "aarch64") ||
+        (architecture == "amd64" && std::string(host.machine) == "x86_64")),
         "Branespace APT package architecture differs from this host");
 }
 
 void prepare() {
     const auto transaction = apt::read_transaction(std::cin, package_name);
     if (!transaction) return;
-    ordinary_transaction(*transaction);
-    const auto &selected = transaction->candidate;
+    std::visit([](const auto &package) { ordinary_transaction(package.architecture); }, transaction->package);
+    if (const auto removed = std::get_if<apt::RemovedPackage>(&transaction->package)) {
+        removing = true;
+        apt::prepare_removal(application, *removed, identifier());
+        return;
+    }
+    const auto &selected = std::get<apt::Candidate>(transaction->package);
     const auto marker = application.parent_path() / ("." + package_name + ".branespace-update-pending");
     bool initial = !fs::exists(fs::symlink_status(application)) && !fs::exists(fs::symlink_status(marker));
     if (initial) {
@@ -121,10 +127,14 @@ int main(int argc, char **argv) {
             "Branespace APT hooks require their native installation owner");
         if (std::string(argv[1]) == "pre") prepare();
         else if (std::string(argv[1]) == "post") complete();
+        else if (std::string(argv[1]) == "post-remove") {
+            removing = true;
+            apt::complete_removal(application);
+        }
         else throw std::runtime_error("Unsupported Branespace APT hook phase");
         return 0;
     } catch (const std::exception &error) {
-        std::cerr << "Branespace APT update stopped: ";
+        std::cerr << "Branespace APT operation stopped: ";
         if (dynamic_cast<const fs::filesystem_error *>(&error))
             std::cerr << "Required package filesystem evidence is unavailable\n";
         else std::cerr << error.what() << '\n';
@@ -132,7 +142,10 @@ int main(int argc, char **argv) {
         // or private instance diagnostics. A failed exchange is never replayed.
         const auto marker = application.parent_path() / ("." + package_name + ".branespace-update-pending");
         std::error_code ignored;
-        if (fs::exists(fs::symlink_status(marker, ignored)))
+        if (removing)
+            std::cerr << "Removal is incomplete. If the package remains installed, retry the same explicit apt-get remove. "
+                "Keep retained state for recovery if the package or its hook is already absent.\n";
+        else if (fs::exists(fs::symlink_status(marker, ignored)))
             std::cerr << "Retry the same explicit package version with apt-get install --reinstall. "
                 "Keep the retained update state for inspection if it still fails.\n";
         else if (argc == 2 && std::string(argv[1]) == "post")

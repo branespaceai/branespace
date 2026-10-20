@@ -13310,3 +13310,97 @@ retirement and lost-reply behavior. APT removal, guided partial-retirement and
 missing-hook recovery, and the remaining integrated platform workflows remain
 open. No live home, database, compatibility lock or final release artifact changed.
 This is disposable R&D; the five-part goal remains active.
+
+### R&D checkpoint: APT ordinary-account removal, 2026-10-20
+
+An ordinary `apt-get remove branespace-rd` now composes the same all-account
+retirement and terminal native guard exercised with DNF. The v3 hook parser
+accepts one exact removal action; mixed installation/removal, duplicate removal,
+unsupported architecture and ambiguous package coordinates are refused. All
+accounts prepare before any startup registration is retired. Private databases
+and physical files remain with their owners; root runs only native coordination.
+
+APT's package-owned hook disappears during dpkg removal. The existing transient
+bridge therefore captures its current native executable in a fixed root-private
+`/run/branespace-rd-apt-retirement/control/post` before contacting instance owners.
+The callback is streamed, made non-writable, retained by descriptor and removed
+only if its identity is unchanged. The original APT process remains bound by its
+pidfd; an unrelated root callback cannot complete the removal. The success-only
+post hook invokes this retained executable after dpkg removes the installed hook.
+It verifies native dpkg removal, absence of the fixed hook/configuration and
+application, unchanged empty consumer inventory and the original native file hold
+before publishing completion. Native query errors do not prove package absence.
+
+The first real two-account reproduction hit the former unconditional removal
+rejection. An initial implementation also exposed an overstrict shared-directory
+ancestry check on the new private callback directory; the corrected private
+ancestry check preserves root ownership and canonical-path checks. Two-account
+removal then passed in 19.119 seconds, preserving each account's SQLite and file
+hashes and removing its startup records.
+
+Adversarial review found a separate crash-cleanup problem: a stale retained
+callback could shadow the next update's installed handler. The regression
+reproduced a native APT success with the Branespace journal still held. The fixed
+dispatcher prefers the installed handler while it exists and uses the retained
+callback only after removal. The exact regression then passed along with normal
+removal, healthy reinstall and both protocol checks (five tests, 51.161 seconds).
+
+Other focused results:
+
+- Busy-second-account postponement, failed dpkg removal with explicit exact-intent
+  retry, and unrelated-root callback rejection: three tests, 39.697 seconds.
+- Partial private retirement, symlink/writable callback rejection before any
+  retirement, and preservation of unknown leftover application files: three
+  tests, 31.197 seconds. No failure manufactured a completion receipt.
+- Existing bridge custody and unrelated-peer regression: one test, 38.046 seconds.
+- DNF success and exact failed-removal retry after the shared guard change:
+  two tests, 4.977 seconds.
+- Ordinary-user native DEB construction and independent hook/dependency
+  inspection: one test, 6.541 seconds. Both existing update-ownership and Linux
+  repository-trust architecture checks also passed.
+
+Focused commands (each invocation uses the existing disposable offline runner):
+
+```text
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_removal_prepares_every_account_before_any_retirement \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_failed_dpkg_removal_retries_only_the_exact_original_hold \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_foreign_removal_callback_cannot_release_the_live_hold
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_partial_private_retirement_prevents_dpkg_removal \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_unsafe_retained_callback_is_refused_before_any_retirement \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_unowned_application_files_prevent_a_removal_completion_claim
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_stale_removal_callback_does_not_hide_successful_update \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_remove_retires_both_accounts_and_preserves_their_data \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_healthy_reinstall_keeps_the_same_release_and_both_private_instances \
+  tests.system.package_managers.test_apt_authentication.AptAuthenticationTests.test_protocol_requires_exact_matching_actions_and_canonical_configuration \
+  tests.system.package_managers.test_apt_authentication.AptAuthenticationTests.test_protocol_removal_requires_one_exact_installed_package
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_bridge.AptBridgeTests.test_custody_survives_hook_exit_and_unrelated_root_peer_cannot_complete
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_removal.DnfRemovalTests.test_empty_inventory_removal_completes_after_native_rpm_success \
+  tests.system.package_managers.test_dnf_removal.DnfRemovalTests.test_failed_rpm_removal_retries_the_exact_original_hold
+
+python3 /private/tmp/branespace-apt-authentication-20261020/run-unprivileged.py \
+  tests.unit.release.web_shell_delivery.test_linux_package.LinuxPackagePreparationTests.test_native_deb_includes_exact_hook_and_dependencies
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+Focused Ruff, formatting, structure and diff checks passed. Review covered stale
+callback dispatch, exact original removal retries, callback identity and lifetime,
+protected native status readback and preservation of uncertain completion.
+
+These tests use real native package managers and ordinary-account SQLite stores;
+release admission and loaded systemd state remain fixture substitutions. They do
+not qualify running-service package removal, reboot behavior or releases. Guided
+partial-retirement and missing-hook recovery remain open, alongside the remaining
+integrated platform workflows. No live home, compatibility lock or final release
+artifact changed. The five-part goal remains active in R&D.

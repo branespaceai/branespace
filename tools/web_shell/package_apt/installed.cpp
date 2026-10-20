@@ -31,8 +31,13 @@ std::string small_file(const fs::path &path) {
     return raw;
 }
 
-std::string dpkg_status(const std::string &name) {
+std::string dpkg_status(const std::string &name, bool missing_ok = false) {
     ancestry("/usr/bin");
+    ancestry("/var/lib/dpkg");
+    struct stat database{}, current_database{};
+    require(!lstat("/var/lib/dpkg/status", &database) && S_ISREG(database.st_mode) &&
+        database.st_uid == 0 && database.st_nlink == 1 && !(database.st_mode & 0022),
+        "Native dpkg status database is unavailable");
     struct stat binary{};
     require(!lstat("/usr/bin/dpkg-query", &binary) && S_ISREG(binary.st_mode) && binary.st_uid == 0 &&
         !(binary.st_mode & 0022) && (binary.st_mode & 0111), "Native dpkg status inspection is unavailable");
@@ -43,7 +48,7 @@ std::string dpkg_status(const std::string &name) {
     require(process >= 0, "Native dpkg status inspector could not start");
     if (!process) {
         int empty = open("/dev/null", O_RDWR | O_CLOEXEC);
-        if (empty < 0 || dup2(empty, 0) != 0 || dup2(output.value, 1) != 1 || dup2(empty, 2) != 2 ||
+        if (empty < 0 || dup2(empty, 0) != 0 || dup2(output.value, 1) != 1 || dup2(output.value, 2) != 2 ||
             clearenv() || setenv("PATH", "/usr/bin:/bin", 1) || setenv("LC_ALL", "C", 1)) _exit(75);
         execl("/usr/bin/dpkg-query", "dpkg-query", "--admindir=/var/lib/dpkg", "-W",
             "-f=${Package}\n${Version}\n${Architecture}\n${Status}\n", name.c_str(), nullptr);
@@ -85,6 +90,10 @@ std::string dpkg_status(const std::string &name) {
             child.reaped = exited == process;
         }
     }
+    require(!lstat("/var/lib/dpkg/status", &current_database) && unchanged(database, current_database),
+        "Native dpkg status database changed during inspection");
+    if (missing_ok && WIFEXITED(status) && WEXITSTATUS(status) == 1 &&
+        result == "dpkg-query: no packages found matching " + name + "\n") return {};
     require(WIFEXITED(status) && WEXITSTATUS(status) == 0, "Native dpkg status was not confirmed");
     return result;
 }
@@ -138,5 +147,21 @@ void verify_deb_installation(const fs::path &candidate, const std::string &name)
         "Native dpkg has not configured the exact selected Branespace package");
     installed_file(workspace / "apt-hook", fs::path("/usr/libexec") / (name + "-apt"), 0755);
     installed_file(workspace / "apt-configuration", fs::path("/etc/apt/apt.conf.d") / ("60" + name), 0644);
+}
+
+void verify_deb_removal(const std::string &name, const std::string &version, const std::string &architecture) {
+    require(getuid() == 0 && geteuid() == 0 && getgid() == getegid() &&
+        (name == "branespace" || name == "branespace-rd"), "APT removal completion requires its installation owner");
+    const auto actual = dpkg_status(name, true);
+    const auto prefix = name + '\n' + version + '\n' + architecture + '\n';
+    require(actual.empty() || actual == prefix + "deinstall ok config-files\n" || actual == prefix + "purge ok config-files\n",
+        "Native dpkg has not removed the selected Branespace package");
+    for (const auto &path : {fs::path("/usr/libexec") / (name + "-apt"),
+            fs::path("/etc/apt/apt.conf.d") / ("60" + name)}) {
+        ancestry(path.parent_path());
+        struct stat value{};
+        require(lstat(path.c_str(), &value) == -1 && errno == ENOENT,
+            "Removed Branespace package integration is still present");
+    }
 }
 }

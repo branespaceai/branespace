@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
         } else if (std::string(argv[1]) == "hook" && argc == 3) {
             auto transaction = branespace::package_apt::read_transaction(std::cin, "branespace-rd");
             if (!transaction) return 0;
-            const auto &selected = transaction->candidate;
+            const auto &selected = std::get<branespace::package_apt::Candidate>(transaction->package);
             const std::filesystem::path workspace(argv[2]);
             const auto digest = branespace::package_apt::authenticate_deb(selected, workspace / "proof");
             const auto staged = branespace::package_apt::stage_deb({selected.package, workspace / "stage",
@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
             std::cout << staged.application_sha256 << '\n';
         } else if (std::string(argv[1]) == "protocol" && argc == 2) {
             auto transaction = branespace::package_apt::read_transaction(std::cin, "branespace-rd");
-            if (transaction) std::cout << transaction->candidate.version << '\n';
+            if (transaction) std::visit([](const auto &package) { std::cout << package.version << '\n'; }, transaction->package);
         } else return 75;
         return 0;
     } catch (const std::exception &error) {

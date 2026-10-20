@@ -20,6 +20,8 @@ int branespace_package_removal_begin(const char *application, const char *manage
  * its package/database integration is absent. The guard independently requires
  * application absence and the unchanged empty inventory before completion. */
 int branespace_package_removal_complete(struct brane_package_removal *removal);
+/* Read-only observation while the native manager replaces/removes its files. */
+int branespace_package_removal_current(struct brane_package_removal *removal);
 /* Closing never releases a pending durable hold or claims removal succeeded. */
 void branespace_package_removal_close(struct brane_package_removal *removal);
 

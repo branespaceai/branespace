@@ -563,3 +563,35 @@ class AptAuthenticationTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertEqual(result.stdout, b"2\n")
+
+    def test_protocol_removal_requires_one_exact_installed_package(self):
+        header = "VERSION 3\nAPT::Architecture=arm64\n\n"
+        removal = "branespace-rd 1 arm64 none > - - none **REMOVE**\n"
+        install = "branespace-rd 1 arm64 none < 2 arm64 none /tmp/candidate.deb\n"
+        configure = "branespace-rd 1 arm64 none < 2 arm64 none **CONFIGURE**\n"
+        accepted = subprocess.run(
+            [str(self.binary), "protocol"],
+            input=(header + removal).encode(),
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
+        self.assertEqual(accepted.stdout, b"1\n")
+        for actions in (
+            removal + removal,
+            removal + install + configure,
+            install + configure + removal,
+            configure + removal,
+            removal.replace("1 arm64", "- -"),
+            removal.replace("arm64 none", "arm64 foreign"),
+            removal.replace(" > ", " = "),
+            removal.replace("- - none", "2 arm64 none"),
+        ):
+            with self.subTest(actions=actions):
+                result = subprocess.run(
+                    [str(self.binary), "protocol"],
+                    input=(header + actions).encode(),
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual(result.returncode, 75, result.stderr.decode())

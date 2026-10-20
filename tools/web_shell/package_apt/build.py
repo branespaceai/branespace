@@ -65,11 +65,13 @@ def configuration(package_name: str) -> str:
     if package_name not in {"branespace-rd", "branespace"}:
         raise ReleaseValidationError("Unsupported native APT package identity")
     command = f"/usr/libexec/{package_name}-apt"
+    retirement = f"/run/{package_name}-apt-retirement/control/post"
     return (
         f'DPkg::Pre-Install-Pkgs {{ "{command} pre"; }};\n'
         f'DPkg::Tools::Options::{command}::Version "3";\n'
         f'DPkg::Tools::Options::{command}::InfoFD "0";\n'
-        f'APT::Install::Post-Invoke-Success {{ "{command} post"; }};\n'
+        f'APT::Install::Post-Invoke-Success {{ "if test -x {command}; then '
+        f'{command} post; else {retirement} post-remove; fi"; }};\n'
     )
 
 
@@ -80,26 +82,7 @@ def build_hook(destination: Path, *, workspace: Path, package_name="branespace-r
     if sys.platform != "linux" or destination.exists() or destination.is_symlink():
         raise ReleaseValidationError("APT integration requires a new native Linux output")
     sources = Path(__file__).parent
-    fingerprint = workspace / "fingerprint.o"
-    if fingerprint.exists() or fingerprint.is_symlink():
-        raise ReleaseValidationError("APT build workspace is not new")
-    run_step(
-        [
-            "/usr/bin/cc",
-            "-std=c11",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-O2",
-            "-c",
-            str(sources.parent / "linux/fingerprint.c"),
-            "-o",
-            str(fingerprint),
-        ],
-        workspace=workspace,
-        label="apt-fingerprint-build",
-        timeout=30,
-    )
+    objects = native_objects(workspace)
     run_step(
         [
             "/usr/bin/g++",
@@ -126,7 +109,8 @@ def build_hook(destination: Path, *, workspace: Path, package_name="branespace-r
                 )
             ),
             str(sources.parent / "package_linux/manager_session.cpp"),
-            str(fingerprint),
+            str(sources.parent / "package_retirement/apt.cpp"),
+            *objects,
             "-lapt-pkg",
             "-larchive",
             "-o",
@@ -137,3 +121,44 @@ def build_hook(destination: Path, *, workspace: Path, package_name="branespace-r
         timeout=30,
     )
     destination.chmod(0o755)
+
+
+def native_objects(workspace: Path) -> list[str]:
+    """The hook and its disposable bridge fixture use the same native custody."""
+    private_directory(workspace)
+    sources = Path(__file__).parent.parent
+    objects = []
+    for relative in (
+        "linux/fingerprint.c",
+        "native/application_guard.c",
+        "native/application_lease.c",
+        "native/update_custody.c",
+        "package_linux/consumer_registry.c",
+        "package_linux/owner_inspection.c",
+        "package_linux/owner_update.c",
+        "package_retirement/guard.c",
+        "package_retirement/owners.c",
+    ):
+        source = sources / relative
+        output = workspace / (source.stem + ".o")
+        if output.exists() or output.is_symlink():
+            raise ReleaseValidationError("APT build workspace is not new")
+        run_step(
+            [
+                "/usr/bin/cc",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                "-c",
+                str(source),
+                "-o",
+                str(output),
+            ],
+            workspace=workspace,
+            label="apt-" + source.stem + "-build",
+            timeout=30,
+        )
+        objects.append(str(output))
+    return objects

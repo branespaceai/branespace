@@ -79,7 +79,16 @@ std::optional<Transaction> read_transaction(std::istream &stream, const std::str
             offset = end + 1;
         }
         const auto action = line.substr(offset);
-        require(action != "**REMOVE**", "Branespace removal requires completed instance retirement");
+        if (action == "**REMOVE**") {
+            require(!selected && !configure && !installing && text(fields[1], 256) && fields[1] != "-" &&
+                (fields[2] == "amd64" || fields[2] == "arm64") && fields[3] == "none" &&
+                fields[4] == ">" && fields[5] == "-" && fields[6] == "-" && fields[7] == "none",
+                "APT removal has unsupported or conflicting package coordinates");
+            selected = Transaction{RemovedPackage{package_name, fields[1], fields[2]}, fields[1], false};
+            continue;
+        }
+        require(!selected || std::holds_alternative<Candidate>(selected->package),
+            "APT removal conflicts with an incoming package action");
         require(text(fields[1], 256) && text(fields[5], 256) && fields[5] != "-" &&
             (fields[6] == "amd64" || fields[6] == "arm64") && fields[3] == "none" && fields[7] == "none" &&
             (fields[1] == "-" ? fields[2] == "-" : fields[2] == fields[6]),
@@ -95,10 +104,12 @@ std::optional<Transaction> read_transaction(std::istream &stream, const std::str
             require(!selected && text(action) && path.is_absolute() && path.lexically_normal() == path,
                 "APT requires one exact incoming Branespace package");
             installing = fields;
-            selected = Transaction{{path, package_name, fields[5], fields[6]}, fields[1], comparison == 0};
+            selected = Transaction{Candidate{path, package_name, fields[5], fields[6]}, fields[1], comparison == 0};
         }
     }
-    require((!selected && !configure) || (selected && configure && installing == configure),
+    require((!selected && !configure) ||
+        (selected && std::holds_alternative<RemovedPackage>(selected->package) && !configure && !installing) ||
+        (selected && configure && installing == configure),
         "APT requires matching install and configure actions for Branespace");
     return selected;
 }

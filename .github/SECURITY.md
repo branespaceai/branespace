@@ -451,8 +451,20 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Failed or uncertain transactions retain their holds. Healthy reinstall uses a
   new update identity while retaining the exact private selections and shared
   release registrations. It still settles every owner and holds package files
-  throughout replacement. Downgrade, removal and damaged/missing-hook recovery
-  remain separate work.
+  throughout replacement. APT removal uses the same ordinary-account retirement
+  and fresh empty-inventory/native file guard as DNF. Before contacting private
+  owners, the bridge retains its native callback executable in a fixed root-private
+  directory under `/run`; dpkg will remove the installed hook. The success callback
+  prefers the installed update hook while it exists, so a leftover removal callback
+  cannot hide update completion. After removal it uses the retained callback,
+  admitted only by the original live APT manager. Completion requires native dpkg
+  absence or the exact removed package's configuration-only state, absent fixed
+  integration and application files, and the unchanged empty inventory. Native
+  status readback requires a protected unchanged dpkg database; query failure is
+  never interpreted as package absence. The bridge removes only its own unchanged
+  callback and never deletes unrecognized application files. Failed removal keeps
+  the exact durable intent for an explicit matching retry. Partial private
+  retirement, downgrade and damaged/missing-hook recovery remain separate work.
   The R&D DEB builder installs both fixed integration files, derives native
   dependencies with dpkg-shlibdeps, and initializes the registry only on first
   install. Independent inspection pins the hook digest, checks its ELF architecture,

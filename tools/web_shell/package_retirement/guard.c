@@ -80,7 +80,8 @@ int branespace_package_removal_begin(const char *application, const char *manage
     *output = NULL;
     if (getuid() != 0 || geteuid() != 0 || getgid() != getegid() || !application ||
         (strcmp(application, "/opt/branespace") && strcmp(application, "/opt/branespace-rd")) ||
-        !manager || strcmp(manager, "dnf") || !package_coordinates(coordinates) || !identifier(operation))
+        !manager || (strcmp(manager, "dnf") && strcmp(manager, "apt")) ||
+        !package_coordinates(coordinates) || !identifier(operation))
         return BRANE_CONSUMERS_UNAVAILABLE;
     struct brane_package_removal *removal = calloc(1, sizeof(*removal));
     if (!removal) return BRANE_CONSUMERS_UNAVAILABLE;
@@ -115,9 +116,15 @@ done:
     return result;
 }
 
+int branespace_package_removal_current(struct brane_package_removal *removal) {
+    return removal && getuid() == 0 && geteuid() == 0 &&
+        branespace_consumer_registry_current(&removal->inventory) &&
+        branespace_application_update_guard_current(removal->application, removal->intent,
+            removal->length, removal->files);
+}
+
 int branespace_package_removal_complete(struct brane_package_removal *removal) {
-    if (!removal || getuid() != 0 || geteuid() != 0 ||
-        !branespace_consumer_registry_current(&removal->inventory)) return 0;
+    if (!branespace_package_removal_current(removal)) return 0;
     struct stat facts;
     if (fstatat(removal->inventory.parent, strrchr(removal->application, '/') + 1,
             &facts, AT_SYMLINK_NOFOLLOW) != -1 || errno != ENOENT) return 0;

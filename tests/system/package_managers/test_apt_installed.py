@@ -105,6 +105,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
                 apt_build.HOOK,
                 apt_build.CONFIGURATION,
                 Path("/var/lib/branespace-rd"),
+                Path("/run/branespace-rd-apt-retirement"),
             ]:
                 if path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path)
@@ -194,6 +195,10 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
                 f"while test -f '{self.workspace}/pause'; do sleep 0.1; done\n"
             )
             preinst.chmod(0o755)
+        for name, body in getattr(self, "extra_package_scripts", {}).items():
+            script = control / name
+            script.write_text(body)
+            script.chmod(0o755)
         package = self.workspace / f"branespace-rd_{version}_{self.arch}.deb"
         self.run_command("dpkg-deb", "--build", "--root-owner-group", str(payload), str(package))
         return package
@@ -286,6 +291,147 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         for uid in (10001, 65534):
             self.probe("verify:" + update_id + ":completed", uid=uid)
 
+    def test_remove_retires_both_accounts_and_preserves_their_data(self):
+        self.prepare_transaction()
+        for uid in (10001, 65534):
+            self.probe("retirement-capture", uid=uid)
+        self.run_command(*self.apt, "remove", "branespace-rd")
+        self.assertFalse(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        self.assertFalse(apt_build.HOOK.exists())
+        self.assertFalse(apt_build.CONFIGURATION.exists())
+        self.assertEqual(list(self.registry.iterdir()), [])
+        for uid in (10001, 65534):
+            self.probe("retirement-verify", uid=uid, resources=self.candidate)
+
+    def test_removal_prepares_every_account_before_any_retirement(self):
+        self.prepare_transaction()
+        before = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        self.probe("starting", uid=65534)
+        self.run_command(*self.apt, "remove", "branespace-rd", success=False)
+        self.assertEqual(before, {path.name: path.read_bytes() for path in self.registry.iterdir()})
+        self.assertTrue(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        self.probe("stopped", uid=65534)
+        self.run_command(*self.apt, "remove", "branespace-rd")
+        self.assertFalse(self.application.exists())
+
+    def test_failed_dpkg_removal_retries_only_the_exact_original_hold(self):
+        rejected = self.workspace / "reject-removal"
+        self.extra_package_scripts = {
+            "prerm": "#!/bin/sh\nset -eu\n"
+            f"test -f '{self.pending}'\n"
+            f"touch '{self.workspace}/removal-under-hold'\n"
+            f"test ! -f '{rejected}'\n"
+        }
+        self.prepare_transaction()
+        self.addCleanup(rejected.unlink, missing_ok=True)
+        rejected.touch()
+        self.run_command(*self.apt, "remove", "branespace-rd", success=False)
+        self.assertTrue((self.workspace / "removal-under-hold").exists())
+        original = self.pending.read_bytes()
+        self.assertTrue(original.startswith(b"branespace.package_removal.v1\n"))
+        self.assertTrue(self.application.exists())
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.assertFalse(list(Path("/opt").glob(".branespace-rd.branespace-update-completed-*")))
+        rejected.unlink()
+        self.run_command(*self.apt, "remove", "branespace-rd")
+        self.assertFalse(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        receipts = list(Path("/opt").glob(".branespace-rd.branespace-update-completed-*"))
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(receipts[0].read_bytes(), original)
+        self.assertEqual(receipts[0].stat().st_mode & 0o777, 0o444)
+
+    def test_foreign_removal_callback_cannot_release_the_live_hold(self):
+        pause = self.workspace / "pause-removal"
+        self.extra_package_scripts = {
+            "prerm": "#!/bin/sh\nset -eu\n"
+            f"test -f '{self.pending}'\n"
+            f"touch '{self.workspace}/removal-under-hold'\n"
+            f"while test -f '{pause}'; do sleep 0.1; done\n"
+        }
+        self.prepare_transaction()
+        pause.touch()
+        callback = Path("/run/branespace-rd-apt-retirement/control/post")
+        with self.log.open("ab") as output:
+            process = subprocess.Popen(
+                [*self.apt, "remove", "branespace-rd"],
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+            )
+            self.addCleanup(self.close, process)
+            try:
+                deadline = time.monotonic() + 45
+                while not (self.workspace / "removal-under-hold").exists():
+                    self.assertIsNone(process.poll(), self.log.read_text())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.05)
+                original = self.pending.read_bytes()
+                self.assertEqual(callback.stat().st_mode & 0o777, 0o500)
+                self.run_command(str(callback), "post-remove")
+                self.assertEqual(self.pending.read_bytes(), original)
+                self.assertTrue(self.application.exists())
+            finally:
+                pause.unlink(missing_ok=True)
+            self.assertEqual(process.wait(timeout=45), 0, self.log.read_text())
+        self.assertFalse(self.pending.exists())
+        self.assertFalse(self.application.exists())
+        self.assertFalse(callback.exists())
+
+    def test_partial_private_retirement_prevents_dpkg_removal(self):
+        self.prepare_transaction()
+        self.probe("retirement-reject-disable", uid=65534)
+        self.run_command(*self.apt, "remove", "branespace-rd", success=False)
+        records = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        self.assertEqual(len(records), 1)
+        self.assertTrue(next(iter(records.values())).endswith(b"\nretiring\n"))
+        self.assertTrue(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        self.run_command(*self.apt, "remove", "branespace-rd", success=False)
+        self.assertEqual(
+            records, {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        )
+
+    def test_unsafe_retained_callback_is_refused_before_any_retirement(self):
+        self.prepare_transaction()
+        before = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        workspace = Path("/run/branespace-rd-apt-retirement")
+        workspace.mkdir(mode=0o700)
+        control = workspace / "control"
+        control.mkdir(mode=0o700)
+        callback = control / "post"
+        source = self.workspace / "callback-target"
+        source.write_bytes(b"unchanged target")
+        for form in ("symlink", "writable"):
+            with self.subTest(form=form):
+                if form == "symlink":
+                    callback.symlink_to(source)
+                else:
+                    callback.write_bytes(b"untrusted callback")
+                    callback.chmod(0o777)
+                self.run_command(*self.apt, "remove", "branespace-rd", success=False)
+                self.assertEqual(
+                    before, {path.name: path.read_bytes() for path in self.registry.iterdir()}
+                )
+                self.assertFalse(self.pending.exists())
+                self.assertTrue(self.application.exists())
+                self.assertEqual(source.read_bytes(), b"unchanged target")
+                callback.unlink()
+        self.run_command(*self.apt, "remove", "branespace-rd")
+        self.assertFalse(self.application.exists())
+
+    def test_unowned_application_files_prevent_a_removal_completion_claim(self):
+        self.prepare_transaction()
+        unknown = self.application / "unowned-file"
+        unknown.write_bytes(b"preserve this file")
+        self.run_command(*self.apt, "remove", "branespace-rd", success=False)
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(unknown.read_bytes(), b"preserve this file")
+        self.assertFalse(list(Path("/opt").glob(".branespace-rd.branespace-update-completed-*")))
+        self.assertIn("Removal is incomplete", self.log.read_text())
+
     def test_healthy_reinstall_keeps_the_same_release_and_both_private_instances(self):
         self.prepare_transaction()
         self.run_command(*self.apt, "install", "branespace-rd=2")
@@ -297,6 +443,22 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         request = (journal / "request").read_bytes().splitlines()
         intent = json.loads(request[2])
         self.assertEqual(intent["previous_sha256"], intent["candidate_sha256"])
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
+    def test_stale_removal_callback_does_not_hide_successful_update(self):
+        self.prepare_transaction()
+        workspace = Path("/run/branespace-rd-apt-retirement")
+        workspace.mkdir(mode=0o700)
+        control = workspace / "control"
+        control.mkdir(mode=0o700)
+        callback = control / "post"
+        shutil.copyfile(self.installed_hook, callback)
+        callback.chmod(0o500)
+        self.run_command(*self.apt, "install", "branespace-rd=2")
+        update_id, journal = self.new_attempt()
         self.assertEqual((journal / "state").read_text(), "completed\n")
         self.assertFalse(self.pending.exists())
         for uid in (10001, 65534):
