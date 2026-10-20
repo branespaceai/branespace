@@ -229,7 +229,8 @@ try {
     }
     [IO.File]::WriteAllText((Join-Path $bundle 'native-fixtures.json'), ($manifest | ConvertTo-Json -Depth 4))
     $env:BRANESPACE_QUIET_LAUNCHER_FIXTURES = $bundle
-    $python = (Get-Command python -CommandType Application).Source
+    $python = Join-Path $env:pythonLocation 'python.exe'
+    if (-not [IO.File]::Exists($python)) { throw 'The pinned native test interpreter is missing.' }
     $stdout = Join-Path $work 'quiet-launcher.stdout.log'
     $stderr = Join-Path $work 'quiet-launcher.stderr.log'
     $testProcess = Start-Process -FilePath $python -ArgumentList @('-B','-m','unittest','-v','tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher') -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
