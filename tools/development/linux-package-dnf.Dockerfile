@@ -11,3 +11,7 @@ RUN python3 -c 'import sys; assert sys.version_info[:2] == (3, 14)' && \
     /opt/brane-test-python/bin/python -m pip check && \
     useradd -m -U -u 10001 -d /brane-second-user -s /bin/bash brane-second-user && \
     chmod 0700 /brane-second-user && mkdir /core /fixture
+# Fedora uses mode 000 for shadow; Ubuntu hosted AppArmor confines unix_chkpwd
+# without DAC_OVERRIDE. Root-only reading avoids that cross-distribution conflict
+# while preserving real PAM account/session checks inside this offline fixture.
+RUN chmod 0600 /etc/shadow

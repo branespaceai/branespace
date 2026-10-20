@@ -13,22 +13,23 @@ on:
         required: false
         type: boolean
         default: false
-      windows_download_only:
-        description: Run only the disposable Windows acquisition probe
+      focused_check:
+        description: Select a focused disposable rehearsal; other checks are skipped
         required: false
-        type: boolean
-        default: false
+        type: choice
+        default: all
+        options: [all, windows-download, linux-dnf]
 
 permissions:
   contents: read
 
 concurrency:
-  group: core-regression-${{ github.workflow }}-${{ github.ref }}-${{ inputs.windows_download_only && 'windows-download' || 'regression' }}
+  group: core-regression-${{ github.workflow }}-${{ github.ref }}-${{ inputs.focused_check || 'all' }}
   cancel-in-progress: true
 
 jobs:
   source-checks:
-    if: ${{ !inputs.windows_download_only }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
     name: Source policy / Python 3.14
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -62,7 +63,7 @@ jobs:
         run: python -B tools/repository/architecture_guard.py --check
 
   shell-web:
-    if: ${{ !inputs.windows_download_only }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
     name: Web Shell / Node 24 (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -100,6 +101,7 @@ jobs:
         run: npm run test:interaction -- --maxWorkers=2 --shard=${{ matrix.shard }}/4
 
   windows-download:
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' }}
     name: Windows / native acquisition verification (unqualified)
     runs-on: windows-2025
     timeout-minutes: 4
@@ -120,7 +122,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
   windows-storage:
-    if: ${{ !inputs.windows_download_only }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
     name: Windows / native storage and lifecycle (unqualified)
     runs-on: windows-2025
     timeout-minutes: 10
@@ -177,14 +179,14 @@ jobs:
           tests.integration.substrate.restore.windows.test_update_inspection
 
   linux-packages:
-    if: ${{ !inputs.windows_download_only }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'linux-dnf' }}
     name: Linux / ${{ matrix.manager }} service lifecycle (unqualified)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        manager: [apt, dnf]
+        manager: ${{ fromJSON(inputs.focused_check == 'linux-dnf' && '["dnf"]' || '["apt", "dnf"]') }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -252,7 +254,7 @@ jobs:
           PYCODE
 
   macos-packages:
-    if: ${{ !inputs.windows_download_only }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
     name: macOS / ${{ matrix.architecture }} native package lifecycle (unqualified)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
@@ -338,7 +340,7 @@ jobs:
 
   # Explicit broad regression, never an automatic push/PR or release qualification.
   macos-arm64-python314:
-    if: github.event_name == 'workflow_dispatch' && inputs.extended_regression && !inputs.windows_download_only
+    if: github.event_name == 'workflow_dispatch' && inputs.extended_regression && (inputs.focused_check == '' || inputs.focused_check == 'all')
     name: macOS arm64 / CPython 3.14 regression
     runs-on: macos-15
     timeout-minutes: 240
