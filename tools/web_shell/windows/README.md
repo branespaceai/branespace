@@ -2,11 +2,24 @@
 
 ## Personal-service entry
 
-This is an **unqualified R&D candidate**. The Windows task adapter now derives
+This is an **unqualified R&D candidate**. The Windows task adapter derives
 this launcher from the selected application's `runtime/python.exe` and passes
-only `--home`. No live task or application has been changed. The focused native
-launcher tests below pass; combined runner/task execution and login/reboot remain
-unverified and must pass before this integration can be treated as operational.
+only `--home`.
+
+On 2026-10-20 the owner completed a disposable rehearsal in CodexBuddy's own
+non-administrator Windows Server 2025 desktop. Task Scheduler demand start and
+an actual sign-out/sign-in both started a console-free runner with real Core and
+Shell children. Both starts stopped cooperatively; the final check removed the
+exact test task and retained the instance data. Six native task regressions also
+passed, including hidden-task counting and rejection of a duplicate start or
+removal while running.
+
+The [login rehearsal checkpoint](../../../docs/design/platforms/personal-desktop-lifecycle.md#rd-checkpoint-ordinary-windows-sign-in-starts-core-and-shell-2026-10-20)
+records the evidence and limits. The fixture used the corrected task script in
+its driver and retained synthetic application-admission and HTML inputs. It did
+not qualify a signed Windows package or exercise a server reboot. The older
+preparation checkpoints below describe their original scope; signed shared
+installation, Chocolatey updates and release qualification remain separate.
 
 The intended application layout is:
 

@@ -15832,3 +15832,43 @@ from other Worker fixtures. The Web deployment runbook records exact details.
 These jobs carry no signing or deployment credentials. The production launch,
 full provider qualification and the current goal's remaining distribution work
 are still separate.
+
+
+### R&D checkpoint: Mac finishing output reaches staging preparation, 2026-10-20
+
+Web source `3d1cc2d7310c72d4060950902785e679acd0de27` adds a local converter from
+`macos_notarization.py finish` output and the rendered installer to the existing
+staging upload plan. It selects the final stapled image hash, verifies local
+image/script bytes and compares both installer pin scopes with the explicit
+staging URL. The Site handler still owns URL admission. The operator retains
+signature/release responsibility; the converter signs, uploads and deploys
+nothing. The Web deployment runbook contains the command and input requirements.
+
+All 43 affected Web delivery checks passed locally in 1.458 seconds, including
+12 new macOS preparation cases. Both actual Core renderers also composed with
+the real converter CLI and batch planner using unsigned inert fixtures. The
+private composition result is retained at
+`/private/tmp/brane-macos-plan-composition-bdlll0q3/composition-result.json`.
+No dependency pin, canonical evidence or qualified application was regenerated.
+
+The Core CI attempt described above completed with the Intel job cancelled at
+its time limit and Apple Silicon cancelled without receiving a runner. One
+retry selected only the cancelled jobs on unchanged source `424094b19`; it did
+not repeat the already successful Linux, Windows or Shell jobs. That retry
+completed successfully in
+[run 39467287741, attempt 2](https://github.com/branespaceai/branespace/actions/runs/39467287741/attempts/2).
+Apple Silicon passed 29 package/notarization/CLI checks in 0.535 seconds and all
+15 native lifecycle cases in 124.050 seconds. Intel passed the same 29 checks in
+2.425 seconds and all 15 native cases in 350.534 seconds. Logs are retained at
+`/private/tmp/branespace-macos-ci-39467287741-attempt2-{arm64,x64}.log`.
+The explicitly gated extended macOS regression was not run. This closes the
+outstanding default-CI check on that source without changing product deadlines.
+
+Web source `3d1cc2d7310c72d4060950902785e679acd0de27` also passed
+[run 39471391686](https://github.com/branespaceai/branespace_web/actions/runs/39471391686).
+Its delivery job passed all 43 cases in 4.563 seconds. All four application
+builds/typechecks and the Registry/ID checks passed; nine PostgreSQL/Docker ID
+cases remain explicitly excluded. Both workflows remain regression checks with
+no release-signing or deployment credentials. The supported Homebrew lifecycle
+hook, proposed Windows distribution boundary and complete release qualification
+remain open. Nothing was published or admitted as a release.
