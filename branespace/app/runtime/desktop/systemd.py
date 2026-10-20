@@ -314,6 +314,14 @@ class SystemdUserService:
         ):
             raise DesktopServiceError("service_stop_unverified")
 
+    def require_retirement_ready(self, selection: DesktopSelection) -> None:
+        self.require_stopped(selection)
+
+    def settle_retirement(self, selection: DesktopSelection) -> None:
+        # The retained runtime protocol already stopped running instances.
+        # Systemd removal owns native disable/reload after this read-only proof.
+        self.require_stopped(selection)
+
     def _require_disabled(self) -> None:
         result = self.command("is-enabled", "--", self.target)
         if (result.returncode, result.stdout.strip()) not in {

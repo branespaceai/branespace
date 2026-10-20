@@ -4,6 +4,7 @@
 #include "application_guard.h"
 #include "../package_linux/consumer_registry.h"
 #include "../package_linux/transaction.h"
+#include "../package_retirement/owners.h"
 
 /* Operational file custody only; this does not authenticate a release. */
 int branespace_application_lease(const char *executable, const char *application,

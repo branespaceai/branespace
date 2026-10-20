@@ -684,3 +684,68 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         resumed = HeldPackageRepairTests.resume(self)
         self.assertEqual(self.line(resumed), "1 3")
         self.finish(resumed)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "opt-in disposable macOS package retirement")
+class MacPackageRetirementTests(native_candidate.PackageCandidateFixture):
+    macos_inventory = True
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.driver = Path(cls.build.name) / "BranespacePackageGuard"
+        shutil.copyfile(cls.binary, cls.driver)
+        cls.driver.chmod(0o500)
+
+    def setUp(self):
+        super().setUp()
+        self.probe("retirement-capture")
+        self.original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+
+    def retire(self, *, success=True):
+        result = subprocess.run(
+            [str(self.driver), "--branespace-package-retire", str(self.application), str(uuid4())],
+            input=b"",
+            capture_output=True,
+            env={"PATH": "/usr/bin:/bin", "BRANE_PRIVATE_SENTINEL": "fixture-only"},
+            timeout=30,
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr), (0 if success else 75, b"", b"")
+        )
+        self.assertTrue(self.command.is_file())  # Registration retirement never deletes the app.
+        self.assertFalse(self.pending.exists())
+
+    def test_retires_startup_records_and_preserves_selected_database_and_files(self):
+        self.retire()
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.probe("retirement-verify")
+
+    def test_unsettled_owner_preserves_registration_and_data(self):
+        self.probe("starting")
+        self.retire(success=False)
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
+        )
+        self.probe("retirement-check-data")
+        self.probe("stopped")
+        self.retire()
+        self.probe("retirement-verify")
+
+    def test_unknown_launchd_stop_cannot_remove_registration_or_data(self):
+        self.probe("retirement-reject-disable")
+        self.retire(success=False)
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
+        )
+        self.probe("retirement-check-data")
+        self.probe("retirement-allow-disable")
+        self.retire()
+        self.probe("retirement-verify")
+
+    def test_lost_private_completion_is_not_reported_as_success(self):
+        self.probe("retirement-drop-completion")
+        self.retire(success=False)
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.probe("retirement-verify")
+        self.retire()  # A new explicit invocation observes the empty inventory.

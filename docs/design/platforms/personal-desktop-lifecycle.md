@@ -14174,3 +14174,76 @@ container were absent. The counts above are the observed replacement run, not an
 inference about the lost result. Scoped Ruff, formatting, six structural scopes
 and diff checks passed. Release qualification, exhaustive suites, source repins,
 release rebuilds and public publication remain outside this R&D slice.
+
+### R&D checkpoint — macOS package registration retirement (2026-10-20)
+
+The native Mac CLI now exposes the existing ordinary-owner retirement protocol
+with the same root-peer and parent-PID checks as update/repair. A private native
+`BranespacePackageGuard` copy can coordinate all public owners without loading
+Python as root. It prepares every owner before retiring any registration, and
+returns only the retirement outcome. The caller must still take a fresh empty
+inventory and exclusive file-removal guard before removing package files; the
+new entry performs no file replacement or deletion.
+
+The private coordinator now uses explicit service-manager retirement operations.
+For launchd, preparation is read-only while the caller retains stopped-runtime
+custody. After active work has settled, the adapter unloads its saved job and
+observes its removal before deleting the plist. A dormant launchd job does not
+mean its Core is still running. Systemd keeps its existing read-only stopped-state
+checks and native disable/reload sequence. A changed definition or uncertain
+settlement prevents registration deletion; physical files and the selected
+database remain.
+
+The real disposable macOS launchd check started an inert sleep process, proved
+that preparation left it running, unloaded the job, removed only its saved
+definition and retained a physical-file sentinel. A separate real Core/Shell
+scenario settled the runtime through its existing native protocol, observed a
+normal native-holder exit, removed the private registration and retained instance
+identity/data. That second scenario substitutes the final launchd readback, while
+release admission remains the existing fixture substitution; neither test is a
+full root-to-user package installation rehearsal.
+
+Focused verification, with `$PY` as defined above:
+
+```sh
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_unprivileged_requests_cannot_load_package_update_python \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_python_entry_independently_refuses_an_ordinary_socket_parent
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_management.DesktopManagementTests.test_native_launchd_retirement_unloads_its_disposable_job \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_unprivileged_requests_cannot_load_package_update_python \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_python_entry_independently_refuses_an_ordinary_socket_parent
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests \
+  tests.unit.app.desktop.test_systemd.SystemdUserServiceTests.test_retirement_readiness_never_signals_active_or_foreign_services \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+BRANESPACE_DISPOSABLE_PACKAGE_TEST=1 $PY -B -m unittest -v \
+  tests.unit.app.desktop.test_systemd.RunningRetirementTests.test_running_core_and_shell_retire_without_signal_or_data_removal
+```
+
+The first group passed 15 checks and exposed a fixture setup error before any
+launchd job was created: the test tried to overwrite its initial saved selection.
+The corrected three-case rerun passed in 6.341 seconds. The eight-case native,
+service-manager and architecture group passed in 7.454 seconds. The running
+Core/Shell scenario initially assumed the native holder had already been reaped
+when it acknowledged handoff. Both native implementations send completion just
+before exit. The corrected assertion checks actual stopped observations and
+requires a normal exit without fixture signals; that one-case rerun passed in
+11.543 seconds. No runtime timeout was increased or settlement barrier removed.
+
+Four actual DNF removal regressions passed in 92.007 seconds using the previous
+checkpoint's offline two-account container configuration, additionally setting
+`BRANESPACE_DISPOSABLE_PACKAGE_TEST=1`. The exact targets under
+`tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests`
+were `test_remove_retires_both_ordinary_accounts_and_preserves_their_data`,
+`test_removal_prepares_every_owner_before_any_retirement`,
+`test_uncertain_private_retirement_never_reaches_package_removal` and
+`test_lost_retirement_reply_requires_a_new_explicit_removal_attempt`.
+
+All 27 distinct focused checks have passing results. The four new opt-in root
+Mac cases in `MacPackageRetirementTests` remain unrun, as do the earlier privileged
+Mac transaction cases. Homebrew's lifecycle-hook integration and final Mac file
+removal remain unfinished. The earlier owner sudo checkout is unchanged. Scoped
+Ruff, formatting, structural and diff checks passed; no exhaustive suite, release
+qualification, source repin, final artifact build or public deployment was run.

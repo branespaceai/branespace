@@ -337,7 +337,7 @@ class _PackageOwnerRetirement:
                     raise DesktopServiceError("service_stop_unverified")
                 self.custody.enter_context(locked(paths.directory / "runner.lock"))
                 self.custody.enter_context(_acquire_installed_runtime_lock(paths.home))
-                agent.require_stopped(consumer.selection)
+                agent.require_retirement_ready(consumer.selection)
         if running:
             self.group = InstanceUpdateGroup(
                 tuple(running), update_id=self.operation, selection_digest=self.digest
@@ -372,9 +372,12 @@ class _PackageOwnerRetirement:
                         raise DesktopServiceError("service_stop_unverified")
                     time.sleep(0.05)
                 self.custody.enter_context(locked(consumer.paths.directory / "runner.lock"))
-        # Verify every stopped native definition before removing the first one.
+        # Work and runtime custody are settled before native service cleanup.
+        # launchd may still retain a dormant job that must be unloaded; systemd
+        # verifies stopped state and leaves disable/reload to registration removal.
+        # Settle every native manager before removing the first registration.
         for consumer in self.snapshot.consumers:
-            management.manager(consumer.paths).require_stopped(consumer.selection)
+            management.manager(consumer.paths).settle_retirement(consumer.selection)
         self._phase("retiring")
         for consumer in self.snapshot.consumers:
             self.snapshot.retire(consumer)
@@ -450,7 +453,7 @@ def _package_owner_retirement_main():
 
     try:
         if (
-            sys.platform != "linux"
+            sys.platform not in {"linux", "darwin"}
             or len(sys.argv) != 3
             or sys.argv[1] != "--package-owner-retirement"
         ):

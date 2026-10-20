@@ -1,10 +1,19 @@
 /* Root sees only UID/registration coordinates and closed participant states. */
+#if defined(__linux__)
 #define _GNU_SOURCE
+#elif !defined(__APPLE__)
+#error "Package owner retirement requires an admitted native platform"
+#endif
 #include "owners.h"
 #include "../package_linux/owner_update.h"
+#include "../native/update_custody.h"
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -20,8 +29,17 @@ static int remaining(long long deadline) {
 }
 
 int branespace_package_retire_owners(const char *application, const char *operation) {
-    if (getuid() != 0 || geteuid() != 0 || !application ||
-        (strcmp(application, "/opt/branespace") && strcmp(application, "/opt/branespace-rd"))) return 0;
+    if (getuid() != 0 || geteuid() != 0 || getgid() != getegid() || !application ||
+        !operation || strnlen(operation, 37) != 36) return 0;
+    for (size_t i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (operation[i] != '-') return 0;
+        } else if (!((operation[i] >= '0' && operation[i] <= '9') ||
+            (operation[i] >= 'a' && operation[i] <= 'f'))) return 0;
+    }
+#if defined(__linux__)
+    if (strcmp(application, "/opt/branespace") && strcmp(application, "/opt/branespace-rd")) return 0;
+#endif
     struct brane_consumer_snapshot inventory = {.parent = -1, .directory = -1};
     if (branespace_consumer_registry_freeze(application, &inventory) != BRANE_CONSUMERS_OK) return 0;
     struct brane_owner_update *owners = calloc(inventory.count + 1, sizeof(*owners));
@@ -58,4 +76,32 @@ done:
         branespace_owner_update_close_bounded(&owners[i], remaining(deadline));
     free(owners);
     return success;
+}
+
+int branespace_package_retirement_command(int argc, char **argv) {
+    /* This fixed native entry retires registrations only. Its installation owner
+     * must subsequently freeze an empty inventory under the file-removal guard.
+     * No success here grants permission to delete application or private files. */
+    if (argc != 4 || strcmp(argv[1], "--branespace-package-retire") ||
+        getuid() != 0 || geteuid() != 0 || getgid() != getegid() ||
+        branespace_validate_package_guard_image() != 1 ||
+        branespace_close_other_descriptors(NULL, 0) != 1) return 75;
+    char executable[PATH_MAX], canonical[PATH_MAX];
+#if defined(__APPLE__)
+    uint32_t capacity = sizeof(executable);
+    if (_NSGetExecutablePath(executable, &capacity)) return 75;
+#else
+    ssize_t length = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+    if (length <= 0 || (size_t)length >= sizeof(executable) - 1) return 75;
+    executable[length] = '\0';
+#endif
+    size_t size = strnlen(argv[2], PATH_MAX);
+    if (!realpath(executable, canonical) || strcmp(executable, canonical) ||
+        !size || size >= PATH_MAX ||
+        (!strncmp(executable, argv[2], size) && executable[size] == '/')) return 75;
+    signal(SIGPIPE, SIG_IGN);
+    struct sigaction action = {.sa_handler = SIG_DFL};
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGCHLD, &action, NULL)) return 75;
+    return branespace_package_retire_owners(argv[2], argv[3]) ? 0 : 75;
 }

@@ -664,6 +664,10 @@ if let option = CommandLine.arguments.dropFirst().first,
     branespace_package_transaction_command(CommandLine.argc, CommandLine.unsafeArgv)
 }
 
+if CommandLine.arguments.dropFirst().first == "--branespace-package-retire" {
+    exit(branespace_package_retirement_command(CommandLine.argc, CommandLine.unsafeArgv))
+}
+
 if CommandLine.arguments.dropFirst().first == "--branespace-application-guard" {
     nativeApplicationGuard()
 }
@@ -714,10 +718,11 @@ let preflightingOwner = CommandLine.arguments.dropFirst().first == "--branespace
 let inspectingOwner = preflightingOwner || CommandLine.arguments.dropFirst().first == "--branespace-package-owner-inspect"
 let repairingOwner = CommandLine.arguments.dropFirst().first == "--branespace-package-owner-repair"
 let updatingOwner = repairingOwner || CommandLine.arguments.dropFirst().first == "--branespace-package-owner-update"
-if updatingOwner {
+let retiringOwner = CommandLine.arguments.dropFirst().first == "--branespace-package-owner-retirement"
+if updatingOwner || retiringOwner {
     guard components.last == "BranespaceCLI", CommandLine.argc == 2,
           branespace_owner_update_peer() == 1 else {
-        fail("Package update requires its native installation owner.")
+        fail("Package lifecycle changes require their native installation owner.")
     }
 }
 if inspectingOwner {
@@ -726,7 +731,10 @@ if inspectingOwner {
         fail("Package owner inspection requires an ordinary account.")
     }
 }
-let arguments = updatingOwner
+let arguments = retiringOwner
+    ? [python, "-I", "-B", "-m", "branespace.app.runtime.custody.updates",
+       "--package-owner-retirement", application]
+    : updatingOwner
     ? [python, "-I", "-B", "-m", "branespace.app.runtime.custody.direct_update",
        repairingOwner ? "--package-owner-repair" : "--package-owner-update", application]
     : inspectingOwner

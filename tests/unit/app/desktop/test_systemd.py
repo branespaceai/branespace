@@ -33,10 +33,10 @@ def result(text="", code=0):
 
 
 @unittest.skipUnless(
-    sys.platform == "linux"
+    sys.platform in {"linux", "darwin"}
     and os.getuid() != 0
     and os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1",
-    "disposable unelevated Linux runtime retirement only",
+    "disposable unelevated POSIX runtime retirement only",
 )
 class RunningRetirementTests(NormalDirectUpdateFixture, unittest.TestCase):
     def test_running_core_and_shell_retire_without_signal_or_data_removal(self):
@@ -44,6 +44,7 @@ class RunningRetirementTests(NormalDirectUpdateFixture, unittest.TestCase):
 
         from branespace.app.runtime.custody.registrations import registered_consumers
         from branespace.app.runtime.custody.updates import _PackageOwnerRetirement
+        from branespace.app.runtime.desktop.launchd import LaunchAgent
         from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 
         self.start_real_service()
@@ -74,9 +75,28 @@ class RunningRetirementTests(NormalDirectUpdateFixture, unittest.TestCase):
                 self.fail(f"Retirement must not signal or restart the service: {action}")
             return result()
 
+        def launchd_command(service, action, target, **_kwargs):
+            nonlocal enabled
+            if action == "print" and target == service.domain:
+                return 0
+            if action == "print" and target == service.target:
+                return 0 if enabled else 113
+            if action == "bootout" and target == service.target:
+                # This models only unloading a dormant launchd job. Actual
+                # Core/Shell settlement is real. The native holder acknowledges
+                # takeover immediately before exiting; no fixture command signals
+                # it, and the final wait below must still observe a normal exit.
+                self.assertEqual(
+                    {item.state for item in participant.group.observations}, {"stopped"}
+                )
+                enabled = False
+                return 0
+            self.fail(f"Unexpected native retirement action: {action}")
+
         with (
             patch.object(SystemdUserService, "_state", native_state),
             patch.object(SystemdUserService, "command", command),
+            patch.object(LaunchAgent, "command", launchd_command),
             registered_consumers(self.paths, self.app) as snapshot,
         ):
             participant = _PackageOwnerRetirement(self.paths, snapshot, str(uuid4()), "a" * 64)
@@ -88,7 +108,9 @@ class RunningRetirementTests(NormalDirectUpdateFixture, unittest.TestCase):
                 participant.close()
         self.assertEqual(self.service.wait(timeout=5), 0)
         self.assertFalse(self.paths.selection.exists())
-        self.assertFalse(self.paths.unit.exists())
+        self.assertFalse(
+            (self.paths.plist if sys.platform == "darwin" else self.paths.unit).exists()
+        )
         self.assertFalse(self.paths.state.exists())
         self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
         self.assertEqual(sentinel.read_bytes(), b"keep owner data")
@@ -208,19 +230,26 @@ class SystemdUserServiceTests(unittest.TestCase):
             {"DropInPaths": "/another/dropin.conf"},
             {"NeedDaemonReload": "yes"},
         ):
-            with (
-                self.subTest(facts=facts),
-                patch.object(agent, "_state", return_value=state(paths, **facts)),
-                patch.object(agent, "command") as command,
-                self.assertRaises(DesktopServiceError),
+            for action in (
+                agent.require_stopped,
+                agent.require_retirement_ready,
+                agent.settle_retirement,
             ):
-                agent.require_stopped(selected)
-            command.assert_not_called()
+                with (
+                    self.subTest(facts=facts, action=action.__name__),
+                    patch.object(agent, "_state", return_value=state(paths, **facts)),
+                    patch.object(agent, "command") as command,
+                    self.assertRaises(DesktopServiceError),
+                ):
+                    action(selected)
+                command.assert_not_called()
         with (
             patch.object(agent, "_state", return_value=state(paths)),
             patch.object(agent, "command") as command,
         ):
             agent.require_stopped(selected)
+            agent.require_retirement_ready(selected)
+            agent.settle_retirement(selected)
         command.assert_not_called()
         self.assertTrue(paths.unit.exists())
         self.assertTrue(paths.selection.exists())

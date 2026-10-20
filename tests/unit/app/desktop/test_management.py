@@ -1,5 +1,10 @@
+import os
+import shlex
 import subprocess
+import sys
+import time
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.desktop import management, runner
@@ -115,6 +120,84 @@ class DesktopManagementTests(unittest.TestCase):
             self.assertRaisesRegex(DesktopServiceError, "service_manager_unavailable"),
         ):
             LaunchAgent(paths).registered()
+
+    def test_launchd_retirement_preparation_has_no_native_effect(self):
+        paths, selected = prepared(self)
+        agent = LaunchAgent(paths)
+        agent.publish(selected)
+        with patch.object(agent, "command", side_effect=AssertionError("native effect")):
+            agent.require_retirement_ready(selected)
+        self.assertTrue(paths.selection.is_file())
+        self.assertTrue(paths.plist.is_file())
+
+    def test_launchd_retirement_preserves_registration_when_settlement_is_unknown(self):
+        paths, selected = prepared(self)
+        agent = LaunchAgent(paths)
+        agent.publish(selected)
+        with (
+            patch.object(agent, "stop", side_effect=DesktopServiceError("service_stop_unverified")),
+            self.assertRaisesRegex(DesktopServiceError, "service_stop_unverified"),
+        ):
+            agent.settle_retirement(selected)
+        self.assertTrue(paths.selection.is_file())
+        self.assertTrue(paths.plist.is_file())
+
+    def test_launchd_retirement_refuses_changed_definition_before_native_effect(self):
+        paths, selected = prepared(self)
+        agent = LaunchAgent(paths)
+        agent.publish(selected)
+        paths.plist.write_bytes(b"changed fixture definition")
+        with patch.object(agent, "command", side_effect=AssertionError("native effect")):
+            for action in (agent.require_retirement_ready, agent.settle_retirement):
+                with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                    action(selected)
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.getuid() != 0, "ordinary macOS GUI job")
+    def test_native_launchd_retirement_unloads_its_disposable_job(self):
+        from branespace.app.runtime.desktop.selection import save
+
+        paths, selected = prepared(self)
+        agent = LaunchAgent(paths)
+        if agent.command("print", agent.domain) != 0:
+            self.skipTest("The current account's GUI launchd domain is unavailable")
+        fixture = paths.home.parent / "disposable-process"
+        pid_file = paths.home.parent / "disposable-pid"
+        fixture.write_text(
+            "#!/bin/sh\nprintf '%s\\n' \"$$\" > "
+            + shlex.quote(str(pid_file))
+            + "\nexec /bin/sleep 90\n"
+        )
+        fixture.chmod(0o700)
+        selected = replace(selected, interpreter=fixture)
+        paths.selection.unlink()  # Replace only this disposable fixture's initial selection.
+        save(paths, selected)
+        agent.publish(selected)
+        sentinel = paths.home / "objects" / "retained-file"
+        sentinel.write_bytes(b"instance data remains")
+        try:
+            agent.start()
+            deadline = time.monotonic() + 5
+            while not pid_file.exists():
+                if time.monotonic() >= deadline:
+                    self.fail("The disposable launchd job did not start")
+                time.sleep(0.02)
+            pid = int(pid_file.read_text())
+            agent.require_retirement_ready(selected)
+            self.assertTrue(agent.registered())
+            os.kill(pid, 0)
+            # This fixture substitutes already-settled Core work with an inert
+            # sleep process. No real instance or package files participate.
+            agent.settle_retirement(selected)
+            self.assertFalse(agent.registered())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+            self.assertTrue(paths.selection.is_file())
+            self.assertTrue(paths.plist.is_file())
+            agent.remove()
+            self.assertFalse(paths.plist.exists())
+            self.assertEqual(sentinel.read_bytes(), b"instance data remains")
+        finally:
+            agent.stop()
 
     def test_stop_waits_for_async_job_removal_without_replaying_bootout(self):
         paths, _selected = prepared(self)

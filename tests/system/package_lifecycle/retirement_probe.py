@@ -1,4 +1,4 @@
-"""Ordinary-user retirement probe; only the systemd bus is a fixture.
+"""Ordinary-user retirement probe with a substituted native service manager.
 
 Native parent/UID checks, private/public registration, runtime custody and the
 existing SQLite home are real. No live host service or user data is touched.
@@ -18,11 +18,13 @@ def exercise(resources, home, operation):
 
     from branespace.app.runtime.custody import updates
     from branespace.app.runtime.custody.registrations import SharedPackageRegistration
-    from branespace.app.runtime.desktop import systemd
+    from branespace.app.runtime.desktop import launchd, systemd
+    from branespace.app.runtime.desktop.files import DesktopServiceError
     from branespace.app.runtime.desktop.selection import ServicePaths, load
 
     user = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    paths = ServicePaths(home, user, "linux")
+    paths = ServicePaths(home, user, sys.platform)
+    definition = paths.plist if sys.platform == "darwin" else paths.unit
     captured = home / "retirement-fixture.json"
     if operation == "retirement-capture":
         (home / "kept-physical-file").write_bytes(b"ordinary owner file")
@@ -62,12 +64,28 @@ def exercise(resources, home, operation):
         for name, digest in json.loads(captured.read_text()).items():
             assert hashlib.sha256((home / name).read_bytes()).hexdigest() == digest
         if operation == "retirement-verify":
-            assert not paths.selection.exists() and not paths.unit.exists()
+            assert not paths.selection.exists() and not definition.exists()
             assert not paths.state.exists()
         return 0
     assert operation in {"--package-owner-retirement", "retirement-finish"}
-    assert os.getuid() == os.geteuid() and os.getuid() in {10001, 65534}
+    assert os.getuid() == os.geteuid() != 0
+    if sys.platform == "linux":
+        assert os.getuid() in {10001, 65534}
     enabled = True
+    registered = True
+
+    def launchd_command(service, action, target, **_kwargs):
+        nonlocal registered
+        if action == "print" and target == service.domain:
+            return 0
+        if action == "print" and target == service.target:
+            return 0 if registered else 113
+        if action == "bootout" and target == service.target:
+            if (home / "reject-retirement").exists():
+                raise DesktopServiceError("service_stop_unverified")
+            registered = False
+            return 0
+        raise AssertionError("Unexpected native launchd fixture command")
 
     def state(service):
         present = service.paths.unit.exists()
@@ -114,10 +132,12 @@ def exercise(resources, home, operation):
             os._exit(9)  # Deliberate loss after private/native registration removal.
         return reply(stream, phase, digest)
 
-    sys.argv = ["retirement-fixture", "--package-owner-retirement", str(resources)]
+    application_root = resources.parent.parent if sys.platform == "darwin" else resources
+    sys.argv = ["retirement-fixture", "--package-owner-retirement", str(application_root)]
     with (
         patch.object(systemd.SystemdUserService, "_state", autospec=True, side_effect=state),
         patch.object(systemd.SystemdUserService, "command", autospec=True, side_effect=command),
+        patch.object(launchd.LaunchAgent, "command", autospec=True, side_effect=launchd_command),
         patch.object(direct_update, "_owner_reply", side_effect=owner_reply),
     ):
         if operation == "retirement-finish":

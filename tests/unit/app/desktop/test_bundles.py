@@ -228,6 +228,15 @@ int main(int argc, char **argv) {
         self.assertFalse(self.marker.exists())
         self.assertFalse((self.root / f".{self.app.name}.branespace-package-updates").exists())
 
+    def test_shared_retirement_entry_requires_its_private_root_helper(self):
+        arguments = ["--branespace-package-retire", str(self.app), self.request["update_id"]]
+        for executable in (self.guard, self.binaries / "BranespaceCLI"):
+            result = subprocess.run(
+                [str(executable), *arguments], input=b"", capture_output=True, timeout=5
+            )
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (75, b"", b""))
+        self.assertFalse(self.marker.exists())
+
     def test_package_guard_does_not_grant_replacement_authority_to_an_ordinary_owner(self):
         for mode in ("begin", "resume"):
             raw = self.request_bytes(owner="homebrew", mode=mode)
@@ -245,7 +254,7 @@ int main(int argc, char **argv) {
         marker = self.root / "unexpected-python"
         runtime = self.resources / "runtime/bin/python3.14"
         runtime.write_text("#!/bin/sh\nprintf called > " + shlex.quote(str(marker)) + "\n")
-        for role in ("update", "repair"):
+        for role in ("update", "repair", "retirement"):
             option = "--branespace-package-owner-" + role
             for name in ("BranespaceCLI", "Branespace"):
                 for extra in ([], ["unexpected"]):
@@ -269,22 +278,23 @@ int main(int argc, char **argv) {
 
     def test_python_entry_independently_refuses_an_ordinary_socket_parent(self):
         source = Path(__file__).resolve().parents[4]
-        script = (
-            f"import sys;sys.path.insert(0,{str(source)!r});"
-            "from branespace.app.runtime.custody.direct_update import _package_owner_update_main;"
-            "sys.argv=['fixture','--package-owner-update',sys.argv[1]];"
-            "raise SystemExit(_package_owner_update_main())"
-        )
-        parent, child = socket.socketpair()
-        with parent, child:
-            result = subprocess.run(
-                [sys.executable, "-I", "-B", "-c", script, str(self.app)],
-                stdin=child,
-                stdout=child,
-                stderr=subprocess.PIPE,
-                timeout=10,
+        for module, role in (("direct_update", "update"), ("updates", "retirement")):
+            script = (
+                f"import sys;sys.path.insert(0,{str(source)!r});"
+                f"from branespace.app.runtime.custody.{module} import _package_owner_{role}_main;"
+                f"sys.argv=['fixture','--package-owner-{role}',sys.argv[1]];"
+                f"raise SystemExit(_package_owner_{role}_main())"
             )
-        self.assertEqual((result.returncode, result.stderr), (1, b""))
+            parent, child = socket.socketpair()
+            with parent, child:
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", "-c", script, str(self.app)],
+                    stdin=child,
+                    stdout=child,
+                    stderr=subprocess.PIPE,
+                    timeout=10,
+                )
+            self.assertEqual((result.returncode, result.stderr), (1, b""))
 
 
 if __name__ == "__main__":

@@ -712,9 +712,8 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
         actions = [
             "--branespace-package-owner-update",
             "--branespace-package-owner-repair",
+            "--branespace-package-owner-retirement",
         ]
-        if sys.platform == "linux":
-            actions.append("--branespace-package-owner-retirement")
         for action in actions:
             for uid in (0, self.owner_uid):
                 result = subprocess.run(

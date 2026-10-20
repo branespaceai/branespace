@@ -117,6 +117,22 @@ class LaunchAgent:
         if read_bytes(self.paths.plist) != definition(self.paths, selection):
             raise DesktopServiceError("registration_changed")
 
+    def require_retirement_ready(self, selection: DesktopSelection) -> None:
+        """Read-only preparation while the caller holds stopped-runtime custody.
+
+        A dormant launchd job may remain loaded after its process has exited.
+        Unloading it is deferred until every package owner has prepared. Native
+        runtime locks and the private runner state, checked by the caller, prove
+        that no unaccounted instance work can start meanwhile.
+        """
+        self.require_definition(selection)
+
+    def settle_retirement(self, selection: DesktopSelection) -> None:
+        """Unload only after the caller has settled work and retained its locks."""
+        self.require_definition(selection)
+        self.stop()
+        self.require_definition(selection)
+
     def publish(self, selection: DesktopSelection) -> None:
         _require_launch_inputs(selection)
         write_bytes(self.paths.plist, definition(self.paths, selection))

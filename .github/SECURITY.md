@@ -586,10 +586,17 @@ Branespace is currently a local-first, same-user, trusted-host system:
   and completion. Its journal reuses the already-validated parent descriptor;
   Darwin journal writes request a device flush after atomic publication. Explicit
   repair can rejoin only that retained request and pending replacement hold.
-  macOS privileged update/repair and receipt rehearsals remain pending. Native
-  compilation, ordinary-account refusal and direct-service resume tests do not
-  establish that handoff or a working Homebrew integration. macOS shared-package
-  retirement is not enabled by this transport.
+  Registration retirement uses the same native peer checks and prepares every
+  owner before any retirement. After work settlement and retained runtime custody,
+  launchd unloads the exact saved job before its definition is removed; systemd
+  retains its stopped-state, disable and reload checks. An unverified native stop
+  prevents that account's registration removal; instance data is retained. The
+  native retirement helper returns only the registration outcome: an installer
+  must still freeze a fresh empty inventory
+  under its file-removal guard. It never deletes application or instance files.
+  macOS privileged update/repair, retirement and receipt rehearsals remain pending.
+  Native compilation, ordinary-account refusal, disposable launchd and direct
+  Core/Shell tests do not establish that handoff or working Homebrew integration.
   Private instance/service readers keep current-user custody. Reading the inert
   plugin catalogue grants no installation, activation or permission. Exact
   interpreter, release, compatibility and storage checks remain; root ownership
