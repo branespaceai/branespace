@@ -148,6 +148,63 @@ jobs:
           tests.integration.substrate.restore.windows.test_anchor
           tests.integration.substrate.restore.windows.test_update_inspection
 
+  linux-packages:
+    name: Linux / ${{ matrix.manager }} service lifecycle (unqualified)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        manager: [apt, dnf]
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install the rehearsal driver Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+
+      - name: Check isolation and failure cleanup without Docker
+        run: python -B -m unittest tests.unit.app.development.test_linux_package_rehearsal
+
+      - name: Prepare dependency-only build context
+        run: >-
+          python -B tools/development/linux_package_rehearsal.py prepare
+          ${{ matrix.manager }} "$RUNNER_TEMP/package-build"
+
+      - name: Build the disposable native test environment
+        timeout-minutes: 5
+        run: >-
+          docker build --progress=plain --tag branespace-package-ci
+          "$RUNNER_TEMP/package-build"
+
+      - name: Exercise signed update, active work, next login and removal for two users
+        # No signing/deployment secrets or host mounts enter this offline test.
+        # Real systemd, native hooks and SQLite; source/release admission are fixtures.
+        run: >-
+          python -B tools/development/linux_package_rehearsal.py run
+          ${{ matrix.manager }} "$RUNNER_TEMP/package-rehearsal"
+          --image branespace-package-ci --two-users
+
+      - name: Show the disposable result and bounded failure diagnostics
+        if: always()
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "package-rehearsal"
+          for name in ("summary.json", "command-error.log", "rehearsal.log"):
+              path = root / name
+              if path.is_file():
+                  print(f"{name}:\n{path.read_text(errors='backslashreplace')[-12000:]}")
+          PY
+
   # Explicit broad regression, never an automatic push/PR or release qualification.
   macos-arm64-python314:
     if: github.event_name == 'workflow_dispatch' && inputs.extended_regression

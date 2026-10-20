@@ -15466,3 +15466,47 @@ no new ADR number, retired identity, normative companion or kernel abstraction
 is proposed. The existing browser-binding companion and ADR-175 database
 ownership are unchanged. Implementation acceptance, release qualification,
 signing-provider purchases and public publication remain separate.
+
+### R&D checkpoint: reproducible Linux package CI, 2026-10-20
+
+The previously local-only APT/DNF service rehearsal now has a repository-owned
+runner and two dependency-image recipes under `tools/development`. Preparation
+copies only the explicit dependency inputs. Runtime execution copies tracked
+source into a fresh container with no host bind mounts, forwarded credentials or
+external network. Its own cgroup namespace and the two native inspection
+capabilities support real systemd/PAM and process settlement. The runner records
+the image and source identities, bounds the scenario to five minutes, retains
+failure diagnostics and removes only the captured container ID. This is trusted
+project test execution, not an isolation claim for hostile code.
+
+Fresh Debian/Python 3.14 and Fedora 44 images exposed missing test prerequisites:
+Debian's user-session bus and the native process-inspection utility. Both recipes
+now include those dependencies. Earlier failures and their diagnostics remain in
+`/private/tmp/branespace-linux-ci-{apt,dnf}-run-20261020`. The corrected two-user
+rehearsals passed all seven lifecycle observations: running services, active HTTP
+intake postponing update, signed update, explicit restart, automatic next-login
+startup, active intake postponing removal, and removal preserving both accounts'
+selected SQLite events and physical files. Both owned containers were removed.
+
+Exact commands, from this worktree:
+
+```text
+python -B tools/development/linux_package_rehearsal.py run apt /private/tmp/branespace-linux-ci-apt-run-r2-20261020 --image branespace-apt-ci-rd:r2-20261020 --two-users
+python -B tools/development/linux_package_rehearsal.py run dnf /private/tmp/branespace-linux-ci-dnf-run-r2-20261020 --image branespace-dnf-ci-rd:r2-20261020 --two-users
+python -B -m unittest -v tests.unit.app.development.test_linux_package_rehearsal
+```
+
+APT took 156.950 seconds and DNF 147.400 seconds, including source transfer and
+cleanup; `summary.json` and `result.json` remain in each output directory. Eight
+focused runner tests passed, including timeout and failed-diagnostic cleanup,
+source symlink refusal and exclusion of untracked files. The test inventory adds
+only those eight unit tests; all 21,933 earlier test identities and assignments
+remain unchanged. Ruff, formatting, workflow parsing and diff checks passed.
+
+Private CI now defines independent APT/DNF jobs on ephemeral Ubuntu runners with
+read-only repository permission and the existing pinned Actions. They build the
+minimal test image, then execute this same offline two-user workflow. The source
+runtime, application-release admission and initial pairing remain explicit fixture
+seams; repository signatures, hooks, databases and service managers are real.
+GitHub execution is the next check. No runtime policy, production signing key,
+compatibility lock, qualified release artifact or public deployment changed.

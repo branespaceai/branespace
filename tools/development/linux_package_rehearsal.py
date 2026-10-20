@@ -1,0 +1,278 @@
+"""Reproducible disposable APT/DNF service rehearsal; never release qualification.
+
+Preparation copies only explicit dependency inputs. Execution snapshots tracked
+source into a new offline container, with no host bind mounts or credentials.
+The container has its own cgroup namespace; native systemd/proc checks require
+SYS_ADMIN and SYS_PTRACE. Use trusted project source and a disposable Docker host.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import tarfile
+import time
+import tomllib
+from pathlib import Path
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[2]
+PYTHON = "/opt/brane-test-python/bin/python"
+SOURCE_PATHS = (
+    "branespace",
+    "tests",
+    "tools",
+    "plugins",
+    "shell/runtime",
+    "pyproject.toml",
+    "docs/vision/VISION.md",
+    "docs/release/0.1.0rc1-web-shell-integration-v2.md",
+    "docs/release/schemas/web-shell-artifact-manifest-v1.schema.json",
+)
+REPORT_FILES = (
+    "result.json",
+    "native.log",
+    "service.log",
+    "core.log",
+    "service-10002.log",
+    "core-10002.log",
+)
+
+
+def prepare_context(root: Path, manager: str, destination: Path) -> None:
+    """No repository metadata, arbitrary working files, keys or homes enter build context."""
+    project = tomllib.loads((root / "pyproject.toml").read_text())
+    lock = tomllib.loads(
+        (root / "docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text()
+    )
+    recipe = (root / "tools/development" / f"linux-package-{manager}.Dockerfile").read_bytes()
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    (destination / "Dockerfile").write_bytes(recipe)
+    # Reuse versions, not macOS wheels; this is a native, unqualified test image.
+    (destination / "constraints.txt").write_text(
+        "".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"])
+    )
+    requirements = [*project["project"]["optional-dependencies"]["server"], "httpx"]
+    (destination / "requirements.txt").write_text("\n".join(requirements) + "\n")
+
+
+def source_snapshot(root: Path, destination: Path) -> str:
+    names = (
+        subprocess.check_output(
+            ["git", "ls-files", "-z", "--", *SOURCE_PATHS], cwd=root, timeout=15
+        )
+        .decode()
+        .split("\0")
+    )
+    with tarfile.open(destination, "x") as archive:
+        for name in sorted(set(filter(None, names))):
+            path = Path(name)
+            if path.is_absolute() or any(part.startswith(".") for part in path.parts):
+                raise ValueError(f"Unexpected source path: {name}")
+            source = root / path
+            if (
+                any(
+                    parent.is_symlink()
+                    for parent in (source, *source.parents)
+                    if parent != root and parent.is_relative_to(root)
+                )
+                or not source.is_file()
+            ):
+                raise ValueError(f"Source must be an ordinary tracked file: {name}")
+            info = archive.gettarinfo(str(source), arcname=name)
+            info.uid = info.gid = 0
+            info.uname = info.gname = "root"
+            with source.open("rb") as stream:
+                archive.addfile(info, stream)
+    with destination.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def container_command(image: str, name: str) -> list[str]:
+    if re.fullmatch(r"sha256:[a-f0-9]{64}", image) is None:
+        raise ValueError("Resolve the prepared image to its immutable local ID first")
+    return [
+        "create",
+        "--pull=never",
+        "--name",
+        name,
+        "--network=none",
+        "--user=0:0",
+        "--cgroupns=private",
+        "--cap-add=SYS_ADMIN",
+        "--cap-add=SYS_PTRACE",
+        "--memory=3g",
+        "--cpus=2",
+        "--pids-limit=512",
+        "--tmpfs",
+        "/run:rw,nosuid,nodev,noexec",
+        "--tmpfs",
+        "/run/lock:rw,nosuid,nodev,noexec",
+        "--env",
+        "container=docker",
+        "--env",
+        "BRANESPACE_DISPOSABLE_PACKAGE_TEST=1",
+        "--env",
+        "BRANESPACE_DISPOSABLE_SYSTEMD_PACKAGE_TEST=1",
+        "--env",
+        "SYSTEMD_LOG_TARGET=console",
+        image,
+        "/bin/sh",
+        "-c",
+        "mount -o remount,rw /sys/fs/cgroup && exec /usr/lib/systemd/systemd",
+    ]
+
+
+def rehearse(root: Path, manager: str, image: str, output: Path, *, two_users=False) -> int:
+    docker = shutil.which("docker")
+    if docker is None:
+        raise ValueError("Docker is required")
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    name = "brane-package-rnd-" + uuid4().hex
+    report = {"qualified": False, "manager": manager, "container": name, "outcome": "failed"}
+    identifier = None
+    start = time.monotonic()
+
+    def run(*args, timeout=30, check=True):
+        return subprocess.run(
+            [docker, *args], timeout=timeout, check=check, capture_output=True, text=True
+        )
+
+    try:
+        image_id = run("image", "inspect", "--format", "{{.Id}}", image).stdout.strip()
+        report["image_id"] = image_id
+        report["source_sha256"] = source_snapshot(root, output / "source.tar")
+        command = container_command(image_id, name)
+        command[1:1] = ["--cidfile", str(output / "container.id")]
+        created = run(*command)
+        identifier = created.stdout.strip()
+        if re.fullmatch(r"[a-f0-9]{64}", identifier) is None:
+            raise RuntimeError("Docker did not return an exact container identity")
+        # The captured ID, never a broad name filter, owns every subsequent effect.
+        print(f"Starting offline {manager} lifecycle rehearsal", flush=True)
+        run("start", identifier)
+        run("exec", identifier, "mkdir", "-p", "/core", "/fixture")
+        run("cp", str(output / "source.tar"), identifier + ":/fixture/source.tar")
+        run(
+            "exec", identifier, "tar", "xf", "/fixture/source.tar", "-C", "/core", "--no-same-owner"
+        )
+        run(
+            "exec",
+            identifier,
+            PYTHON,
+            "-I",
+            "-B",
+            "-c",
+            "import sys; assert sys.version_info[:2] == (3, 14), sys.version",
+        )
+        run(
+            "exec",
+            identifier,
+            "systemd-run",
+            "--unit=brane-rnd-session",
+            "--property=User=10001",
+            "--property=PAMName=login",
+            "--property=TasksMax=450",
+            "/bin/sleep",
+            "480",
+        )
+        deadline = time.monotonic() + 15
+        while run("exec", identifier, "test", "-S", "/run/user/10001/bus", check=False).returncode:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Native user manager did not start")
+            time.sleep(0.1)
+        with (output / "rehearsal.log").open("w") as log:
+            completed = subprocess.run(
+                [
+                    docker,
+                    "exec",
+                    identifier,
+                    "/usr/bin/timeout",
+                    "--kill-after=5s",
+                    "300",
+                    PYTHON,
+                    "-I",
+                    "-B",
+                    "/core/tests/system/package_managers/rehearse_package_service.py",
+                    manager,
+                    *(["--two-users"] if two_users else []),
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=315,
+            )
+        report["exit_code"] = completed.returncode
+        run("cp", identifier + ":/fixture/result.json", str(output / "result.json"))
+        result = json.loads((output / "result.json").read_text())
+        report["checks"] = [item["check"] for item in result["checks"]]
+        report["users"] = result["users"]
+        if completed.returncode != 0 or result.get("outcome") != "passed":
+            raise RuntimeError("Native lifecycle failed; see retained disposable diagnostics")
+        if result.get("qualified") is not False:
+            raise RuntimeError("Unexpected qualification claim from R&D fixture")
+        report["outcome"] = "passed"
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        report["error"] = str(error)
+        if isinstance(error, subprocess.CalledProcessError):
+            (output / "command-error.log").write_text((error.stdout or "") + (error.stderr or ""))
+    finally:
+        if identifier is None and (output / "container.id").is_file():
+            identifier = (output / "container.id").read_text().strip()
+        if identifier and re.fullmatch(r"[a-f0-9]{64}", identifier):
+            try:
+                for filename in REPORT_FILES:
+                    run(
+                        "cp",
+                        identifier + ":/fixture/" + filename,
+                        str(output / filename),
+                        check=False,
+                    )
+                for filename, args in (
+                    ("manager.log", ("logs", identifier)),
+                    ("session.log", ("exec", identifier, "journalctl", "--no-pager", "-n", "150")),
+                ):
+                    observed = run(*args, check=False)
+                    (output / filename).write_text(observed.stdout + observed.stderr)
+            except (OSError, subprocess.SubprocessError) as error:
+                report["diagnostic_error"] = str(error)
+            finally:
+                try:
+                    removed = run("rm", "-f", identifier, check=False)
+                    report["container_removed"] = removed.returncode == 0
+                except (OSError, subprocess.SubprocessError) as error:
+                    report["cleanup_error"] = str(error)
+                    report["container_removed"] = False
+                if not report["container_removed"]:
+                    report["outcome"] = "failed"
+        report["elapsed_seconds"] = round(time.monotonic() - start, 3)
+        (output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report, indent=2), flush=True)
+    return int(report["outcome"] != "passed")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("prepare", "run"))
+    parser.add_argument("manager", choices=("apt", "dnf"))
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--core-root", type=Path, default=ROOT)
+    parser.add_argument("--image")
+    parser.add_argument("--two-users", action="store_true")
+    args = parser.parse_args(argv)
+    root = args.core_root.resolve(strict=True)
+    if args.operation == "prepare":
+        if args.image or args.two_users:
+            parser.error("Build preparation does not execute a rehearsal")
+        prepare_context(root, args.manager, args.output)
+        return 0
+    if not args.image:
+        parser.error("Execution requires an explicitly prepared --image")
+    return rehearse(root, args.manager, args.image, args.output, two_users=args.two_users)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
