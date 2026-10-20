@@ -94,6 +94,47 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.container_command("mutable:latest", "fixture")
 
+    def test_boot_readiness_retries_observation_before_any_service_start(self):
+        observed = []
+        replies = iter(
+            [
+                SimpleNamespace(returncode=1, stdout="", stderr="No such file or directory"),
+                SimpleNamespace(returncode=0, stdout="260.1\n", stderr=""),
+            ]
+        )
+
+        def run(*args, **kwargs):
+            observed.append((args, kwargs))
+            return next(replies)
+
+        with patch.object(runner.time, "sleep") as pause:
+            runner.wait_for_system_manager(run, CONTAINER)
+        self.assertEqual(len(observed), 2)
+        self.assertTrue(
+            all(
+                args == ("exec", CONTAINER, "systemctl", "show", "--property=Version", "--value")
+                for args, _ in observed
+            )
+        )
+        self.assertTrue(all(options == {"timeout": 5, "check": False} for _, options in observed))
+        pause.assert_called_once_with(0.1)
+
+    def test_boot_readiness_is_bounded_and_retains_the_last_manager_error(self):
+        from unittest.mock import Mock
+
+        run = Mock(
+            return_value=SimpleNamespace(returncode=1, stdout="", stderr="system bus unavailable")
+        )
+        with (
+            patch.object(runner.time, "monotonic", side_effect=[0, 15]),
+            patch.object(runner.time, "sleep") as pause,
+            self.assertRaises(subprocess.CalledProcessError) as failure,
+        ):
+            runner.wait_for_system_manager(run, CONTAINER)
+        self.assertEqual(failure.exception.stderr, "system bus unavailable")
+        self.assertEqual(run.call_count, 1)
+        pause.assert_not_called()
+
     def failed_run(
         self,
         *,
@@ -114,6 +155,8 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
                 if create_timeout:
                     raise subprocess.TimeoutExpired(command, kwargs["timeout"])
                 return SimpleNamespace(stdout=CONTAINER + "\n")
+            if "systemctl" in command and "show" in command:
+                return SimpleNamespace(returncode=0, stdout="260.1\n", stderr="")
             if (operation == "start" and not login_prerequisite_failure) or "systemctl" in command:
                 raise subprocess.CalledProcessError(1, command, output="bounded failure", stderr="")
             if operation == "cp" and diagnostics_timeout:
@@ -133,7 +176,8 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
         self.assertFalse(report["qualified"])
         self.assertEqual([c for c in calls if c[1] == "rm"], [["docker", "rm", "-f", CONTAINER]])
         if login_prerequisite_failure:
-            self.assertTrue(any("systemctl" in command for command in calls))
+            starts = [command for command in calls if "systemctl" in command and "start" in command]
+            self.assertEqual(len(starts), 1)
             self.assertFalse(any("systemd-run" in command for command in calls))
         return report
 

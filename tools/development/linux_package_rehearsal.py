@@ -133,6 +133,21 @@ def container_command(image: str, name: str, *, apparmor_unconfined=False) -> li
     ]
 
 
+def wait_for_system_manager(run, identifier: str) -> None:
+    """Observe a responsive container manager before submitting a start request."""
+    command = ("exec", identifier, "systemctl", "show", "--property=Version", "--value")
+    deadline = time.monotonic() + 15
+    while True:
+        result = run(*command, timeout=5, check=False)
+        if result.returncode == 0 and result.stdout.strip():
+            return
+        if time.monotonic() >= deadline:
+            raise subprocess.CalledProcessError(
+                result.returncode or 1, command, output=result.stdout, stderr=result.stderr
+            )
+        time.sleep(0.1)
+
+
 def rehearse(
     root: Path,
     manager: str,
@@ -184,6 +199,9 @@ def rehearse(
             "-c",
             "import sys; assert sys.version_info[:2] == (3, 14), sys.version",
         )
+        # Source transfer may finish before PID 1 exposes its control socket.
+        # Retry only the read-only readiness probe, never a service mutation.
+        wait_for_system_manager(run, identifier)
         # A fast host can reach PAM before the boot login gate is opened.
         # Wait for the native login owners rather than racing /run/nologin.
         run(
