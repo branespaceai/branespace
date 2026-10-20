@@ -14491,3 +14491,66 @@ Homebrew's upstream lifecycle support, authenticated vendor acquisition/initial
 installation, privileged integration and the complete disposable workflow remain
 outstanding. No qualification, repin, release artifact build or public publication
 was performed.
+
+### R&D checkpoint — native macOS staging authentication (2026-10-20)
+
+`--branespace-macos-package-stage` now accepts an already captured, root-owned
+application and explicit installation-owner pins. Before copying, it checks the
+host architecture and legacy exact OS or approved numeric OS interval, the app's
+Developer ID chain/team/identifier and sealed resources, exact release/build
+labels and compatibility-record digest, and Gatekeeper's uncached notarization
+verdict. It then copies into a new `candidates/<update UUID>/application` path,
+verifies the retained copy again, and returns its native tree digest for the
+existing update transaction. It does not execute candidate code, select storage,
+stop instances, fetch/mount an image, or create an installation. The owning
+installer must still authenticate the exact archive and capture its read-only
+application input before invoking this entry. Homebrew integration is incomplete.
+
+The native verifier uses only fixed macOS tools with closed arguments, a clean
+environment and close-on-exec descriptors. It bounds output and waiting, rejects
+unavailable host facts, and reaps its owned verifier after timeout. Typed property
+list checks reject a string-valued approval and acceptance that does not name a
+notarized Developer ID. Read-only host sysctl calls are denied by the Codex
+workspace sandbox; checks passed with normal host-inspection access, without sudo
+or weakened product admission. Exact focused verification: **25 checks passed in
+21.149 seconds**:
+
+```sh
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageAuthenticationTests \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_application_acquisition_cannot_borrow_plugin_or_installation_authority \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopAppPackagingTests.test_complete_assembly_preserves_both_launchers_on_case_insensitive_volumes \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopCommandLauncherTests.test_arguments_io_working_directory_and_exit_status_are_preserved
+```
+
+A separate 11,933-byte, data-free native fixture was signed using the configured
+Developer ID. It contains no Branespace runtime and cannot pass installed-release
+admission. The exact pinned Developer ID check passed; the native verifier refused
+it, and Gatekeeper returned false with `Unnotarized Developer ID`. This proves the
+notarization refusal, **not successful notarized staging**. The older retained
+`branespace-signing-20261014/payload/Branespace.app` currently fails code-signature
+verification and was not reused as positive evidence.
+
+The new fixture's source, pinned coordinates, archive hash, native verifier and
+command output are retained at
+`/private/tmp/branespace-native-auth-20261020-uk0y4fyh/`; its preparation script is
+`/private/tmp/branespace-native-auth-fixture-20261020.py`. The submission attempt
+ended before upload because `notarytool` reported no Keychain entry for
+`branespace-notary`; no job ID was created. The owner was asked to restore that
+profile without sharing its password. Do not describe this as a live Apple job
+or resubmit an uncertain outcome. Notarized success, root staging and the earlier
+privileged update/repair rehearsals remain unrun. No release qualification, repin,
+Branespace release artifact rebuild, installation or public publication occurred.
+
+The final challenge check added an explicitly inherited descriptor to
+`PackageAuthenticationTests.test_native_verifier_clears_environment_and_rejects_failed_or_excessive_output`.
+That exact target passed again in **4.349 seconds**, confirming the verifier child
+cannot use the caller's unrelated descriptor while the caller retains it.
+Both native launchers also linked successfully with the complete native object
+set, including a separate `swiftc -O -framework AppKit -lc++` GUI build; neither
+the GUI nor the signed fixture was executed.
+Ruff/format, diff and scoped structure checks pass. The Homebrew source directory
+contains 12 entries and the desktop unit-test directory remains at 15; no new
+repository-wide layout exemption was introduced.

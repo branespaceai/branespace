@@ -3,8 +3,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Internal root Homebrew-owner entry. The installer must authenticate and stage
- * the exact candidate first; no download or elevation is performed here. */
+/* Internal root Homebrew-owner entries. Staging verifies an already captured
+ * application against owner-selected pins; update/repair consume that retained
+ * candidate. Archive acquisition and elevation remain the installer's work. */
 int branespace_macos_package_update_command(int argc, char **argv);
 #ifdef __cplusplus
 }

@@ -1,0 +1,255 @@
+#include "authentication.hpp"
+#include "files.hpp"
+#include "../linux/sha256.h"
+#include <CoreFoundation/CoreFoundation.h>
+#include <array>
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdexcept>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include <vector>
+
+namespace branespace::package_macos {
+namespace {
+namespace fs = std::filesystem;
+void require(bool condition, const char *message) {
+    if (!condition) throw std::runtime_error(message);
+}
+long long milliseconds() {
+    timespec now{};
+    require(!clock_gettime(CLOCK_MONOTONIC, &now), "Platform verification clock is unavailable");
+    return static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+}
+struct Descriptor {
+    int value;
+    explicit Descriptor(int fd) : value(fd) { require(fd >= 0, "Verification input is unavailable"); }
+    ~Descriptor() { if (value >= 0) close(value); }
+    Descriptor(const Descriptor &) = delete;
+    Descriptor &operator=(const Descriptor &) = delete;
+};
+struct Property {
+    CFTypeRef value;
+    explicit Property(CFTypeRef ref) : value(ref) { require(ref, "Platform verification data is invalid"); }
+    ~Property() { CFRelease(value); }
+    Property(const Property &) = delete;
+    Property &operator=(const Property &) = delete;
+};
+
+std::string command(std::vector<std::string> arguments, long long budget = 120000) {
+    require(!arguments.empty() && arguments.front().starts_with('/'), "Verifier command is invalid");
+    require(budget > 0 && budget <= 120000, "Verifier wait budget is invalid");
+    const auto deadline = milliseconds() + budget;
+    int pair[2];
+    require(!pipe(pair), "Platform verification channel is unavailable");
+    Descriptor reader(pair[0]), writer(pair[1]);
+    Descriptor empty(open("/dev/null", O_RDWR | O_CLOEXEC));
+    require(!fcntl(reader.value, F_SETFD, FD_CLOEXEC) && !fcntl(writer.value, F_SETFD, FD_CLOEXEC) &&
+        !fcntl(reader.value, F_SETFL, O_NONBLOCK), "Platform verification channel cannot be protected");
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attributes;
+    require(!posix_spawn_file_actions_init(&actions), "Platform verification actions are unavailable");
+    if (posix_spawnattr_init(&attributes)) {
+        posix_spawn_file_actions_destroy(&actions);
+        throw std::runtime_error("Platform verification attributes are unavailable");
+    }
+    std::vector<char *> argv;
+    for (auto &argument : arguments) argv.push_back(argument.data());
+    argv.push_back(nullptr);
+    char path[] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin", locale[] = "LC_ALL=C";
+    char *environment[]{path, locale, nullptr};
+    pid_t child = -1;
+    int configured = !posix_spawn_file_actions_adddup2(&actions, empty.value, STDIN_FILENO) &&
+        !posix_spawn_file_actions_adddup2(&actions, writer.value, STDOUT_FILENO) &&
+        !posix_spawn_file_actions_adddup2(&actions, empty.value, STDERR_FILENO) &&
+        !posix_spawnattr_setpgroup(&attributes, 0) &&
+        !posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP);
+    int spawned = configured ? posix_spawn(&child, argv[0], &actions, &attributes, argv.data(), environment) : -1;
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    require(!spawned && child > 0, "Platform verifier could not start");
+    close(writer.value); writer.value = -1;
+    std::string output;
+    bool ended = false, closed = false;
+    int status = 0;
+    try {
+        while (!ended || !closed) {
+            require(milliseconds() < deadline, "Platform verification timed out");
+            char buffer[4096];
+            auto count = read(reader.value, buffer, sizeof(buffer));
+            if (count > 0) {
+                require(output.size() + count <= 65536, "Platform verifier returned excessive data");
+                output.append(buffer, count);
+            } else if (!count) closed = true;
+            else require(errno == EAGAIN || errno == EINTR, "Platform verifier output is unavailable");
+            if (!ended) {
+                auto observed = waitpid(child, &status, WNOHANG);
+                require(observed >= 0 || errno == EINTR, "Platform verifier state is unavailable");
+                ended = observed == child;
+            }
+            if (closed && !ended) {
+                timespec pause{0, 10000000}; nanosleep(&pause, nullptr);
+            } else if (!closed) {
+                pollfd ready{reader.value, POLLIN, 0};
+                require(poll(&ready, 1, 10) >= 0 || errno == EINTR, "Platform verifier wait failed");
+            }
+        }
+        require(WIFEXITED(status) && WEXITSTATUS(status) == 0, "Platform verification rejected this application");
+    } catch (...) {
+        // Only this verifier's unreaped process is terminated; no application or
+        // service is involved. Already-observed process IDs are never signalled.
+        if (!ended) {
+            kill(-child, SIGKILL); kill(child, SIGKILL);
+            while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+        }
+        throw;
+    }
+    return output;
+}
+
+std::string read_file(const fs::path &path, std::size_t limit) {
+    Descriptor input(open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    struct stat metadata{};
+    require(!fstat(input.value, &metadata) && S_ISREG(metadata.st_mode) && metadata.st_nlink == 1 &&
+        metadata.st_size > 0 && static_cast<std::uint64_t>(metadata.st_size) <= limit,
+        "Application verification metadata is invalid");
+    std::string result(metadata.st_size, '\0');
+    std::size_t used = 0;
+    while (used < result.size()) {
+        auto count = read(input.value, result.data() + used, result.size() - used);
+        if (count < 0 && errno == EINTR) continue;
+        require(count > 0, "Application verification metadata was truncated");
+        used += count;
+    }
+    char extra;
+    require(read(input.value, &extra, 1) == 0, "Application verification metadata changed");
+    return result;
+}
+
+CFPropertyListRef plist(const std::string &bytes) {
+    Property data(CFDataCreate(nullptr, reinterpret_cast<const UInt8 *>(bytes.data()), bytes.size()));
+    auto value = CFPropertyListCreateWithData(nullptr, static_cast<CFDataRef>(data.value),
+        kCFPropertyListImmutable, nullptr, nullptr);
+    require(value, "Application verification plist is invalid");
+    if (CFGetTypeID(value) != CFDictionaryGetTypeID()) {
+        CFRelease(value); throw std::runtime_error("Application verification requires a dictionary");
+    }
+    return value;
+}
+CFTypeRef field(CFTypeRef dictionary, const char *name) {
+    require(dictionary && CFGetTypeID(dictionary) == CFDictionaryGetTypeID(), "Verification dictionary is invalid");
+    Property key(CFStringCreateWithCString(nullptr, name, kCFStringEncodingUTF8));
+    return CFDictionaryGetValue(static_cast<CFDictionaryRef>(dictionary), key.value);
+}
+bool equals(CFTypeRef value, const std::string &expected) {
+    if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return false;
+    Property text(CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8 *>(expected.data()),
+        expected.size(), kCFStringEncodingUTF8, false));
+    return CFEqual(value, text.value);
+}
+std::array<unsigned int, 4> version(const std::string &text) {
+    std::array<unsigned int, 4> result{};
+    std::size_t offset = 0, parts = 0;
+    do {
+        const auto end = text.find('.', offset);
+        const auto value = text.substr(offset, end == std::string::npos ? end : end - offset);
+        require(parts < 4 && !value.empty() && value.size() <= 6 &&
+            value.find_first_not_of("0123456789") == std::string::npos &&
+            (value.size() == 1 || value.front() != '0'), "Invalid macOS release bounds");
+        result[parts++] = static_cast<unsigned int>(std::stoul(value));
+        if (end == std::string::npos) break;
+        offset = end + 1;
+    } while (true);
+    require(parts >= 2, "Invalid macOS release bounds");
+    return result;
+}
+void validate_pins(const ReleasePins &pins) {
+    require(pins.team.size() == 10 && pins.team.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos &&
+        pins.compatibility_sha256.size() == 64 &&
+        pins.compatibility_sha256.find_first_not_of("0123456789abcdef") == std::string::npos,
+        "Explicit developer and compatibility pins are required");
+    require(!pins.version.empty() && pins.version.size() <= 64 &&
+        pins.version.find_first_not_of("0123456789.abrc") == std::string::npos &&
+        !pins.build.empty() && pins.build.size() <= 4 && pins.build.front() != '0' &&
+        pins.build.find_first_not_of("0123456789") == std::string::npos &&
+        (pins.architecture == "arm64" || pins.architecture == "x86_64"), "Release coordinates are invalid");
+    const auto lower = version(pins.minimum_os);
+    require(pins.maximum_os.empty() || lower < version(pins.maximum_os), "Invalid macOS release interval");
+}
+void host_support(const ReleasePins &pins) {
+    utsname host{};
+    int arm = 0;
+    std::size_t length = sizeof(arm);
+    require(!uname(&host), "Native host architecture is unavailable");
+    int found = sysctlbyname("hw.optional.arm64", &arm, &length, nullptr, 0);
+    require(!found || errno == ENOENT, "Native host architecture is unavailable");
+    require(pins.architecture == (!found && arm == 1 ? "arm64" : host.machine),
+        "Selected application does not support this architecture");
+    char os[64]{};
+    length = sizeof(os);
+    require(!sysctlbyname("kern.osproductversion", os, &length, nullptr, 0) &&
+        length > 1 && length <= sizeof(os) && os[length - 1] == '\0', "Native macOS version is unavailable");
+    const auto actual = version(os);
+    require(pins.maximum_os.empty() ? pins.minimum_os == os :
+        version(pins.minimum_os) <= actual && actual < version(pins.maximum_os),
+        "Selected application does not support this macOS version");
+}
+void coordinates(const fs::path &application, const ReleasePins &pins) {
+    Property info(plist(read_file(application / "Contents/Info.plist", 1024 * 1024)));
+    const std::vector<std::pair<const char *, std::string>> labels{
+        {"CFBundleIdentifier", "ai.branespace.desktop"}, {"CFBundleExecutable", "Branespace"},
+        {"CFBundlePackageType", "APPL"}, {"BranespaceReleaseVersion", pins.version},
+        {"CFBundleVersion", pins.build}, {"BranespaceArchitecture", pins.architecture},
+        {"BranespaceTargetOSVersion", pins.minimum_os}, {"LSMinimumSystemVersion", pins.minimum_os},
+        {"BranespaceCompatibilitySHA256", "sha256:" + pins.compatibility_sha256},
+    };
+    for (const auto &[key, expected] : labels)
+        require(equals(field(info.value, key), expected), "Application differs from the selected release");
+    if (!pins.maximum_os.empty()) {
+        require(equals(field(info.value, "BranespaceRuntimeAdmission"), "bounded-v2") &&
+            equals(field(info.value, "BranespaceOSMaximumExclusive"), pins.maximum_os),
+            "Application runtime support differs from the selected release");
+    } else {
+        require(!field(info.value, "BranespaceRuntimeAdmission") && !field(info.value, "BranespaceOSMaximumExclusive"),
+            "Legacy release cannot widen runtime support");
+    }
+    auto record = read_file(application / "Contents/Resources/release/shell-compatibility.json", 16 * 1024 * 1024);
+    brane_sha256 hash; brane_sha256_init(&hash); brane_sha256_update(&hash, record.data(), record.size());
+    char digest[65]; brane_sha256_hex(&hash, digest);
+    require(pins.compatibility_sha256 == digest, "Application compatibility record differs");
+}
+void notarized_result(const std::string &bytes) {
+    Property result(plist(bytes));
+    auto verdict = field(result.value, "assessment:verdict");
+    require(verdict && CFGetTypeID(verdict) == CFBooleanGetTypeID() && CFBooleanGetValue(static_cast<CFBooleanRef>(verdict)) &&
+        equals(field(field(result.value, "assessment:authority"), "assessment:authority:source"), "Notarized Developer ID"),
+        "Gatekeeper did not confirm a notarized Developer ID application");
+}
+void assess(const fs::path &application) {
+    require(command({"/usr/sbin/spctl", "--status"}) == "assessments enabled\n", "Gatekeeper must remain enabled");
+    notarized_result(command({"/usr/sbin/spctl", "--assess", "--ignore-cache", "--no-cache", "--raw",
+        "--type", "execute", application.string()}));
+}
+}
+
+std::string authenticate_application(const fs::path &application, const ReleasePins &pins) {
+    validate_pins(pins);
+    host_support(pins);
+    const auto before = inspect_tree(application);
+    std::string requirement = "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+        "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"" + pins.team +
+        "\" and identifier \"ai.branespace.desktop\"";
+    command({"/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", requirement, application.string()});
+    coordinates(application, pins);
+    assess(application);
+    require(inspect_tree(application) == before, "Authenticated application bytes changed");
+    return before;
+}
+}

@@ -1,5 +1,6 @@
 #include "replacement.h"
 #include "files.hpp"
+#include "authentication.hpp"
 #include "../package_linux/manager_session.hpp"
 extern "C" {
 #include "../native/update_custody.h"
@@ -57,6 +58,19 @@ fs::path replacement_path(const fs::path &candidate, const std::string &update) 
     return candidate.parent_path() / "replacement.app";
 }
 
+std::string stage(const fs::path &source, const fs::path &candidate, const files::ReleasePins &pins) {
+    require(candidate.is_absolute() && candidate.lexically_normal() == candidate &&
+        candidate.filename() == "application" && identifier(candidate.parent_path().filename().string()) &&
+        branespace_removal_root_path(candidate.parent_path().c_str()) &&
+        branespace_removal_root_path(source.c_str()), "Staging requires separate protected native inputs");
+    retained_entry(source, candidate, candidate.parent_path() / "replacement.app");
+    const auto digest = files::authenticate_application(source, pins);
+    files::copy_tree(source, candidate, digest);
+    require(files::authenticate_application(candidate, pins) == digest,
+        "Retained application differs from the authenticated source");
+    return digest;
+}
+
 void update(const fs::path &application, const fs::path &candidate, const std::string &id,
     const std::string &previous, const std::string &next) {
     application_path(application);
@@ -98,18 +112,22 @@ void repair(const fs::path &application, const fs::path &candidates) {
 int branespace_macos_package_update_command(int argc, char **argv) {
     if (getuid() || geteuid() || getgid() != getegid() || pthread_is_threaded_np() ||
         branespace_validate_package_guard_image() != 1 || branespace_close_other_descriptors(nullptr, 0) != 1) {
-        std::cerr << "Package replacement requires the retained native helper and administrator authority.\n";
+        std::cerr << "Package preparation requires the retained native helper and administrator authority.\n";
         return 126;
     }
     try {
-        if (argc == 7 && std::string(argv[1]) == "--branespace-macos-package-update")
+        if (argc == 11 && std::string(argv[1]) == "--branespace-macos-package-stage") {
+            const files::ReleasePins pins{argv[4], argv[5], argv[6], argv[7], argv[8], argv[9], argv[10]};
+            std::cout << stage(argv[2], argv[3], pins) << '\n';
+            return 0;
+        } else if (argc == 7 && std::string(argv[1]) == "--branespace-macos-package-update")
             update(argv[2], argv[3], argv[4], argv[5], argv[6]);
         else if (argc == 4 && std::string(argv[1]) == "--branespace-macos-package-repair") repair(argv[2], argv[3]);
         else return 126;
         std::cout << "updated\n";
         return 0;
     } catch (const std::exception &) {
-        std::cerr << "Package update did not complete. Retained files and any pending hold require inspection.\n";
+        std::cerr << "Package operation did not complete. Retained files and any pending hold require inspection.\n";
         return 75;
     }
 }

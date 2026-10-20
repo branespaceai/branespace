@@ -619,8 +619,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   exchange retains the previous bundle and leaves the original candidate intact.
   Explicit repair inspects the exact old/new tree pair before deciding whether
   exchange is still necessary; it never reverses an observed exchange or clears
-  an unproven pending hold. Candidate authentication and installer acquisition
-  remain outside this entry. Ordinary-account file and refusal checks have run;
+  an unproven pending hold. A separate native staging entry now checks an already
+  captured root-owned app against the installer's explicit team, release/build,
+  architecture, OS interval and compatibility-record pins. It requires intact
+  Developer ID code/resources and a fresh Gatekeeper verdict naming notarization,
+  copies only into a new protected candidate coordinate, then verifies the copy
+  again. System verifiers have a clean environment, closed inherited descriptors,
+  bounded output/waits and owned-child cleanup; candidate code is never executed
+  by staging. Exact archive download/capture remains the installer's responsibility.
+  Ordinary-account file, verification-policy and refusal checks have run;
   the new privileged replacement/repair integration checks have not.
   macOS privileged update/repair, retirement, removal and receipt rehearsals remain pending.
   Native compilation, ordinary-account refusal, disposable launchd and direct

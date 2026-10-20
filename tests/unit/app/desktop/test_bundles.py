@@ -1,4 +1,7 @@
+import hashlib
 import os
+import platform as host_platform
+import plistlib
 import shlex
 import socket
 import stat
@@ -333,7 +336,7 @@ int main(int argc, char **argv) {
 
     def test_native_package_replacement_entries_refuse_ordinary_authority(self):
         before = sorted(path.name for path in self.root.iterdir())
-        for operation in ("update", "repair"):
+        for operation in ("stage", "update", "repair"):
             result = subprocess.run(
                 [str(self.guard), "--branespace-macos-package-" + operation],
                 capture_output=True,
@@ -430,7 +433,14 @@ int main(int argc, char **argv) {
         objects = sorted(
             path
             for path in Path(self.build.name).glob("*.o")
-            if path.name not in {"transaction.o", "manager_session.o", "files.o", "replacement.o"}
+            if path.name
+            not in {
+                "transaction.o",
+                "manager_session.o",
+                "files.o",
+                "replacement.o",
+                "authentication.o",
+            }
         )
         subprocess.run(
             [
@@ -571,6 +581,237 @@ int main(int argc, char **argv) {
                     timeout=10,
                 )
             self.assertEqual((result.returncode, result.stderr), (1, b""))
+
+
+@unittest.skipUnless(sys.platform == "darwin" and os.getuid() != 0, "native macOS authentication")
+class PackageAuthenticationTests(NativeApplicationGuardFixture, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        source = Path(cls.build.name) / "authentication-probe.cpp"
+        source.write_text(r"""
+#include "homebrew/authentication.cpp"
+#include <iostream>
+int main(int argc, char **argv) {
+    using namespace branespace::package_macos;
+    try {
+        if (argc >= 3 && (std::string(argv[1]) == "command" || std::string(argv[1]) == "timeout")) {
+            std::vector<std::string> args(argv + 2, argv + argc);
+            std::cout << command(args, std::string(argv[1]) == "timeout" ? 200 : 2000);
+        } else if (argc == 3 && std::string(argv[1]) == "assessment") {
+            notarized_result(read_file(argv[2], 65536));
+        } else if (argc == 10) {
+            ReleasePins pins{argv[3], argv[4], argv[5], argv[6], argv[7], argv[8], argv[9]};
+            if (std::string(argv[1]) == "labels") { validate_pins(pins); coordinates(argv[2], pins); }
+            else if (std::string(argv[1]) == "host") { validate_pins(pins); host_support(pins); }
+            else if (std::string(argv[1]) == "authenticate") std::cout << authenticate_application(argv[2], pins);
+            else return 126;
+        } else return 126;
+        return 0;
+    } catch (const std::exception &error) { std::cerr << error.what(); return 75; }
+}
+""")
+        cls.auth_probe = Path(cls.build.name) / "authentication-probe"
+        subprocess.run(
+            [
+                "/usr/bin/c++",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-std=c++20",
+                "-framework",
+                "CoreFoundation",
+                "-I",
+                str(Path(__file__).resolve().parents[4] / "tools/web_shell"),
+                str(source),
+                str(Path(cls.build.name) / "files.o"),
+                str(Path(cls.build.name) / "fingerprint.o"),
+                "-o",
+                str(cls.auth_probe),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+
+    def setUp(self):
+        super().setUp()
+        self.record = b'{"fixture":"inert authentication labels, not a qualified release"}'
+        release = self.resources / "release"
+        release.mkdir()
+        (release / "shell-compatibility.json").write_bytes(self.record)
+        self.info = {
+            "CFBundleIdentifier": "ai.branespace.desktop",
+            "CFBundleExecutable": "Branespace",
+            "CFBundlePackageType": "APPL",
+            "BranespaceReleaseVersion": "0.1.0rc1",
+            "CFBundleVersion": "1",
+            "BranespaceArchitecture": host_platform.machine(),
+            "BranespaceTargetOSVersion": host_platform.mac_ver()[0],
+            "LSMinimumSystemVersion": host_platform.mac_ver()[0],
+            "BranespaceCompatibilitySHA256": "sha256:" + hashlib.sha256(self.record).hexdigest(),
+        }
+        self.info_path = self.app / "Contents/Info.plist"
+        self.info_path.write_bytes(plistlib.dumps(self.info))
+        self.pins = [
+            "5CB3KJH4XF",
+            "0.1.0rc1",
+            "1",
+            host_platform.machine(),
+            host_platform.mac_ver()[0],
+            "",
+            hashlib.sha256(self.record).hexdigest(),
+        ]
+
+    def probe(self, mode, *, pins=None, success=True):
+        result = subprocess.run(
+            [str(self.auth_probe), mode, str(self.app), *(self.pins if pins is None else pins)],
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0 if success else 75, result.stderr.decode())
+        return result
+
+    def test_exact_coordinate_labels_and_record_bytes_are_required(self):
+        self.probe("labels")
+        for field, wrong in (
+            ("CFBundleIdentifier", "another.app"),
+            ("CFBundleVersion", 1),
+            ("BranespaceArchitecture", "other"),
+            ("BranespaceReleaseVersion", "0.2.0"),
+        ):
+            with self.subTest(field=field):
+                self.info_path.write_bytes(plistlib.dumps(self.info | {field: wrong}))
+                self.probe("labels", success=False)
+        self.info_path.write_bytes(plistlib.dumps(self.info))
+        (self.resources / "release/shell-compatibility.json").write_bytes(self.record + b" ")
+        self.probe("labels", success=False)
+
+    def test_runtime_interval_and_legacy_exact_host_rules_remain_distinct(self):
+        self.probe("host")
+        pins = self.pins.copy()
+        pins[4], pins[5] = "1.0", "99.0"
+        self.info.update(
+            BranespaceTargetOSVersion="1.0",
+            LSMinimumSystemVersion="1.0",
+            BranespaceRuntimeAdmission="bounded-v2",
+            BranespaceOSMaximumExclusive="99.0",
+        )
+        self.info_path.write_bytes(plistlib.dumps(self.info))
+        self.probe("labels", pins=pins)
+        self.probe("host", pins=pins)
+        pins[4] = self.pins[4]
+        self.probe("host", pins=pins)  # The lower bound is inclusive.
+        self.info.update(
+            BranespaceTargetOSVersion=self.pins[4], LSMinimumSystemVersion=self.pins[4]
+        )
+        self.info_path.write_bytes(plistlib.dumps(self.info))
+        self.probe("labels", success=False)
+        for lower, upper in (
+            ("01.0", "99.0"),
+            ("99.0", "99.0"),
+            ("1.0", "2.0"),
+            ("1.0", self.pins[4]),
+            ("99.0", ""),
+        ):
+            with self.subTest(lower=lower, upper=upper):
+                pins[4], pins[5] = lower, upper
+                self.probe("host", pins=pins, success=False)
+        pins = self.pins.copy()
+        pins[3] = "x86_64" if self.pins[3] == "arm64" else "arm64"
+        self.probe("host", pins=pins, success=False)
+
+    def test_unsigned_or_adhoc_code_cannot_borrow_valid_labels(self):
+        result = self.probe("authenticate", success=False)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"Platform verification rejected", result.stderr)
+
+    def test_notarization_requires_boolean_verdict_and_named_authority(self):
+        expected = {
+            "assessment:verdict": True,
+            "assessment:authority": {"assessment:authority:source": "Notarized Developer ID"},
+        }
+        evidence = self.root / "assessment.plist"
+        for verdict, authority, success in (
+            (True, "Notarized Developer ID", True),
+            (False, "Notarized Developer ID", False),
+            ("true", "Notarized Developer ID", False),
+            (True, "Developer ID", False),
+        ):
+            with self.subTest(verdict=verdict, authority=authority):
+                value = expected | {
+                    "assessment:verdict": verdict,
+                    "assessment:authority": {"assessment:authority:source": authority},
+                }
+                evidence.write_bytes(plistlib.dumps(value))
+                result = subprocess.run(
+                    [str(self.auth_probe), "assessment", str(evidence)],
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual(result.returncode, 0 if success else 75, result.stderr.decode())
+
+    def test_native_verifier_clears_environment_and_rejects_failed_or_excessive_output(self):
+        import fcntl
+
+        result = subprocess.run(
+            [str(self.auth_probe), "command", "/usr/bin/env"],
+            capture_output=True,
+            timeout=5,
+            env=dict(os.environ, BRANE_AUTH_FIXTURE="must-not-reach-child"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(
+            set(result.stdout.splitlines()), {b"PATH=/usr/bin:/bin:/usr/sbin:/sbin", b"LC_ALL=C"}
+        )
+        with self.info_path.open("rb") as metadata:
+            descriptor = fcntl.fcntl(metadata.fileno(), fcntl.F_DUPFD, 100)
+            try:
+                result = subprocess.run(
+                    [
+                        str(self.auth_probe),
+                        "command",
+                        "/bin/sh",
+                        "-c",
+                        'test ! -e "/dev/fd/$1"',
+                        "fixture",
+                        str(descriptor),
+                    ],
+                    capture_output=True,
+                    pass_fds=(descriptor,),
+                    timeout=5,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                os.fstat(descriptor)  # The verifier cannot close its caller's descriptor.
+            finally:
+                os.close(descriptor)
+        for command in (("/usr/bin/false",), ("/usr/bin/head", "-c", "65537", "/dev/zero")):
+            result = subprocess.run(
+                [str(self.auth_probe), "command", *command], capture_output=True, timeout=5
+            )
+            self.assertEqual(result.returncode, 75)
+            self.assertEqual(result.stdout, b"")
+
+    def test_timed_out_verifier_is_reaped_when_its_output_closed_early(self):
+        pid_path = self.root / "verifier-pid"
+        result = subprocess.run(
+            [
+                str(self.auth_probe),
+                "timeout",
+                "/bin/sh",
+                "-c",
+                'echo $$ > "$1"; exec 1>&-; /bin/sleep 10',
+                "fixture",
+                str(pid_path),
+            ],
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 75)
+        self.assertIn(b"timed out", result.stderr)
+        pid = int(pid_path.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
 
 if __name__ == "__main__":

@@ -225,6 +225,7 @@ def build_app(
             native.parent / "linux/fingerprint.c",
             native.parent / "package_linux/manager_session.cpp",
             native.parent / "homebrew/files.cpp",
+            native.parent / "homebrew/authentication.cpp",
             native.parent / "homebrew/replacement.cpp",
         ):
             output_object = workspace / f"{implementation.stem}.o"
