@@ -15538,3 +15538,45 @@ IIS application or MSSQL data was changed. The shell runs as CodexBuddy inside
 an Administrator desktop, so native interactive-token launch at CodexBuddy
 sign-in remains a separate unrun check. Shared Windows package custody and
 publisher trust remain proposed pending the owner's architecture decision.
+
+
+### R&D checkpoint: hosted two-user Linux CI passes, 2026-10-20
+
+Private GitHub Actions run
+[39448981035](https://github.com/branespaceai/branespace/actions/runs/39448981035),
+source `5928447f685096835b1cafd2c31fe917ca1c693f`, passed both native Linux
+service-lifecycle jobs. APT completed in 352.483 seconds and DNF in 300.419
+seconds, including source transfer and exact-container cleanup. Each reported
+all seven lifecycle checks for ordinary users 10001 and 10002: running Core and
+Shell, active-request update postponement, signed update, explicit restart,
+automatic start at the next login, active-request removal postponement, and
+removal retaining the selected database event and physical file. Both containers
+were observed removed. These elapsed times describe the whole disposable
+rehearsal, not an update-performance claim.
+
+The hosted failures exposed test-host prerequisites and budgets. The runner now
+starts `systemd-user-sessions` and `systemd-logind` before the initial PAM login.
+The hosted job explicitly opts out of Docker's AppArmor profile for its own
+networkless disposable systemd container; it changes no host policy. Real
+multi-user DNF coordination receives the same 90-second command budget as APT,
+while candidate-only stub tests retain 30 seconds. The two-user rehearsal has a
+420-second scenario budget; the single-user default remains 300 seconds. Product
+startup, database, request and shutdown deadlines are unchanged. Per-stage
+elapsed observations and bounded cleanup diagnostics distinguish slow progress
+from a stuck process.
+
+The native workflow commands and focused local check were:
+
+```text
+python -B tools/development/linux_package_rehearsal.py run apt "$RUNNER_TEMP/package-rehearsal" --image branespace-package-ci --two-users --apparmor-unconfined
+python -B tools/development/linux_package_rehearsal.py run dnf "$RUNNER_TEMP/package-rehearsal" --image branespace-package-ci --two-users --apparmor-unconfined
+python -B -m unittest -q tests.unit.app.development.test_linux_package_rehearsal
+```
+
+Eight focused runner tests passed locally before this run. Source policy, all
+four Web Shell shards and the 37 Windows native checks also passed in that CI
+run. The broad macOS regression was skipped as configured. The complete logs are
+retained locally as `/private/tmp/branespace-linux-ci-39448981035-{apt,dnf}.log`.
+The source/runtime admission and initial pairing remain explicit fixture seams;
+this is R&D conformance, not release qualification. No compatibility lock,
+production signing key, public package or production Worker changed.
