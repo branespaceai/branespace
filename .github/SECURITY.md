@@ -633,10 +633,19 @@ Branespace is currently a local-first, same-user, trusted-host system:
   and verifies the retained bytes again. Existing outputs, links, special files,
   writable/ACL-bearing output parents and changed inputs are refused. Failed or
   uncertain captures remain private and are not silently reused or removed.
-  Downloading, read-only mounting and installer elevation remain to be composed;
-  image capture itself neither mounts nor executes the image. Ordinary-account
-  capture checks and a real signed-but-unnotarized image refusal have passed;
-  positive notarized-image and privileged capture rehearsals remain pending.
+  A separate native image-preparation entry reauthenticates those exact bytes,
+  mounts at a new protected coordinate read-only with on-disk owners ignored,
+  and checks the typed OS mount result plus the actual mount flags/device/owner.
+  It verifies the selected app before and after copying, then confirms detachment
+  before returning the candidate digest. It never force-detaches; a failed or
+  unconfirmed attach/detach retains its coordinate for inspection. App validation
+  or copying failure detaches only a still-confirmed exact mount. Image capture
+  itself does not mount or execute anything. Ordinary-account capture, real
+  read-only copy/detach, signed-but-unnotarized refusal and a real notarized fixture
+  through capture/preparation have passed. The fixture's wrong application pin
+  was rejected with no candidate and a confirmed detach; existing candidates
+  cannot be reused. Downloading and installer elevation remain to be composed;
+  privileged image preparation and offline acceptance have not been rehearsed.
   A native first-install entry consumes that retained candidate, requires an
   absent application and no retained registration/update/removal state, and
   prepares the full replacement before initializing an empty consumer inventory.

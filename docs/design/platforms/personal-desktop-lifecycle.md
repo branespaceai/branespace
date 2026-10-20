@@ -14720,3 +14720,85 @@ private-instance authority. The concurrent and signed-refusal scenarios passed;
 positive notarization and privileged capture remain unproven. Ruff check/format,
 diff and affected-directory structure checks passed. No release qualification,
 dependency repin, Branespace release rebuild or public publication occurred.
+
+
+### R&D checkpoint — native read-only image preparation (2026-10-20)
+
+The retained native installer now exposes
+`--branespace-macos-package-prepare-image IMAGE CANDIDATE TEAM VERSION BUILD ARCH MIN_OS MAX_OS COMPAT_SHA IMAGE_SHA IMAGE_SIZE`.
+This connects the prior exact-image capture to application staging. It keeps the
+existing root-only entry, protected UUID coordinates and explicit release pins;
+no candidate code runs and no application, service or private instance is changed.
+
+Before mounting, it repeats the exact image size/hash, Developer ID and Gatekeeper
+checks. Native `hdiutil` mounts read-only at a newly created private directory,
+with on-disk owners ignored, checksum verification required and Finder opening
+disabled. The typed plist must identify exactly the selected mounted volume.
+Native filesystem observations must independently confirm that mount point,
+device, current-user ownership, read-only flag and ignored-ownership flag.
+Application identity, release/runtime pins, signature, notarization and tree bytes
+are checked before copying and again on the retained copy. A successful result
+requires detachment to restore the original empty directory identity and mode.
+
+There is no forced detach or automatic retry of an uncertain OS operation.
+Unconfirmed attach/detach outcomes retain the coordinate for inspection. A later
+validation/copy failure attempts one detach only while the exact mount is still
+confirmed. Native command children retain bounded waits/output, a clean
+environment and closed inherited descriptors. These are the existing approved
+application-input and acquisition boundaries, not a new persistence or authority
+choice.
+
+The initial OS probe at
+`/private/tmp/branespace-readonly-mount-20261020-dj74hs2k/` observed a read-only HFS+
+fixture mount under the calling user, an actual write refused with `EROFS`, and
+restoration of the original mount-point inode/device after detachment. The
+installed macOS `hdiutil(1)` documentation supplied the supported mount options;
+this is neither a claim of offline Gatekeeper acceptance nor privileged testing.
+
+Focused checks:
+
+```sh
+BRANESPACE_TEST_MACOS_IMAGE=1 /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tools.web_shell.homebrew.test_image_capture.ImageCaptureTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageAuthenticationTests \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_native_package_replacement_entries_refuse_ordinary_authority \
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopWindowLocationTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_application_acquisition_cannot_borrow_plugin_or_installation_authority
+```
+
+Results: **13 passed in 26.604 seconds** and **12 passed in 21.166 seconds**.
+The opt-in data-only mounts exercise read-only enforcement, exact copying,
+confirmed detachment after success and refused copying, existing-directory
+preservation and failed-attach retention. Typed-result challenges cover other or
+multiple mount points, malformed types, missing devices, excessive entities and
+invalid/device-path strings. Unauthenticated public preparation creates neither
+a mount nor a candidate. The actual native CLI/window compile and existing
+application-authentication and architecture checks pass.
+
+The owner restored the `branespace-notary` Keychain profile during this check.
+Apple accepted the previously signed data-free DMG as submission
+`a68cd54e-4a49-4db3-b5c6-527fe1c26d2c`. The protected submission intent, response and
+accepted outcome remain under
+`/private/tmp/branespace-image-capture-20261020-m8cbm21n/notarization-20261020/`.
+No credentials were copied into source or evidence, and no submission was repeated.
+
+The complete ordinary-account native image/candidate rehearsal is retained at
+`/private/tmp/branespace-notarized-mount-20261020-r6xklfcf/`. Stapling and ticket
+validation passed. Actual native capture and preparation returned **0** for the
+accepted fixture, verified the copied app signature, and confirmed detachment.
+An existing candidate was refused (**75**). A deliberately wrong compatibility
+pin was refused (**75**) after image authentication, leaving no candidate and a
+confirmed detached mount. The fixture contains only a native no-op executable
+and synthetic metadata; it was never executed, installed or published and is
+not an installable Branespace release. Intent, source/probe hashes, per-step
+outputs and results distinguish it from canonical release evidence.
+
+The substantive challenge pass covered mutable image paths, typed mount-result
+validation, ownership/mount flags, output overwrite, cleanup after copy or app
+validation failure, and uncertain attach/detach retention. Ruff check/format,
+diff and affected-directory structure checks passed. Privileged preparation and
+the complete acquisition/elevation/Homebrew workflow remain open. No release
+qualification, dependency repin or Branespace release rebuild occurred.

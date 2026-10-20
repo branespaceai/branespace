@@ -424,7 +424,7 @@ int main(int argc, char **argv) {
 
     def test_native_package_replacement_entries_refuse_ordinary_authority(self):
         before = sorted(path.name for path in self.root.iterdir())
-        for operation in ("image", "stage", "install", "update", "repair"):
+        for operation in ("image", "prepare-image", "stage", "install", "update", "repair"):
             result = subprocess.run(
                 [str(self.guard), "--branespace-macos-package-" + operation],
                 capture_output=True,

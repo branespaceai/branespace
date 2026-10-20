@@ -659,7 +659,8 @@ func nativeApplicationGuard() -> Never {
 }
 
 if let option = CommandLine.arguments.dropFirst().first,
-   ["--branespace-macos-package-image", "--branespace-macos-package-stage",
+   ["--branespace-macos-package-image", "--branespace-macos-package-prepare-image",
+    "--branespace-macos-package-stage",
     "--branespace-macos-package-install",
     "--branespace-macos-package-update",
     "--branespace-macos-package-repair"].contains(option) {

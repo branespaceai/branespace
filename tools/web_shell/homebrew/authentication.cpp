@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdexcept>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
@@ -237,6 +238,83 @@ bool equals(CFTypeRef value, const std::string &expected) {
         expected.size(), kCFStringEncodingUTF8, false));
     return CFEqual(value, text.value);
 }
+std::string mounted_device(const std::string &bytes, const fs::path &mount) {
+    Property info(plist(bytes));
+    auto entities = field(info.value, "system-entities");
+    require(entities && CFGetTypeID(entities) == CFArrayGetTypeID(), "Image mount result is invalid");
+    auto list = static_cast<CFArrayRef>(entities);
+    const auto count = CFArrayGetCount(list);
+    require(count > 0 && count <= 16, "Image mount result has an unsupported volume count");
+    std::string device;
+    for (CFIndex index = 0; index < count; ++index) {
+        auto entity = CFArrayGetValueAtIndex(list, index);
+        auto point = field(entity, "mount-point");
+        if (!point) continue;
+        require(device.empty() && equals(point, mount.string()), "Image mounted outside its selected coordinate");
+        auto entry = field(entity, "dev-entry");
+        char value[64]{};
+        require(entry && CFGetTypeID(entry) == CFStringGetTypeID() &&
+            CFStringGetCString(static_cast<CFStringRef>(entry), value, sizeof(value), kCFStringEncodingASCII),
+            "Image mount device is unavailable");
+        device = value;
+        require(equals(entry, device) && device.starts_with("/dev/disk") && device.size() > 9,
+            "Image mount device is invalid");
+        bool digit = false;
+        for (std::size_t part = 9; part < device.size(); ++part) {
+            char byte = device[part];
+            if (byte >= '0' && byte <= '9') digit = true;
+            else { require(byte == 's' && digit, "Image mount device is invalid"); digit = false; }
+        }
+        require(digit, "Image mount device is invalid");
+    }
+    require(!device.empty(), "Image did not mount the selected volume");
+    return device;
+}
+
+// Only the caller's already authenticated image may enter this native OS step.
+// Constructor failure retains an unconfirmed mount for inspection. Cleanup is
+// explicit and checks the exact observed mount; no destructor force-detaches it.
+class MountedImage {
+    fs::path point;
+    struct stat original{};
+    std::string device;
+    bool active = false;
+public:
+    MountedImage(const fs::path &image, const fs::path &mount) : point(mount) {
+        require(point.is_absolute() && point.lexically_normal() == point && !point.filename().empty(),
+            "Image mount coordinate is invalid");
+        validate_output_parent(point.parent_path());
+        require(!mkdir(point.c_str(), 0700) && !chmod(point.c_str(), 0700) && !lstat(point.c_str(), &original),
+            "Image mount requires a new directory");
+        const auto response = command({"/usr/bin/hdiutil", "attach", image.string(), "-readonly", "-nobrowse",
+            "-noautoopen", "-owners", "off", "-verify", "-noignorebadchecksums", "-mountpoint", point.string(), "-plist"});
+        device = mounted_device(response, point);
+        active = true;
+        current();
+    }
+    MountedImage(const MountedImage &) = delete;
+    MountedImage &operator=(const MountedImage &) = delete;
+    void current() const {
+        struct stat facts{};
+        struct statfs filesystem{};
+        require(active && !lstat(point.c_str(), &facts) && S_ISDIR(facts.st_mode) &&
+            facts.st_dev != original.st_dev && facts.st_uid == getuid() && !statfs(point.c_str(), &filesystem) &&
+            (filesystem.f_flags & (MNT_RDONLY | MNT_IGNORE_OWNERSHIP)) == (MNT_RDONLY | MNT_IGNORE_OWNERSHIP) &&
+            point.string() == filesystem.f_mntonname && device == filesystem.f_mntfromname,
+            "The exact read-only image mount could not be confirmed");
+    }
+    void detach() {
+        current();
+        command({"/usr/bin/hdiutil", "detach", point.string(), "-quiet"});
+        struct stat after{};
+        require(!lstat(point.c_str(), &after) && S_ISDIR(after.st_mode) &&
+            after.st_dev == original.st_dev && after.st_ino == original.st_ino &&
+            after.st_uid == original.st_uid && after.st_mode == original.st_mode && fs::is_empty(point),
+            "Image detachment could not be confirmed");
+        active = false;
+    }
+};
+
 std::array<unsigned int, 4> version(const std::string &text) {
     std::array<unsigned int, 4> result{};
     std::size_t offset = 0, parts = 0;
@@ -322,14 +400,20 @@ void assess(const fs::path &application) {
 }
 }
 
-void capture_authenticated_image(const fs::path &source, const fs::path &destination, const ImagePins &pins) {
-    capture_image_bytes(source, destination, pins);
+void authenticate_captured_image(const fs::path &image, const ImagePins &pins) {
+    validate_image_pins(pins);
+    verify_captured_image(image, pins);
     const auto requirement = developer_requirement(pins.team, "ai.branespace.desktop.diskimage");
-    command({"/usr/bin/codesign", "--verify", "--strict", "-R", requirement, destination.string()});
+    command({"/usr/bin/codesign", "--verify", "--strict", "-R", requirement, image.string()});
     require(command({"/usr/sbin/spctl", "--status"}) == "assessments enabled\n", "Gatekeeper must remain enabled");
     notarized_result(command({"/usr/sbin/spctl", "--assess", "--ignore-cache", "--no-cache", "--raw",
-        "--type", "open", "--context", "context:primary-signature", destination.string()}));
-    verify_captured_image(destination, pins);
+        "--type", "open", "--context", "context:primary-signature", image.string()}));
+    verify_captured_image(image, pins);
+}
+
+void capture_authenticated_image(const fs::path &source, const fs::path &destination, const ImagePins &pins) {
+    capture_image_bytes(source, destination, pins);
+    authenticate_captured_image(destination, pins);
 }
 
 std::string authenticate_application(const fs::path &application, const ReleasePins &pins) {
@@ -342,5 +426,31 @@ std::string authenticate_application(const fs::path &application, const ReleaseP
     assess(application);
     require(inspect_tree(application) == before, "Authenticated application bytes changed");
     return before;
+}
+
+std::string stage_authenticated_image(const fs::path &image, const fs::path &candidate,
+    const ImagePins &image_pins, const ReleasePins &release_pins) {
+    validate_pins(release_pins);
+    require(image_pins.team == release_pins.team, "Image and application must use the selected developer");
+    host_support(release_pins);
+    require(candidate.is_absolute() && candidate.lexically_normal() == candidate && candidate.filename() == "application" &&
+        image == candidate.parent_path() / "release.dmg", "Image and candidate must share their retained coordinate");
+    validate_output_parent(candidate.parent_path());
+    struct stat existing{};
+    require(lstat(candidate.c_str(), &existing) && errno == ENOENT, "Candidate output must be new");
+    authenticate_captured_image(image, image_pins);
+    MountedImage mounted(image, candidate.parent_path() / "mounted");
+    std::string digest;
+    try {
+        const auto source = candidate.parent_path() / "mounted/Branespace.app";
+        mounted.current();
+        digest = authenticate_application(source, release_pins);
+        copy_tree(source, candidate, digest);
+        require(authenticate_application(candidate, release_pins) == digest,
+            "Retained application differs from the authenticated image");
+        mounted.current();
+    } catch (...) { mounted.detach(); throw; }
+    mounted.detach();
+    return digest;
 }
 }
