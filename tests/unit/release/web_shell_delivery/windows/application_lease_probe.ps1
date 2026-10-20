@@ -710,6 +710,12 @@ for statement, stage in (
 ):
     windows._TASK_SCRIPT = windows._TASK_SCRIPT.replace(statement,
         '[Console]::Error.WriteLine("task-stage:' + stage + '")\n' + statement)
+windows._TASK_SCRIPT = windows._TASK_SCRIPT.replace(
+    "  $request = [Console]::In.ReadToEnd() | ConvertFrom-Json",
+    '  $requestBytes = [Console]::In.ReadToEnd()\n'
+    '  [Console]::Error.WriteLine("task-stage:request-eof")\n'
+    '  $request = $requestBytes | ConvertFrom-Json\n'
+    '  [Console]::Error.WriteLine("task-stage:request-decoded")')
 import subprocess
 from unittest.mock import patch
 native_run = subprocess.run
