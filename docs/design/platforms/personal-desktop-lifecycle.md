@@ -14389,3 +14389,48 @@ privileged macOS execution, all-owner integration, Homebrew lifecycle support an
 the vendor installer remain outstanding. Compilation and ordinary-account
 refusals do not establish those results. No release qualification, repin, benchmark,
 final artifact build or public publication was performed.
+
+### R&D checkpoint — macOS installer-side update connection (2026-10-20)
+
+The existing APT/DNF `ManagerSession` now also builds natively for macOS. Its
+Darwin path selects the Homebrew owner protocol, retains the installed bundle's
+native CLI outside the app, uses close-on-exec Unix sockets with peer-departure
+handling, and checks single-threaded root authority before filesystem work and
+again immediately before coordinator creation. Native file timestamps and full
+flushes use Darwin APIs. The standard root:admin `/Applications` ancestor is
+admitted without relaxing application/control-file custody. The coordinator,
+private UID participants and uncertain-outcome behavior are reused unchanged.
+The vendor still owns candidate authentication and file replacement.
+
+The initial Clang syntax check reproduced nine Linux-only compile errors. Two
+real macOS checks now compile the client, refuse ordinary-account preparation and
+pending inspection before effects, and confirm close-on-exec/broken-peer socket
+behavior. The final focused command also passed the normal-update architecture
+check:
+
+```sh
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_installer_client_refuses_ordinary_authority_before_path_or_child_effects \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_macos_installer_channel_closes_on_exec_and_handles_peer_departure \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+```
+
+Both real DNF regressions passed in 59.896 seconds in the existing offline
+`branespace-fedora-lifecycle-rd:20261020` image, with this checkout mounted
+read-only and the same two disposable account homes used above. The exact targets
+were `DnfInstalledTransactionTests.test_dnf_postpones_busy_owner_then_completes_both_accounts`
+and `DnfInstalledTransactionTests.test_explicit_retry_restores_failed_rpm_and_completes_original_update`
+under `tests.system.package_managers.test_dnf_installed`. A 240-second supervisor
+retained `/private/tmp/branespace-manager-client-linux-20261020.log`; the disposable
+container was removed and its absence checked. The later fork recheck is Darwin
+only and does not change this tested Linux path.
+
+The new opt-in
+`MacPackageTransactionTests.test_native_installer_client_retains_connection_across_replacement`
+uses this actual client and native coordinator, with the test driver standing in
+for vendor file replacement. **It remains unrun** because privileged Mac access
+is unavailable. The earlier frozen sudo checkout remains unchanged. This is not
+working Homebrew distribution or an integrated vendor installer: authenticated
+staging, actual vendor file replacement, privileged handoff and upstream lifecycle
+support remain outstanding. Scoped structure, Ruff/format and diff checks pass;
+no release qualification, repin, artifact rebuild or public publication ran.

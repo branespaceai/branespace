@@ -621,6 +621,43 @@ class PackageTransactionTests(PackageTransactionFixture):
 class MacPackageTransactionTests(PackageTransactionFixture):
     macos_inventory = True
 
+    def test_native_installer_client_retains_connection_across_replacement(self):
+        from .fixtures import compile_manager_client
+
+        executable = compile_manager_client(self.root)
+        intent = self.intent_for()
+        process = subprocess.Popen(
+            [
+                str(executable),
+                "prepare",
+                str(self.application),
+                str(self.candidate),
+                "homebrew",
+                intent.update_id,
+                intent.candidate_sha256,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={"PATH": "/usr/bin:/bin"},
+            bufsize=0,
+        )
+        self.addCleanup(self.close, process)
+        self.assertEqual(self.line(process), "held")
+        self.assertTrue(self.pending.exists())
+        self.assertEqual((self.journal / "state").read_text(), "held\n")
+        self.assertEqual(self.phase(process, "hold"), "held")
+        # This fixture substitutes only the manager-owned file transaction.
+        # It uses the real native client, root coordinator and UID participant.
+        self.application.rename(self.root / "previous")
+        shutil.copytree(self.candidate, self.application)
+        self.assertEqual(self.phase(process, "complete"), "completed")
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual((process.returncode, stdout, stderr), (0, b"", b""))
+        self.assertEqual((self.journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.probe("verify:" + intent.update_id + ":completed")
+
     def finish(self, process):
         request = (self.journal / "request").read_bytes()
         self.assertNotIn(os.fsencode(self.user), request)

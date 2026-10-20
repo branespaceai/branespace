@@ -11,6 +11,71 @@ from pathlib import Path
 from tools.web_shell.linux.launcher import install_launcher
 
 
+def compile_manager_client(workspace: Path) -> Path:
+    """Actual native installer-side API; the test driver owns file replacement."""
+    sources = Path(__file__).resolve().parents[3] / "tools/web_shell"
+    fixture = workspace / "manager-client.cpp"
+    fixture.write_text(r"""
+#include "package_linux/manager_session.hpp"
+#include <iostream>
+#include <stdexcept>
+using branespace::package_linux::ManagerSession;
+int main(int argc, char **argv) {
+    if (argc != 7) return 2;
+    try {
+        if (std::string(argv[1]) == "pending") {
+            auto pending = ManagerSession::pending(argv[2], argv[3], argv[4]);
+            std::cout << (pending ? "pending" : "absent") << std::endl;
+            return 0;
+        }
+        auto session = ManagerSession::prepare(argv[2], argv[3], argv[4], argv[5], argv[6]);
+        std::cout << "held" << std::endl;
+        std::string operation;
+        while (std::getline(std::cin, operation)) {
+            if (operation == "hold") { session->inspect_hold(); std::cout << "held" << std::endl; }
+            else if (operation == "complete") { session->complete(); std::cout << "completed" << std::endl; return 0; }
+            else throw std::runtime_error("unsupported fixture operation");
+        }
+    } catch (const std::exception &) { return 75; }
+    return 75;
+}
+""")
+    fingerprint = workspace / "manager-fingerprint.o"
+    executable = workspace / "manager-client"
+    for command in (
+        [
+            "/usr/bin/cc",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-O2",
+            "-c",
+            str(sources / "linux/fingerprint.c"),
+            "-o",
+            str(fingerprint),
+        ],
+        [
+            "/usr/bin/c++",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-O2",
+            "-std=c++20",
+            "-I",
+            str(sources),
+            str(fixture),
+            str(sources / "package_linux/manager_session.cpp"),
+            str(fingerprint),
+            "-o",
+            str(executable),
+        ],
+    ):
+        result = subprocess.run(command, capture_output=True, timeout=30)
+        if result.returncode:
+            raise AssertionError(result.stderr.decode())
+    return executable
+
+
 @unittest.skipUnless(
     sys.platform in {"linux", "darwin"}
     and os.getuid() == 0

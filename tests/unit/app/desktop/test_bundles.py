@@ -157,6 +157,70 @@ class LocalBundleTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "darwin" and os.getuid() != 0, "ordinary macOS native peer")
 class PackageOwnerPeerTests(NativeApplicationGuardFixture, unittest.TestCase):
+    def test_installer_client_refuses_ordinary_authority_before_path_or_child_effects(self):
+        from tests.system.package_lifecycle.fixtures import compile_manager_client
+
+        executable = compile_manager_client(self.root)
+        before = sorted(path.name for path in self.root.iterdir())
+        for operation in ("pending", "prepare"):
+            for owner in ("homebrew", "apt", "dnf", "direct"):
+                result = subprocess.run(
+                    [
+                        str(executable),
+                        operation,
+                        str(self.app),
+                        str(self.candidate),
+                        owner,
+                        self.request["update_id"],
+                        self.request["candidate_sha256"],
+                    ],
+                    input=b"complete\n",
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (75, b"", b""))
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), before)
+        self.assertFalse((self.root / "control").exists())
+        self.assertFalse(self.marker.exists())
+
+    def test_macos_installer_channel_closes_on_exec_and_handles_peer_departure(self):
+        source = self.root / "channel-probe.cpp"
+        source.write_text(r"""
+#include "package_linux/manager_session.cpp"
+int main() {
+    int pair[2];
+    if (branespace::package_linux::coordinator_channel(pair)) return 1;
+    for (int fd : pair) if (!(fcntl(fd, F_GETFD) & FD_CLOEXEC)) return 2;
+    ::close(pair[1]);
+    errno = 0;
+    auto sent = send(pair[0], "x", 1, 0);
+    auto reason = errno;
+    ::close(pair[0]);
+    return sent == -1 && reason == EPIPE ? 0 : 3;
+}
+""")
+        executable = self.root / "channel-probe"
+        subprocess.run(
+            [
+                "/usr/bin/c++",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-std=c++20",
+                "-I",
+                str(Path(__file__).resolve().parents[4] / "tools/web_shell"),
+                str(source),
+                str(Path(self.build.name) / "fingerprint.o"),
+                "-o",
+                str(executable),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        result = subprocess.run([str(executable)], capture_output=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+
     def test_macos_journal_flush_is_atomic_and_retains_prior_state_on_write_failure(self):
         source = self.root / "journal-probe.c"
         source.write_text(r"""

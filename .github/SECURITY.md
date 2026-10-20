@@ -605,6 +605,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   a new durable hold, so failure to retain repair coordinates cannot strand a new
   hold. Only root's package helper admits the standard root:admin `/Applications`
   ancestor; ordinary update helpers retain their existing checks.
+  The installer-side native manager connection also builds for macOS, selecting
+  the Homebrew owner protocol and bundle CLI path. It checks root and
+  single-threaded authority again immediately before creating its coordinator
+  channel, retains close-on-exec sockets, and uses Darwin metadata/flush calls.
+  This connection does not authenticate a download or replace application files.
   macOS privileged update/repair, retirement, removal and receipt rehearsals remain pending.
   Native compilation, ordinary-account refusal, disposable launchd and direct
   Core/Shell tests do not establish that handoff or working Homebrew integration.

@@ -4,7 +4,11 @@
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
+#include <grp.h>
 #include <poll.h>
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -21,6 +25,33 @@ void require(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+bool native_owner(const std::string &owner) {
+    if (getuid() || geteuid() || getgid() != getegid()) return false;
+#if defined(__APPLE__)
+    return owner == "homebrew" && !pthread_is_threaded_np();
+#else
+    return owner == "apt" || owner == "dnf";
+#endif
+}
+
+int coordinator_channel(int pair[2]) {
+#if defined(__APPLE__)
+    // The caller has already required a single-threaded native installer.
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
+    int enabled = 1;
+    for (int i = 0; i < 2; i++) {
+        if (fcntl(pair[i], F_SETFD, FD_CLOEXEC) ||
+            setsockopt(pair[i], SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled))) {
+            ::close(pair[0]); ::close(pair[1]); pair[0] = pair[1] = -1;
+            return -1;
+        }
+    }
+    return 0;
+#else
+    return socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair);
+#endif
+}
+
 long long milliseconds() {
     timespec value{};
     return clock_gettime(CLOCK_MONOTONIC, &value) ? -1 :
@@ -31,6 +62,9 @@ void sync_path(const fs::path &path, bool directory) {
     int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | (directory ? O_DIRECTORY : 0));
     if (fd < 0) throw std::runtime_error("Branespace update workspace is unavailable");
     int result = fsync(fd);
+#if defined(__APPLE__)
+    if (!result) result = fcntl(fd, F_FULLFSYNC);
+#endif
     ::close(fd);
     require(!result, "Branespace update workspace could not be retained");
 }
@@ -40,9 +74,17 @@ void protected_path(const fs::path &path) {
         "Branespace update requires canonical application paths");
     for (auto current = path;; current = current.parent_path()) {
         struct stat value{};
-        require(!lstat(current.c_str(), &value) && S_ISDIR(value.st_mode) && value.st_uid == 0 &&
-            (!(value.st_mode & 0022) || (value.st_mode & S_ISVTX)),
+        require(!lstat(current.c_str(), &value) && S_ISDIR(value.st_mode) && value.st_uid == 0,
             "Branespace update paths are not protected by the installation owner");
+        bool protected_mode = !(value.st_mode & 0022) || (value.st_mode & S_ISVTX);
+#if defined(__APPLE__)
+        // Only the standard root:admin Applications ancestor shares this access.
+        // Candidate files and private control directories retain their own checks.
+        const auto administrators = getgrnam("admin");
+        if (current == "/Applications" && !(value.st_mode & S_IWOTH) && administrators &&
+            value.st_gid == administrators->gr_gid) protected_mode = true;
+#endif
+        require(protected_mode, "Branespace update paths are not protected by the installation owner");
         if (current == current.root_path()) break;
     }
 }
@@ -75,8 +117,13 @@ std::optional<std::string> pending_bytes(const fs::path &application) {
     require(read(fd, &extra, 1) == 0 && !fstat(fd, &after) && before.st_dev == after.st_dev &&
         before.st_ino == after.st_ino && before.st_size == after.st_size && before.st_mode == after.st_mode &&
         before.st_uid == after.st_uid && before.st_nlink == after.st_nlink &&
+#if defined(__APPLE__)
+        before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec && before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec &&
+        before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec && before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec,
+#else
         before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
         before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec,
+#endif
         "Branespace pending update changed during observation");
     return raw;
 }
@@ -84,7 +131,7 @@ std::optional<std::string> pending_bytes(const fs::path &application) {
 
 std::optional<PendingPackageUpdate> ManagerSession::pending(
     const fs::path &application, const fs::path &candidates, const std::string &owner) {
-    require(getuid() == 0 && geteuid() == 0 && getgid() == getegid() && (owner == "apt" || owner == "dnf"),
+    require(native_owner(owner),
         "Branespace pending update requires its native installation owner");
     protected_path(application.parent_path());
     auto raw = pending_bytes(application);
@@ -189,7 +236,7 @@ void ManagerSession::step(const char *operation, const char *expected) {
 void ManagerSession::begin(
     const fs::path &application, const fs::path &candidate, const std::string &owner,
     const std::string &update_id, const std::string &candidate_sha256, const PendingPackageUpdate *pending) {
-    require(getuid() == 0 && geteuid() == 0 && getgid() == getegid() && (owner == "dnf" || owner == "apt"),
+    require(native_owner(owner),
         "Branespace package update requires its native installation owner");
     parent = getpid();
     protected_path(application.parent_path());
@@ -211,7 +258,12 @@ void ManagerSession::begin(
     const auto helper = control / "BranespacePackageGuard";
     struct stat native{};
     if (!pending) {
-        const auto source = application / "bin/branespace";
+        const auto source = application /
+#if defined(__APPLE__)
+            "Contents/MacOS/BranespaceCLI";
+#else
+            "bin/branespace";
+#endif
         require(!lstat(source.c_str(), &native) && S_ISREG(native.st_mode) && native.st_uid == 0 &&
             native.st_nlink == 1 && (native.st_mode & 07777) == 0755,
             "Branespace installed native helper is invalid");
@@ -232,8 +284,13 @@ void ManagerSession::begin(
     std::vector<char *> argv;
     for (auto &argument : arguments) argv.push_back(argument.data());
     argv.push_back(nullptr);
+#if defined(__APPLE__)
+    // Path/account lookup and helper preparation precede this final fork check.
+    // A library-created macOS thread must not weaken the native caller boundary.
+    require(native_owner(owner), "Branespace update lost its native installer authority");
+#endif
     int pair[2]{-1, -1};
-    require(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), "Branespace update channel is unavailable");
+    require(!coordinator_channel(pair), "Branespace update channel is unavailable");
     if (pair[0] < 3 || pair[1] < 3) {
         ::close(pair[0]); ::close(pair[1]);
         throw std::runtime_error("Branespace update requires normal standard streams");

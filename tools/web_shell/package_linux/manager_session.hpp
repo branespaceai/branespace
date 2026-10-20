@@ -15,6 +15,8 @@ struct PendingPackageUpdate {
 
 // Retained native-manager connection, never a private instance-data reader.
 // Caller authenticates/stages exact package bytes before preparing an update.
+// macOS admits only the single-threaded root Homebrew vendor installer; Linux
+// admits its existing APT/DNF manager. This client does not authenticate downloads.
 // One session covers inspection through replacement and completion; destruction
 // disconnects its own helper and preserves any uncertain native/private holds.
 class ManagerSession final {
