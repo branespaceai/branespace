@@ -16312,3 +16312,85 @@ installer. Shared consumer registration, same-user coordination, authenticated
 file replacement and explicit verified completion/repair remain to be connected,
 followed by PowerShell/Chocolatey and complete assembly/signing. No release
 artifact, compatibility pin, production deployment or private instance changed.
+
+
+### Windows shared consumer inventory and native client — R&D, 2026-10-21
+
+The protected Windows application now has a native, content-free consumer
+inventory. The elevated installation owner initializes its sibling directory;
+ordinary accounts can create and change only records owned by their actual
+process SID. The closed record binds SID, registration/installation identity,
+selection and task-definition digests, and `preparing`, `active` or `retiring`.
+No home, executable command, credential, conversation or database data enters
+this inventory. Installation ownership and private instance authority remain
+separate.
+
+The installer can freeze a bounded exact inventory while retaining the registry
+lock and inspected records. Partial records, additional streams, mismatched
+owners and non-active entries refuse coordination. Each ordinary-account change
+compares the exact prior bytes and publishes through a retained native file
+handle. Known unpublished prefixes may be discarded by an explicit owner retry;
+unknown or foreign partial state is preserved. A freeze grants no runtime
+settlement or file-replacement authority.
+
+The first replacement attempt failed because the earlier rename API could not
+replace a target that remained open for validation. `FileRenameInfoEx` with
+replace-existing and POSIX replacement semantics supports that retained-handle
+pattern. The regression retains an independent read handle and confirms that it
+still sees the original record after publication. This changes no ownership or
+access policy. The failed log remains at
+`/private/tmp/brane-windows-consumers-second-39512184655.log`.
+The corrected inventory passed private
+[run 39512990932](https://github.com/branespaceai/branespace/actions/runs/39512990932)
+on `33d17286a`; its log is
+`/private/tmp/brane-windows-consumers-pass-39512990932.log`.
+
+The actual GUI executable now dispatches a closed native inventory interface
+before Python. It derives the application from its own image, retains application
+custody, obtains the real process SID and requires exact bounded input followed
+by EOF before mutation. The ordinary build excludes installer initialization
+and frozen-inventory operations. The Python registration adapter uses this
+native interface with a fixed OS-derived working directory/environment and
+preserves uncertainty after a failed or timed-out acknowledgement. Task-definition
+digests bind the fixed construction and its selected arguments; actual Task
+Scheduler XML/security inspection remains authoritative. Shared startup now
+requires the matching active record before Core starts.
+
+Private [run 39515030665](https://github.com/branespaceai/branespace/actions/runs/39515030665),
+source `00600871d`, passed two-account native registration transitions, cross-user
+access refusal, frozen-lock exclusion, pending-update refusal, malformed records,
+partial publication, real launcher framing, and the actual Python registration
+adapter under both ordinary accounts. It created no instance or database.
+The fixture also exercised the ordinary native entry without any Python runtime
+present. Its native Python checks ran **33 tests: 32 passed, one portable-only
+skip**, in 2.171 seconds:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher tests.unit.release.web_shell_delivery.windows.test_windows_application_lease tests.unit.app.runtime.test_web_shell_protocol tests.system.computer.windows.test_native_process
+```
+
+That run also passed the 18 acquisition and six image-relocation checks. Its log
+is `/private/tmp/brane-windows-native-client-pass-39515030665.log`.
+An earlier actual-entry attempt failed because Windows PowerShell 5.1's inherited
+input encoding made Framework `Process` write a three-byte BOM even for an empty
+request. The corrected harness supplies a BOM-free encoding before creating the
+pipe writer and writes exact bytes. The successful run measured the original
+three-byte preamble and also proved that a deliberately supplied BOM is rejected.
+The product protocol was not relaxed. The first log remains at
+`/private/tmp/brane-windows-native-client-first-39514270003.log`.
+
+Focused portable tests cover the fixed executable/environment, native owner
+validation, phase transitions, timeout without replay, exact task-definition
+binding and refusal to start Core from an incomplete registration. Strict MinGW
+and hosted MSVC compilation passed for ordinary and installer builds. The one
+local macOS launchd test refused by the tool sandbox passed when rerun with
+normal host access against its disposable job. Scoped structure, Ruff and diff
+checks passed without new exclusions.
+
+Review traced ordinary registration through management and login startup, checked
+that installer-only APIs are excluded, and inspected uncertain CAS and pipe
+failures. These results establish component conformance only. The all-account
+Windows coordinator, private selected-storage reconciliation, authenticated file
+replacement, verified completion/repair, PowerShell/Chocolatey integration and
+complete application assembly/signing remain open. No release artifact,
+compatibility pin, production deployment or user instance changed.

@@ -56,10 +56,37 @@ application paths are rejected. This code is excluded from ordinary runtime buil
 The [focused Windows run](https://github.com/branespaceai/branespace/actions/runs/39509552719)
 passed these guard scenarios and the existing acquisition, relocation and
 launcher checks. It exercised disposable hosted fixtures, not a complete signed
-application update. The native installer still needs consumer registration and
-coordination, verified file replacement/completion/repair, PowerShell/Chocolatey
-integration and application assembly/signing. Those components must pass an
+application update. The shared consumer inventory below is now implemented. The native installer
+still needs same-user coordination, verified file replacement/completion/repair,
+PowerShell/Chocolatey integration and application assembly/signing. Those components must pass an
 integrated rehearsal before qualification.
+
+## Shared startup registrations
+
+The [native inventory](../custody/consumer_registry.h) records each ordinary
+Windows account's startup registration without exposing its home, commands or
+instance data. Records bind the native account SID, registration and installation
+identities, exact selection/task-definition digests, and an explicit
+`preparing`, `active` or `retiring` state. The installer creates the protected
+registry; an ordinary account can publish or retire only its own records.
+Incomplete records prevent coordination, and an installer snapshot holds the
+inventory lock until its caller releases it. A snapshot proves neither runtime
+settlement nor permission to replace application files.
+
+The actual `Branespace.exe` exposes a closed `--branespace-package-consumers`
+pipe interface before loading Python. It retains native application custody,
+checks the process SID, bounds the request and requires exact EOF before a
+mutation. Installer-only initialization and enumeration are absent from this
+runtime build. Python's `SharedPackageRegistration` uses that interface; ordinary
+startup requires the exact active record. Task Scheduler still verifies its own
+XML and security descriptor independently of the public record's digest.
+
+The [native client rehearsal](https://github.com/branespaceai/branespace/actions/runs/39515030665)
+passed with two disposable ordinary accounts. It exercised the actual launcher
+and Python adapter, owner isolation, exact transitions, malformed/truncated/extra
+pipe bytes, pending-update refusal and retained partial records. It created no
+instance or database. This closes the registration component; a complete Windows
+package update remains unimplemented.
 
 ## Personal-service entry
 
@@ -293,9 +320,9 @@ then invokes only:
 runtime/pythonw.exe -I -B desktop/desktop_ui.py --resources application [--home instance]
 ```
 
-The actual arguments are absolute paths. The launcher accepts no arguments or
-one `--home` value; it does not accept another executable, script, resource root
-or shell command. Drive-local application paths, Unicode, spaces and trailing
+The actual arguments are absolute paths. The window entry accepts no arguments or
+one `--home` value; the separate inventory interface is described above. Neither
+accepts another executable, script, resource root or shell command. Drive-local application paths, Unicode, spaces and trailing
 backslashes are handled by the bounded argument encoder. Unsupported layouts,
 extra options and overlong commands fail without truncation. Core commands from
 the window continue to use `python.exe`; startup/task selection is unchanged.
@@ -309,7 +336,8 @@ python -B -m tools.web_shell.windows.preparation.launcher \
   --output /tmp/branespace-launcher-rnd/desktop-prepared
 ```
 
-The builder captures six exact source inputs and requires the desktop manifest
+The builder captures the launcher, inventory and custody sources, resource and
+manifest inputs, and preparation source. It requires the desktop manifest
 identity plus the original system imports and `USER32.dll`. The native entry
 requests `asInvoker` and uses the same explicit NUL handle list and atomic
 kill-on-close job assignment as the separate service entry. A failed launch
