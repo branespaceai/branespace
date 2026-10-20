@@ -195,7 +195,15 @@ describe("Agentic workspace interaction boundary", () => {
     tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
     const turn = functionToolSessionTurn(state);
     const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
-    tools.recoverSubmission.mockImplementation(() => receipt.promise);
+    let receiptAdopted = false;
+    tools.recoverSubmission.mockImplementation(async () => {
+      const recovered = await receipt.promise;
+      receiptAdopted = true;
+      return recovered;
+    });
+    // The real bridge will not attach queue custody while this submission's
+    // owner is still recovering its exact acceptance receipt.
+    tools.recoverQueuedTurn.mockImplementation(async () => receiptAdopted ? "attached" : "pending");
     const review = toolReview("receipt-after-canonical-turn");
     tools.observeInitial.mockResolvedValueOnce({
       revision: 1, state: "prepared", jobId: null, runId: null,

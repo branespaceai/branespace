@@ -53,6 +53,8 @@ function fixture() {
     currentProjection = value;
     fullSpatial = full;
     cards.sync(value);
+    chrome.updateStatus(value, "reader-only", full, false, undefined,
+      { conversations: false, records: false }, "conversation");
     layout.layout(value, full);
   };
   cleanups.push(() => { layout.dispose(); cards.dispose(); media.dispose(); chrome.dispose(); abort.abort(); });
@@ -141,7 +143,8 @@ test("removing the last open card lets an empty ranked region disappear", () => 
 });
 
 test("automatic creation respects the reader cosine cutoff, while full 3D keeps its existing semantics", () => {
-  const { layout } = fixture();
+  const { layout, update } = fixture();
+  update(["one"]);
   const edge = { relevanceScores: [{ value: "0.63", metric: "cosine_similarity" as const,
     rankingSpaceId: "test.space", rankingSpaceDigest: `sha256:${"a".repeat(64)}`,
     scoreSemanticsId: "test.cosine", scoreSemanticsDigest: `sha256:${"b".repeat(64)}` }] };

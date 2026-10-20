@@ -523,7 +523,10 @@ describe("Shell contribution workspace", () => {
     ).toContain(entry === "root bookmark" ? firstSession.summary.title : secondSession.summary.title);
     expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
 
+    const selectedSessionId = entry === "root bookmark" ? firstSession.summary.sessionId : secondSession.summary.sessionId;
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(selectedSessionId);
     firstProjection.dispose();
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(selectedSessionId);
     const reopenedProjection = renderWorkspace(agenticHost());
     await waitFor(
       () => reopenedProjection.host.querySelectorAll("[role='tab']").length === 2,
@@ -536,6 +539,11 @@ describe("Shell contribution workspace", () => {
     expect(reopenedProjection.host.textContent).toContain(firstSession.summary.title);
     expect(reopenedProjection.host.textContent).toContain(secondSession.summary.title);
     const restoredText = entry === "root bookmark" ? "Durable spatial lifecycle evidence." : "Durable secondary lifecycle evidence.";
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(
+      entry === "root bookmark" ? firstSession.summary.sessionId : secondSession.summary.sessionId,
+    );
+    expect(reopenedProjection.host.querySelector("[role='tab'][aria-selected='true']")?.textContent)
+      .toContain(entry === "root bookmark" ? firstSession.summary.title : secondSession.summary.title);
     await waitFor(() => reopenedProjection.host.textContent?.includes(restoredText) === true);
     expect(reopenedProjection.host.textContent).toContain(
       restoredText,

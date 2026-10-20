@@ -52,6 +52,8 @@ test("record layout filters original cosine evidence rather than ordinal geometr
       hasDomainRecordContinuation: () => false, loadMessages: load,
       loadMoreDomainRecordNeighborhood: load }, relayout, abort.signal);
   try {
+    chrome.updateStatus(projection, "reader-only", false, false, undefined,
+      { conversations: false, records: false }, "conversation");
     relayout();
     expect(cards.map(card => !card.hidden)).toEqual([false, true, true, true, true]);
     expect(chrome.readerSemanticCount.textContent).toContain("4 matching related objects (5 loaded)");

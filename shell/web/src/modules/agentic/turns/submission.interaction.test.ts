@@ -395,13 +395,12 @@ describe("Agentic workspace interaction boundary", () => {
         streamAgentSession,
       });
       await vi.advanceTimersByTimeAsync(250);
-      const { host } = await rendered;
+      const { host, controller } = await rendered;
       expect(getAgentSession).toHaveBeenCalledTimes(1);
       expect(streamAgentSession).toHaveBeenCalledTimes(1);
 
-      host.querySelector<HTMLButtonElement>(
-        ".agentic-history-card button",
-      )?.click();
+      await controller.deactivate?.();
+      await controller.activate?.();
       await vi.advanceTimersByTimeAsync(0);
       expect(getAgentSession).toHaveBeenCalledTimes(2);
       expect(host.textContent).toContain("Reconnecting…");
@@ -424,10 +423,11 @@ describe("Agentic workspace interaction boundary", () => {
       .fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
       .mockResolvedValueOnce(durable)
       .mockRejectedValue(new ApiClientError("offline", "network"));
-    const { host } = await renderAgentic({ getAgentSession });
+    const { host, controller } = await renderAgentic({ getAgentSession });
     await waitFor(() => host.textContent?.includes("Already durable."));
 
-    host.querySelector<HTMLButtonElement>(".agentic-history-card button")?.click();
+    await controller.deactivate?.();
+    await controller.activate?.();
     await waitFor(() => host.textContent?.includes("Reconnecting…"));
 
     expect(host.textContent).toContain("Already durable.");

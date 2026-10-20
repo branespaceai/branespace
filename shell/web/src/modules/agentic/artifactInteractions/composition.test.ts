@@ -555,6 +555,7 @@ describe("Agentic workspace interaction boundary", () => {
     ]);
   });
 
+  // This full DOM boundary fixture exceeds five seconds on the hosted runner.
   test("fails closed for automatic artifact context when a 2,001-turn session exceeds bounded pagination", async () => {
     const summary = {
       ...emptySession().summary,
@@ -665,7 +666,7 @@ describe("Agentic workspace interaction boundary", () => {
         attachmentEgressConfirmed: true,
       }),
     );
-  });
+  }, 15_000);
 
   test("never selects completed artifacts from an archived session", async () => {
     const imported = completedArtifactImport(

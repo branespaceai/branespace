@@ -274,6 +274,7 @@ export function createWorkspaceNavigation(
   }
 
   function activateAndFocus(viewId: string, updateUrl = true): void {
+    if (destroyed) return;
     if (updateUrl) clearSemanticNavigationTarget();
     options.onActivate?.();
     setActivePluginViewId(undefined);
@@ -284,6 +285,7 @@ export function createWorkspaceNavigation(
   }
 
   function activateWorkspaceView(viewId: string, focus: boolean): void {
+    if (destroyed) return;
     const pluginInstance = options.pluginInstances().get(viewId);
     if (pluginInstance === undefined) {
       activateAndFocus(viewId);

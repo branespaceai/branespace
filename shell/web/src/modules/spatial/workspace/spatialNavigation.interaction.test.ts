@@ -60,7 +60,7 @@ describe("Spatial semantic surface interaction", () => {
           "Semantic 3D spatial perspective",
         );
         expect(mode?.getAttribute("data-ui-tooltip")).toBe(
-          "Semantic 3D spatial perspective",
+          "Checking spatial",
         );
         expect(mode?.getAttribute("aria-description")).toContain(
           "Checking WebGL or WebGPU acceleration",
@@ -187,10 +187,10 @@ describe("Spatial semantic surface interaction", () => {
       expect(readerRoot.inert).not.toBe(true);
       expect(composerRoot.hidden).toBe(false);
       expect(composerRoot.inert).not.toBe(true);
-      // The feedback-visibility control belongs to the reader, not the scene.
+      // Particle and feedback visibility controls belong to the reader, not the scene.
       const fullSpatialControls = [
         ...container.querySelectorAll<HTMLButtonElement>(
-          ".spatial-toolbar .spatial-control:not(.spatial-control--primary):not(.spatial-feedback-hidden)",
+          ".spatial-toolbar .spatial-control:not(.spatial-control--primary):not(.spatial-feedback-hidden):not(.spatial-reader-toggle)",
         ),
       ];
       expect(fullSpatialControls).toHaveLength(6);
@@ -623,9 +623,13 @@ describe("Spatial semantic surface interaction", () => {
     );
     expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(document.body.querySelector(".spatial-status")?.textContent).toContain(
+    const details = container.querySelector<HTMLButtonElement>(".related-read-status-button");
+    expect(details).not.toBeNull();
+    details!.click();
+    expect(document.body.querySelector(".related-read-status-details")?.textContent).toContain(
       "The related-item view could not be displayed.",
     );
+    expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
     expect(navigateToTarget).not.toHaveBeenCalled();
   });
 

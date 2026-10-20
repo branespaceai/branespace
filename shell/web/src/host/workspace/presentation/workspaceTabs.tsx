@@ -1,5 +1,5 @@
 import { Button, DropdownMenu, Icon, Tabs } from "@brane-uikit";
-import { For, Show, createComputed, createMemo, type Accessor, type Component } from "solid-js";
+import { For, Show, createComputed, createMemo, onCleanup, type Accessor, type Component } from "solid-js";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
 import type { AgentSessionSummary } from "../../../contracts/agents/agentic";
 import {
@@ -44,6 +44,9 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
 
   function WorkspaceTabs() {
     let collectionSettling = false;
+    let disposed = false;
+    let selectionRequest = 0;
+    onCleanup(() => { disposed = true; });
     let renderedViewIds: readonly string[] = [];
     createComputed(() => {
       const viewIds = options.workspaceViewIds();
@@ -59,10 +62,17 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
     return (
       <Tabs class="br-tabs workspace-tabs" value={selectedViewId()}
         onChange={(viewId) => {
-          if (collectionSettling) return;
-          if (viewId !== selectedViewId() && options.workspaceViewIds().includes(viewId)) {
-            options.activateWorkspaceView(viewId, true);
-          }
+          if (collectionSettling || disposed) return;
+          const request = ++selectionRequest;
+          const previousSelection = selectedViewId();
+          // Trigger cleanup can emit a fallback before its parent's cleanup.
+          // Commit after this render settles, only for the surviving tab owner.
+          queueMicrotask(() => {
+            if (disposed || request !== selectionRequest || selectedViewId() !== previousSelection) return;
+            if (viewId !== selectedViewId() && options.workspaceViewIds().includes(viewId)) {
+              options.activateWorkspaceView(viewId, true);
+            }
+          });
         }}>
         <Show when={options.tabScrollState().overflowing}>
           <Button variant="quiet"

@@ -15122,8 +15122,71 @@ Remaining source-policy failures are the kernel services, Shell bridge/contracts
 Agentic artifacts/semantic directory limits and three oversized test files.
 Twelve other Shell assertion failures reproduce locally in contextual reader,
 conversation restore/synchronization, and spatial tests. Three additional hosted
-five-second timeouts did not reproduce in the focused local run; they remain
+failures (two timeouts and one focus assertion) did not reproduce in the focused local run; they remain
 unresolved until the hosted sharded run is inspected. No limits or assertions
 were waived. Homebrew lifecycle integration, the complete Windows/Chocolatey
 workflow, full disposable installation/update rehearsals and release-delivery
 CI remain open stage-1 work.
+
+
+### Sharded CI findings and Shell remount correction — 2026-10-20
+
+The second private run,
+[39422069430](https://github.com/branespaceai/branespace/actions/runs/39422069430),
+used `d417b5e16f7b26b836e2644130af7fc165279ed0`. All four Shell shards completed;
+the test steps took 107.25–125.45 seconds. Their combined result was **4,047
+passed, 15 failed, one skipped**. Typechecking, Python lint/format and guard unit
+tests passed. The source guard still reported the same eight structure errors;
+the broad macOS job remained skipped. Logs are retained at
+`/private/tmp/branespace-ci-39422069430-failures.log`.
+
+Focused investigation found a real conversation-restoration defect: Kobalte
+emitted a fallback tab selection during disposal before the owning workspace's
+cleanup ran. That callback rewrote the conversation URL to another tab. Tab
+selection now settles in a microtask owned by the surviving tab list, rejects
+superseded requests, and preserves an intervening owner selection. Disposed
+navigation owners also reject activation. The remount regression now asserts
+URL preservation during disposal, the restored selected tab, conversation text,
+and no creation, archival or cancellation of a conversation.
+
+Other corrections bring fixtures through their current interfaces. Conversation
+refresh tests use view deactivation/reactivation. The pending function-tool
+receipt fixture models the bridge's existing refusal to borrow queue custody
+before its exact receipt is adopted. Reader-layout fixtures now publish their
+status before layout, as the real presentation owner does. Spatial assertions
+cover the particle toggle, pending tooltip and quiet details dialog. No product
+request deadline, approval rule or uncertain-effect retry behavior changed.
+
+The two large DOM boundary fixtures completed in 9.216 and 5.393 seconds on the
+hosted runner, exceeding Vitest's five-second limit. Only those two fixtures now
+have a 15-second test budget. The profile focus test waits for the closing menu's
+focus scope to leave before testing the dialog trap. Hosted confirmation remains
+necessary; passing locally does not settle the three hosted-only failures.
+
+The editor's standalone selection tests moved to its existing selection module;
+activated connection-catalog tests moved alongside plugin settings tests. Two
+OAuth contract cases moved out of the oversized agent-tools ADR test, with
+identical method ASTs and the same architecture tier. This resolves the three
+oversized test files without deleting assertions or changing limits.
+
+Focused validation at this checkpoint:
+
+- Conversation submission/receipt files: **22 passed**.
+- Contextual reader, record filtering and spatial navigation: **25 passed**.
+- History, navigation and exact-message navigation: **27 passed**.
+- Normal workspace composition, keyboard tabs and local tab scrolling: **26
+  passed**, yielding one microtask between synthetic user events to match the
+  new render boundary. All selection, scroll and close-handoff assertions remain.
+- Artifact composition, profile editor/wizard and history/navigation: **80 passed**.
+- Relocated editor and selection files: **52 passed**.
+- Plugin runtime inventory and settings files: **72 passed**.
+- Shell typechecking and `git diff --check`: passed.
+- Ordinary test inventory validation: **21,930 tests in 1,785 modules**, with
+  unchanged category counts after the two OAuth test relocations.
+- The two Python ADR modules ran **35 tests**. Their relocated cases pass; one
+  existing case reports two failures because ADR-159/160 have grown to 454/307
+  lines against its 450/300 limits. No limit was relaxed. This remains open.
+
+These are overlapping focused runs, not an aggregate test count or release
+qualification. The five directory-size violations and the previously listed
+package-manager, integrated rehearsal and release-delivery work remain open.

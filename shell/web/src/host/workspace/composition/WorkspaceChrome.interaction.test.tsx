@@ -855,10 +855,12 @@ describe("Shell contribution workspace", () => {
     scrollBy.mockClear();
     tabs[0]?.focus();
     tabs[0]?.click();
+    await Promise.resolve();
     scrollBy.mockClear();
     tabs[0]?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "End", bubbles: true }),
     );
+    await Promise.resolve();
     expect(finalTab.getAttribute("aria-selected")).toBe("true");
     expect(scrollBy).toHaveBeenCalledWith(
       expect.objectContaining({ left: 880 }),

@@ -139,6 +139,8 @@ test("a save locks navigation and cancellation, while keyboard focus stays in th
   const { host: _host, button, cancel, setBusy } = fixture(true);
   profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await vi.waitFor(() => expect(button("Go to profile step").getAttribute("aria-expanded")).toBe("false"));
+  // The closing menu releases its focus scope after the expanded flag changes.
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
   button("Finish").focus();
   const outside = document.createElement("button");
   document.body.append(outside);

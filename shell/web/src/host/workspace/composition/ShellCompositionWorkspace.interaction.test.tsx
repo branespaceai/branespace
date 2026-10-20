@@ -235,6 +235,7 @@ describe("Shell contribution workspace", () => {
     tabs[1]?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
     );
+    await Promise.resolve();
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
 
     const firstSessionMenu = openSessionOptions(host);
