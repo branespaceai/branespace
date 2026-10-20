@@ -1,0 +1,200 @@
+#Requires -Version 5.1
+# Exercise native pre-Python custody only in an explicitly disposable hosted VM.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ($env:BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST -cne '1' -or
+    $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows') {
+    throw 'Use the explicitly enabled disposable Windows CI runner.'
+}
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$userSid = $identity.User
+$identity.Dispose()
+$work = Join-Path $env:RUNNER_TEMP ('brane-lease-' + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $work
+$shared = Join-Path $env:ProgramFiles ('BranespaceLeaseRnD-' + [Guid]::NewGuid().ToString('N'))
+$result = [ordered]@{qualified=$false; passed=$false; stage='compile'; checks=@()}
+$process = $null
+$eventName = 'Local\BranespaceLease-' + [Guid]::NewGuid().ToString('N')
+$stopEvent = New-Object Threading.EventWaitHandle($false, [Threading.EventResetMode]::ManualReset, $eventName)
+$duplicate = [IntPtr]::Zero
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class BranespaceLeaseTestNative {
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr source, IntPtr targetProcess, out IntPtr target, uint access, bool inherit, uint options);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern uint GetShortPathName(string path, StringBuilder output, uint capacity);
+}
+'@
+function Record([string]$check) {
+    $script:result.stage = $check
+    $script:result.checks += $check
+    Write-Host $check
+}
+function SetFixtureAccess([string]$path, [bool]$isShared, [bool]$directory) {
+    $type = if ($directory) {'System.Security.AccessControl.DirectorySecurity'} else {'System.Security.AccessControl.FileSecurity'}
+    $acl = New-Object $type
+    $acl.SetAccessRuleProtection($true, $false)
+    $admin = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
+    $owner = if ($isShared) {$admin} else {$userSid}
+    $acl.SetOwner($owner)
+    $sids = if ($isShared) {@('S-1-5-32-544','S-1-5-18','S-1-5-32-545')} else {@($userSid.Value,'S-1-5-32-544')}
+    foreach ($value in $sids) {
+        $sid = New-Object Security.Principal.SecurityIdentifier($value)
+        $rights = if ($value -ceq 'S-1-5-32-545') {[Security.AccessControl.FileSystemRights]::ReadAndExecute} else {[Security.AccessControl.FileSystemRights]::FullControl}
+        $rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, $rights, [Security.AccessControl.AccessControlType]::Allow)
+        $null = $acl.AddAccessRule($rule)
+    }
+    if ($directory) { [IO.Directory]::SetAccessControl($path, $acl) } else { [IO.File]::SetAccessControl($path, $acl) }
+}
+function NewFixture([string]$path, [bool]$isShared) {
+    $bin = Join-Path $path 'bin'
+    $null = New-Item -ItemType Directory -Path $bin
+    $exe = Join-Path $bin 'BranespaceService.exe'
+    Copy-Item -LiteralPath (Join-Path $work 'BranespaceService.exe') -Destination $exe
+    SetFixtureAccess $path $isShared $true
+    SetFixtureAccess $bin $isShared $true
+    SetFixtureAccess $exe $isShared $false
+    return $exe
+}
+function StartFixture([string]$exe, [bool]$hold=$false) {
+    $null = $stopEvent.Reset()
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $exe
+    $start.WorkingDirectory = $work
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    if ($hold) { $start.Arguments = '--hold ' + $eventName }
+    $script:process = [Diagnostics.Process]::Start($start)
+}
+function ExpectExit([int]$expected) {
+    if (-not $process.WaitForExit(10000)) { throw 'Disposable native lease probe timed out.' }
+    if ($process.ExitCode -ne $expected) { throw ("Lease exit {0}, expected {1}; {2}" -f $process.ExitCode,$expected,$process.StandardError.ReadToEnd()) }
+    $process.Dispose()
+    $script:process = $null
+}
+function RejectWrite([string]$exe) {
+    $handle = $null
+    try { $handle = [IO.File]::Open($exe, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read) }
+    catch {
+        $errorCode = $_.Exception.GetBaseException().HResult -band 65535
+        if ($errorCode -notin @(5,32)) { throw }
+        return
+    } finally { if ($null -ne $handle) {$handle.Dispose()} }
+    throw 'Installer write custody was available while the image lease remained held.'
+}
+try {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($LASTEXITCODE -ne 0 -or -not $installation -or $installation -is [array]) { throw 'A single native compiler installation is required.' }
+    $vcvars = Join-Path $installation 'VC\Auxiliary\Build\vcvars64.bat'
+    $source = (Resolve-Path 'tools/web_shell/windows').Path
+    $probe = (Resolve-Path 'tests/unit/release/web_shell_delivery/windows/application_lease_probe.c').Path
+    $compile = Join-Path $work 'compile.cmd'
+    [IO.File]::WriteAllText($compile, ('@call "{0}" >nul{1}@if errorlevel 1 exit /b 1{1}@cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /I"{2}" "{3}" "{2}\application_lease.c" advapi32.lib /Fe:"{4}\BranespaceService.exe" /Fo:"{4}\\"{1}' -f $vcvars,"`r`n",$source,$probe,$work))
+    & $env:ComSpec /d /c $compile
+    if ($LASTEXITCODE -ne 0) { throw 'Native fixture compilation failed.' }
+    $privateApp = Join-Path $work 'Personal Application'
+    $privateExe = NewFixture $privateApp $false
+    StartFixture $privateExe
+    ExpectExit 0
+    Record 'protected-personal-entry-acquires-native-custody'
+
+    $marker = Join-Path $work '.Personal Application.branespace-update-pending'
+    [IO.File]::WriteAllText($marker, 'retained interrupted update')
+    StartFixture $privateExe
+    ExpectExit 75
+    Record 'pending-update-blocks-native-entry-before-python'
+    $short = New-Object Text.StringBuilder(32768)
+    $size = [BranespaceLeaseTestNative]::GetShortPathName($privateExe, $short, 32768)
+    if (-not $size -or $size -ge 32768) { throw 'Native short-path lookup failed.' }
+    StartFixture $short.ToString()
+    ExpectExit 75
+    Record 'same-pending-hold-applies-through-native-path-alias'
+    Remove-Item -LiteralPath $marker
+    $null = New-Item -ItemType Directory -Path $marker
+    StartFixture $privateExe
+    ExpectExit 75
+    Remove-Item -LiteralPath $marker
+    Record 'pending-directory-is-a-hold-not-runtime-repair'
+
+    StartFixture $privateExe $true
+    $line = $process.StandardOutput.ReadLineAsync()
+    if (-not $line.Wait(10000) -or $line.Result -notmatch '^ready ([0-9]+)$') { throw 'Native fixture did not retain its lease.' }
+    $lease = [IntPtr]([long]$Matches[1])
+    RejectWrite $privateExe
+    $owner = [BranespaceLeaseTestNative]::OpenProcess(0x40, $false, [uint32]$process.Id)
+    if ($owner -eq [IntPtr]::Zero) { throw 'Could not inspect this owned fixture process.' }
+    try {
+        if (-not [BranespaceLeaseTestNative]::DuplicateHandle($owner, $lease, [BranespaceLeaseTestNative]::GetCurrentProcess(), [ref]$duplicate, 0, $false, 2)) { throw 'Could not retain the exact fixture lease.' }
+    } finally { $null = [BranespaceLeaseTestNative]::CloseHandle($owner) }
+    $null = $stopEvent.Set()
+    ExpectExit 0
+    RejectWrite $privateExe
+    Record 'exact-file-lease-excludes-write-after-launcher-exit'
+    $null = [BranespaceLeaseTestNative]::CloseHandle($duplicate)
+    $duplicate = [IntPtr]::Zero
+    $write = [IO.File]::Open($privateExe, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+    $write.Dispose()
+    Record 'released-lease-permits-installer-write-custody'
+
+    Set-Content -LiteralPath $privateExe -Stream extra -Value 'fixture'
+    StartFixture $privateExe
+    ExpectExit 71
+    Remove-Item -LiteralPath $privateExe -Stream extra
+    Record 'named-stream-on-native-entry-rejected'
+    $alias = Join-Path $work 'hard-link.exe'
+    $null = New-Item -ItemType HardLink -Path $alias -Target $privateExe
+    StartFixture $privateExe
+    ExpectExit 71
+    Remove-Item -LiteralPath $alias
+    Record 'hard-linked-native-entry-rejected'
+
+    $sharedExe = NewFixture $shared $true
+    StartFixture $sharedExe
+    ExpectExit 0
+    Record 'protected-program-files-entry-acquires-native-custody'
+    $sharedMarker = Join-Path $env:ProgramFiles ('.' + [IO.Path]::GetFileName($shared) + '.branespace-update-pending')
+    [IO.File]::WriteAllText($sharedMarker, 'retained interrupted update')
+    try {
+        StartFixture $sharedExe
+        ExpectExit 75
+        $size = [BranespaceLeaseTestNative]::GetShortPathName($sharedExe, $short, 32768)
+        if (-not $size -or $size -ge 32768 -or $short.ToString() -ieq $sharedExe) { throw 'The shared fixture needs a real DOS short alias.' }
+        StartFixture $short.ToString()
+        ExpectExit 75
+        Record 'shared-pending-hold-survives-a-distinct-dos-short-alias'
+    } finally { Remove-Item -LiteralPath $sharedMarker }
+    Record 'shared-pending-update-blocks-native-entry'
+    $acl = [IO.File]::GetAccessControl($sharedExe)
+    $rule = New-Object Security.AccessControl.FileSystemAccessRule('BUILTIN\Users', 'Modify', 'Allow')
+    $null = $acl.AddAccessRule($rule)
+    [IO.File]::SetAccessControl($sharedExe, $acl)
+    StartFixture $sharedExe
+    ExpectExit 71
+    Record 'ordinary-user-writable-shared-entry-rejected'
+    SetFixtureAccess $sharedExe $true $false
+    StartFixture $sharedExe
+    ExpectExit 0
+    Record 'fresh-native-start-succeeds-after-fixture-restoration'
+    $result.passed = $true
+} catch {
+    $result.error = $_.Exception.ToString()
+    throw
+} finally {
+    if ($null -ne $process) {
+        if (-not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
+        $process.Dispose()
+    }
+    if ($duplicate -ne [IntPtr]::Zero) { $null = [BranespaceLeaseTestNative]::CloseHandle($duplicate) }
+    $stopEvent.Dispose()
+    if ([IO.Directory]::Exists($shared)) { Remove-Item -LiteralPath $shared -Recurse -Force }
+    $report = $result | ConvertTo-Json -Depth 4
+    $report | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-lease-result.json')
+    Write-Host $report
+}

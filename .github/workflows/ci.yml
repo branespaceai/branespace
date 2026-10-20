@@ -131,6 +131,14 @@ jobs:
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
 
+      - name: Check native startup custody before Python
+        shell: powershell
+        timeout-minutes: 2
+        env:
+          BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST: "1"
+        run: |
+          & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
+
   windows-storage:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' }}
     name: Windows / native storage and lifecycle (unqualified)
