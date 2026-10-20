@@ -98,6 +98,10 @@ def container_command(image: str, name: str) -> list[str]:
     return [
         "create",
         "--pull=never",
+        "--init=false",
+        "--log-driver=local",
+        "--log-opt=max-size=2m",
+        "--log-opt=max-file=2",
         "--name",
         name,
         "--network=none",
@@ -233,6 +237,14 @@ def rehearse(root: Path, manager: str, image: str, output: Path, *, two_users=Fa
                     )
                 for filename, args in (
                     ("manager.log", ("logs", identifier)),
+                    (
+                        "container-state.json",
+                        ("inspect", "--format", "{{json .State}}", identifier),
+                    ),
+                    (
+                        "container-host.json",
+                        ("inspect", "--format", "{{json .HostConfig}}", identifier),
+                    ),
                     ("session.log", ("exec", identifier, "journalctl", "--no-pager", "-n", "150")),
                 ):
                     observed = run(*args, check=False)

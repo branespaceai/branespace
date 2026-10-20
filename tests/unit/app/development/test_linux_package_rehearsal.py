@@ -70,6 +70,8 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
         command = runner.container_command(IMAGE, "fixture")
         for value in (
             "--network=none",
+            "--init=false",
+            "--log-driver=local",
             "--cgroupns=private",
             "--pull=never",
             "/run:rw,nosuid,nodev,noexec",
