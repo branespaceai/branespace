@@ -136,6 +136,16 @@ jobs:
           python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server]'
           python -m pip check
 
+      - name: Verify Windows download signatures and exact payloads
+        shell: powershell
+        env:
+          BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST: "1"
+        # A new non-exportable test key and current-user trust exist only on
+        # this ephemeral hosted runner, and are removed in the fixture's finally.
+        # No production identity, payload execution or release qualification.
+        run: >-
+          & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
+
       - name: Run disposable native file, recovery and update regressions
         # Hosted Windows uses an administrator account. This does not qualify
         # non-administrator desktop login, Task Scheduler launch or installation.
