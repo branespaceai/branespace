@@ -3,6 +3,7 @@
 #include "manager_session.hpp"
 #include "rpm_stage.hpp"
 #include "../package_retirement/guard.h"
+#include "../package_retirement/owners.h"
 #include <libdnf5/base/base.hpp>
 #include <libdnf5/base/transaction.hpp>
 #include <libdnf5/base/transaction_package.hpp>
@@ -167,11 +168,16 @@ class Branespace final : public libdnf5::plugin::IPlugin {
         if (!incoming) {
             require(removing, "Unsupported Branespace package removal operation");
             remember_history();
+            const auto operation = identifier();
+            const auto pending = application.parent_path() / ("." + package_name + ".branespace-update-pending");
+            if (!fs::exists(fs::symlink_status(pending)))
+                require(branespace_package_retire_owners(application.c_str(), operation.c_str()) == 1,
+                    "Branespace removal is postponed: startup registrations could not be retired");
             const auto coordinates = outgoing->get_name() + "-" + outgoing->get_epoch() + ":" +
                 outgoing->get_version() + "-" + outgoing->get_release() + "." + outgoing->get_arch();
             brane_package_removal *held = nullptr;
             const auto result = branespace_package_removal_begin(application.c_str(), "dnf",
-                coordinates.c_str(), identifier().c_str(), &held);
+                coordinates.c_str(), operation.c_str(), &held);
             removal.reset(held);
             require(result != BRANE_REMOVAL_UNSETTLED,
                 "Branespace removal is postponed: startup registrations still require retirement");

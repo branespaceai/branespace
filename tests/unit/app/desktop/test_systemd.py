@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -9,7 +10,7 @@ from branespace.app.runtime.desktop import management, runner, systemd
 from branespace.app.runtime.desktop.files import DesktopServiceError, write_bytes
 from branespace.app.runtime.desktop.selection import load, paths_for, save
 from branespace.app.runtime.desktop.systemd import SystemdUserService, definition
-from tests.unit.app.desktop.fixtures import prepared
+from tests.unit.app.desktop.fixtures import NormalDirectUpdateFixture, prepared
 
 
 def state(paths, **changes):
@@ -30,7 +31,98 @@ def result(text="", code=0):
     return subprocess.CompletedProcess([], code, text, "")
 
 
+@unittest.skipUnless(
+    sys.platform == "linux"
+    and os.getuid() != 0
+    and os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1",
+    "disposable unelevated Linux runtime retirement only",
+)
+class RunningRetirementTests(NormalDirectUpdateFixture, unittest.TestCase):
+    def test_running_core_and_shell_retire_without_signal_or_data_removal(self):
+        from uuid import uuid4
+
+        from branespace.app.runtime.custody.registrations import registered_consumers
+        from branespace.app.runtime.custody.updates import _PackageOwnerRetirement
+        from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+
+        self.start_real_service()
+        sentinel = self.home / "kept-physical-file"
+        sentinel.write_bytes(b"keep owner data")
+        enabled = True
+
+        def native_state(service):
+            present = service.paths.unit.exists()
+            active = self.service.poll() is None
+            return state(
+                service.paths,
+                LoadState="loaded" if present else "not-found",
+                FragmentPath=str(service.paths.unit) if present else "",
+                ActiveState="active" if active else "inactive",
+                MainPID=str(self.service.pid) if active else "0",
+                ControlGroup="/fixture" if active else "",
+            )
+
+        def command(service, action, *arguments):
+            nonlocal enabled
+            if action == "disable":
+                self.assertIsNotNone(self.service.poll())
+                enabled = False
+            elif action == "is-enabled":
+                return result("disabled\n", 1) if not enabled else result("enabled\n")
+            elif action != "daemon-reload":
+                self.fail(f"Retirement must not signal or restart the service: {action}")
+            return result()
+
+        with (
+            patch.object(SystemdUserService, "_state", native_state),
+            patch.object(SystemdUserService, "command", command),
+            registered_consumers(self.paths, self.app) as snapshot,
+        ):
+            participant = _PackageOwnerRetirement(self.paths, snapshot, str(uuid4()), "a" * 64)
+            try:
+                self.assertEqual(participant.prepare(), "ready")
+                participant.retire()
+                self.assertEqual(participant.state, "completed")
+            finally:
+                participant.close()
+        self.assertEqual(self.service.wait(timeout=5), 0)
+        self.assertFalse(self.paths.selection.exists())
+        self.assertFalse(self.paths.unit.exists())
+        self.assertFalse(self.paths.state.exists())
+        self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
+        self.assertEqual(sentinel.read_bytes(), b"keep owner data")
+
+
 class SystemdUserServiceTests(unittest.TestCase):
+    def test_retirement_readiness_never_signals_active_or_foreign_services(self):
+        paths, selected = prepared(self, platform="linux")
+        write_bytes(paths.unit, definition(paths, selected))
+        agent = SystemdUserService(paths)
+        for facts in (
+            {"ActiveState": "active"},
+            {"MainPID": "123"},
+            {"ControlGroup": "/user.slice/remaining-descendant"},
+            {"FragmentPath": "/another/unit.service"},
+            {"DropInPaths": "/another/dropin.conf"},
+            {"NeedDaemonReload": "yes"},
+        ):
+            with (
+                self.subTest(facts=facts),
+                patch.object(agent, "_state", return_value=state(paths, **facts)),
+                patch.object(agent, "command") as command,
+                self.assertRaises(DesktopServiceError),
+            ):
+                agent.require_stopped(selected)
+            command.assert_not_called()
+        with (
+            patch.object(agent, "_state", return_value=state(paths)),
+            patch.object(agent, "command") as command,
+        ):
+            agent.require_stopped(selected)
+        command.assert_not_called()
+        self.assertTrue(paths.unit.exists())
+        self.assertTrue(paths.selection.exists())
+
     def test_absent_unit_retirement_retries_disable_and_requires_loaded_state_to_clear(self):
         paths, _selected = prepared(self, platform="linux")
         agent = SystemdUserService(paths)

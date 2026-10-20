@@ -373,18 +373,31 @@ Branespace is currently a local-first, same-user, trusted-host system:
   private desktop repair instead of suggesting an inapplicable reinstall. Healthy
   reinstall uses a new update identity and the same owner settlement and native
   holds, even when the release bytes are unchanged. Downgrade remains refused.
-  DNF's terminal removal phase requires an empty frozen consumer registry and
-  exclusive native executable leases before RPM can remove files. Registered or
-  unsettled consumers still postpone; automatic cross-user retirement is not yet
-  wired into this removal path. A distinct removal intent binds the manager,
+  DNF removal first starts a root-peer-verified ordinary-account participant for
+  each registered UID. All accounts prepare before any retirement. Each retains
+  its private registration/operator custody, fences live intake and proves native
+  work settlement; stopped consumers require native stopped-state and runtime-lock
+  proof. No signal substitutes for settlement. The parent releases its public
+  inventory lease before ordinary-account registration CAS, avoiding a lock cycle.
+  Each owner retires its exact startup definitions and records while preserving
+  its database and physical files. Lost replies are not replayed, and partial
+  retirement retains its private progress and public retirement records.
+  DNF's terminal removal phase then requires a fresh empty frozen consumer registry
+  and exclusive native executable leases before RPM can remove files. New or
+  unsettled consumers postpone; the earlier scan never authorizes deletion.
+  A distinct removal intent binds the manager,
   installed package coordinates and inventory. Its durable startup hold survives
   a failed transaction; an explicit retry may resume only that exact removal.
   Completion additionally requires fresh successful native DNF history, absence
   from the RPM database, absent fixed integration files and absent application,
   while retaining the unchanged empty inventory. Unrecognized remaining files
-  are not deleted to force completion. Private homes are never opened. If RPM
+  are not deleted to force completion. Root never opens private homes. If RPM
   removed the hook but completion is uncertain, its hold remains for explicit
-  repair; ordinary reinstall is not asserted to recover that state.
+  repair; ordinary reinstall is not asserted to recover that state. Automatic
+  recovery of a partially retired account is not implemented by this removal
+  path. A lost final owner acknowledgement with an actually empty registry still
+  fails that attempt; only a new explicit removal may use fresh empty-inventory
+  proof.
   The R&D RPM builder includes the hook and native loader dependencies derived
   from its exact ELF bytes. Independent package inspection pins the hook digest
   and verifies those dependencies without loading the library. Its postinstall

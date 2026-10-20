@@ -107,7 +107,7 @@ class DnfRemovalTests(fixtures.NativePackageFixture):
             self.assertEqual(self.change("preparing", "active", uid=uid), b"1\n")
         original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
         self.run_command(*self.dnf, "remove", self.package_name, success=False)
-        self.assertIn("startup registrations still require retirement", self.log.read_text())
+        self.assertIn("startup registrations could not be retired", self.log.read_text())
         self.assertEqual(
             original, {path.name: path.read_bytes() for path in self.registry.iterdir()}
         )

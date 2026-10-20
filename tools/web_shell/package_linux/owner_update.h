@@ -28,7 +28,7 @@ enum brane_owner_phase {
 
 struct brane_owner_update {
     pid_t parent, process;
-    int socket, installed_lease, candidate_lease, phase;
+    int socket, installed_lease, candidate_lease, phase, retirement;
     char candidate[PATH_MAX], candidate_sha256[65], digest[65];
 };
 
@@ -41,7 +41,14 @@ int branespace_owner_update_start(const struct brane_package_update *update,
 int branespace_owner_update_resume(const struct brane_package_update *update,
     const struct brane_consumer_snapshot *inventory, uid_t uid, const int guard[4],
     struct brane_owner_update *session, int timeout_ms);
-/* Closed operations: prepare, stop, publish, finish, cancel. An uncertain reply
+/* Removal uses the installed image, a distinct bounded request, and only the
+ * current account's records. Prepare all owners while the inventory is frozen;
+ * release that lease before retire so ordinary-user registration CAS can run. */
+int branespace_owner_retirement_start(const char *application, const char *operation,
+    const struct brane_consumer_snapshot *inventory, uid_t uid,
+    struct brane_owner_update *session, int timeout_ms);
+/* Closed update operations: prepare, stop, publish, finish, cancel. Retirement
+ * accepts prepare then retire. An uncertain reply
  * invalidates the session. No operation retries a mutation. Stop releases this
  * participant's installed-image lease only after actual private settlement. */
 int branespace_owner_update_step(struct brane_owner_update *session,

@@ -13214,3 +13214,99 @@ on libdnf5 5.4.6.0, not release qualification or full uninstall completion.
 Automatic same-user/cross-user registration retirement, APT removal, recovery
 after the hook itself is missing, and the remaining platform rehearsals are
 still pending. No release bytes, compatibility locks or live homes changed.
+
+### R&D checkpoint: DNF ordinary-account retirement, 2026-10-20
+
+Normal DNF removal now composes registration retirement with the terminal file
+guard above. A native root coordinator freezes the public inventory, starts one
+verified ordinary-account participant per UID and prepares every account before
+any retirement. Each participant holds its private inventory and operator locks.
+Stopped instances require an exact inactive native definition plus runner/runtime
+locks. Running instances use the existing intake fence, settlement protocol and
+native handle transfer; no service signal stands in for readiness.
+
+After all preparations succeed, the parent releases the public inventory lease.
+This is necessary because each ordinary account's existing registration CAS must
+take that lease to retire its own record. Private custody remains held. Each owner
+disables and removes only its exact startup definitions and registration records,
+then returns a bounded completion response and exits. The terminal file guard
+subsequently freezes a fresh empty inventory and acquires exclusive application
+leases. A registration appearing during the intervening phase postpones deletion.
+Root does not read private homes, open databases or run application Python.
+
+Private removal intent/progress remains inspectable on failure. A lost response
+is not retried, a failed native disable leaves the public record retiring, and no
+such outcome reaches RPM removal. A lost final acknowledgement after actual
+retirement still fails that DNF attempt; a later explicit removal can proceed only
+from newly verified empty inventory. Automatic repair of partial private retirement
+remains separate work. This implements ADR-162's existing uninstall decision and
+introduces no new architecture authority.
+
+Focused real-interface results:
+
+- Actual DNF removal retired both ordinary accounts and removed the package in
+  22.679 seconds. Each account's SQLite files and physical sentinel matched their
+  pre-removal hashes; private startup selection, unit and status were absent.
+- A busy second account postponed before the first account retired. That case
+  and the six existing terminal-removal checks passed together in 28.171 seconds.
+- Partial private retirement and lost completion response checks passed in
+  35.326 seconds, retaining the appropriate failure state without replay.
+- The existing two-account healthy-reinstall regression passed in 26.168 seconds.
+- The ordinary-user native RPM build and independent hook/dependency inspection
+  passed in 4.416 seconds.
+- Native-entry rejection passed in 4.088 seconds: root or pipe invocation and a
+  socket created by an ordinary peer cannot load Python through the new removal
+  entry, just as with update and repair.
+- A separate offline ordinary-user scenario started actual Core and Web Shell
+  processes, prepared and settled them, received their native custody and retired
+  the startup registration. The service exited successfully without a stop signal;
+  installation identity and a physical sentinel remained. It passed in 10.113
+  seconds. Release authentication and systemd loaded-state are synthetic in this
+  fixture; this does not establish an integrated live-systemd/DNF removal result.
+
+The running fixture initially lacked Git, Web Shell fixture sources and the
+declared TUF server dependency. These were supplied only to its disposable image
+or read-only inputs. A fixture-only diagnostic now preserves a Core startup cause
+before the supervisor can settle the child; no production diagnostic disclosure
+changed. An overlapping fixture mock was corrected before the successful run.
+
+Focused commands used the existing isolated runners:
+
+```text
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_remove_retires_both_ordinary_accounts_and_preserves_their_data
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_removal_prepares_every_owner_before_any_retirement \
+  tests.system.package_managers.test_dnf_removal
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_uncertain_private_retirement_never_reaches_package_removal \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_lost_retirement_reply_requires_a_new_explicit_removal_attempt
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_healthy_reinstall_keeps_the_same_release_and_both_private_instances
+
+python3 /private/tmp/branespace-retirement-test-git-20261020/run_tests.py \
+  tests.unit.app.desktop.test_systemd.RunningRetirementTests.test_running_core_and_shell_retire_without_signal_or_data_removal
+
+python3 /private/tmp/branespace-linux-consumers-20261019/run_dnf_transaction.py \
+  tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_ordinary_peer_and_pipe_invocations_cannot_load_python
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.server.test_native_update_control \
+  tests.unit.app.desktop.test_systemd.SystemdUserServiceTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_linux_repository_trust_keeps_native_and_instance_authorities_separate
+```
+
+The 52 focused native-control/systemd checks and two architecture checks passed.
+The RPM inspection command is the same UID-10001 command recorded in the prior
+checkpoint. Focused Ruff, formatting, structure and diff checks passed. Review
+challenged the public/private lock order, fresh-inventory requirement, partial
+retirement and lost-reply behavior. APT removal, guided partial-retirement and
+missing-hook recovery, and the remaining integrated platform workflows remain
+open. No live home, database, compatibility lock or final release artifact changed.
+This is disposable R&D; the five-part goal remains active.

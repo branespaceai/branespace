@@ -79,6 +79,59 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
         for uid in (10001, 65534):
             self.probe("verify:" + update_id + ":completed", uid=uid)
 
+    def test_remove_retires_both_ordinary_accounts_and_preserves_their_data(self):
+        hooked, _ = self.prepare_transaction()
+        for uid in (10001, 65534):
+            self.probe("retirement-capture", uid=uid)
+        self.run_command(*hooked, "remove", self.package_name)
+        self.assertFalse(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(list(self.registry.iterdir()), [])
+        for uid in (10001, 65534):
+            self.probe("retirement-verify", uid=uid, resources=self.candidate)
+
+    def test_removal_prepares_every_owner_before_any_retirement(self):
+        hooked, _ = self.prepare_transaction()
+        original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        self.probe("starting", uid=65534)
+        self.run_command(*hooked, "remove", self.package_name, success=False)
+        self.assertTrue(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(
+            original, {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        )
+        self.probe("stopped", uid=65534)
+        self.run_command(*hooked, "remove", self.package_name)
+        self.assertFalse(self.application.exists())
+
+    def test_uncertain_private_retirement_never_reaches_package_removal(self):
+        hooked, _ = self.prepare_transaction()
+        for uid in (10001, 65534):
+            self.probe("retirement-capture", uid=uid)
+        self.probe("retirement-reject-disable", uid=65534)
+        self.run_command(*hooked, "remove", self.package_name, success=False)
+        self.assertTrue(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        records = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        self.assertEqual(len(records), 1)
+        self.assertTrue(next(iter(records.values())).endswith(b"\nretiring\n"))
+        self.run_command(*hooked, "remove", self.package_name, success=False)
+        self.assertEqual(
+            records, {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        )
+        for uid in (10001, 65534):
+            self.probe("retirement-check-data", uid=uid)
+
+    def test_lost_retirement_reply_requires_a_new_explicit_removal_attempt(self):
+        hooked, _ = self.prepare_transaction()
+        self.probe("retirement-drop-completion", uid=65534)
+        self.run_command(*hooked, "remove", self.package_name, success=False)
+        self.assertTrue(self.application.exists())
+        self.assertEqual(list(self.registry.iterdir()), [])
+        self.assertFalse(self.pending.exists())
+        self.run_command(*hooked, "remove", self.package_name)
+        self.assertFalse(self.application.exists())
+
     def test_rpm_failure_after_preparation_retains_the_native_and_private_holds(self):
         hooked, after = self.prepare_transaction()
         (self.workspace / "reject-rpm").touch()

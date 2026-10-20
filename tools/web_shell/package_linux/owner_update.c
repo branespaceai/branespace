@@ -245,6 +245,60 @@ int branespace_owner_update_resume(const struct brane_package_update *update,
     return owner_start(update, inventory, uid, session, timeout_ms, guard);
 }
 
+int branespace_owner_retirement_start(const char *application, const char *operation,
+    const struct brane_consumer_snapshot *inventory, uid_t uid,
+    struct brane_owner_update *session, int timeout_ms) {
+    if (!session) return 0;
+    *session = (struct brane_owner_update){.parent = getpid(), .process = -1, .socket = -1,
+        .installed_lease = -1, .candidate_lease = -1, .phase = BRANE_OWNER_UNKNOWN, .retirement = 1};
+    if (timeout_ms <= 0 || timeout_ms > 120000 || !child_custody() || !application ||
+        !identifier(operation) || uid == 0 || uid == (uid_t)-1 ||
+        !inventory || !inventory->count || inventory->count > BRANE_CONSUMER_LIMIT ||
+        !branespace_consumer_registry_current(inventory)) return 0;
+    char executable[PATH_MAX], observed[65];
+    int length = snprintf(executable, sizeof(executable), "%s/bin/branespace", application);
+    if (length <= 0 || (size_t)length >= sizeof(executable) || strlen(application) >= PATH_MAX) return 0;
+    session->installed_lease = branespace_candidate_application_lease(executable, application);
+    int success = 0, pair[2] = {-1, -1};
+    char *request = NULL;
+    if (session->installed_lease < 0 || !branespace_linux_fingerprint(application, session->candidate_sha256)) goto done;
+    strcpy(session->candidate, application);
+    request = calloc(64 * BRANE_CONSUMER_RECORD_LIMIT + 256, 1);
+    if (!request) goto done;
+    size_t size = (size_t)snprintf(request, 256, "branespace.package_owner_retirement.v1\n%s\n%s\n",
+        operation, session->candidate_sha256);
+    size_t owned = 0;
+    for (size_t i = 0; i < inventory->count; i++) {
+        if (inventory->records[i].uid != uid) continue;
+        if (++owned > 64) goto done;
+        length = branespace_consumer_record_encode(&inventory->records[i], request + size);
+        if (length <= 0) goto done;
+        size += (size_t)length;
+    }
+    if (!owned) goto done;
+    brane_sha256 hash;
+    brane_sha256_init(&hash); brane_sha256_update(&hash, request, size); brane_sha256_hex(&hash, session->digest);
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) goto done;
+    pid_t parent = getpid();
+    session->process = fork();
+    if (session->process == 0)
+        branespace_package_owner_exec(executable, "--branespace-package-owner-retirement",
+            uid, pair[1], pair[1], parent);
+    if (session->process < 0) goto done;
+    close(pair[1]); pair[1] = -1;
+    session->socket = pair[0]; pair[0] = -1;
+    if (fcntl(session->socket, F_SETFL, O_NONBLOCK) || !exchange(session, request, size, "inspected", timeout_ms) ||
+        !branespace_consumer_registry_current(inventory) || !branespace_linux_fingerprint(application, observed) ||
+        strcmp(observed, session->candidate_sha256)) goto done;
+    session->phase = BRANE_OWNER_INSPECTED;
+    success = 1;
+done:
+    free(request);
+    for (int i = 0; i < 2; i++) if (pair[i] >= 0) close(pair[i]);
+    if (!success) branespace_owner_update_close(session);
+    return success;
+}
+
 int branespace_owner_update_step(struct brane_owner_update *session, const char *operation, int timeout_ms) {
     if (timeout_ms <= 0 || timeout_ms > 120000 || !session || session->parent != getpid() || !child_custody() || !operation ||
         session->process <= 0 || session->socket < 0) return 0;
@@ -252,15 +306,17 @@ int branespace_owner_update_step(struct brane_owner_update *session, const char 
     const char *expected = NULL;
     if (!strcmp(operation, "prepare") && session->phase == BRANE_OWNER_INSPECTED)
         next = BRANE_OWNER_PREPARED, expected = "ready";
-    else if (!strcmp(operation, "stop") && session->phase == BRANE_OWNER_PREPARED)
-        next = BRANE_OWNER_STOPPED, expected = "stopped";
-    else if (!strcmp(operation, "hold") && session->phase == BRANE_OWNER_STOPPED)
-        next = BRANE_OWNER_STOPPED, expected = "stopped";
-    else if (!strcmp(operation, "publish") && session->phase == BRANE_OWNER_STOPPED)
-        next = BRANE_OWNER_SELECTED, expected = "selected";
-    else if (!strcmp(operation, "finish") && session->phase == BRANE_OWNER_SELECTED)
+    else if (session->retirement && !strcmp(operation, "retire") && session->phase == BRANE_OWNER_PREPARED)
         next = BRANE_OWNER_COMPLETED, expected = "completed";
-    else if (!strcmp(operation, "cancel") &&
+    else if (!session->retirement && !strcmp(operation, "stop") && session->phase == BRANE_OWNER_PREPARED)
+        next = BRANE_OWNER_STOPPED, expected = "stopped";
+    else if (!session->retirement && !strcmp(operation, "hold") && session->phase == BRANE_OWNER_STOPPED)
+        next = BRANE_OWNER_STOPPED, expected = "stopped";
+    else if (!session->retirement && !strcmp(operation, "publish") && session->phase == BRANE_OWNER_STOPPED)
+        next = BRANE_OWNER_SELECTED, expected = "selected";
+    else if (!session->retirement && !strcmp(operation, "finish") && session->phase == BRANE_OWNER_SELECTED)
+        next = BRANE_OWNER_COMPLETED, expected = "completed";
+    else if (!session->retirement && !strcmp(operation, "cancel") &&
         (session->phase == BRANE_OWNER_INSPECTED || session->phase == BRANE_OWNER_PREPARED))
         next = BRANE_OWNER_CANCELLED, expected = "cancelled";
     if (!expected) return 0;

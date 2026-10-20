@@ -91,10 +91,11 @@ class NativeUpdateCustody:
         return self._takeover_state
 
     def take_over(self, observation: InstanceUpdateObservation) -> None:
-        """Relinquish the old holder once, after verified replacement/admission.
+        """Relinquish the settled old holder once to its owning installer.
 
-        The updater must still own the completed application update, unchanged
-        registration and all received handles. This does not select a candidate,
+        The caller owns either completed replacement/admission or explicit
+        registration retirement, plus unchanged registration and all received
+        handles. This does not select a candidate,
         start a server, reopen storage admission or clear an attention hold.
         """
         directory, _, storage, _, _, _ = self.descriptors

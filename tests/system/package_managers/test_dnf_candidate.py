@@ -317,7 +317,15 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
         if getattr(self, "installed_plugin", None):
             dnf = ("dnf5", "-y", "--setopt=localpkg_gpgcheck=1")
             self.run_command(*dnf, "--disable-repo=*", "install", str(before))
-            self.addCleanup(self.run_command, "rpm", "-e", "--noscripts", self.package_name)
+
+            def remove_remaining_package():
+                found = subprocess.run(
+                    ["rpm", "-q", self.package_name], capture_output=True, timeout=10
+                )
+                if found.returncode == 0:
+                    self.run_command("rpm", "-e", "--noscripts", self.package_name)
+
+            self.addCleanup(remove_remaining_package)
             return (*dnf, *self.repository(after)), f"{self.package_name}-2-1.{os.uname().machine}"
         binary, config = self.workspace / "bin", self.workspace / "conf"
         binary.mkdir()

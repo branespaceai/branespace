@@ -259,6 +259,17 @@ class SystemdUserService:
             raise DesktopServiceError("service_operation_unverified")
         self._require_disabled()
 
+    def require_stopped(self, selection: DesktopSelection) -> None:
+        """Read-only proof before retirement; never signal an unsettled service."""
+        self.require_definition(selection)
+        state = self._state()
+        if (
+            state["ActiveState"] not in {"inactive", "failed"}
+            or state["MainPID"] != "0"
+            or state["ControlGroup"]
+        ):
+            raise DesktopServiceError("service_stop_unverified")
+
     def _require_disabled(self) -> None:
         result = self.command("is-enabled", "--", self.target)
         if (result.returncode, result.stdout.strip()) not in {

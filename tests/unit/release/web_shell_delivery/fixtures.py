@@ -111,6 +111,27 @@ else: raise AssertionError(name)
 """
 
 
+def native_core_fixture(arguments):
+    """Preserve a disposable Core startup cause before its ready pipe closes."""
+    import traceback
+    from unittest.mock import patch
+
+    from branespace.app.runtime.web_shell import core_child
+
+    close = core_child._close_quietly
+
+    def observed_close(descriptor):
+        # The supervisor settles a failed child as soon as readiness ends. Emit
+        # the fixture-only cause before that race can discard its traceback.
+        if sys.exception() is not None:
+            traceback.print_exc(limit=12)
+            sys.stderr.flush()
+        close(descriptor)
+
+    with patch.object(core_child, "_close_quietly", side_effect=observed_close):
+        return core_child._core_child_main(arguments)
+
+
 def native_resume_fixture(root_path, real_python):
     """Synthetic release authentication around real native exec/Core/Shell.
 
@@ -197,8 +218,8 @@ def native_resume_fixture(root_path, real_python):
                 "-B",
                 "-c",
                 f"import sys;sys.path.insert(0,{str(source)!r});"
-                "from branespace.app.runtime.web_shell.core_child import _core_child_main;"
-                "sys.exit(_core_child_main(sys.argv[1:]))",
+                "from tests.unit.release.web_shell_delivery.fixtures import native_core_fixture;"
+                "sys.exit(native_core_fixture(sys.argv[1:]))",
                 *command[command.index("--core-child") + 1 :],
             ]
         return spawn(command, **kwargs)

@@ -67,8 +67,13 @@ def build_plugin(destination: Path, *, workspace: Path, package_name="branespace
     for source in (
         sources.parent / "linux/fingerprint.c",
         sources.parent / "native/application_guard.c",
+        sources.parent / "native/application_lease.c",
+        sources.parent / "native/update_custody.c",
         sources / "consumer_registry.c",
+        sources / "owner_inspection.c",
+        sources / "owner_update.c",
         sources.parent / "package_retirement/guard.c",
+        sources.parent / "package_retirement/owners.c",
     ):
         output = workspace / (source.stem + ".o")
         if output.exists() or output.is_symlink():

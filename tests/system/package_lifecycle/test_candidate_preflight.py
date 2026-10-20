@@ -40,6 +40,11 @@ def candidate_fixture(resources, operation):
     suffix = (resources / "fixture-instance").read_text()
     home = user / ("candidate-instance-" + suffix)
 
+    if operation.startswith("retirement-") or operation == "--package-owner-retirement":
+        from .retirement_probe import exercise
+
+        return exercise(resources, home, operation)
+
     def spec(root, selected_home, digest):
         return WebShellLaunchSpec(
             **{key: root / "release" / name for key, name in application.RELEASE_FILES.items()},
@@ -256,7 +261,7 @@ class PackageCandidateFixture(NativePackageFixture):
         shutil.rmtree(paths.directory, ignore_errors=True)
         shutil.rmtree(home, ignore_errors=True)
 
-    def probe(self, operation, *, uid=65534, expected_returncode=0):
+    def probe(self, operation, *, uid=65534, expected_returncode=0, resources=None):
         if operation == "prepare":
             self.addCleanup(self.cleanup_instance, uid)
         result = subprocess.run(
@@ -268,7 +273,7 @@ class PackageCandidateFixture(NativePackageFixture):
                 'import sys;from pathlib import Path;sys.path.insert(0,"/core");'
                 "from tests.system.package_lifecycle.test_candidate_preflight import candidate_fixture;"
                 "raise SystemExit(candidate_fixture(Path(sys.argv[1]),sys.argv[2]))",
-                str(self.application),
+                str(resources or self.application),
                 operation,
             ],
             env={"PATH": "/usr/bin:/bin"},
@@ -609,7 +614,11 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
         marker = self.home / "unexpected-python"
         wrapper = self.candidate / "runtime/bin/python3.14"
         wrapper.write_text(f"#!/bin/sh\nprintf 'called' > '{marker}'\n")
-        for action in ("--branespace-package-owner-update", "--branespace-package-owner-repair"):
+        for action in (
+            "--branespace-package-owner-update",
+            "--branespace-package-owner-repair",
+            "--branespace-package-owner-retirement",
+        ):
             for uid in (0, 65534):
                 result = subprocess.run(
                     [str(self.candidate / "bin/branespace"), action],

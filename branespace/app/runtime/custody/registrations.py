@@ -546,6 +546,27 @@ class RegistrationSnapshot:
             consumers
         )
 
+    def retire(self, consumer: RegisteredConsumer) -> None:
+        """Retire one settled consumer while retaining the private inventory lease.
+
+        The coordinator must already hold its runtime/runner custody and prove
+        native service settlement. The native parent releases the public registry
+        lease before this call; the ordinary-user removal owns its exact CAS.
+        """
+        from branespace.app.runtime.desktop.management import _remove_registration
+
+        self.require_current()
+        if consumer not in self._current_consumers:
+            raise DesktopServiceError("registration_changed")
+        expected = tuple(item for item in self._current_consumers if item != consumer)
+        try:
+            _remove_registration(consumer.paths)
+        finally:
+            # Exact absence can follow a lost private file-removal acknowledgement.
+            # Do not replay the operation or accept any unrelated inventory drift.
+            if self._capture_matches(expected):
+                self._current_consumers = expected
+
 
 @contextmanager
 def registered_consumers(anchor: ServicePaths, application: Path):

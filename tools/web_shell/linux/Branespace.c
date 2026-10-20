@@ -66,6 +66,14 @@ int main(int argc, char **argv) {
         if (desktop) fail("Service resume requires the native command launcher.");
         branespace_linux_service_resume(argc, argv, application, python, lease);
     }
+    if (argc > 1 && !strcmp(argv[1], "--branespace-package-owner-retirement")) {
+        if (desktop || argc != 2 || getuid() == 0 || !branespace_owner_update_peer())
+            fail("Package retirement requires its native installation owner.");
+        char *const retirement[] = {python, "-I", "-B", "-m",
+            "branespace.app.runtime.custody.updates", "--package-owner-retirement", application, NULL};
+        execv(python, retirement);
+        fail("Branespace could not retire its package owner.");
+    }
     int repair = argc > 1 && !strcmp(argv[1], "--branespace-package-owner-repair");
     if (repair || (argc > 1 && !strcmp(argv[1], "--branespace-package-owner-update"))) {
         if (desktop || argc != 2 || getuid() == 0 || !branespace_owner_update_peer())
