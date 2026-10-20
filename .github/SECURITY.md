@@ -592,9 +592,20 @@ Branespace is currently a local-first, same-user, trusted-host system:
   retains its stopped-state, disable and reload checks. An unverified native stop
   prevents that account's registration removal; instance data is retained. The
   native retirement helper returns only the registration outcome: an installer
-  must still freeze a fresh empty inventory
-  under its file-removal guard. It never deletes application or instance files.
-  macOS privileged update/repair, retirement and receipt rehearsals remain pending.
+  must still freeze a fresh empty inventory under its file-removal guard. The
+  retirement command itself never deletes application or instance files. The
+  separate macOS native removal entry retains a root-private recovery helper and
+  exact removal record outside the app, then requires that empty inventory and
+  exclusive file custody before deleting only the admitted application tree.
+  The tree walk rejects foreign-owned, writable, special, hardlinked or mounted
+  inputs; it does not follow symlinks into private data. An interrupted deletion
+  retains its pending hold. Explicit completion checks application absence and
+  the unchanged inventory; it never deletes remaining files or claims that
+  Homebrew has removed its separate receipt. Recovery-record publication precedes
+  a new durable hold, so failure to retain repair coordinates cannot strand a new
+  hold. Only root's package helper admits the standard root:admin `/Applications`
+  ancestor; ordinary update helpers retain their existing checks.
+  macOS privileged update/repair, retirement, removal and receipt rehearsals remain pending.
   Native compilation, ordinary-account refusal, disposable launchd and direct
   Core/Shell tests do not establish that handoff or working Homebrew integration.
   Private instance/service readers keep current-user custody. Reading the inert

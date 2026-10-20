@@ -105,6 +105,21 @@ class DnfRemovalTests(fixtures.NativePackageFixture):
         self.run_command(*self.dnf, "remove", self.package_name)
         self.assertFalse(self.pending.exists())
 
+    def test_unavailable_recovery_record_refuses_before_a_durable_hold(self):
+        recovery = Path("/var/lib/branespace-rd/package-removal-recovery")
+        recovery.mkdir(parents=True, mode=0o700)
+        foreign = self.workspace / "foreign-intent"
+        foreign.write_bytes(b"retain unrelated file")
+        (recovery / "intent").symlink_to(foreign)
+        self.run_command(*self.dnf, "remove", self.package_name, success=False)
+        self.assertFalse(self.pending.exists())
+        self.assertFalse((self.workspace / "preun-under-hold").exists())
+        self.assertTrue(self.command.is_file())
+        self.assertEqual(foreign.read_bytes(), b"retain unrelated file")
+        (recovery / "intent").unlink()
+        self.run_command(*self.dnf, "remove", self.package_name)
+        self.assertFalse(self.application.exists())
+
     def test_registered_or_unsettled_consumers_prevent_removal(self):
         for uid in (10001, 65534):
             self.assertEqual(self.change(None, "preparing", uid=uid), b"1\n")

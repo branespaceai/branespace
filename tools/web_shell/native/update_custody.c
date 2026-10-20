@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #elif defined(__APPLE__)
+#include <grp.h>
 #include <libproc.h>
 #include <mach-o/dyld.h>
 #include <sys/proc_info.h>
@@ -74,8 +75,21 @@ static int private_image(const char *expected_name) {
         (parent.st_mode & 07777) != 0700) return 0;
     while ((name = strrchr(path, '/')) && name != path) {
         *name = '\0';
-        if (lstat(path, &parent) || !S_ISDIR(parent.st_mode) ||
-            ((parent.st_mode & 0022) && !(parent.st_mode & S_ISVTX))) return 0;
+        if (lstat(path, &parent) || !S_ISDIR(parent.st_mode)) return 0;
+        if ((parent.st_mode & 0022) && !(parent.st_mode & S_ISVTX)) {
+#if defined(__APPLE__)
+            /* A retained root package helper may sit beside its application.
+             * Preserve the standard host-admin boundary, not arbitrary writable
+             * ancestors or an ordinary user's private update holder. */
+            struct group *administrators = getgrnam("admin");
+            if (getuid() || strcmp(expected_name, "BranespacePackageGuard") ||
+                strcmp(path, "/Applications") || parent.st_uid ||
+                (parent.st_mode & S_IWOTH) || !administrators ||
+                parent.st_gid != administrators->gr_gid) return 0;
+#else
+            return 0;
+#endif
+        }
     }
     return 1;
 }

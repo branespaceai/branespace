@@ -237,6 +237,28 @@ int main(int argc, char **argv) {
             self.assertEqual((result.returncode, result.stdout, result.stderr), (75, b"", b""))
         self.assertFalse(self.marker.exists())
 
+    def test_native_removal_refuses_ordinary_authority_before_loading_python(self):
+        marker = self.root / "unexpected-python"
+        runtime = self.resources / "runtime/bin/python3.14"
+        runtime.write_text("#!/bin/sh\nprintf called > " + shlex.quote(str(marker)) + "\n")
+        for arguments in (
+            ["--branespace-package-remove", str(self.app), "1.0", self.request["update_id"]],
+            ["--branespace-finish-package-removal"],
+        ):
+            for executable in (self.guard, self.binaries / "BranespaceCLI"):
+                with self.subTest(arguments=arguments, executable=executable):
+                    result = subprocess.run(
+                        [str(executable), *arguments], capture_output=True, timeout=5
+                    )
+                    self.assertEqual((result.returncode, result.stdout), (126, b""))
+                    self.assertIn(b"administrator authority", result.stderr)
+                    self.assertFalse(marker.exists())
+                    self.assertTrue(self.app.is_dir())
+                    self.assertFalse(self.marker.exists())
+                    self.assertFalse(
+                        (self.app.parent / f".{self.app.name}.branespace-removal-recovery").exists()
+                    )
+
     def test_package_guard_does_not_grant_replacement_authority_to_an_ordinary_owner(self):
         for mode in ("begin", "resume"):
             raw = self.request_bytes(owner="homebrew", mode=mode)

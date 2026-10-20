@@ -10,6 +10,7 @@ import select
 import shutil
 import subprocess
 import sys
+import unittest
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -279,3 +280,172 @@ class NativeSharedPackageGuardTests(NativePackageFixture):
         after = self.receipt.stat()
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
         self.observe_as_user()
+
+
+@unittest.skipUnless(sys.platform == "darwin", "native macOS vendor file removal")
+class MacosApplicationRemovalTests(NativePackageFixture):
+    """Real native file removal in /private/tmp, with an empty public inventory.
+
+    This does not qualify Homebrew or pretend that root settled private owners.
+    The separate retirement fixtures exercise those owner participants.
+    """
+
+    macos_inventory = True
+
+    def setUp(self):
+        super().setUp()
+        self.owner_uid = int(os.environ.get("SUDO_UID", "0"))
+        if self.owner_uid <= 0:
+            self.skipTest("requires the invoking sudo user's UID")
+        private = self.root / "root-helper"
+        private.mkdir(mode=0o700)
+        self.helper = private / "BranespacePackageGuard"
+        shutil.copyfile(self.command, self.helper)
+        self.helper.chmod(0o500)
+        self.operation = str(uuid4())
+        self.coordinates = "branespace:1.0.0"
+        self.recovery = self.root / f".{self.application.name}.branespace-removal-recovery"
+        self.retained = self.recovery / "BranespacePackageGuard"
+        self.intent = self.recovery / "intent"
+        self.receipt = self.root / (
+            f".{self.application.name}.branespace-update-completed-{self.operation}"
+        )
+        self.private = self.user_home(self.owner_uid)
+        self.sentinel = self.private / "physical-file"
+        self.sentinel.write_bytes(b"retain the owner's database and physical files")
+        os.chown(self.sentinel, self.owner_uid, self.private.stat().st_gid)
+        self.sentinel.chmod(0o600)
+
+    def run_native(self, *arguments, helper=None, status=0):
+        result = subprocess.run(
+            [str(helper or self.helper), *arguments],
+            capture_output=True,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, status, result.stderr.decode())
+        self.assertEqual(
+            self.sentinel.read_bytes(), b"retain the owner's database and physical files"
+        )
+        return result
+
+    def remove(self, *, coordinates=None, operation=None, helper=None, status=0):
+        return self.run_native(
+            "--branespace-package-remove",
+            str(self.application),
+            coordinates or self.coordinates,
+            operation or self.operation,
+            helper=helper,
+            status=status,
+        )
+
+    def finish(self, *, helper=None, status=0):
+        return self.run_native(
+            "--branespace-finish-package-removal", helper=helper or self.retained, status=status
+        )
+
+    def test_removal_retains_private_data_and_native_recovery_after_application_is_gone(self):
+        # Symlink removal must never descend into the owner's directory.
+        (self.application / "external-link").symlink_to(self.private, target_is_directory=True)
+        result = self.remove()
+        self.assertIn(b"Instance data was retained", result.stdout)
+        self.assertFalse(self.application.exists())
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.recovery.stat().st_mode & 0o7777, 0o700)
+        self.assertEqual(self.retained.stat().st_mode & 0o7777, 0o500)
+        self.assertEqual(self.intent.stat().st_mode & 0o7777, 0o400)
+        self.assertEqual(self.receipt.read_bytes(), self.intent.read_bytes())
+        self.assertEqual(self.receipt.stat().st_mode & 0o7777, 0o444)
+        before = self.receipt.stat()
+        self.finish()
+        self.remove(helper=self.retained)
+        after = self.receipt.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
+    def test_invalid_requests_and_in_bundle_entry_have_no_removal_effects(self):
+        self.remove(helper=self.command, status=126)
+        nested = self.application / "private-helper"
+        nested.mkdir(mode=0o700)
+        inside = nested / self.helper.name
+        shutil.copy2(self.helper, inside)
+        self.remove(helper=inside, status=126)
+        for coordinates, operation in (("invalid\ncoordinates", self.operation), ("1", "bad")):
+            self.remove(coordinates=coordinates, operation=operation, status=126)
+        self.run_native(
+            "--branespace-package-remove",
+            str(self.private),
+            self.coordinates,
+            self.operation,
+            status=126,
+        )
+        self.assertTrue(self.command.is_file())
+        self.assertFalse(self.pending.exists())
+        self.assertFalse(self.recovery.exists())
+
+    def test_unrecognized_tree_entries_keep_files_and_exact_pending_custody(self):
+        original = None
+        for kind in ("writable", "foreign", "fifo", "hardlink"):
+            with self.subTest(kind=kind):
+                unexpected = self.application / "unexpected"
+                if kind == "fifo":
+                    os.mkfifo(unexpected, 0o600)
+                elif kind == "hardlink":
+                    target = self.root / "linked-resource"
+                    target.write_bytes(b"external root-owned file")
+                    os.link(target, unexpected)
+                else:
+                    unexpected.write_bytes(b"refuse before deleting any application file")
+                    if kind == "writable":
+                        unexpected.chmod(0o666)
+                    else:
+                        os.chown(unexpected, self.owner_uid, self.private.stat().st_gid)
+                try:
+                    self.remove(status=75)
+                    self.assertTrue(self.command.is_file())
+                    self.assertTrue(unexpected.lstat())
+                    original = original or self.pending.read_bytes()
+                    self.assertEqual(self.pending.read_bytes(), original)
+                    self.assertEqual(self.intent.read_bytes(), original)
+                    self.finish(status=75)  # Completion never removes leftover files.
+                finally:
+                    unexpected.unlink()
+        self.remove(coordinates="branespace:2.0.0", status=75)
+        self.assertEqual(self.pending.read_bytes(), original)
+        # A new explicit retry joins the original operation, never invents a receipt.
+        self.remove(helper=self.retained, operation=str(uuid4()))
+        self.assertEqual(self.receipt.read_bytes(), original)
+        self.assertFalse(self.pending.exists())
+
+    def test_partial_removal_and_changed_inventory_require_explicit_owner_retry(self):
+        unexpected = self.application / "unexpected"
+        os.mkfifo(unexpected, 0o600)
+        self.remove(status=75)
+        original = self.pending.read_bytes()
+        unexpected.unlink()
+        # Model the filesystem state after an interrupted native rm, without
+        # introducing fault flags into the privileged production entrypoint.
+        shutil.rmtree(self.application / "Contents")
+        self.finish(status=75)
+        self.assertTrue(self.application.is_dir())
+        self.finish(helper=self.helper, status=126)
+        unresolved = self.registry / "unsettled-registration"
+        unresolved.write_bytes(b"unresolved public consumer")
+        try:
+            self.remove(helper=self.retained, status=75)
+            self.assertEqual(self.pending.read_bytes(), original)
+        finally:
+            unresolved.unlink()
+        self.remove(helper=self.retained)
+        self.assertFalse(self.application.exists())
+        self.assertEqual(self.receipt.read_bytes(), original)
+
+    def test_running_image_postpones_before_a_durable_removal_hold(self):
+        import fcntl
+
+        with self.command.open("rb") as image:
+            fcntl.flock(image, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            self.remove(status=75)
+            self.assertFalse(self.pending.exists())
+            self.assertTrue(self.command.is_file())
+        self.remove()
+        self.assertFalse(self.application.exists())

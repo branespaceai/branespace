@@ -14324,3 +14324,68 @@ benchmark, repin, final artifact build or public publication was performed.
 The retained patch is checked with `git apply --check --whitespace=error` against
 the clean upstream checkout. The outer diff whitespace check excludes this one
 patch artifact because unified diff uses a single space for blank context lines.
+
+### R&D checkpoint — native macOS application removal (2026-10-20)
+
+The native macOS launcher now implements the file-removal half of the approved
+uninstall workflow. A private root-owned helper outside the application retains
+its own recovery copy before invoking existing ordinary-account registration
+retirement. It then freezes a fresh empty consumer inventory, records the exact
+removal and acquires exclusive application-file custody. Only the admitted
+`Branespace.app` or disposable `Branespace-rd.app` tree is removed. Physical files,
+private homes and selected databases are not read or deleted by this native entry.
+
+The read-only tree walk rejects foreign-owned, writable, special, hardlinked and
+cross-device entries before invoking `/bin/rm` with a fixed argument vector. It
+does not follow symlinks. Removal runs under a bounded child observation window;
+failure leaves the durable hold for an explicit owner retry. The retained
+`--branespace-finish-package-removal` entry only confirms absence and exact
+completion: it cannot delete leftovers or settle another owner. Successful
+application completion does not claim that Homebrew removed its own receipt.
+The retained helper can read back the same completion after the app is gone.
+
+Shared removal-record publication now precedes creation of a new pending hold.
+The real DNF regression confirms that an unavailable/aliased recovery record
+refuses before package removal or a new startup hold. Linux retains its additional
+native package-database and hook-absence checks; the macOS vendor does not own
+Homebrew's database transaction.
+
+Review found and corrected two macOS-specific details: Darwin lacks the attempted
+`closefrom` call, so the existing descriptor-table cleanup is used; a retained root
+package helper beside an application must admit the standard root:admin
+`/Applications` ancestor. That exception is limited to the root package helper.
+The command also independently refuses an executing helper inside the application
+being removed. A disposable APFS directory probe confirmed both `fsync` and
+`F_FULLFSYNC` work on the tested host. This is implementation evidence, not a
+power-loss or filesystem portability qualification.
+
+Focused commands and outcomes (using this checkout and Python 3.14):
+
+```sh
+$PY -B -m unittest -v tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests.test_native_removal_refuses_ordinary_authority_before_loading_python \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_shared_application_reads_preserve_private_service_and_replacement_custody \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_app_update_reregistration_retains_independent_storage_and_startup_authority
+```
+
+The seven native-entry/journal checks passed in 7.021 seconds. The second command
+passed all three checks in 2.587 seconds, recompiling the final reviewed native
+entry and checking the two affected architecture boundaries. The eight
+`tests.system.package_managers.test_dnf_removal.DnfRemovalTests`
+passed in 7.018 seconds inside the existing offline, root-only disposable
+`branespace-fedora-lifecycle-rd:20261020` container, with this checkout mounted
+read-only at `/core`. Its Python invocation was `python3.14 -I -B -c
+"import sys,unittest;sys.path.insert(0,'/core');unittest.main(module=None,argv=['tests','-v','tests.system.package_managers.test_dnf_removal.DnfRemovalTests'])`.
+The supervisor retained `/private/tmp/branespace-removal-linux-20261020.log` and
+bounded the container at 180 seconds; the disposable container was removed.
+
+Five opt-in `MacosApplicationRemovalTests` now cover real removal and preserved
+data, invalid/in-bundle entry, refused tree entries and exact retry, partial
+deletion/changed inventory, and a busy native image. **They have not run:**
+`sudo -n true` still requires an administrator password. The earlier frozen sudo
+rehearsal checkout is unchanged and does not contain these new tests. Positive
+privileged macOS execution, all-owner integration, Homebrew lifecycle support and
+the vendor installer remain outstanding. Compilation and ordinary-account
+refusals do not establish those results. No release qualification, repin, benchmark,
+final artifact build or public publication was performed.

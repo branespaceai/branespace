@@ -295,6 +295,9 @@ class NativeApplicationGuardFixture:
             native.parent / "package_linux/owner_update.c",
             native.parent / "package_linux/transaction.c",
             native.parent / "package_retirement/owners.c",
+            native.parent / "package_retirement/guard.c",
+            native.parent / "package_retirement/recovery_files.c",
+            native.parent / "package_retirement/macos.c",
             native.parent / "linux/fingerprint.c",
         ):
             output = root / (implementation.stem + ".o")

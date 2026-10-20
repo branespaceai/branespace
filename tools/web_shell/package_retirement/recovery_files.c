@@ -9,13 +9,33 @@
 #include <string.h>
 #include <sys/random.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <grp.h>
+#endif
+
+static int durable(int fd) {
+    if (fsync(fd)) return -1;
+#if defined(__APPLE__)
+    return fcntl(fd, F_FULLFSYNC);
+#else
+    return 0;
+#endif
+}
 
 int branespace_removal_same(const struct stat *a, const struct stat *b) {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_mode == b->st_mode &&
         a->st_uid == b->st_uid && a->st_gid == b->st_gid && a->st_nlink == b->st_nlink &&
-        a->st_size == b->st_size && a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
+        a->st_size == b->st_size &&
+#if defined(__APPLE__)
+        a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec &&
+        a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
+        a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec &&
+        a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
+#else
+        a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
         a->st_mtim.tv_nsec == b->st_mtim.tv_nsec && a->st_ctim.tv_sec == b->st_ctim.tv_sec &&
         a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+#endif
 }
 
 int branespace_removal_root_path(const char *path) {
@@ -24,8 +44,17 @@ int branespace_removal_root_path(const char *path) {
     strcpy(parent, path);
     for (;;) {
         struct stat value;
-        if (lstat(parent, &value) || !S_ISDIR(value.st_mode) || value.st_uid != 0 ||
-            (value.st_mode & 0022)) return 0;
+        if (lstat(parent, &value) || !S_ISDIR(value.st_mode) || value.st_uid != 0) return 0;
+        if (value.st_mode & 0022) {
+#if defined(__APPLE__)
+            struct group *administrators = getgrnam("admin");
+            int standard_applications = !strcmp(parent, "/Applications") &&
+                !(value.st_mode & S_IWOTH) && administrators && value.st_gid == administrators->gr_gid;
+            if (!standard_applications && !(strcmp(parent, path) && (value.st_mode & S_ISVTX))) return 0;
+#else
+            return 0;
+#endif
+        }
         char *slash = strrchr(parent, '/');
         if (!slash || slash == parent) return 1;
         *slash = '\0';
@@ -70,8 +99,17 @@ done:
 }
 
 int branespace_removal_directory(const char *application, char path[256]) {
+#if defined(__APPLE__)
+    if (!application || application[0] != '/' || strnlen(application, PATH_MAX) >= PATH_MAX) return 0;
+    const char *slash = strrchr(application, '/');
+    if (!slash || slash == application ||
+        (strcmp(slash + 1, "Branespace.app") && strcmp(slash + 1, "Branespace-rd.app"))) return 0;
+    int size = snprintf(path, 256, "%.*s/.%s.branespace-removal-recovery",
+        (int)(slash - application), application, slash + 1);
+#else
     if (!application || (strcmp(application, "/opt/branespace") && strcmp(application, "/opt/branespace-rd"))) return 0;
     int size = snprintf(path, 256, "/var/lib/%s/package-removal-recovery", strrchr(application, '/') + 1);
+#endif
     return size > 0 && size < 256;
 }
 
@@ -104,7 +142,11 @@ static int publish(const char *directory, const char *name, mode_t mode,
         if (!S_ISREG(previous.st_mode) || previous.st_uid != 0 || previous.st_nlink != 1 ||
             (previous.st_mode & 07777) != mode) goto done;
     } else if (errno != ENOENT) goto done;
+#if defined(__APPLE__)
+    if (getentropy(random, sizeof(random))) goto done;
+#else
     if (getrandom(random, sizeof(random), 0) != sizeof(random)) goto done;
+#endif
     strcpy(temporary, ".pending-");
     for (size_t i = 0; i < sizeof(random); i++) snprintf(temporary + 9 + i * 2, 3, "%02x", random[i]);
     output = openat(parent, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -123,7 +165,7 @@ static int publish(const char *directory, const char *name, mode_t mode,
         }
         if (fstat(input, &after) || !branespace_removal_same(&before, &after)) goto done;
     } else if (!write_all(output, bytes, size)) goto done;
-    if (fchmod(output, mode) || fsync(output) || renameat(parent, temporary, parent, name) || fsync(parent)) goto done;
+    if (fchmod(output, mode) || durable(output) || renameat(parent, temporary, parent, name) || durable(parent)) goto done;
     temporary[0] = '\0';
     result = 1;
 done:
@@ -134,13 +176,19 @@ done:
 }
 
 int branespace_removal_retain(const char *application) {
-    char directory[256], parent[256], source[128], marker[128];
+    char directory[256], parent[256], source[PATH_MAX], marker[PATH_MAX];
     if (getuid() || geteuid() || getgid() != getegid() ||
-        !branespace_removal_directory(application, directory) || !branespace_removal_root_path("/var/lib")) return 0;
+        !branespace_removal_directory(application, directory)) return 0;
     strcpy(parent, directory); *strrchr(parent, '/') = '\0';
+#if defined(__APPLE__)
+    if (!branespace_removal_root_path(parent) || !private_directory(directory)) return 0;
+    snprintf(marker, sizeof(marker), "%s/.%s.branespace-update-pending", parent, strrchr(application, '/') + 1);
+#else
+    if (!branespace_removal_root_path("/var/lib")) return 0;
     if ((mkdir(parent, 0700) && errno != EEXIST) ||
         !branespace_removal_root_path(parent) || !private_directory(directory)) return 0;
     snprintf(marker, sizeof(marker), "/opt/.%s.branespace-update-pending", strrchr(application, '/') + 1);
+#endif
     struct stat pending;
     if (!lstat(marker, &pending)) {
         char retained[320];
@@ -150,17 +198,31 @@ int branespace_removal_retain(const char *application) {
         return fd >= 0;
     }
     if (errno != ENOENT) return 0;
-    snprintf(source, sizeof(source), "%s/bin/branespace", application);
+#if defined(__APPLE__)
+    int source_size = snprintf(source, sizeof(source), "%s/Contents/MacOS/BranespaceCLI", application);
+#else
+    int source_size = snprintf(source, sizeof(source), "%s/bin/branespace", application);
+#endif
+    if (source_size <= 0 || source_size >= (int)sizeof(source)) return 0;
     int fd = branespace_removal_file(source, 0755);
     if (fd < 0) return 0;
     unsigned char header[4];
-    int result = pread(fd, header, sizeof(header), 0) == sizeof(header) &&
-        !memcmp(header, "\177ELF", sizeof(header)) && publish(directory, "BranespacePackageGuard", 0500, fd, NULL, 0);
+    int native_image = pread(fd, header, sizeof(header), 0) == sizeof(header) &&
+#if defined(__APPLE__)
+        !memcmp(header, "\xcf\xfa\xed\xfe", sizeof(header));
+#else
+        !memcmp(header, "\177ELF", sizeof(header));
+#endif
+    int result = native_image && publish(directory, "BranespacePackageGuard", 0500, fd, NULL, 0);
     close(fd);
     /* Persist newly created directory entries as well as their contents. */
-    for (int i = 0; result && i < 2; i++) {
+    int ancestors = 2;
+#if defined(__APPLE__)
+    ancestors = 1; /* The adjacent application's parent already existed. */
+#endif
+    for (int i = 0; result && i < ancestors; i++) {
         int ancestor = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        result = ancestor >= 0 && !fsync(ancestor);
+        result = ancestor >= 0 && !durable(ancestor);
         if (ancestor >= 0) close(ancestor);
         *strrchr(parent, '/') = '\0';
     }

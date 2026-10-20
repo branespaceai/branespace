@@ -6,6 +6,7 @@
 #include "../package_linux/consumer_registry.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,7 +16,7 @@
 static const char schema[] = "branespace.package_removal.v1\n";
 
 struct brane_package_removal {
-    char application[64], operation[37], intent[1024];
+    char application[PATH_MAX], operation[37], intent[1024];
     size_t length;
     int files[4];
     struct brane_consumer_snapshot inventory;
@@ -75,14 +76,28 @@ void branespace_package_removal_close(struct brane_package_removal *removal) {
     free(removal);
 }
 
+int branespace_package_removal_request_valid(const char *application, const char *manager,
+    const char *coordinates, const char *operation) {
+    if (!application ||
+        strnlen(application, PATH_MAX) >= PATH_MAX ||
+#if defined(__APPLE__)
+        !manager || strcmp(manager, "homebrew") ||
+#else
+        (strcmp(application, "/opt/branespace") && strcmp(application, "/opt/branespace-rd")) ||
+        !manager || (strcmp(manager, "dnf") && strcmp(manager, "apt")) ||
+#endif
+        !package_coordinates(coordinates) || !identifier(operation)) return 0;
+    for (const char *p = application; *p; p++) if ((unsigned char)*p < 32) return 0;
+    char directory[256];
+    return branespace_removal_directory(application, directory);
+}
+
 int branespace_package_removal_begin(const char *application, const char *manager,
     const char *coordinates, const char *operation, struct brane_package_removal **output) {
     if (!output) return BRANE_CONSUMERS_UNAVAILABLE;
     *output = NULL;
-    if (getuid() != 0 || geteuid() != 0 || getgid() != getegid() || !application ||
-        (strcmp(application, "/opt/branespace") && strcmp(application, "/opt/branespace-rd")) ||
-        !manager || (strcmp(manager, "dnf") && strcmp(manager, "apt")) ||
-        !package_coordinates(coordinates) || !identifier(operation))
+    if (getuid() != 0 || geteuid() != 0 || getgid() != getegid() ||
+        !branespace_package_removal_request_valid(application, manager, coordinates, operation))
         return BRANE_CONSUMERS_UNAVAILABLE;
     struct brane_package_removal *removal = calloc(1, sizeof(*removal));
     if (!removal) return BRANE_CONSUMERS_UNAVAILABLE;
@@ -104,13 +119,13 @@ int branespace_package_removal_begin(const char *application, const char *manage
     removal->length = (size_t)size;
     if ((resume && strcmp(previous, removal->intent)) ||
         !branespace_consumer_registry_current(&removal->inventory)) goto done;
+    /* Persist repair coordinates before a new hold can survive interruption.
+     * A preparatory record alone never authorizes completion or file removal. */
+    if (!branespace_removal_record(application, removal->intent, removal->length, resume)) goto done;
     result = branespace_application_update_guard(application, removal->intent,
         removal->length, resume, removal->files);
     if (result != 1) goto done;
     if (!branespace_consumer_registry_current(&removal->inventory)) {
-        result = BRANE_CONSUMERS_CHANGED; goto done;
-    }
-    if (!branespace_removal_record(application, removal->intent, removal->length, resume)) {
         result = BRANE_CONSUMERS_CHANGED; goto done;
     }
     *output = removal;

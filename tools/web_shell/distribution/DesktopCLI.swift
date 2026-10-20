@@ -668,6 +668,11 @@ if CommandLine.arguments.dropFirst().first == "--branespace-package-retire" {
     exit(branespace_package_retirement_command(CommandLine.argc, CommandLine.unsafeArgv))
 }
 
+if let option = CommandLine.arguments.dropFirst().first,
+   ["--branespace-package-remove", "--branespace-finish-package-removal"].contains(option) {
+    exit(branespace_macos_package_removal_command(CommandLine.argc, CommandLine.unsafeArgv))
+}
+
 if CommandLine.arguments.dropFirst().first == "--branespace-application-guard" {
     nativeApplicationGuard()
 }
