@@ -28,6 +28,31 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopSelectionTests(unittest.TestCase):
+    def test_package_owner_uses_native_account_home_and_platform_registration_path(self):
+        import pwd
+        from types import SimpleNamespace
+
+        for platform in ("linux", "darwin"):
+            paths, selected = prepared(self, platform=platform)
+            shared = registrations.SharedPackageRegistration(paths.home / "unused", paths, selected)
+            raw = shared._record("active")
+            with (
+                self.subTest(platform=platform),
+                patch.object(registrations.sys, "platform", platform),
+                patch.object(
+                    pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(paths.user_home))
+                ),
+                patch.dict(os.environ, {"HOME": str(paths.home / "untrusted")}),
+            ):
+                anchor, records = registrations._package_owner_records(raw)
+                self.assertEqual(anchor, paths)
+                self.assertEqual(records, (raw,))
+                foreign = raw.replace(
+                    f"\n{os.getuid()}\n".encode(), f"\n{os.getuid() + 1}\n".encode(), 1
+                )
+                with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                    registrations._package_owner_records(foreign)
+
     def test_selection_is_exact_and_never_overwrites_a_different_release(self):
         paths, selected = prepared(self)
         self.assertEqual(load(paths), selected)

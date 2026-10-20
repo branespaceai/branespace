@@ -50,6 +50,84 @@ class NativeApplicationGuardClientTests(NativeApplicationGuardFixture, unittest.
                 self.assertEqual((result.stdout, result.stderr), (b"-1\n", b""))
         self.assertFalse((self.root / f".{self.app.name}.branespace-consumers").exists())
 
+    def test_owner_inspection_uses_the_fixed_read_only_module_and_bundle(self):
+        runtime = self.app / "Contents/Resources/runtime/bin/python3.14"
+        runtime.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        command = self.binaries / "BranespaceCLI"
+        result = subprocess.run(
+            [str(command), "--branespace-package-owner-inspect"],
+            input=b"",
+            capture_output=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(
+            result.stdout.decode().splitlines(),
+            [
+                "-I",
+                "-B",
+                "-m",
+                "branespace.app.runtime.custody.registrations",
+                "--package-owner-inspect",
+                str(self.app),
+            ],
+        )
+        for executable, extra in (
+            (command, ["another-home"]),
+            (command.with_name("Branespace"), []),
+        ):
+            denied = subprocess.run(
+                [str(executable), "--branespace-package-owner-inspect", *extra],
+                input=b"",
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertEqual((denied.returncode, denied.stdout), (126, b""))
+
+    def test_native_posix_fingerprint_matches_the_macos_bundle(self):
+        source = Path(desktop_app.__file__).resolve().parent.parent / "linux"
+        harness = self.root / "fingerprint.c"
+        harness.write_text(
+            '#include "fingerprint.h"\n#include <stdio.h>\n'
+            "int main(int argc, char **argv) { char hash[65]; "
+            "if (argc != 2 || !branespace_linux_fingerprint(argv[1], hash)) return 75; "
+            "puts(hash); return 0; }\n"
+        )
+        probe = self.root / "fingerprint"
+        subprocess.run(
+            [
+                "/usr/bin/cc",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                "-I",
+                str(source),
+                str(source / "fingerprint.c"),
+                str(harness),
+                "-o",
+                str(probe),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        contents = self.app / "Contents/Resources"
+        (contents / 'quoted-"-žluťoučký.txt').write_bytes(b"disposable byte comparison")
+        link = contents / "relative-link"
+        link.symlink_to("runtime/bin/python3.14")
+        result = subprocess.run(
+            [str(probe), str(self.app)], check=True, capture_output=True, timeout=5
+        )
+        self.assertEqual(result.stdout.decode().strip(), bundles.fingerprint(self.app))
+        link.unlink()
+        link.symlink_to(harness)
+        self.assertEqual(
+            subprocess.run([str(probe), str(self.app)], capture_output=True, timeout=5).returncode,
+            75,
+        )
+
     def test_exact_replacement_and_completion_then_independent_readback(self):
         import hashlib
 

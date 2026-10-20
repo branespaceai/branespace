@@ -611,8 +611,8 @@ def registered_package_consumers(
     matching records alone proves neither idle work nor replacement readiness.
     """
     if (
-        anchor.platform != "linux"
-        or sys.platform != "linux"
+        anchor.platform not in {"linux", "darwin"}
+        or sys.platform != anchor.platform
         or type(records) is not tuple
         or not 1 <= len(records) <= 1024
         or any(type(raw) is not bytes or not 0 < len(raw) < 512 for raw in records)
@@ -623,7 +623,10 @@ def registered_package_consumers(
         observed = []
         for consumer in snapshot.consumers:
             shared = SharedPackageRegistration.for_selection(consumer.paths, consumer.selection)
-            if shared is None or shared._command != application / "bin/branespace":
+            entry = (
+                "bin/branespace" if anchor.platform == "linux" else "Contents/MacOS/BranespaceCLI"
+            )
+            if shared is None or shared._command != application / entry:
                 raise DesktopServiceError("registration_changed")
             observed.append(shared._record("active"))
         if sorted(observed) != sorted(records):
@@ -654,8 +657,15 @@ def _package_owner_records(body: bytes):
     user = Path(pwd.getpwuid(os.getuid()).pw_dir)
     directory(user)
     label = records[0].splitlines()[2].decode("ascii")
-    selected = parse(read_json(user / ".local/state/branespace/desktop" / label / "selection.json"))
-    anchor = ServicePaths(selected.spec.app_home, user, "linux")
+    if sys.platform not in {"linux", "darwin"}:
+        raise DesktopServiceError("registration_inventory_unavailable")
+    registry = (
+        ".local/state/branespace/desktop"
+        if sys.platform == "linux"
+        else "Library/Application Support/branespace/desktop"
+    )
+    selected = parse(read_json(user / registry / label / "selection.json"))
+    anchor = ServicePaths(selected.spec.app_home, user, sys.platform)
     return anchor, records
 
 
@@ -668,7 +678,12 @@ def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = Fa
     runtime/release and selected storage are checked under this ordinary UID.
     Output contains only a digest of the already-public native request body.
     """
-    if sys.platform != "linux" or os.getuid() == 0 or len(raw) > 512 * 1024 + 8192:
+    if (
+        sys.platform not in {"linux", "darwin"}
+        or os.getuid() == 0
+        or len(raw) > 512 * 1024 + 8192
+        or (preflight and sys.platform != "linux")
+    ):
         raise DesktopServiceError("registration_inventory_unavailable")
     header, separator, body = raw.partition(b"\n")
     expected = (

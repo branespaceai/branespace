@@ -1,6 +1,10 @@
 /* Read-only package-to-user handoff. The native parent sees public registration
  * coordinates only; the private inventory is opened after dropping to its UID. */
+#if defined(__linux__)
 #define _GNU_SOURCE
+#elif !defined(__APPLE__)
+#error "Package owner inspection requires an admitted native platform"
+#endif
 #include "consumer_registry.h"
 #include "../linux/fingerprint.h"
 #include "../linux/sha256.h"
@@ -10,7 +14,14 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <limits.h>
+#if defined(__linux__)
 #include <linux/capability.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#elif defined(__APPLE__)
+#include <libproc.h>
+#include <sys/proc_info.h>
+#endif
 #include <poll.h>
 #include <pwd.h>
 #include <signal.h>
@@ -18,8 +29,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/prctl.h>
-#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -43,12 +52,18 @@ static int uid_number(const char *text, uid_t *uid) {
 
 _Noreturn void branespace_package_owner_exec(const char *executable, const char *operation, uid_t uid,
     int input, int output, pid_t parent) {
+#if defined(__linux__)
     if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(126);
+#else
+    if (getppid() != parent) _exit(126);
+#endif
     struct passwd *account = getpwuid(uid);
     if (!account || account->pw_uid != uid || !account->pw_name || !*account->pw_name ||
         account->pw_gid == (gid_t)-1 || setpgid(0, 0)) _exit(126);
     gid_t gid = account->pw_gid;
-    if (initgroups(account->pw_name, gid) || setresgid(gid, gid, gid) || setresuid(uid, uid, uid) ||
+    if (initgroups(account->pw_name, gid)) _exit(126);
+#if defined(__linux__)
+    if (setresgid(gid, gid, gid) || setresuid(uid, uid, uid) ||
         getuid() != uid || geteuid() != uid || getgid() != gid || getegid() != gid ||
         prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
         getppid() != parent) _exit(126);
@@ -56,6 +71,16 @@ _Noreturn void branespace_package_owner_exec(const char *executable, const char 
     struct __user_cap_data_struct empty[2] = {{0}};
     if (syscall(SYS_capset, &header, empty) ||
         prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0)) _exit(126);
+#else
+    /* Privileged setgid/setuid replace the real, effective and saved IDs.
+     * Verify the resulting account and that saved root privilege is gone.
+     * macOS has no Linux parent-death signal; bounded parent observation and
+     * the closed inspection pipes own cleanup, never a live Core process. */
+    if (setgid(gid) || setuid(uid) || getuid() != uid || geteuid() != uid ||
+        getgid() != gid || getegid() != gid || getppid() != parent) _exit(126);
+    errno = 0;
+    if (seteuid(0) != -1 || errno != EPERM) _exit(126);
+#endif
     int errors = open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (errors < 0 || dup2(input, STDIN_FILENO) < 0 || dup2(output, STDOUT_FILENO) < 0 ||
         dup2(errors, STDERR_FILENO) < 0 || chdir("/")) _exit(126);
@@ -68,15 +93,34 @@ _Noreturn void branespace_package_owner_exec(const char *executable, const char 
     _exit(126);
 }
 
+static int closed_pipe(int descriptors[2]) {
+#if defined(__linux__)
+    return pipe2(descriptors, O_CLOEXEC);
+#else
+    /* The native coordinator is single-threaded. Nothing forks between pipe
+     * creation and setting both close-on-exec flags. */
+    if (pipe(descriptors)) return -1;
+    return fcntl(descriptors[0], F_SETFD, FD_CLOEXEC) ||
+        fcntl(descriptors[1], F_SETFD, FD_CLOEXEC) ? -1 : 0;
+#endif
+}
+
 static int inspect(const char *executable, const char *operation, uid_t uid,
     const char *request, size_t size, const char *digest) {
     int input[2] = {-1, -1}, output[2] = {-1, -1}, result = 0, finished = 0, status = 0;
     int disposition_changed = 0;
     struct sigaction previous, disposition = {.sa_handler = SIG_DFL};
+#if defined(__linux__)
     struct __user_cap_header_struct capabilities = {.version = _LINUX_CAPABILITY_VERSION_3, .pid = 0};
     struct __user_cap_data_struct capability_data[2] = {{0}};
     if (syscall(SYS_capget, &capabilities, capability_data) ||
         !(capability_data[0].effective & (1U << CAP_KILL))) return 0;
+#else
+    struct proc_taskinfo task = {0};
+    if (getuid() != 0 || geteuid() != 0 || getgid() != getegid() ||
+        proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &task, sizeof(task)) != sizeof(task) ||
+        task.pti_threadnum != 1) return 0;
+#endif
     pid_t process = -1;
     long long start = milliseconds();
     /* An inherited ignored SIGCHLD must not auto-reap this child and make its
@@ -84,7 +128,7 @@ static int inspect(const char *executable, const char *operation, uid_t uid,
     sigemptyset(&disposition.sa_mask);
     if (start < 0 || sigaction(SIGCHLD, &disposition, &previous)) goto done;
     disposition_changed = 1;
-    if (pipe2(input, O_CLOEXEC) || pipe2(output, O_CLOEXEC)) goto done;
+    if (closed_pipe(input) || closed_pipe(output)) goto done;
     pid_t parent = getpid();
     process = fork();
     if (process == 0) branespace_package_owner_exec(executable, operation, uid, input[0], output[1], parent);
@@ -133,8 +177,8 @@ done:
         kill(process, SIGKILL);
         /* Capability presence cannot override a later MAC denial or an
          * uninterruptible task. Never turn uncertain cleanup into an unbounded
-         * wait. This native command exits next; the child also retains its
-         * parent-death signal and any application lease until actual exit. */
+         * wait. This native command exits next; the child retains its application
+         * lease until actual exit (and its parent-death signal on Linux). */
         const struct timespec pause = {.tv_nsec = 5000000};
         for (int i = 0; i < 200; i++) {
             pid_t reaped = waitpid(process, &status, WNOHANG);
@@ -179,7 +223,13 @@ static int owner_inspect(const char *application, const char *executable,
             if (*p < 32 || *p == 127) goto done;
         for (const unsigned char *p = (const unsigned char *)candidate; *p; p++)
             if (*p < 32 || *p == 127) goto done;
-        int length = snprintf(command, sizeof(command), "%s/bin/branespace", candidate);
+        int length = snprintf(command, sizeof(command),
+#if defined(__APPLE__)
+            "%s/Contents/MacOS/BranespaceCLI",
+#else
+            "%s/bin/branespace",
+#endif
+            candidate);
         if (length <= 0 || (size_t)length >= sizeof(command)) goto done;
         candidate_lease = branespace_candidate_application_lease(command, candidate);
         /* Root fingerprints inert bytes before any candidate code executes.

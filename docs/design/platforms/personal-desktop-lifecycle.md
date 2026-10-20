@@ -13852,3 +13852,61 @@ verified handoff, the complete Mac package coordinator and a maintainable
 Homebrew integration remain unfinished. No release artifact was rebuilt, no
 compatibility source was repinned, and no staging/public deployment changed.
 The overall installation/lifecycle goal remains active in R&D.
+
+## R&D checkpoint: macOS read-only package owner inspection (2026-10-20)
+
+The native package command now admits read-only macOS owner inspection. It
+retains the public inventory while a bounded native child permanently drops to
+that account, removes inherited descriptors/environment, and starts the fixed
+private inspection module. The module derives the account home from native
+metadata and uses the platform's existing registration directory. Root receives
+only success bound to the public request digest, never private selections or
+diagnostics. macOS candidate preflight and update coordination still refuse
+admission. This is implementation of the accepted normal-update boundary, not
+new release authority or a completed Homebrew integration.
+
+macOS uses native UID/GID operations and refuses to fork a multithreaded parent.
+It has no Linux parent-death signal; bounded observation and cleanup apply only
+to this read-only child, which retains its application lease until actual exit.
+These checks never establish that a live Core has settled. The common byte
+fingerprint now compiles with macOS timestamps; its digest matches the existing
+Python representation, including Unicode names and contained symbolic links.
+
+Focused commands from this worktree:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_selection \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_shared_application_reads_preserve_private_service_and_replacement_custody \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_selection.DesktopSelectionTests.test_package_owner_uses_native_account_home_and_platform_registration_path \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests.test_owner_inspection_uses_the_fixed_read_only_module_and_bundle \
+  tests.unit.release.web_shell_delivery.test_native_application_guard.NativeApplicationGuardClientTests.test_native_posix_fingerprint_matches_the_macos_bundle
+
+docker run --rm --user 0 --name brane-owner-inspection-20261020 --network none \
+  --tmpfs /nonexistent:rw,mode=700,uid=65534,gid=65534 \
+  --mount type=bind,source=/Users/ivansivak/.codex/worktrees/unified-instance-storage/branespace,target=/core,readonly \
+  -w /core branespace-retirement-test-git-rd:20261020 \
+  /usr/bin/timeout --kill-after=5s 120s /usr/local/bin/python3.14 -I -B \
+  -c 'import sys,unittest;sys.path.insert(0,"/core");unittest.main(module=None,argv=["unittest","-v","tests.system.package_lifecycle.test_owner_inspection","tests.system.package_lifecycle.test_consumer_command"])'
+```
+
+The selection and architecture group passed 81 checks in 1.058 seconds. The
+three focused native/path checks passed in 2.528 seconds; the path test is also
+included in that 81-test group. The earlier native command refusal check passed
+in 2.389 seconds. The actual Linux UID-handoff run initially passed 16 of 17
+checks in 14.740 seconds: its capability-removal fixture cleared effective and
+permitted CAP_KILL but allowed root to regain it from the bounding set on exec.
+Removing that source in the fixture made the isolated refusal check pass in
+1.340 seconds. The corrected complete native group passed all 17 checks in
+14.843 seconds. The product capability check was unchanged. Scoped Ruff,
+formatting, structural checks and `git diff --check` passed.
+
+The macOS system fixture is ready to test the actual native UID drop under the
+invoking sudo user while substituting only a disposable account-home lookup,
+runtime wrapper and release/home admission. It creates no account and does not
+open a real instance or database. That privileged macOS execution remains
+pending the owner's Terminal run; compilation and ordinary-account launcher
+tests do not prove it. No final artifact, source pin or deployment changed.

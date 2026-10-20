@@ -291,6 +291,8 @@ class NativeApplicationGuardFixture:
             native / "application_guard.c",
             native.parent / "package_linux/consumer_registry.c",
             native.parent / "package_linux/consumer_command.c",
+            native.parent / "package_linux/owner_inspection.c",
+            native.parent / "linux/fingerprint.c",
         ):
             output = root / (implementation.stem + ".o")
             subprocess.run(

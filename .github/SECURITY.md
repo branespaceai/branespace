@@ -560,8 +560,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   the bundle. Other non-sticky writable ancestors remain refused by the reader.
   The native macOS command can publish the same minimal, UID-owned package
   consumer records as Linux before loading Python. Native package initialization
-  remains root-only; the macOS cross-user inspection/update commands remain
-  unavailable until their native peer-verification path is implemented.
+  remains root-only. Read-only package inspection drops permanently to the
+  registered OS account before opening private registrations. It clears inherited
+  descriptors and environment, derives the home from native account metadata,
+  and returns only a digest of the public request. The macOS parent refuses a
+  multithreaded fork and bounds child observation/cleanup. macOS candidate
+  preflight and update coordination remain unavailable; read-only inspection
+  grants no shutdown, storage maintenance or package replacement authority.
   Private instance/service readers keep current-user custody. Reading the inert
   plugin catalogue grants no installation, activation or permission. Exact
   interpreter, release, compatibility and storage checks remain; root ownership
