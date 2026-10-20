@@ -55,9 +55,11 @@ function NewFixture([string]$path, [bool]$isShared) {
     $null = New-Item -ItemType Directory -Path $bin
     $exe = Join-Path $bin 'BranespaceService.exe'
     Copy-Item -LiteralPath (Join-Path $work 'BranespaceService.exe') -Destination $exe
-    SetFixtureAccess $path $isShared $true
-    SetFixtureAccess $bin $isShared $true
+    # Seal descendants first; removing inherited grants on a parent must not
+    # leave an as-yet-unprotected child with an empty DACL before we open it.
     SetFixtureAccess $exe $isShared $false
+    SetFixtureAccess $bin $isShared $true
+    SetFixtureAccess $path $isShared $true
     return $exe
 }
 function StartFixture([string]$exe, [bool]$hold=$false) {
