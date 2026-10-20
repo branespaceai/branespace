@@ -1,8 +1,9 @@
 """Retained same-user coordination around native package-file replacement.
 
-These fixtures use real SQLite and OS custody. Only portable release admission
-and systemd's loaded-unit readback are substituted. The root driver stands in
-for the owning installer; no APT/DNF or live OS-managed service is claimed.
+These fixtures use real SQLite and OS custody. Portable release admission,
+Linux's loaded-unit readback and macOS's disposable account-home lookup are
+substituted. The root driver stands in for the owning installer; no APT, DNF,
+Homebrew or live OS-managed service integration is claimed.
 """
 
 import hashlib
@@ -11,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import unittest
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
@@ -339,7 +341,7 @@ class PackageOwnerUpdateTests(PackageCompletionFixture):
 
 
 class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
-    """Two OS accounts, two real SQLite stores, one native file transaction."""
+    """Real owner SQLite stores and native transactions; macOS uses the sudo UID."""
 
     phase = native_candidate.PackageOwnerTransportTests.phase
     line = native_candidate.PackageOwnerTransportTests.line
@@ -357,23 +359,25 @@ class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
 
                 raise SkipTest("Use the explicit disposable two-account runner") from None
         super().setUpClass()
-        root = cls.binary.parents[2]
+        root = Path(cls.build.name) if sys.platform == "darwin" else cls.binary.parents[2]
         cls.driver = root / "BranespacePackageGuard"
         shutil.copyfile(cls.binary, cls.driver)
         cls.driver.chmod(0o500)
 
     def setUp(self):
         super().setUp()
-        self.probe("prepare", uid=10001)
+        if sys.platform == "linux":
+            self.probe("prepare", uid=10001)
         (self.candidate / "version").write_text("candidate")
         self.original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
-        self.assertEqual(len(self.original), 2)
+        self.assertEqual(len(self.original), 1 if sys.platform == "darwin" else 2)
 
-    def intent_for(self, *, mode="accept", owner="apt", update_id=None):
+    def intent_for(self, *, mode="accept", owner=None, update_id=None):
         from branespace.app.runtime.custody.application_guard import ApplicationUpdateIntent
         from branespace.app.runtime.desktop import bundles
 
-        (self.candidate / "fixture-mode").write_text(mode)
+        owner = owner or ("homebrew" if sys.platform == "darwin" else "apt")
+        (native_candidate._resources(self.candidate) / "fixture-mode").write_text(mode)
         records = sorted(
             self.original.values(), key=lambda raw: (int(raw.splitlines()[1]), raw.splitlines()[2])
         )
@@ -387,7 +391,7 @@ class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
         )
         return self.intent
 
-    def begin(self, *, mode="accept", owner="apt", update_id=None):
+    def begin(self, *, mode="accept", owner=None, update_id=None):
         self.intent_for(mode=mode, owner=owner, update_id=update_id)
         process = subprocess.Popen(
             [
@@ -395,7 +399,7 @@ class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
                 "--branespace-package-transaction",
                 str(self.application),
                 str(self.candidate),
-                owner,
+                self.intent.owner,
                 self.intent.update_id,
                 self.intent.previous_sha256,
                 self.intent.candidate_sha256,
@@ -611,3 +615,72 @@ class PackageTransactionTests(PackageTransactionFixture):
             self.assertEqual((result.returncode, result.stdout, result.stderr), (75, b"", b""))
         self.assertFalse((self.root / ".branespace-rd.branespace-package-updates").exists())
         self.assertFalse(self.pending.exists())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "opt-in disposable macOS package coordinator")
+class MacPackageTransactionTests(PackageTransactionFixture):
+    macos_inventory = True
+
+    def finish(self, process):
+        request = (self.journal / "request").read_bytes()
+        self.assertNotIn(os.fsencode(self.user), request)
+        self.assertEqual(self.phase(process, "publish"), "1 4")
+        self.assertEqual(self.phase(process, "finish"), "1 5")
+        self.assertEqual(self.phase(process, "finish"), "0 5")
+        self.end(process)
+        self.assertEqual((self.journal / "request").read_bytes(), request)
+        self.assertEqual((self.journal / "state").read_text(), "completed\n")
+        self.assertFalse(self.pending.exists())
+        self.probe("verify:" + self.intent.update_id + ":completed")
+
+    def test_installer_coordinates_private_storage_and_root_completion(self):
+        process = self.ready()
+        request = (self.journal / "request").read_bytes()
+        self.assertTrue(request.startswith(b"branespace.package_transaction.v1\n"))
+        for record in self.original.values():
+            self.assertIn(record, request)
+        self.assertEqual(self.journal.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.journal / "request").stat().st_mode & 0o777, 0o600)
+        self.replace(process)
+        self.finish(process)
+
+    def test_cancel_releases_preparation_without_changing_application(self):
+        process = self.ready()
+        self.assertEqual(self.phase(process, "cancel"), "1 6")
+        self.end(process)
+        self.probe("verify:" + self.intent.update_id + ":cancelled")
+        self.assertEqual((self.journal / "state").read_text(), "cancelled\n")
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
+        )
+
+    def test_missing_foreign_owner_prevents_replacement_and_cancels_inspection(self):
+        import pwd
+
+        with self.assertRaises(KeyError):
+            pwd.getpwuid(99999)
+        self.assertEqual(self.change(None, "preparing", uid=99999), b"1\n")
+        self.assertEqual(self.change("preparing", "active", uid=99999), b"1\n")
+        self.original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
+        process = self.begin()
+        self.assertEqual(self.line(process), "0 -1")
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual((process.returncode, stdout, stderr), (75, b"", b""))
+        self.probe("verify:" + self.intent.update_id + ":cancelled")
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
+        )
+
+    def test_explicit_repair_rejoins_the_exact_interrupted_update(self):
+        from .test_transaction_repair import HeldPackageRepairTests
+
+        process = self.ready()
+        self.replace(process)
+        self.end(process, successful=False)
+        self.assertTrue(self.pending.exists())
+        self.probe("verify:" + self.intent.update_id + ":stopped")
+        resumed = HeldPackageRepairTests.resume(self)
+        self.assertEqual(self.line(resumed), "1 3")
+        self.finish(resumed)

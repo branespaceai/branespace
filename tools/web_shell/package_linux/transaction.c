@@ -1,7 +1,11 @@
 /* Native all-account update coordination; candidate/manager trust is upstream.
  * Root retains public progress and file custody. Ordinary participants retain
  * their own private registrations, database authority and service controls. */
+#if defined(__linux__)
 #define _GNU_SOURCE
+#elif !defined(__APPLE__)
+#error "Package coordination requires an admitted native platform"
+#endif
 #include "transaction.h"
 #include "../linux/fingerprint.h"
 #include "../native/application_guard.h"
@@ -17,6 +21,9 @@
 #include <sys/socket.h>
 #include <sys/file.h>
 #include <sys/random.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -54,18 +61,31 @@ static int private_directory(int descriptor) {
         value.st_uid == 0 && (value.st_mode & 07777) == 0700;
 }
 
+static int flush_device(int descriptor) {
+#if defined(__APPLE__)
+    return fcntl(descriptor, F_FULLFSYNC);
+#else
+    (void)descriptor;
+    return 0;
+#endif
+}
+
 static int phase(struct brane_package_transaction *transaction, const char *state) {
     transaction->phase = BRANE_PACKAGE_UNKNOWN;
     unsigned char nonce[16];
     char name[48] = "state-";
+#if defined(__APPLE__)
+    if (getentropy(nonce, sizeof(nonce))) return 0;
+#else
     if (getrandom(nonce, sizeof(nonce), 0) != (ssize_t)sizeof(nonce)) return 0;
+#endif
     for (size_t i = 0; i < sizeof(nonce); i++) snprintf(name + 6 + i * 2, 3, "%02x", nonce[i]);
     int descriptor = openat(transaction->journal, name,
         O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (descriptor < 3) { if (descriptor >= 0) close(descriptor); return 0; }
     int result = write_all(descriptor, state, strlen(state)) && write_all(descriptor, "\n", 1) &&
         !fsync(descriptor) && !renameat(transaction->journal, name, transaction->journal, "state") &&
-        !fsync(transaction->journal);
+        !fsync(transaction->journal) && !flush_device(descriptor);
     close(descriptor);
     return result;
 }
@@ -100,18 +120,18 @@ static int repair_phase(int journal) {
 }
 
 static int journal(struct brane_package_transaction *transaction, int resume) {
-    char parent[PATH_MAX], name[NAME_MAX + 1], quoted[PATH_MAX * 2 + 3];
-    strcpy(parent, transaction->application);
-    char *base = strrchr(parent, '/');
-    if (!base || base == parent || !base[1]) return 0;
+    char name[NAME_MAX + 1], quoted[PATH_MAX * 2 + 3];
+    const char *base = strrchr(transaction->application, '/');
+    if (!base || base == transaction->application || !base[1]) return 0;
     int length = snprintf(name, sizeof(name), ".%s.branespace-package-updates", base + 1);
-    *base = '\0';
     if (length <= 0 || (size_t)length >= sizeof(name) ||
         !branespace_linux_json_quote(transaction->candidate, quoted, sizeof(quoted), 0)) return 0;
-    int directory = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), workspace = -1, descriptor = -1;
+    /* Reuse the exact native parent already validated and retained by the
+     * inventory. Its platform rules include macOS's root:admin /Applications. */
+    int directory = fcntl(transaction->inventory.parent, F_DUPFD_CLOEXEC, 3), workspace = -1, descriptor = -1;
     int result = 0;
     struct stat value;
-    if (directory < 3 || fstat(directory, &value) || value.st_uid != 0 || (value.st_mode & 0022)) goto done;
+    if (directory < 3 || !branespace_consumer_registry_current(&transaction->inventory)) goto done;
     if (!resume && mkdirat(directory, name, 0700) && errno != EEXIST) goto done;
     workspace = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (!private_directory(workspace) || (!resume && mkdirat(workspace, transaction->update_id, 0700))) goto done;
@@ -133,7 +153,8 @@ static int journal(struct brane_package_transaction *transaction, int resume) {
     }
     char extra;
     if (resume && (read(descriptor, &extra, 1) != 0 || !repair_phase(transaction->journal))) goto done;
-    result = !fsync(descriptor) && !fsync(transaction->journal) && !fsync(workspace) && !fsync(directory);
+    result = !fsync(descriptor) && !fsync(transaction->journal) && !fsync(workspace) && !fsync(directory) &&
+        (resume || !flush_device(descriptor));
 done:
     if (descriptor >= 0) close(descriptor);
     if (workspace >= 0) close(workspace);
@@ -204,11 +225,22 @@ static int transaction_start(const struct brane_package_update *update,
     strcpy(transaction->previous_sha256, update->previous_sha256);
     strcpy(transaction->candidate_sha256, update->candidate_sha256);
     transaction->update = (struct brane_package_update){transaction->application, transaction->candidate,
-        !strcmp(update->owner, "apt") ? "apt" : "dnf", transaction->update_id,
+#if defined(__APPLE__)
+        "homebrew",
+#else
+        !strcmp(update->owner, "apt") ? "apt" : "dnf",
+#endif
+        transaction->update_id,
         transaction->previous_sha256, transaction->candidate_sha256};
     char installed[PATH_MAX], candidate[PATH_MAX];
-    int a = snprintf(installed, sizeof(installed), "%s/bin/branespace", transaction->application);
-    int b = snprintf(candidate, sizeof(candidate), "%s/bin/branespace", transaction->candidate);
+    const char *entry =
+#if defined(__APPLE__)
+        "Contents/MacOS/BranespaceCLI";
+#else
+        "bin/branespace";
+#endif
+    int a = snprintf(installed, sizeof(installed), "%s/%s", transaction->application, entry);
+    int b = snprintf(candidate, sizeof(candidate), "%s/%s", transaction->candidate, entry);
     if (a <= 0 || (size_t)a >= sizeof(installed) || b <= 0 || (size_t)b >= sizeof(candidate)) goto done;
     if (!resume) transaction->installed_lease = branespace_candidate_application_lease(installed, transaction->application);
     transaction->candidate_lease = branespace_candidate_application_lease(candidate, transaction->candidate);
@@ -350,9 +382,14 @@ _Noreturn void branespace_package_transaction_command(int argc, char **argv) {
         branespace_validate_package_guard_image() != 1 ||
         branespace_close_other_descriptors(NULL, 0) != 1) exit(status);
     char executable[PATH_MAX], canonical[PATH_MAX];
+#if defined(__APPLE__)
+    uint32_t capacity = sizeof(executable);
+    if (_NSGetExecutablePath(executable, &capacity)) exit(status);
+#else
     ssize_t length = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
     if (length <= 0 || (size_t)length >= sizeof(executable) - 1) exit(status);
     executable[length] = '\0';
+#endif
     if (!realpath(executable, canonical) || strcmp(executable, canonical)) exit(status);
     for (int i = 2; i <= 3; i++) {
         size_t size = strnlen(argv[i], PATH_MAX);

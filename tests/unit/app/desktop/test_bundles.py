@@ -157,6 +157,77 @@ class LocalBundleTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "darwin" and os.getuid() != 0, "ordinary macOS native peer")
 class PackageOwnerPeerTests(NativeApplicationGuardFixture, unittest.TestCase):
+    def test_macos_journal_flush_is_atomic_and_retains_prior_state_on_write_failure(self):
+        source = self.root / "journal-probe.c"
+        source.write_text(r"""
+#include "package_linux/transaction.c"
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    struct brane_package_transaction transaction = {
+        .journal = open(argv[1], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    };
+    if (transaction.journal < 0 || !phase(&transaction, "prepared")) return 2;
+    if (chmod(argv[1], 0500)) return 3;
+    int changed = phase(&transaction, "stopping");
+    int restored = chmod(argv[1], 0700);
+    close(transaction.journal);
+    return changed || restored || transaction.phase != BRANE_PACKAGE_UNKNOWN ? 4 : 0;
+}
+""")
+        executable = self.root / "journal-probe"
+        objects = sorted(
+            path for path in Path(self.build.name).glob("*.o") if path.name != "transaction.o"
+        )
+        subprocess.run(
+            [
+                "/usr/bin/cc",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                "-I",
+                str(Path(__file__).resolve().parents[4] / "tools/web_shell"),
+                str(source),
+                *map(str, objects),
+                "-o",
+                str(executable),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        journal = self.root / "journal"
+        journal.mkdir(mode=0o700)
+        try:
+            result = subprocess.run(
+                [str(executable), str(journal)], capture_output=True, timeout=10
+            )
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+            self.assertEqual([path.name for path in journal.iterdir()], ["state"])
+            self.assertEqual((journal / "state").read_bytes(), b"prepared\n")
+            self.assertEqual((journal / "state").stat().st_mode & 0o777, 0o600)
+        finally:
+            journal.chmod(0o700)
+
+    def test_shared_transaction_entry_requires_its_private_root_helper(self):
+        for operation in ("transaction", "repair", "restore"):
+            arguments = [
+                "--branespace-package-" + operation,
+                str(self.app),
+                str(self.candidate),
+                "homebrew",
+                self.request["update_id"],
+                self.request["previous_sha256"],
+                self.request["candidate_sha256"],
+            ]
+            for executable in (self.guard, self.binaries / "BranespaceCLI"):
+                result = subprocess.run(
+                    [str(executable), *arguments], input=b"", capture_output=True, timeout=5
+                )
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (75, b"", b""))
+        self.assertFalse(self.marker.exists())
+        self.assertFalse((self.root / f".{self.app.name}.branespace-package-updates").exists())
+
     def test_package_guard_does_not_grant_replacement_authority_to_an_ordinary_owner(self):
         for mode in ("begin", "resume"):
             raw = self.request_bytes(owner="homebrew", mode=mode)

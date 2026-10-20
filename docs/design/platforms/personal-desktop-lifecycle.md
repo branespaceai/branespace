@@ -14113,3 +14113,64 @@ directory-structure checks passed. No exhaustive product run, benchmark,
 compatibility repin, release rebuild, qualification or public publication was
 performed. The Homebrew lifecycle-hook problem, macOS shared-package retirement,
 Windows execution/qualification and final integrated workflows remain open.
+
+### R&D checkpoint — native macOS package transaction coordinator (2026-10-20)
+
+The native macOS command now dispatches the existing all-account transaction,
+repair and interrupted-file restoration entries before loading Python. The
+coordinator must run as the private root-owned `BranespacePackageGuard` helper
+outside both application trees. Root retains public consumer records, immutable
+request coordinates and the replacement hold; each ordinary participant retains
+its private registration and selected-database operations. This is the approved
+normal-update protocol, not an integrated Homebrew installer.
+
+The portable coordinator uses Darwin's native executable-path lookup and entropy
+API. Its journal duplicates the inventory's retained, validated parent descriptor
+rather than reopening a pathname with different ancestor rules. macOS publication
+requests `F_FULLFSYNC` after the file and directory flushes. The local native
+journal probe confirms publication and preservation of the prior state when a
+subsequent write is refused; it does not simulate power loss. Linux retains its
+existing entropy and flush behavior.
+
+Work is isolated in `codex/macos-package-coordinator-rnd`; the previously supplied
+owner sudo command still targets the unchanged `ef0d435bb` checkout. Four opt-in
+Mac root scenarios are prepared in
+`tests.system.package_lifecycle.test_package_update.MacPackageTransactionTests`:
+completion, cancellation, a missing registered owner and explicit recovery of the
+same interrupted update. They use temporary files and the invoking sudo UID;
+they remain **unrun**. No native root handoff, Homebrew update or macOS package
+retirement qualification is claimed.
+
+Focused verification from this checkout, using `$PY` as defined above:
+
+```sh
+$PY -B -m unittest -v \
+  tests.unit.app.desktop.test_bundles.PackageOwnerPeerTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+```
+
+All six checks passed in 4.976 seconds. The native fixture builds the actual C
+objects with `-Wall -Wextra -Werror` and links the Swift launcher. Initial C
+compilation exposed the Linux-only entropy call; Darwin's declaration is supplied
+by `sys/random.h`. No release artifact was built.
+
+Five Linux regressions passed in 98.088 seconds in
+`branespace-fedora-lifecycle-rd:20261020`. The runner used `--user 0 --network none`,
+this checkout read-only at `/core`, executable temporary homes owned by UIDs 65534
+and 10001, and a Python `subprocess.run(..., timeout=180)` supervisor. Its test
+command was Python 3.14 `-I -B -c` with `/core` explicitly added to `sys.path` and
+the following `unittest -v` targets:
+
+- `tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_one_transaction_completes_two_ordinary_accounts`
+- `tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_hold_observes_custody_during_partial_unpack_without_mutating_journals`
+- `tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_one_unavailable_account_postpones_everyone_before_replacement`
+- `tests.system.package_lifecycle.test_package_update.PackageTransactionTests.test_cancellation_closes_every_prepared_participant`
+- `tests.system.package_lifecycle.test_transaction_repair.HeldPackageRepairTests.test_fresh_native_coordinator_reconciles_partial_private_publication`
+
+An initial Linux image lacked the second fixture account and skipped both classes;
+that run is not passing evidence. The completed two-account run's output was lost
+across context recovery, so it was repeated only after confirming its process and
+container were absent. The counts above are the observed replacement run, not an
+inference about the lost result. Scoped Ruff, formatting, six structural scopes
+and diff checks passed. Release qualification, exhaustive suites, source repins,
+release rebuilds and public publication remain outside this R&D slice.

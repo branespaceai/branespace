@@ -580,6 +580,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   holds and completion remain root-owned; an ordinary account can only observe an
   exact completed, root-owned read-only receipt. Package reinstall may bind equal
   old/new release digests; a direct exchange still requires distinct digests.
+  The macOS native launcher also exposes the shared transaction coordinator only
+  through a private root-owned helper outside both application trees. It retains
+  the exact public inventory and installer request across prepare, stop, publish
+  and completion. Its journal reuses the already-validated parent descriptor;
+  Darwin journal writes request a device flush after atomic publication. Explicit
+  repair can rejoin only that retained request and pending replacement hold.
   macOS privileged update/repair and receipt rehearsals remain pending. Native
   compilation, ordinary-account refusal and direct-service resume tests do not
   establish that handoff or a working Homebrew integration. macOS shared-package

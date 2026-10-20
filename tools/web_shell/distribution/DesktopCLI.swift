@@ -658,6 +658,12 @@ func nativeApplicationGuard() -> Never {
     }
 }
 
+if let option = CommandLine.arguments.dropFirst().first,
+   ["--branespace-package-transaction", "--branespace-package-repair",
+    "--branespace-package-restore"].contains(option) {
+    branespace_package_transaction_command(CommandLine.argc, CommandLine.unsafeArgv)
+}
+
 if CommandLine.arguments.dropFirst().first == "--branespace-application-guard" {
     nativeApplicationGuard()
 }
