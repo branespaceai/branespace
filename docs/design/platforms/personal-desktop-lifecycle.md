@@ -15980,3 +15980,56 @@ including the four application checks and all 50 delivery cases. This closes the
 CI follow-up above. These are private regression results on the named source
 coordinates. Public release, remaining Homebrew/Windows distribution work and
 qualification remain open.
+
+
+### Staging web automation checkpoint — R&D, 2026-10-20
+
+The independent Web branch now has a manual staging deployment path for Site,
+Docs, Registry and ID. It defaults to build/dry-run, selects only existing fixed
+staging Workers/resources, requires successful regression CI for the selected
+commit, and transfers an immutable compiled bundle to a separate deployment
+runner. Source builds receive no Cloudflare deployment credential. This operator
+neither signs nor publishes application releases, changes a release map, runs D1
+migrations, or deploys the Registry signer or production Workers.
+
+A normal Site config contains an empty `APPLICATION_DOWNLOADS` default. The new
+operator deliberately omits that variable, keeps the live binding, and compares
+its digest before/after a deployment. Changed bytes, identities, resources,
+missing asset exclusions and dirty-source bundles are refused. An uncertain
+Wrangler outcome is retained without another deployment or automatic rollback.
+These controls do not lock out a separate manual Cloudflare operation; unexpected
+concurrent changes require inspection.
+
+Web source `06a3ebc7a627812ed79639944b0c0e220340b400` passed 22 focused staging
+checks in 0.133 seconds, all four real local builds and both compilation/portable
+Wrangler dry-runs. The first Docs dry-run exposed an inherited asset binding on
+an assets-only Worker; preparation now uses the complete staging assets block.
+The failed local evidence was retained. The full private Web regression run
+[39483295727](https://github.com/branespaceai/branespace_web/actions/runs/39483295727)
+passed. Hosted dry-run workflows passed for
+[Site](https://github.com/branespaceai/branespace_web/actions/runs/39484020052),
+[Docs](https://github.com/branespaceai/branespace_web/actions/runs/39484025689),
+[Registry](https://github.com/branespaceai/branespace_web/actions/runs/39484031476)
+and [ID](https://github.com/branespaceai/branespace_web/actions/runs/39484035996).
+All four deployment jobs were skipped. The downloaded bundles then passed clean
+source and byte-inventory verification (37, 14, 50 and 9 files respectively),
+recorded in `/private/tmp/brane-staging-hosted-bundles-20261020/transport-result.json`.
+
+The owner's newer landing-copy commit `04e0294` was merged unchanged into that
+private branch, leaving the main checkout untouched. Resulting source
+`e20180c7b6cc8ff126a8c4d0d45d0d943072110b` passed the full
+[private integration run 39484599900](https://github.com/branespaceai/branespace_web/actions/runs/39484599900)
+and a fresh clean-source Site staging build/dry-run. The staging operator itself
+is unchanged from the four hosted rehearsals. No dependency/release lock was
+repinned and no canonical qualification was run.
+
+The GitHub `staging` environment permits only `main` and
+`codex/linux-application-staging`. Its deployment secret is still absent; the
+owner has been asked to provision Editor access scoped to only the four staging
+Workers. Existing local Wrangler authentication was refreshed and used only for
+read-only binding checks, which passed for all four Workers; it was not copied
+to GitHub. A credentialed hosted deployment remains unverified. The Web runbook
+contains the exact token setup and workflow commands. Homebrew's supported
+upgrade/uninstall gap, the proposed Windows distribution boundary, application
+release signing/delivery automation and final qualification remain separate open
+work. This checkpoint is implementation evidence, not release readiness.
