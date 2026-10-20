@@ -14950,3 +14950,108 @@ diff and affected-directory structure checks passed. Actual Homebrew lifecycle
 support, complete installed-product rehearsals, Windows/Chocolatey closeout and
 release qualification remain separate. No public publication, dependency repin,
 compatibility-lock regeneration or final release build occurred.
+
+### Owner's completion and launch sequence — 2026-10-20
+
+The owner confirmed the following order. This is execution planning, not new
+architecture authority or permission to publish now.
+
+1. Finish the current installation/lifecycle goal in private repositories and
+   staging. Homebrew, Chocolatey, APT and DNF must have working install and update
+   paths. Updates and the CI/CD path must support frequent fixes without manual
+   reconstruction of packages. Completion requires disposable end-to-end checks,
+   including busy-work postponement, restart and interrupted-update recovery;
+   source implementation alone is insufficient. Separate routine feedback from
+   the required release gates, reuse verified outputs, and keep signing and
+   publication credentials out of ordinary configuration and logs. Any final
+   release qualification still follows AGENTS.md's explicit scope/duration gate.
+2. The owner will test a completely fresh instance after the database changes.
+   Do not spend effort preserving the old development environment or measuring
+   its database performance on the owner's behalf.
+3. Update documentation and READMEs across `branespace`, `branespace_plugins`
+   and `branespace_web` after that testing. Use accurate, plain prose, easy Get
+   Started instructions and cross-links, especially from the main Core README.
+4. In the later launch stage, prepare production Workers for `branespace.ai`,
+   `registry.branespace.ai`, `docs.branespace.ai` and `id.branespace.ai`; make the
+   three repositories public; and publish the four package-manager channels.
+   Reconcile and verify any final CI/CD changes at that point. This stage is
+   deferred, not authorized for immediate execution by the current checkpoint.
+
+The owner wants stages 2–4 in a new Codex chat. At the end of stage 1, provide
+comprehensive copy/paste handoff instructions with exact repository branches and
+commits, environment and staging coordinates, implemented and verified scope,
+remaining gates, credential references (never values), clean-instance setup,
+known limitations, test evidence and the ordered launch/rollback procedure.
+Do not create that new chat or claim stage 1 complete prematurely.
+
+The Homebrew compatibility request remains private at the owner's direction.
+The tested upstream prototype is not an adopted dependency and cannot establish
+Homebrew readiness. A supported, verified lifecycle integration remains a stage-1
+blocker. The current Core CI definition supplies broad regression checks but not
+a finished release-delivery workflow; fast feedback and staged release automation
+remain explicit work items, not completed capabilities.
+
+A read-only GitHub check on this date confirmed that Actions is disabled for
+`branespaceai/branespace` (`actions/permissions`: `enabled: false`) and its run
+list is empty. The existing workflow has Shell and macOS regression jobs, with
+no completed release-delivery pipeline. Enabling and exercising the prepared
+workflows remains necessary; the presence of YAML is not execution evidence.
+No Actions settings were changed by this inspection.
+
+### Windows short-home update recovery checkpoint — 2026-10-20
+
+R&D scope: exercise selected SQLite update admission through a real Windows
+short-path alias under the non-administrator `CodexBuddy` account on Windows
+Server 2025, using CPython 3.14.8 x64. This extends the earlier inspection test;
+it does not change runtime behavior or database-provider selection.
+
+The disposable copy at
+`C:\Users\CodexBuddy\branespace-rnd\update-native-20261020\source` retains the
+earlier native fixture and replaces three relevant runtime files with this
+checkout's exact bytes: `app/runtime/custody/storage.py`,
+`bootstrap/storage/maintenance.py`, and `bootstrap/storage/runtime.py`, all under
+`branespace/`, plus the expanded test module. The adjacent
+`selected-source-digests.json` records those transferred inputs;
+`attempt2-source-correction.json` records the later test-only assertion change.
+This is a focused native probe over that fixture, not a complete current-source
+installation or qualification result.
+
+The initial native command was:
+
+```powershell
+& $testPython -B -m unittest -v tests.integration.substrate.restore.windows.test_update_inspection
+```
+
+It ran three cases in **169.680 seconds**. Inspection and unknown-outcome/released-
+custody refusal passed. The committed-admission case completed recovery without
+replaying database admission, but its final assertion incorrectly expected the
+completed maintenance intent to be deleted. The implementation retains that
+intent with the now-current binding; the test was corrected to require that exact
+settled record. No runtime correction was necessary. The focused rerun was:
+
+```powershell
+& $testPython -B -m unittest -v tests.integration.substrate.restore.windows.test_update_inspection.WindowsUpdateInspectionTests.test_short_home_committed_admission_is_published_without_database_replay
+```
+
+Result: **1 passed in 65.641 seconds**, including fresh CLI initialization after
+recovery. Thus all three scenarios have passed across the initial run and the
+corrected rerun. `attempt1.stdout`/`.stderr` preserve the initial failure;
+`attempt2.stdout`/`.stderr` preserve the passing rerun. The final test-file SHA-256
+is `aa40546fdda7c393073cfbc8ff817a5b4e55167a50b55648b7adf154d960d24e`.
+The tests verify unchanged database bytes for inspection and refusal, stable
+committed bytes across publication recovery, exact selected binding, and rejection
+of released maintenance custody before provider resolution.
+
+Corresponding local regressions also passed (**2 in 15.020 seconds**):
+
+```sh
+python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_registration_update.SelectedDatabasePublicationRepairTests.test_exact_canonical_admission_finishes_without_database_maintenance tests.integration.substrate.restore.sqlite.test_registration_update.SelectedDatabasePublicationRepairTests.test_unknown_outcome_does_not_infer_an_uncommitted_admission
+```
+
+Ruff check/format, affected-directory structure checks and `git diff --check`
+passed. Review covered fault injection after actual database admission, the
+retained exact intent, no database replay, fail-closed unknown outcomes, real
+native alias identity and disposable fixture cleanup. Other database adapters,
+complete installed Windows/Chocolatey updates, reboot/startup behavior and release
+qualification were not exercised by this checkpoint. No release artifacts,
+compatibility lock, dependent-repository pins or public publication changed.
