@@ -107,8 +107,19 @@ function RunConsumer([string]$operation, [string]$expected, [int]$account=-1, [s
         $start.Password = $consumerAccounts[$account].Credential.Password
         $start.LoadUserProfile = $true
     }
-    $child = [Diagnostics.Process]::Start($start)
-    if ($native) { $child.StandardInput.Write($payload); $child.StandardInput.Close() }
+    # Framework Process constructs and immediately flushes its stdin writer
+    # using Console.InputEncoding. PowerShell 5.1 can supply UTF-8 with a BOM,
+    # which would add bytes even to an empty request. This is a byte protocol.
+    $inputEncoding = [Console]::InputEncoding
+    try {
+        if ($native) { [Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true) }
+        $child = [Diagnostics.Process]::Start($start)
+    } finally { if ($native) { [Console]::InputEncoding = $inputEncoding } }
+    if ($native) {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+        $child.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $child.StandardInput.BaseStream.Close()
+    }
     $readOutput = $child.StandardOutput.ReadToEndAsync()
     $readError = $child.StandardError.ReadToEndAsync()
     try {
@@ -560,7 +571,14 @@ try {
     Copy-Item -LiteralPath (Join-Path $bundle 'Branespace.exe') -Destination $guardGui -Force
     SetFixtureAccess $guardGui $true $false
     if ([IO.Directory]::Exists((Join-Path $guardShared 'runtime'))) { throw 'Inventory fixture unexpectedly contains Python.' }
+    $empty = New-Object IO.MemoryStream
+    $writer = [IO.StreamWriter]::new($empty, [Console]::InputEncoding)
+    try {
+        $writer.AutoFlush = $true
+        Write-Host ('native-harness-default-empty-request-bytes=' + $empty.Length)
+    } finally { $writer.Dispose(); $empty.Dispose() }
     $null = RunConsumer 'owner' '^-1$' -1 '' $true
+    $null = RunConsumer 'owner' '^-1$' 0 '' $true ([string][char]0xFEFF)
     $null = RunConsumer 'initialize' '^-1$' 0 '' $true
     $null = RunConsumer 'freeze' '^-1$' 0 '' $true
     $label = 'ai.branespace.desktop.000000000000000000000002'
@@ -595,6 +613,83 @@ try {
     }
     $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
     Record 'real-native-entry-enforces-owner-framing-and-holds-without-loading-python'
+
+    # Run the actual Python adapter as each ordinary account against that native
+    # entry. The selected runtime below is only an inert MZ fixture, never run.
+    $runtime = Join-Path $guardShared 'runtime'
+    $null = New-Item -ItemType Directory -Path $runtime
+    $inertPython = Join-Path $runtime 'python.exe'
+    Copy-Item -LiteralPath (Join-Path $bundle 'QuietProbe.exe') -Destination $inertPython
+    SetFixtureAccess $inertPython $true $false
+    SetFixtureAccess $runtime $true $true
+    $clientSource = @'
+import sys
+from pathlib import Path
+from uuid import uuid4
+sys.path.insert(0, sys.argv[1])
+from branespace.app.runtime.custody.registrations import SharedPackageRegistration
+from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths
+from branespace.app.runtime.desktop.windows import user_paths
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+application = Path(sys.argv[2])
+user, local = user_paths()
+home = user / ("branespace-inventory-" + uuid4().hex)
+paths = ServicePaths(home, user, "win32", local)
+selection = DesktopSelection(WebShellLaunchSpec(
+    compatibility_record_path=application / "release/record.json",
+    expected_compatibility_record_sha256="sha256:" + "a" * 64,
+    compatibility_lock_path=application / "release/lock.json",
+    shell_archive_path=application / "release/shell.tar.gz",
+    core_wheel_path=application / "release/core.whl",
+    integration_contract_path=application / "release/contract.md",
+    app_home=home,
+), str(uuid4()), application / "runtime/python.exe")
+assert not home.exists() and not paths.directory.exists()
+client = SharedPackageRegistration.for_selection(paths, selection)
+assert client is not None and client.phase() is None
+client.prepare()
+assert client.phase() == "preparing"
+client.activate()
+client.require_active()
+client.prepare()  # An explicit idempotent registration is still the same one.
+client.activate()
+client.retire()
+assert client.phase() == "retiring"
+client.remove_retired()
+assert client.phase() is None
+assert not home.exists() and not paths.directory.exists()
+print("ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED")
+'@
+    $clientScript = Join-Path $guardShared 'bin\inventory-client.py'
+    [IO.File]::WriteAllText($clientScript, $clientSource, [Text.UTF8Encoding]::new($false))
+    SetFixtureAccess $clientScript $true $false
+    for ($i = 0; $i -lt 2; $i++) {
+        $start = New-Object Diagnostics.ProcessStartInfo
+        $start.FileName = Join-Path $env:pythonLocation 'python.exe'
+        $start.Arguments = '-I -S -B "{0}" "{1}" "{2}"' -f $clientScript,(Get-Location).Path,$guardShared
+        $start.WorkingDirectory = [Environment]::SystemDirectory
+        $start.EnvironmentVariables.Clear()
+        $start.EnvironmentVariables['SYSTEMROOT'] = [IO.Directory]::GetParent([Environment]::SystemDirectory).FullName
+        $start.Domain = '.'; $start.UserName = $consumerAccounts[$i].Name
+        $start.Password = $consumerAccounts[$i].Credential.Password; $start.LoadUserProfile = $true
+        $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+        $client = [Diagnostics.Process]::Start($start)
+        $output = $client.StandardOutput.ReadToEndAsync(); $errors = $client.StandardError.ReadToEndAsync()
+        try {
+            if (-not $client.WaitForExit(30000)) { throw 'Native Python inventory client exceeded its wait.' }
+            if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) { throw 'Python inventory client output did not settle.' }
+            [IO.File]::WriteAllText((Join-Path $work ('python-client-'+$i+'.err')), $errors.Result)
+            if ($client.ExitCode -ne 0 -or $output.Result.Trim() -cne 'ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED') {
+                throw ('Python inventory client {0}: exit={1}; diagnostics={2}' -f $i,$client.ExitCode,$errors.Result)
+            }
+        } finally {
+            if (-not $client.HasExited) { $client.Kill(); $null = $client.WaitForExit(5000) }
+            $client.Dispose()
+        }
+    }
+    $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
+    Record 'actual-python-registration-adapter-rehearsed-under-both-ordinary-accounts'
 
     $result.stage = 'actual-service-launcher'
     $files = [ordered]@{}
