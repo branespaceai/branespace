@@ -4,7 +4,8 @@
 
 /* Operational file custody, not publisher authentication or update authority.
  * On success the caller owns a non-inheritable read handle to its native image.
- * Include a deliberately inheritable duplicate in each explicit child list.
+ * Retain it in the launcher and deliberately include it in each direct child's
+ * explicit inheritance list.
  * No marker is ever created, changed or removed by a runtime entrypoint. */
 #define BRANESPACE_LEASE_OK 0
 #define BRANESPACE_LEASE_INVALID 71

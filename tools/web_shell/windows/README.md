@@ -1,5 +1,47 @@
 # Windows native launcher candidates
 
+## Download verification and shared application files
+
+These are R&D components, not a complete PowerShell or Chocolatey installer.
+[Download verification](../delivery/verify_windows.ps1) accepts an explicit
+version, architecture, compatibility digest, archive digest/size and allowed
+certificate fingerprints supplied by the trusted caller. Its four inputs are
+`payload.json`, `payload.cat`, `application.zip` and `BranespaceInstaller.exe`.
+Windows must validate the catalog and installer signatures. The catalog binds a
+closed manifest, which binds the complete archive and installer hashes. A valid
+signature alone cannot authorize different payload bytes or ambiguous metadata.
+The verifier executes no payload and returns an observation, not a reusable
+permission to install files later reopened by name.
+
+The application reader now also accepts a protected Administrators/SYSTEM-owned
+tree with read/execute access for Users. It checks parent ownership and access,
+file identities, reparse paths, hard links and alternate streams. Standard OS
+parents may allow creation of unrelated siblings; they must not let ordinary
+users replace existing path components or change their permissions. The Windows
+servicing owner is admitted for OS parents only. Application contents use the
+separate, exact protected application ACL. Private instances, credentials and
+service records still require their existing current-user permissions.
+
+The private workflow's `focused_check` input selects `windows-download` for
+native signature checks and the bounded image-custody experiment, or
+`windows-storage` for application files, private storage and lifecycle tests.
+`linux-dnf` selects the Fedora package rehearsal; the default `all` runs normal
+regression jobs. These options do not authorize release qualification. Tests use
+disposable hosted VMs; the signing probe generates and removes its own test key.
+Do not run those hosted-only probes on a personal or production Windows server.
+
+Both native entrypoints now acquire an application-file handle before loading
+Python. They reject unsafe private/shared input paths and a pending update,
+including a pending name reached through a DOS short alias. The runtime never
+clears that marker. The explicit child handle list retains the read lease in the
+launcher and its direct interpreter child. Propagation through later Core/worker
+spawns and the complete native replacement coordinator remain to be integrated;
+this does not yet enable Windows package updates.
+
+The native installer still needs complete file-replacement and consumer
+coordination, PowerShell/Chocolatey integration and application assembly/signing.
+Those components must pass an integrated rehearsal before qualification.
+
 ## Personal-service entry
 
 This is an **unqualified R&D candidate**. The Windows task adapter derives
@@ -42,7 +84,7 @@ still owns exact release/installation admission, runtime exclusion, known-failur
 holds and shutdown. The wrapper waits for that process and propagates its exit
 status. The task adapter compares this fixed action with the selected
 application/interpreter without a new executable setting or selection schema.
-Publish/start read both images through the private Windows application reader;
+Publish/start read both images through the Windows application reader;
 its ACL, reparse, hard-link and stream checks remain in force. The bounded image
 header check is not publisher authentication. Inspect/stop/remove retain exact
 task-definition verification but need no application-file read, so a damaged
@@ -50,30 +92,34 @@ entrypoint does not prevent retirement of its registration.
 
 A GUI-subsystem entry plus `CREATE_NO_WINDOW` avoids relying on Task Scheduler's
 `Hidden` preference or treating `pythonw.exe` as the already selected interpreter.
-The explicit handle list passes only a NUL standard-stream handle. An unnamed,
+The explicit handle list passes a NUL standard-stream handle and the read-only
+application lease. An unnamed,
 non-inheritable kill-on-close job is assigned at process creation, before the
 child runs. Its purpose is parent-loss cleanup, not sandboxing. Abrupt termination
 cannot establish effect settlement or authorize retry. Normal Stop must continue
 through the existing cooperative Core controls.
 
-The prototype was cross-compiled with Debian's MinGW-w64 GCC 14.2.0 and headers
-12.0.0 in an offline disposable container. A separate private build directory
-contained copies of the four source/resource inputs. The exact build commands
-inside it were:
+The current launcher was cross-compiled with Debian's MinGW-w64 GCC 14.2.0
+and headers 12.0.0 in an offline disposable container. A separate private build
+directory contained the captured source, resource and manifest inputs. The
+service build commands are:
 
 ```sh
 x86_64-w64-mingw32-windres BranespaceService.rc -O coff -o manifest.o
-x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -Wconversion -O2 -static-libgcc -municode -mwindows BranespaceService.c manifest.o -lshell32 -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp -o BranespaceService.exe
+x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -Wconversion -O2 -static-libgcc -municode -mwindows BranespaceService.c application_lease.c manifest.o -lshell32 -ladvapi32 -Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp -o BranespaceService.exe
 x86_64-w64-mingw32-objdump -p BranespaceService.exe
 ```
 
 The inspected x64 image has GUI subsystem 2, NX, dynamic-base and high-entropy
-address flags, and imports only `KERNEL32.dll`, `msvcrt.dll` and `SHELL32.dll`.
-Its embedded manifest requests `asInvoker`, without UIAccess. These facts are
+address flags. The original image imported `KERNEL32.dll`, `msvcrt.dll` and
+`SHELL32.dll`.
+Its embedded manifest requests `asInvoker`, without UIAccess. The current
+application-custody build also imports `ADVAPI32.dll` for token and ACL checks.
+These facts are
 build evidence, not proof of Windows behavior or publisher authentication.
-Current-user task integration, the complete app, GUI onboarding,
-Windows signing, legal notices, other architectures and qualification remain
-open. No system compiler is needed by the eventual end user; the build toolchain
+The current-user task rehearsal is recorded above. Complete shared installation,
+GUI onboarding qualification, Windows signing, legal notices, other architectures
+and release qualification remain open. No system compiler is needed by the eventual end user; the build toolchain
 and its redistribution obligations remain packaging inputs to review.
 
 The portable C encoder test runs via:
@@ -122,8 +168,8 @@ and [job lifetime semantics](https://learn.microsoft.com/en-us/windows/win32/pro
 
 ## Automated preparation
 
-The R&D preparation command now captures the four native input files and its
-own Python source, compiles in a new private workspace, inspects the actual image
+The R&D preparation command captures the native sources, resources and manifest,
+plus its own Python source, compiles in a new private workspace, inspects the actual image
 and publishes `BranespaceService.exe` with `preparation.json` into a separate new
 directory. Run from the repository root on the Linux builder with the distribution's
 `/usr/bin/x86_64-w64-mingw32-{gcc,windres,objdump}` installed:
@@ -145,7 +191,7 @@ failed or unconfirmed publication preserves evidence for inspection rather than
 retrying or reporting success.
 
 Checks require the x64 GUI image, the expected address/protection flags, exactly
-the existing three system imports and one embedded type-24, ID-1 manifest matching
+the declared system imports and one embedded type-24, ID-1 manifest matching
 the captured input. Its manifest must request `asInvoker` without UI access.
 These are checks of a locally built image under the
 [PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format) and

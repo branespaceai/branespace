@@ -16122,3 +16122,84 @@ and heading predated this change. The browser companion and ADR-175 remain
 unchanged; no ADR identity was created or retired. Windows implementation,
 application release orchestration, supported Homebrew upgrade behavior and final
 qualification remain open.
+
+
+### Windows acquisition and shared-file checks — R&D, 2026-10-20
+
+The approved ADR-162 boundary now has two implemented and natively tested slices.
+Neither installs an application or claims a supported Windows distribution.
+
+- The acquisition verifier checks the owner-selected certificate pins, native
+  Authenticode signatures and signed catalog, then complete payload hashes and
+  closed release metadata. All **18** checks passed in private Windows run
+  [39497468703](https://github.com/branespaceai/branespace/actions/runs/39497468703).
+  They include modified Authenticode-excluded bytes, unsigned installers,
+  lookalike schemas, duplicate/extra fields, streams, links and held-file writes.
+  The disposable certificate and private key were removed. No owner key was used.
+- Shared application reads accept the exact protected Administrators/SYSTEM and
+  Users ACL while rejecting ordinary-user modification or replacement authority
+  in the tree or its parents. OS servicing ownership applies only to ancestors.
+  Native facts are reusable; private artifact/instance policy remains separate.
+  Run [39496846807](https://github.com/branespaceai/branespace/actions/runs/39496846807)
+  passed **96** discovered tests in 112.753 seconds, with **14 POSIX-only skips**.
+  The four new cases exercised actual Program Files custody, private-reader
+  rejection, unsafe ancestors and changed ACLs without automatic repair.
+- Local focused application/native-adapter tests: **59 discovered, 17 native-only
+  skips**, passed. The **12** desktop architecture checks, affected-file Ruff,
+  workflow YAML parsing, source-size checks and diff checks passed.
+
+The first acquisition fixture stalled adding its certificate to CurrentUser
+Root. Trust was moved only to the disposable hosted machine's Root store, with
+explicit cleanup. Windows PowerShell 5.1's catalog reader conflicted with a held
+manifest handle: the signed catalog stays held, and the manifest is acquired and
+hashed again before parsing. An alternate-stream fixture was corrected to use
+the native PowerShell file provider. Source review also tightened the literal
+schema expression. Failure logs remain under `/private/tmp/brane-windows-*`.
+
+Hosted APT, Windows storage/lifecycle, Intel/Apple-Silicon macOS lifecycle and
+all Shell shards passed their individual jobs in run 39493698322. DNF exposed a
+hosted Ubuntu AppArmor/Fedora PAM mismatch before Core startup: Fedora's mode-000
+shadow file required DAC override denied by the host's helper profile. The
+container fixture now makes that file root-readable (0600), retaining real PAM
+checks and host confinement. The full DNF lifecycle then passed in
+[39495317534](https://github.com/branespaceai/branespace/actions/runs/39495317534).
+Its retained log is `/private/tmp/brane-dnf-normal-pass-39495317534.log`.
+
+Private CI now offers focused Windows acquisition, Windows storage and DNF runs
+without repeating unrelated jobs. The next Windows slice is the native package
+replacement/consumer coordinator. PowerShell/Chocolatey integration, a supported
+Homebrew upgrade/uninstall path, authenticated update discovery and final
+application-release orchestration remain open. No release repin, canonical
+qualification or public deployment was performed.
+
+
+### Windows native startup holds — R&D, 2026-10-21
+
+Private Windows run [39504365871](https://github.com/branespaceai/branespace/actions/runs/39504365871)
+passed the 18 acquisition checks, six image-relocation checks and 18 native
+startup-hold checks. The last group includes the real service entrypoint's eight
+discovered regressions (seven passed, one portable-only skip; 0.901 seconds).
+Both C entrypoints compiled under MSVC. Their current MinGW builds also passed
+PE/import/manifest inspection; these are component builds, not release artifacts.
+The retained hosted log is
+`/private/tmp/brane-windows-shared-entry-pass-39504365871.log`.
+
+The launcher retains a read-only native handle before starting Python. Pending
+updates block both long and distinct DOS-short paths; neither runtime spelling
+clears an unfinished hold. Native tests reject streams, hard links, junctions,
+ordinary-user-writable shared entries and unsafe shared ancestors. The real
+service keeps exact arguments, quiet startup and owned-child cleanup. Its direct
+interpreter inherits the same file handle through an explicit handle list.
+
+The relocation experiment established a Windows-specific constraint: a held
+executable can move individually, but its parent directory cannot move until
+that image has left it. A complete installer must account for that ordering and
+retain repair evidence. This experiment is not an implemented update transaction.
+Earlier harness failures and their logs remain preserved; the final wrapper
+captures the actual Python process exit code.
+
+Propagation through later Python Core/Shell and computer-worker launches is the
+next implementation slice. Native multi-user replacement/repair, authenticated
+PowerShell/Chocolatey installation and complete Windows signing/assembly remain
+open. No production publication, dependent-repository repin or release
+qualification occurred.
