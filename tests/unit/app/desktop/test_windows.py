@@ -313,7 +313,7 @@ except WindowsBootstrapBusyError:
             # The supervisor is stubbed; registration and state custody are native.
             self.assertEqual(runner.run(paths), 0)
             self.assertEqual(runner.read_state(paths)["state"], "stopped")
-            self.assertEqual(len(runner.read_state(paths)["attempts"]), 1)
+            self.assertEqual(runner.read_state(paths)["attempts"], [])
             start.assert_called_once()
             runner.record(paths, "needs_attention", attempts=[], reason="recovery_limit")
             self.assertEqual(runner.run(paths), 0)

@@ -11,14 +11,18 @@ The package signature, native hooks, selected SQLite store and systemd are real.
 """
 
 import base64
+import http.client
 import json
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
+import time
 import traceback
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 if (
@@ -90,6 +94,89 @@ class ServiceScenario:
             raise AssertionError((operation, result.returncode, result.stdout, result.stderr))
         return json.loads(result.stdout) if result.stdout else None
 
+    def postpone_issued_http_request(self, command, candidate, before):
+        # Uvicorn emits 100 Continue only when the actual route reads its body.
+        # This synchronizes with finite Core HTTP ownership, without mocking
+        # readiness or adding a test route. No pairing code is sent or issued.
+        arguments = Path(f"/proc/{before['children']['Shell']}/cmdline").read_bytes().split(b"\0")
+        origin = arguments[arguments.index(b"--core-origin") + 1].decode()
+        core = urlsplit(origin)
+        path = "/api/v1/shell/authority-handoff"
+        with socket.create_connection((core.hostname, core.port), timeout=5) as request:
+            request.sendall(
+                (
+                    f"POST {path} HTTP/1.1\r\nHost: {core.netloc}\r\n"
+                    f"Origin: {before['origin']}\r\n"
+                    f"Branespace-Shell-Host: {urlsplit(before['origin']).netloc}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 2\r\n"
+                    "Expect: 100-continue\r\nConnection: close\r\n\r\n"
+                ).encode()
+            )
+            interim = bytearray()
+            while not interim.endswith(b"\r\n\r\n") and len(interim) < 4096:
+                chunk = request.recv(1)
+                assert chunk, interim
+                interim.extend(chunk)
+            assert bytes(interim) == b"HTTP/1.1 100 Continue\r\n\r\n", interim
+            self.run_command(*command, "install", candidate, success=False)
+            assert (self.application / "version").read_text() == "1"
+            assert not self.pending.exists()
+            for marker in ("under-hold", "pre-under-hold"):
+                assert not (self.workspace / marker).exists()
+            current = self.owner("inspect")
+            for field in ("supervisor_pid", "children", "origin", "installation", "control"):
+                assert current[field] == before[field], (field, before, current)
+            # The original request still completes through the same Core. Its
+            # empty object is rejected normally; update never cancels/replays it.
+            request.sendall(b"{}")
+            reply = http.client.HTTPResponse(request)
+            reply.begin()
+            reply.read()
+            assert reply.status == 400, reply.status
+        shell = urlsplit(before["origin"])
+        connection = http.client.HTTPConnection(shell.hostname, shell.port, timeout=5)
+        try:
+            connection.request("POST", path, body=b"{}", headers={"Origin": before["origin"]})
+            reply = connection.getresponse()
+            reply.read()
+            assert reply.status == 400, reply.status
+        finally:
+            connection.close()
+        return {"original_request_completed": True, "new_intake_restored": True, **current}
+
+    def next_login(self, before):
+        # End this disposable user's real PAM session and manager. The next
+        # login must launch the enabled unit itself; issue no service start.
+        self.run_command("loginctl", "terminate-user", "10001")
+        bus = Path("/run/user/10001/bus")
+        processes = [before["supervisor_pid"], *before["children"].values()]
+        deadline = time.monotonic() + 20
+        while bus.exists() or any(Path(f"/proc/{pid}").exists() for pid in processes):
+            if time.monotonic() >= deadline:
+                raise AssertionError("The disposable login did not settle")
+            time.sleep(0.05)
+        self.run_command(
+            "systemd-run",
+            "--unit=brane-rd-relogin",
+            "--property=User=10001",
+            "--property=PAMName=login",
+            "--property=TasksMax=450",
+            "/bin/sleep",
+            "300",
+        )
+        deadline = time.monotonic() + 10
+        while not bus.is_socket():
+            if time.monotonic() >= deadline:
+                raise AssertionError("The next disposable login has no user manager")
+            time.sleep(0.05)
+        current = self.owner("verify")
+        for field in ("origin", "installation", "selected"):
+            assert current[field] == before[field], (field, before, current)
+        assert current["supervisor_pid"] != before["supervisor_pid"]
+        for role, pid in before["children"].items():
+            assert current["children"][role] != pid
+        return current
+
 
 class AptScenario(ServiceScenario, AptInstalledTransactionTests):
     def setUp(self):
@@ -150,6 +237,8 @@ try:
     command, candidate = case.prepare_transaction()
     before = case.owner("prepare")
     record("running-native-service", **before)
+    postponed = case.postpone_issued_http_request(command, candidate, before)
+    record("issued-http-request-postpones-package-update", **postponed)
     case.run_command(*command, "install", candidate)
     after = case.owner("verify")
     for field in ("supervisor_pid", "origin", "installation", "control"):
@@ -167,10 +256,12 @@ try:
     for role, pid in after["children"].items():
         assert restarted["children"][role] != pid and not Path(f"/proc/{pid}").exists()
     record("updated-native-service-restarted", **restarted)
+    relogged = case.next_login(restarted)
+    record("next-login-starts-updated-service-automatically", **relogged)
     case.run_command(*command, "remove", "branespace-rd")
     removed = case.owner("removed")
     assert not case.pending.exists()
-    for pid in [restarted["supervisor_pid"], *restarted["children"].values()]:
+    for pid in [relogged["supervisor_pid"], *relogged["children"].values()]:
         assert not Path(f"/proc/{pid}").exists()
     assert not case.application.exists()
     record("running-package-removal-retains-data", **removed)

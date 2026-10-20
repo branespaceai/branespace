@@ -214,9 +214,10 @@ def owner(operation):
         manager.stop()
         manager.remove()
         raise SystemExit(0)
-    elif operation == "verify":
+    elif operation in {"inspect", "verify"}:
         origin = ready()
-        assert load(paths).spec.expected_compatibility_record_sha256 == "sha256:" + "b" * 64
+        expected = "a" if operation == "inspect" else "b"
+        assert load(paths).spec.expected_compatibility_record_sha256 == "sha256:" + expected * 64
         assert not registration_update.registration_update_pending(paths)
         registrations.SharedPackageRegistration.for_selection(paths, load(paths)).require_active()
     elif operation == "removed":

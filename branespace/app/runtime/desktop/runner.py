@@ -138,11 +138,17 @@ def _run_owned(
             record(paths, "running", attempts=attempts)
             if on_running is not None:
                 on_running()
-            result = session.wait()
+            try:
+                result = session.wait()
+            except KeyboardInterrupt:
+                result = 0
+        # Count unexpected process loss, not a completed stop or logout. Clear
+        # the outer attempt budget only after the session has settled children;
+        # failed startup/cleanup and exhausted child recovery retain their latch.
         record(
             paths,
             "stopped" if result == 0 else "needs_attention",
-            attempts=attempts,
+            attempts=[] if result == 0 else attempts,
             reason="" if result == 0 else "runtime_recovery_failed",
         )
     except KeyboardInterrupt:

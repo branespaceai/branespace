@@ -13656,3 +13656,60 @@ rehearsal. Actual login/reboot, multi-account live-service and busy-work workflo
 distributed release inputs and the other platform rehearsals remain unqualified.
 No live home, compatibility lock, canonical release artifact or public deployment
 changed. The overall installation/lifecycle goal remains active in R&D.
+
+### R&D checkpoint: active HTTP intake and automatic next-login startup, 2026-10-20
+
+The shared native APT/DNF rehearsal now holds a real Core HTTP request open while
+requesting a package update. `Expect: 100-continue` confirms that Core is reading
+the body before the update starts; no readiness result or service operation is
+mocked. Both managers postpone before their file-replacement script runs. The
+application version, supervisor, children, control socket, origin and installation
+remain unchanged. Completing the original request still reaches ordinary body
+validation, and a fresh request through the Shell proxy is accepted for validation
+too. No pairing code is sent, no authority is issued and no operation is replayed.
+A new explicit update then completes normally.
+
+After update and an ordinary service restart, the test ends the disposable
+account's actual PAM session and user manager, waits for all observed processes
+to exit, then opens a new PAM session. The enabled unit must start automatically;
+the test issues no service-start operation. This uncovered a product defect on
+both Debian and Fedora: successful stops retained timestamps in the outer crash
+budget, so several normal transitions within one minute could prevent the next
+login from starting Branespace.
+
+The runner now clears that budget only after a successful session exit and child
+settlement. An operator interruption during the wait goes through the same
+settlement first. Abrupt process loss, failed startup/cleanup and exhausted child
+recovery retain the existing history or attention latch. The focused regression
+failed for both clean-exit and interrupted-wait cases before the correction;
+afterward repeated clean stops/logins pass while uncertain cleanup still prevents
+the next automatic launch. No recovery limit was increased.
+
+Both complete native rehearsals now pass through automatic next-login startup at
+the same origin and installation identity, followed by package removal with
+canonical event, selected-database identity and physical-file retention. Exact
+commands and disposable reports:
+
+```text
+python3 /private/tmp/brane-dnf-running-service-20261020/run.py 9
+python3 /private/tmp/brane-apt-running-service-20261020/run.py 17
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
+  tests.unit.app.desktop.test_runner.DesktopRunnerTests \
+  tests.architecture.application.test_desktop_service_boundary.DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership
+```
+
+`9-result.json` and `17-result.json` record six passing workflow observations each.
+The earlier login failures remain in Fedora `8-result.json` and Debian
+`16-result.json`. All owned containers were removed. The 13 runner tests and one
+architecture check passed in 0.093 seconds; Ruff, formatting, the three affected
+structural scopes and diff validation passed. The Windows native-file expectation
+was aligned with clean-stop accounting but was not rerun on Windows in this slice.
+Review covered settlement before clearing history, failure latching, native
+automatic startup and the test's explicit release/pairing seams.
+
+This is actual PAM/user-manager login evidence inside disposable containers, not
+a graphical desktop or whole-host reboot qualification. The active-work case is
+finite HTTP intake, not a model/tool workload. Those broader workflows, multiple
+live user accounts and remaining platform/distribution work stay open. No live
+instance, source pins, canonical release artifacts or public deployment changed.

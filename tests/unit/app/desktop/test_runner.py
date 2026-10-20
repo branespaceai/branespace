@@ -112,6 +112,38 @@ class DesktopRunnerTests(unittest.TestCase):
             start.assert_not_called()
         self.assertEqual(runner.read_state(paths)["reason"], "recovery_limit")
 
+    def test_clean_stop_and_next_login_do_not_exhaust_crash_recovery(self):
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted):
+                paths, _selected = prepared(self)
+                session = MagicMock()
+                session.wait.return_value = 0
+                if interrupted:
+                    session.wait.side_effect = KeyboardInterrupt
+                with (
+                    patch.object(runner.time, "time", return_value=1000.0),
+                    patch.object(runner, "start_web_shell", return_value=session) as start,
+                ):
+                    for _ in range(runner.START_LIMIT + 1):
+                        self.assertEqual(runner.run(paths), 0)
+                    self.assertEqual(start.call_count, runner.START_LIMIT + 1)
+                self.assertEqual(runner.read_state(paths)["state"], "stopped")
+                self.assertEqual(runner.read_state(paths)["attempts"], [])
+
+    def test_uncertain_stop_keeps_retry_history_and_blocks_next_login(self):
+        paths, _selected = prepared(self)
+        session = MagicMock()
+        session.wait.side_effect = KeyboardInterrupt
+        session.__exit__.side_effect = RuntimeError("fixture unsettled child")
+        with patch.object(runner, "start_web_shell", return_value=session) as start:
+            self.assertEqual(runner.run(paths), 0)
+            state = runner.read_state(paths)
+            self.assertEqual(state["state"], "needs_attention")
+            self.assertEqual(len(state["attempts"]), 1)
+            self.assertEqual(runner.run(paths), 0)
+            self.assertEqual(runner.read_state(paths), state)
+        start.assert_called_once()
+
     def test_startup_exception_is_retained_without_private_exception_text(self):
         paths, _selected = prepared(self)
         with patch.object(

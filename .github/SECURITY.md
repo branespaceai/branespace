@@ -301,6 +301,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Known failures and exhausted recovery stop for explicit attention. Registration,
   retry accounting and bounded status are private local operational files, never
   credentials or canonical domain truth. Removing the service retains user data.
+  A completed supervisor stop clears only the outer crash-attempt history after
+  child settlement. Abrupt process loss retains that history; startup/cleanup
+  failures and exhausted child recovery still require explicit attention.
   Linux registration owns one empty, private per-unit `10-timeout-abort.conf`
   mask so Fedora's global abort-on-stop-timeout override cannot replace the
   unit's explicit terminate policy. It adds no command or setting and changes no
