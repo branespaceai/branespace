@@ -19,7 +19,7 @@ public class InertGate {
     public static int Main() {
         Console.WriteLine("ready");
         Console.Out.Flush();
-        return Console.ReadLine() == "stop" ? 0 : 91;
+        return Console.OpenStandardInput().ReadByte() == 1 ? 0 : 91;
     }
 }
 '@, $utf8)
@@ -51,10 +51,11 @@ function Ready($child) {
     }
 }
 function StopFixture($child) {
-    $child.StandardInput.WriteLine('stop')
-    $child.StandardInput.Flush()
+    # A byte protocol avoids PowerShell/.NET stdin encoding preambles.
+    $child.StandardInput.BaseStream.WriteByte(1)
+    $child.StandardInput.BaseStream.Flush()
     if (-not $child.WaitForExit(10000) -or $child.ExitCode -ne 0) {
-        throw 'Inert fixture did not exit cleanly.'
+        throw ("Inert fixture did not exit cleanly; exited={0}, code={1}." -f $child.HasExited, $(if ($child.HasExited) { $child.ExitCode } else { 'pending' }))
     }
     $child.Dispose()
 }
