@@ -14247,3 +14247,80 @@ Mac transaction cases. Homebrew's lifecycle-hook integration and final Mac file
 removal remain unfinished. The earlier owner sudo checkout is unchanged. Scoped
 Ruff, formatting, structural and diff checks passed; no exhaustive suite, release
 qualification, source repin, final artifact build or public deployment was run.
+
+### R&D checkpoint — bounded Homebrew compatibility proposal (2026-10-20)
+
+Current upstream Homebrew was inspected at
+`41f40decfa0789cff312806606757300bb8bd1c3` in a separate disposable checkout.
+The installed `/opt/homebrew` was not changed. Actual commands with inert vendor
+scripts confirmed that an ordinary cask still invokes the old uninstall script
+before the replacement installer. That ordering prevents the approved vendor
+installer from checking and settling the old installation itself.
+
+The retained experiment is
+`tools/web_shell/homebrew/lifecycle-proposal.patch`. It adds only a proposed
+boolean `run_on_upgrade:` option for `script:` and `early_script:`. Default
+behavior remains unchanged; `false` skips that script during upgrade/reinstall,
+without changing explicit removal, `must_succeed` or other uninstall directives.
+The patch includes focused Ruby tests and a cookbook update. It is **not** an
+adopted Branespace dependency, a modification of installed Homebrew, an upstream
+submission or a supported distribution path. A public feature-request draft is
+retained in `tools/web_shell/homebrew/upstream-request.md`; posting outside the
+owner's private organization requires separate permission.
+
+The current ordinary JSON-receipt path differs from the earlier deprecated Ruby
+flight experiment. It preserves the vendor removal handler after a refused
+uninstall even when individual-cask trust is removed. A tentative trust change
+was therefore removed from the proposal. JSON rollback also retains the old
+receipt without replaying the old installer. The earlier legacy-flight failure
+observations remain historical evidence, not claims about this JSON path.
+
+With the narrowed patch, the real Homebrew command rehearsal observed:
+
+- a busy upgrade refused before changing the old application;
+- idle upgrade and same-version reinstall preserved the old installation until
+  the vendor installer ran;
+- repeated refused removal, including `--force`, retained the vendor handler and
+  left the application intact; the later explicit retry completed removal;
+- an installer that changed its inert payload then reported an uncertain outcome
+  retained the old receipt; subsequent upgrade/removal reached its pending guard
+  and produced no further effects;
+- after an explicit **simulated** owner repair, reinstall recorded the already
+  current version without repeating the fixture replacement, and removal worked.
+
+This is package-manager ordering and receipt evidence using synthetic files.
+It does not exercise native Core settlement, selected-database maintenance,
+root-to-user handoff or real recovery. Those implementations require their own
+remaining integrated checks.
+
+Focused commands, with `$PY` as above:
+
+```sh
+$PY -B -m tools.web_shell.homebrew.proposal \
+  --workspace /private/tmp/branespace-homebrew-proposal-20261020-c \
+  --homebrew-source /private/tmp/branespace-brew-baseline-20261020 \
+  --patch tools/web_shell/homebrew/lifecycle-proposal.patch
+$PY -B -m unittest -v tools.web_shell.homebrew.test_rehearse
+```
+
+The final rehearsal captured eight observations and removed its private manager
+copy/cache after preserving logs and receipts. Its patch SHA-256 was
+`2cb01ded5dc98a889dd32cfdaed2d59b952df061b65df8832b7f9d9ad6e1f1f0`.
+An initial assertion expected the legacy Ruby rollback to rerun the old installer;
+the actual JSON trace disproved that expectation. The revised assertions preserve
+that difference rather than changing product behavior to match the old test.
+The three process-supervision checks passed in 0.612 seconds with native process
+controls available. An earlier sandboxed run timed out before its inert shell
+printed readiness; no production timeout or guard was changed for that result.
+
+In the disposable Homebrew development checkout, the exact new failing examples
+were observed before the change. `./bin/brew lgtm` then passed global type checking,
+style and the two affected RSpec files, including twelve new lifecycle-option
+cases. The Homebrew documentation site's full build/link checks and online test
+gate were not run; its separately installed Ruby/xz/Vale toolchain is absent.
+This prototype is not an upstream-ready PR. Scoped Branespace Ruff, format,
+structure and diff checks cover the added observer. No release qualification,
+benchmark, repin, final artifact build or public publication was performed.
+The retained patch is checked with `git apply --check --whitespace=error` against
+the clean upstream checkout. The outer diff whitespace check excludes this one
+patch artifact because unified diff uses a single space for blank context lines.

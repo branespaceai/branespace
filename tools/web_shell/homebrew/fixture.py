@@ -12,12 +12,20 @@ def ruby_string(value: str) -> str:
 
 def publish(root: Path, case: str, generation: int, *, profile: str) -> str:
     """Write one local tap recipe and a synthetic, non-executable app payload."""
-    if case not in {"plain", "custom", "bridge", "trusted", "uncertain"} or generation not in {
+    if case not in {
+        "plain",
+        "custom",
+        "bridge",
+        "trusted",
+        "uncertain",
+        "proposal",
+        "proposal-uncertain",
+    } or generation not in {
         1,
         2,
     }:
         raise ValueError("Unsupported inert fixture")
-    if profile not in {"plain", "custom", "bridge"}:
+    if profile not in {"plain", "custom", "bridge", "proposal"}:
         raise ValueError("Unsupported fixture profile")
     token = "branespace-lifecycle-rnd-" + case
     control = root / "control" / case
@@ -77,6 +85,11 @@ esac
     end
   end
   artifacts.add(adapter.new(@cask, script: {executable: "vendor.sh", args: ["install"]}))
+"""
+    elif profile == "proposal":
+        artifacts = """
+  installer script: {executable: "vendor.sh", args: ["install"]}
+  uninstall script: {executable: "vendor.sh", args: ["remove"], must_succeed: true, run_on_upgrade: false}
 """
     else:
         artifacts = """
