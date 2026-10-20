@@ -460,8 +460,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   throughout replacement. APT removal uses the same ordinary-account retirement
   and fresh empty-inventory/native file guard as DNF. Before contacting private
   owners, the bridge retains its native callback executable in a fixed root-private
-  directory under `/run`; dpkg will remove the installed hook. The success callback
-  prefers the installed update hook while it exists, so a leftover removal callback
+  directory under `/usr/libexec/<package>-apt-retirement`; dpkg will remove the
+  installed hook. Executability is checked before private owner retirement. The
+  transient socket stays under `/run`, which may be mounted `noexec`. The success
+  callback prefers the installed update hook while it exists, so a leftover removal callback
   cannot hide update completion. After removal it uses the retained callback,
   admitted only by the original live APT manager. Completion requires native dpkg
   absence or the exact removed package's configuration-only state, absent fixed

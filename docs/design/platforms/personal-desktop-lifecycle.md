@@ -13532,3 +13532,67 @@ the application/hook is gone. Repair of partially installed or damaged packages,
 running-service/reboot workflows and the remaining integrated platform rehearsals
 are not qualified by them. No compatibility lock, release artifact, live home or
 public deployment changed. The five-part goal remains active in R&D.
+
+### R&D checkpoint: live systemd service through APT update and removal, 2026-10-20
+
+The integrated Debian rehearsal now uses an actual systemd user manager, one
+ordinary account, the native launcher, live Core/Shell processes, selected SQLite
+and installed APT hooks. A disposable signed local repository supplies version 2.
+The update replaces package files, settles the original Core/Shell children and
+starts new children while retaining the supervisor, control socket, browser
+origin and installation identity. HTTP status returns 200 afterward. A subsequent
+ordinary systemd stop/start launches the updated installation at that same origin.
+Native APT removal of the running idle installation then retires startup and
+settles every observed process. The original database identity, a seeded canonical
+event and a physical file remain readable under the ordinary account. There is no
+remaining package-removal hold.
+
+This found and corrected a real integration defect: the removal callback was
+retained under `/run`, which this systemd container mounts `noexec`. Dpkg removed
+the application successfully, but APT could not execute the final callback. Its
+exact native bytes now remain in the root-private
+`/usr/libexec/<package>-apt-retirement/post` instead; the transient socket stays
+under `/run`. The callback must be executable before any owner retirement begins.
+Existing identity, permissions, live-manager and exact-completion checks remain.
+The native stager and package configuration agree on the new fixed path.
+
+The repeatable source scenario is
+`tests/system/package_managers/rehearse_apt_service.py`, with its explicit
+release/source probe alongside it. It refuses execution outside an explicitly
+enabled disposable Linux container. The runner uses Debian 13, Python 3.14,
+systemd as PID 1, UID 10001's actual user manager, an isolated writable cgroup
+namespace, native proc inspection, no external network and no host mounts or
+credentials. It asserts `noexec` on `/run`. In that prepared environment:
+
+```text
+BRANESPACE_DISPOSABLE_PACKAGE_TEST=1 \
+BRANESPACE_DISPOSABLE_SYSTEMD_PACKAGE_TEST=1 \
+/usr/local/bin/python3.14 -I -B /core/tests/system/package_managers/rehearse_apt_service.py
+```
+
+The exact host invocation was
+`python3 /private/tmp/brane-apt-running-service-20261020/run.py 14`.
+Its passing report is `14-result.json` in that directory; the earlier removal
+failure remains in `13-result.json` and `attempt-13.log`. All owned containers
+and services were removed afterward. Three focused native APT regressions also
+passed with AddressSanitizer and UndefinedBehaviorSanitizer: a foreign callback
+cannot complete the live hold, unsafe retained callback files prevent retirement,
+and a stale callback cannot hide update completion. Their exact invocation was:
+
+```text
+python3 /private/tmp/branespace-apt-authentication-20261020/run.py \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_foreign_removal_callback_cannot_release_the_live_hold \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_unsafe_retained_callback_is_refused_before_any_retirement \
+  tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_stale_removal_callback_does_not_hide_successful_update
+```
+
+Those three checks passed in 34.955 seconds. The two focused architecture checks
+from the preceding checkpoint passed again, as did Ruff, formatting, affected
+structural checks and diff validation. No exhaustive suite ran.
+
+Application release admission, initial-pairing completion and the source runtime
+remain explicit fixture seams. This demonstrates the composed service/package
+lifecycle; it does not qualify a distributed release, browser pairing, actual
+login/reboot, multi-account live-service operation or the other package managers.
+Those integrated workflows and release qualification remain open. No live home,
+compatibility lock, canonical release artifact or public deployment changed.

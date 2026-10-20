@@ -65,7 +65,7 @@ def configuration(package_name: str) -> str:
     if package_name not in {"branespace-rd", "branespace"}:
         raise ReleaseValidationError("Unsupported native APT package identity")
     command = f"/usr/libexec/{package_name}-apt"
-    retirement = f"/run/{package_name}-apt-retirement/control/post"
+    retirement = f"/usr/libexec/{package_name}-apt-retirement/post"
     return (
         f'DPkg::Pre-Install-Pkgs {{ "{command} pre"; }};\n'
         f'DPkg::Tools::Options::{command}::Version "3";\n'

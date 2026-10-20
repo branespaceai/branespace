@@ -106,6 +106,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
                 apt_build.CONFIGURATION,
                 Path("/var/lib/branespace-rd"),
                 Path("/run/branespace-rd-apt-retirement"),
+                Path("/usr/libexec/branespace-rd-apt-retirement"),
             ]:
                 if path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path)
@@ -353,7 +354,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         }
         self.prepare_transaction()
         pause.touch()
-        callback = Path("/run/branespace-rd-apt-retirement/control/post")
+        callback = Path("/usr/libexec/branespace-rd-apt-retirement/post")
         with self.log.open("ab") as output:
             process = subprocess.Popen(
                 [*self.apt, "remove", "branespace-rd"],
@@ -426,9 +427,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
     def test_unsafe_retained_callback_is_refused_before_any_retirement(self):
         self.prepare_transaction()
         before = {path.name: path.read_bytes() for path in self.registry.iterdir()}
-        workspace = Path("/run/branespace-rd-apt-retirement")
-        workspace.mkdir(mode=0o700)
-        control = workspace / "control"
+        control = Path("/usr/libexec/branespace-rd-apt-retirement")
         control.mkdir(mode=0o700)
         callback = control / "post"
         source = self.workspace / "callback-target"
@@ -488,9 +487,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
 
     def test_stale_removal_callback_does_not_hide_successful_update(self):
         self.prepare_transaction()
-        workspace = Path("/run/branespace-rd-apt-retirement")
-        workspace.mkdir(mode=0o700)
-        control = workspace / "control"
+        control = Path("/usr/libexec/branespace-rd-apt-retirement")
         control.mkdir(mode=0o700)
         callback = control / "post"
         shutil.copyfile(self.installed_hook, callback)

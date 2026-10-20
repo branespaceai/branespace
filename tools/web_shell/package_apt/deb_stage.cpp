@@ -230,7 +230,7 @@ void coordinates(const DebStageRequest &request) {
 std::string hook_configuration(const std::string &name) {
     require(name == "branespace" || name == "branespace-rd", "Unsupported APT package identity");
     const auto command = "/usr/libexec/" + name + "-apt";
-    const auto retirement = "/run/" + name + "-apt-retirement/control/post";
+    const auto retirement = "/usr/libexec/" + name + "-apt-retirement/post";
     return "DPkg::Pre-Install-Pkgs { \"" + command + " pre\"; };\n" +
         "DPkg::Tools::Options::" + command + "::Version \"3\";\n" +
         "DPkg::Tools::Options::" + command + "::InfoFD \"0\";\n" +

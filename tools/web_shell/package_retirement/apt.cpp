@@ -9,6 +9,12 @@ namespace branespace::package_apt {
 namespace {
 using namespace package_linux::stage_io;
 
+fs::path callback_directory(const fs::path &application) {
+    // /run may be noexec. Retain code beside the installed native hook while
+    // the live manager's control socket remains in its transient /run workspace.
+    return fs::path("/usr/libexec") / (application.filename().string() + "-apt-retirement");
+}
+
 void private_directory(const fs::path &path) {
     require(path.is_absolute() && path.lexically_normal() == path && fs::canonical(path.parent_path()) == path.parent_path(),
         "APT removal workspace ancestry is not canonical");
@@ -93,6 +99,7 @@ void RemovalSession::prepare_directory(const fs::path &application) {
     const auto workspace = control_target(application).parent_path();
     private_directory(workspace);
     private_directory(workspace / "control");
+    private_directory(callback_directory(application));
 }
 
 RemovalSession::RemovalSession(const fs::path &app, const RemovedPackage &selected, const std::string &operation)
@@ -102,10 +109,12 @@ RemovalSession::RemovalSession(const fs::path &app, const RemovedPackage &select
         (package.architecture == "arm64" || package.architecture == "amd64") && text(package.version, 256),
         "APT removal package coordinates are invalid");
     try {
-        directory = open((control_target(application).parent_path() / "control").c_str(),
+        directory = open(callback_directory(application).c_str(),
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        require(directory >= 3, "APT removal control directory is unavailable");
+        require(directory >= 3, "APT removal callback directory is unavailable");
         callback = capture_callback(directory, operation);
+        require(!faccessat(directory, "post", X_OK, AT_EACCESS),
+            "APT removal callback cannot execute on its retained filesystem");
         require(branespace_removal_retain(application.c_str()),
             "APT removal could not retain its native recovery command");
         // Establish the callback before disrupting any private consumer.
