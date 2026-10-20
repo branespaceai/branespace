@@ -278,6 +278,7 @@ jobs:
         run: >-
           python -B -m unittest -v
           tests.unit.release.web_shell_delivery.test_macos_package
+          tests.unit.release.web_shell_delivery.test_macos_delivery.MacOSInstallerCommandTests
 
       - name: Exercise disposable root-to-user install, update, cancellation and repair
         # Real native file replacement and ordinary-user handoff under /private/tmp.

@@ -164,7 +164,7 @@ def render_package_bootstrap(
         block,
         action=action,
         verification=verification,
-        mode_help="Verified Homebrew vendor installation requires macOS administrator authorization.",
+        mode_help="Verified package installation requires macOS administrator authorization.",
     )
 
 
@@ -176,6 +176,11 @@ def main() -> int:
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--image-url", required=True)
     parser.add_argument("--team-id", required=True)
+    parser.add_argument(
+        "--package-helper",
+        type=Path,
+        help="Render shared-package installation using BranespaceCLI from the exact signed app",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -185,11 +190,16 @@ def main() -> int:
             expected_digest=args.expected_compatibility_sha256,
             bundle_build=args.bundle_build,
         )
-        script = render_installer(
-            release=release,
-            image=args.image,
-            image_url=args.image_url,
-            team_id=args.team_id,
+        inputs = {
+            "release": release,
+            "image": args.image,
+            "image_url": args.image_url,
+            "team_id": args.team_id,
+        }
+        script = (
+            render_package_bootstrap(**inputs, helper=args.package_helper)
+            if args.package_helper is not None
+            else render_installer(**inputs)
         )
         with args.output.open("x") as stream:
             stream.write(script)

@@ -307,3 +307,95 @@ class MacOSInstallerTests(unittest.TestCase):
             ["/bin/bash", "-n"], input=self.render().encode(), capture_output=True
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class MacOSInstallerCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        record, lock, self.digest = coordinates()
+        self.release = self.root / "release"
+        self.release.mkdir()
+        (self.release / "shell-compatibility.json").write_bytes(record)
+        (self.release / "compatibility-lock.json").write_bytes(lock)
+        self.image = self.root / "final notarized image.dmg"
+        self.image.write_bytes(b"inert final-image fixture")
+        self.helper = self.root / "BranespaceCLI"
+        self.helper.write_bytes(b"inert independently signed helper fixture")
+        self.output = self.root / "install.sh"
+        self.tool = (
+            Path(__file__).resolve().parents[4] / "tools/web_shell/delivery/macos_installer.py"
+        )
+
+    def command(self, *extra):
+        return subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(self.tool),
+                "--release",
+                str(self.release),
+                "--expected-compatibility-sha256",
+                self.digest,
+                "--bundle-build",
+                "17",
+                "--image",
+                str(self.image),
+                "--image-url",
+                "https://example.invalid/downloads/0.1.0rc1/macos-27.0.1/arm64/17/Branespace.dmg",
+                "--team-id",
+                "A1B2C3D4E5",
+                "--output",
+                str(self.output),
+                *extra,
+            ],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_package_option_renders_exact_final_image_and_native_helper_pins(self):
+        result = self.command("--package-helper", str(self.helper))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = self.output.read_text()
+        self.assertIn(
+            "readonly IMAGE_SHA256=" + hashlib.sha256(self.image.read_bytes()).hexdigest(), body
+        )
+        self.assertIn(
+            "readonly HELPER_SHA256=" + hashlib.sha256(self.helper.read_bytes()).hexdigest(), body
+        )
+        self.assertIn("package-apply", body)
+        self.assertIn("macOS administrator authorization", body)
+        self.assertNotIn("/usr/bin/open -n -W", body)
+        self.assertNotIn("# ROOT_RELEASE_PINS", body)
+        syntax = subprocess.run(
+            ["/bin/bash", "-n", str(self.output)], capture_output=True, text=True, timeout=5
+        )
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        self.assertEqual(self.helper.read_bytes(), b"inert independently signed helper fixture")
+
+    def test_omitting_package_option_preserves_interactive_installer_mode(self):
+        result = self.command()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = self.output.read_text()
+        self.assertIn("/usr/bin/open -n -W", body)
+        self.assertNotIn("readonly HELPER_SHA256=", body)
+
+    def test_missing_or_linked_helper_creates_no_script(self):
+        linked = self.root / "linked-helper"
+        linked.symlink_to(self.helper)
+        for helper in (self.root / "missing-helper", linked):
+            with self.subTest(helper=helper):
+                self.assertNotEqual(self.command("--package-helper", str(helper)).returncode, 0)
+                self.assertFalse(self.output.exists())
+
+    def test_existing_script_is_preserved(self):
+        self.output.write_bytes(b"existing operator input")
+        self.assertNotEqual(self.command("--package-helper", str(self.helper)).returncode, 0)
+        self.assertEqual(self.output.read_bytes(), b"existing operator input")
+
+    def test_changed_compatibility_record_cannot_render_package_script(self):
+        with (self.release / "shell-compatibility.json").open("ab") as stream:
+            stream.write(b" ")
+        self.assertNotEqual(self.command("--package-helper", str(self.helper)).returncode, 0)
+        self.assertFalse(self.output.exists())
