@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -94,6 +95,24 @@ class LinuxPackagePreparationTests(unittest.TestCase):
                 }
             ).encode(),
         )
+
+    def select_native_architecture(self):
+        machine = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[platform.machine()]
+        architecture = "arm64" if machine == "aarch64" else "x86_64"
+        envelope = self.record["envelope"]
+        envelope["operating_system"]["architecture"] = machine
+        envelope["runtime"]["architecture"] = machine
+        envelope["support_profile"]["architecture"] = architecture
+        lock = json.loads((self.app / "release/compatibility-lock.json").read_bytes())
+        lock["qualified_host"]["architecture"] = machine
+        raw = json.dumps(lock).encode()
+        self.write("release/compatibility-lock.json", raw)
+        self.record["core"]["compatibility_lock_sha256"] = (
+            "sha256:" + hashlib.sha256(raw).hexdigest()
+        )
+        self.write_record()
+        self.original = inventory(self.app)
+        self.digest = inventory_digest(self.original)
 
     def prepare(self):
         with patch.object(package.sys, "platform", "linux"):
@@ -238,6 +257,12 @@ class LinuxPackagePreparationTests(unittest.TestCase):
                     package.coordinates(self.app, package_name="branespace", package_revision=1)
 
     def test_dependency_labels_follow_the_selected_profile(self):
+        for machine, expected in (("x86_64", "amd64"), ("aarch64", "arm64")):
+            with patch.object(platform, "machine", return_value=machine):
+                self.select_native_architecture()
+            self.assertIn(
+                f"Architecture: {expected}\n", package.deb_control(package.coordinates(self.app))
+            )
         facts = package.coordinates(self.app)
         self.assertIn("glibc >= 2.41, systemd >= 257", package.rpm_spec(facts))
         self.assertIn("libc6 (>= 2.41), systemd (>= 257)", package.deb_control(facts))
@@ -291,6 +316,7 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         "explicit disposable unprivileged native DEB build only",
     )
     def test_native_deb_includes_exact_hook_and_dependencies(self):
+        self.select_native_architecture()
         for package_name, revision in (("branespace-rd", None), ("branespace", 2)):
             with self.subTest(package=package_name):
                 self._native_deb_package(package_name, revision)
@@ -353,6 +379,7 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         "explicit disposable unprivileged native RPM build only",
     )
     def test_native_rpm_includes_exact_installed_dnf_hook(self):
+        self.select_native_architecture()
         for package_name, revision in (("branespace-rd", None), ("branespace", 2)):
             with self.subTest(package=package_name):
                 self._native_rpm_package(package_name, revision)
@@ -454,7 +481,15 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         )
         if package_format == "deb":
             self.assertEqual(packaged["sha256"], arguments["expected_package_sha256"])
-            index = workspace / "public/staging/apt/arm64/dists/staging/main/binary-arm64/Packages"
+            architecture = result["architecture"]
+            native_architecture = "arm64" if architecture == "arm64" else "amd64"
+            index = (
+                workspace
+                / "public/staging/apt"
+                / architecture
+                / "dists/staging/main"
+                / f"binary-{native_architecture}/Packages"
+            )
             self.assertIn(
                 f"Package: branespace\nVersion: {identity.deb_version}\n", index.read_text()
             )

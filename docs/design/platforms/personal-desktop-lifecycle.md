@@ -15944,3 +15944,19 @@ All 50 focused Web delivery cases passed in 1.309 seconds. The scripts were not
 executed and nothing was uploaded. The Web deployment runbook gives the commands.
 Supported Homebrew upgrade integration, the proposed Windows distribution
 boundary and full release qualification remain separate outstanding work.
+
+
+Hosted follow-up: Core run `39477079034` exposed an ARM64 assumption in the
+opt-in archive fixture on GitHub's x64 Linux workers. Both native verifiers
+correctly rejected the mismatched ELF header; the failure logs are retained at
+`/private/tmp/brane-linux-coordinate-{apt,dnf}-ci-39477079034.log`. The fixture
+now derives its synthetic application architecture from the actual build host,
+updates the internally bound metadata/digest and checks the corresponding APT
+index path. Both architecture variants pass focused metadata checks; the same
+51 local Linux cases still pass (four native/platform skips). Product runtime
+admission and archive validation were not weakened.
+
+Web delivery source `02dee1cf9439e8935dc841531bd397ce6e926c4b` passed all 50 hosted
+delivery cases in 4.127 seconds in run `39477121034`. Its complete application
+job and the corrected Core CI run must be checked separately before claiming
+full workflow success.
