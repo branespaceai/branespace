@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx2
 from authlib.integrations.httpx_client import OAuth2Client
 
-from branespace.app.runtime.custody.application import application_child
+from branespace.app.runtime.custody.application import application_child_process
 from branespace.app.runtime.desktop.tls import bundled_tls_environment, client_ca_file
 from branespace.app.runtime.managed import issuer_worker
 from branespace.app.services.governance.managed_access.config import (
@@ -83,15 +83,16 @@ class BoundedHttpsTransport(httpx2.BaseTransport):
             with self._lock:
                 if self._closed or self._process is not None:
                     raise ManagedHttpsError("Managed HTTPS transport is unavailable.")
-                process = subprocess.Popen(
-                    [sys.executable, "-I", str(ISSUER_WORKER_PATH)],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    **application_child(bundled_tls_environment()),
-                    close_fds=True,
-                )
-                self._process = process
+                with application_child_process(bundled_tls_environment()) as custody:
+                    process = subprocess.Popen(
+                        [sys.executable, "-I", str(ISSUER_WORKER_PATH)],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        **custody,
+                        close_fds=True,
+                    )
+                    self._process = process
             with self._lock:
                 self._dispatched = True
             output, _ = process.communicate(

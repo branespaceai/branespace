@@ -47,6 +47,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
         !regular_file(python) || !regular_file(script)) goto done;
     int custody = branespace_windows_application_lease(application, &lease);
     if (custody != BRANESPACE_LEASE_OK) { result = (DWORD)custody; goto done; }
+    if (!branespace_windows_application_environment(lease)) goto done;
 
     job = CreateJobObjectW(NULL, NULL);
     if (!job) goto done;

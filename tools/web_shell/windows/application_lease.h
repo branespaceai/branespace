@@ -11,4 +11,5 @@
 #define BRANESPACE_LEASE_INVALID 71
 #define BRANESPACE_LEASE_PENDING 75
 int branespace_windows_application_lease(const wchar_t *application, HANDLE *lease);
+int branespace_windows_application_environment(HANDLE lease);
 #endif

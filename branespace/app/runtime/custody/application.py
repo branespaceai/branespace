@@ -1,4 +1,4 @@
-"""Keep a native macOS/Linux application lease in explicitly spawned children.
+"""Keep a native application lease in explicitly spawned children.
 
 This descriptor is operational custody, not release authentication or authority
 for data, effects, installation or storage maintenance. It never enters a plugin
@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import sys
+from contextlib import contextmanager
 
 LEASE_ENV = "BRANESPACE_APPLICATION_LEASE"
 _IDENTITY = re.compile(r"([0-9]{1,10}):([0-9]{1,20}):([0-9]{1,20})\Z", re.ASCII)
@@ -68,3 +69,144 @@ def application_child(environment: dict[str, str], *, descriptors: tuple[int, ..
         "env": child_environment,
         "pass_fds": tuple(dict.fromkeys((*descriptors, descriptor))),
     }
+
+
+WINDOWS_LEASE_ENV = "BRANESPACE_WINDOWS_APPLICATION_LEASE"
+_WINDOWS_IDENTITY = re.compile(r"([0-9]{1,19}):([0-9]{1,10}):([0-9]{1,20})\Z", re.ASCII)
+
+
+class _WindowsLeaseApi:
+    """Reassert custody over an inherited file object; never open its pathname."""
+
+    def __init__(self):
+        import ctypes as c
+
+        if sys.platform != "win32" or c.sizeof(c.c_void_p) != 8:
+            raise ApplicationCustodyError("The native application lease is unavailable.")
+
+        class Information(c.Structure):
+            _fields_ = [
+                ("attributes", c.c_uint32),
+                ("times", c.c_uint32 * 6),
+                ("volume", c.c_uint32),
+                ("size_high", c.c_uint32),
+                ("size_low", c.c_uint32),
+                ("links", c.c_uint32),
+                ("index_high", c.c_uint32),
+                ("index_low", c.c_uint32),
+            ]
+
+        self.c, self.Information = c, Information
+        kernel = c.WinDLL("kernel32", use_last_error=True)
+        for alias, name, arguments, result in (
+            ("info", "GetFileInformationByHandle", [c.c_void_p, c.POINTER(Information)], c.c_int),
+            ("kind", "GetFileType", [c.c_void_p], c.c_uint32),
+            ("reopen", "ReOpenFile", [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint32], c.c_void_p),
+            ("close", "CloseHandle", [c.c_void_p], c.c_int),
+            (
+                "name",
+                "GetFinalPathNameByHandleW",
+                [c.c_void_p, c.c_wchar_p, c.c_uint32, c.c_uint32],
+                c.c_uint32,
+            ),
+            (
+                "read",
+                "ReadFile",
+                [c.c_void_p, c.c_void_p, c.c_uint32, c.POINTER(c.c_uint32), c.c_void_p],
+                c.c_int,
+            ),
+        ):
+            function = getattr(kernel, name)
+            function.argtypes, function.restype = arguments, result
+            setattr(self, alias, function)
+
+    def require_identity(self, handle, volume, index):
+        info = self.Information()
+        if (
+            self.kind(handle) != 1
+            or not self.info(handle, self.c.byref(info))
+            or info.attributes & (0x10 | 0x400)
+            or info.links != 1
+            or (info.volume, (info.index_high << 32) | info.index_low) != (volume, index)
+        ):
+            raise ApplicationCustodyError("The native application lease is unavailable.")
+        name = self.c.create_unicode_buffer(32768)
+        size = self.name(handle, name, len(name), 0)
+        if (
+            not 0 < size < len(name)
+            or not name.value.startswith("\\\\?\\")
+            or name.value.count(":") != 1
+        ):
+            raise ApplicationCustodyError("The native application lease is unavailable.")
+
+    def acquire(self, handle, volume, index):
+        self.require_identity(handle, volume, index)
+        # Native launchers pass this handle only to their direct child. Remove
+        # its inheritance flag before subsequent explicit process creation.
+        os.set_handle_inheritable(handle, False)
+        owned = self.reopen(handle, 0x80000000, 1, 0x00200000)
+        if owned in (None, self.c.c_void_p(-1).value):
+            raise ApplicationCustodyError("The native application lease is unavailable.")
+        try:
+            self.require_identity(owned, volume, index)
+            magic, count = self.c.create_string_buffer(2), self.c.c_uint32()
+            if (
+                not self.read(owned, magic, 2, self.c.byref(count), None)
+                or count.value != 2
+                or magic.raw != b"MZ"
+            ):
+                raise ApplicationCustodyError("The native application lease is unavailable.")
+            os.set_handle_inheritable(owned, True)
+            return owned
+        except BaseException:
+            self.close(owned)
+            raise
+
+
+@contextmanager
+def windows_application_child(environment: dict[str, str]):
+    """One short-lived explicit inheritable handle; the child owns its copy.
+
+    This is operational custody, not an authentication token. It never enters a
+    plugin request. The caller must retain its process receipt before exiting
+    this context, including when closing the local handle fails.
+    """
+    child = {
+        key: value
+        for key, value in environment.items()
+        if key.upper() not in {LEASE_ENV, WINDOWS_LEASE_ENV}
+    }
+    identity = os.environ.get(WINDOWS_LEASE_ENV)
+    if identity is None:
+        yield child, ()
+        return
+    match = _WINDOWS_IDENTITY.fullmatch(identity)
+    if match is None:
+        raise ApplicationCustodyError("The native application lease is unavailable.")
+    handle, volume, index = map(int, match.groups())
+    if not (3 < handle < 2**63 and volume < 2**32 and 0 < index < 2**64):
+        raise ApplicationCustodyError("The native application lease is unavailable.")
+    api = _WindowsLeaseApi()
+    owned = api.acquire(handle, volume, index)
+    try:
+        child[WINDOWS_LEASE_ENV] = f"{owned}:{volume}:{index}"
+        yield child, (owned,)
+    finally:
+        if not api.close(owned):
+            raise ApplicationCustodyError("The native application lease could not be released.")
+
+
+@contextmanager
+def application_child_process(environment: dict[str, str]):
+    """Popen options for a child without additional inherited role handles."""
+    if sys.platform != "win32":
+        yield application_child(environment)
+        return
+    import subprocess
+
+    with windows_application_child(environment) as (child, handles):
+        yield {
+            "env": child,
+            "startupinfo": subprocess.STARTUPINFO(lpAttributeList={"handle_list": handles}),
+            "creationflags": subprocess.CREATE_NO_WINDOW,
+        }

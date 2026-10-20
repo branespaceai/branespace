@@ -201,6 +201,7 @@ class WindowsQuietLauncherNativeTests(unittest.TestCase):
         facts = self.facts(self.report)
         self.assertTrue(facts["arguments_exact"])
         self.assertTrue(facts["in_job"])
+        self.assertTrue(facts["application_lease"])
         self.assertFalse(facts["console_attached"])
         self.assertFalse(facts["stdout_console"])
         self.assertIsNone(process.poll())

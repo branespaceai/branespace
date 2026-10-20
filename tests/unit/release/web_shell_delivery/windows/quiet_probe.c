@@ -5,17 +5,29 @@
 #include <wchar.h>
 #include "arguments.h"
 
+static int inherited_lease(void) {
+    wchar_t text[128], trailing;
+    unsigned long long handle, index;
+    unsigned long volume;
+    DWORD size = GetEnvironmentVariableW(L"BRANESPACE_WINDOWS_APPLICATION_LEASE", text, 128);
+    if (!size || size >= 128 || swscanf(text, L"%llu:%lu:%llu%c", &handle, &volume, &index, &trailing) != 3) return 0;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle((HANDLE)(ULONG_PTR)handle, &info)) return 0;
+    return info.dwVolumeSerialNumber == volume &&
+        (((unsigned long long)info.nFileIndexHigh << 32) | info.nFileIndexLow) == index;
+}
+
 static int record(const wchar_t *path, int exact) {
     BOOL in_job = FALSE;
     DWORD mode = 0;
     if (!IsProcessInJob(GetCurrentProcess(), NULL, &in_job)) return 0;
     char value[512];
     int count = snprintf(value, sizeof(value),
-        "{\"pid\":%lu,\"arguments_exact\":%s,\"console_attached\":%s,\"stdout_console\":%s,\"in_job\":%s}\n",
+        "{\"pid\":%lu,\"arguments_exact\":%s,\"console_attached\":%s,\"stdout_console\":%s,\"in_job\":%s,\"application_lease\":%s}\n",
         GetCurrentProcessId(), exact ? "true" : "false",
         GetConsoleWindow() ? "true" : "false",
         GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode) ? "true" : "false",
-        in_job ? "true" : "false");
+        in_job ? "true" : "false", inherited_lease() ? "true" : "false");
     if (count <= 0 || (size_t)count >= sizeof(value)) return 0;
     HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) return 0;

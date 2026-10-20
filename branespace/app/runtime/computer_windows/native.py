@@ -12,6 +12,8 @@ import subprocess
 import sys
 from contextlib import contextmanager
 
+from branespace.app.runtime.custody.application import windows_application_child
+
 DWORD = c.c_uint32
 BOOL = c.c_int32
 HANDLE = c.c_void_p
@@ -138,9 +140,7 @@ class WindowsProcessApi:
                 raise RuntimeError(_FAILURE)
             values[name] = value.value
         values["WINDIR"] = values["SystemRoot"]
-        return c.create_unicode_buffer(
-            "\0".join(f"{k}={v}" for k, v in sorted(values.items())) + "\0\0"
-        )
+        return values
 
     @contextmanager
     def attributes(self, sockets, job):
@@ -153,7 +153,7 @@ class WindowsProcessApi:
         if not self.init_attributes(buffer, 2, 0, c.byref(size)):
             raise RuntimeError(_FAILURE)
         try:
-            handles, jobs = (HANDLE * 2)(*sockets), (HANDLE * 1)(job)
+            handles, jobs = (HANDLE * len(sockets))(*sockets), (HANDLE * 1)(job)
             for key, value in ((0x20002, handles), (0x2000D, jobs)):
                 if not self.update_attributes(buffer, 0, key, value, c.sizeof(value), None, None):
                     raise RuntimeError(_FAILURE)
@@ -225,7 +225,6 @@ def create_worker(arguments, *, inherited_sockets, before_create):
         limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if not api.set_job(receipt.job, 9, c.byref(limits), c.sizeof(limits)):
             raise RuntimeError(_FAILURE)
-        environment = api.environment()
         command = subprocess.list2cmdline(arguments)
         if len(command.encode("utf-16-le")) // 2 + 1 > 32_767:
             raise RuntimeError(_FAILURE)
@@ -234,24 +233,32 @@ def create_worker(arguments, *, inherited_sockets, before_create):
         startup.startup.size = c.sizeof(startup)
         for handle in inherited_sockets:
             set_socket_inheritable(handle, True)
-        with api.attributes(inherited_sockets, receipt.job) as attributes:
-            startup.attributes = c.addressof(attributes)
-            before_create()
-            result = api.create_process(
-                arguments[0],
-                command_buffer,
-                None,
-                None,
-                True,
-                0x08080400,  # NO_WINDOW | EXTENDED_STARTUPINFO | UNICODE_ENVIRONMENT
-                environment,
-                None,
-                c.byref(startup),
-                c.byref(receipt.info),
+        with windows_application_child(api.environment()) as (values, leases):
+            environment = c.create_unicode_buffer(
+                "\0".join(
+                    f"{key}={value}"
+                    for key, value in sorted(values.items(), key=lambda item: item[0].upper())
+                )
+                + "\0\0"
             )
-            receipt.launch_succeeded = bool(
-                result and receipt.info.process and receipt.info.thread and receipt.pid > 0
-            )
+            with api.attributes((*inherited_sockets, *leases), receipt.job) as attributes:
+                startup.attributes = c.addressof(attributes)
+                before_create()
+                result = api.create_process(
+                    arguments[0],
+                    command_buffer,
+                    None,
+                    None,
+                    True,
+                    0x08080400,  # NO_WINDOW | EXTENDED_STARTUPINFO | UNICODE_ENVIRONMENT
+                    environment,
+                    None,
+                    c.byref(startup),
+                    c.byref(receipt.info),
+                )
+                receipt.launch_succeeded = bool(
+                    result and receipt.info.process and receipt.info.thread and receipt.pid > 0
+                )
         receipt.close_field("thread")
     except BaseException:
         receipt.launch_succeeded = False

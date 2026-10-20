@@ -238,7 +238,7 @@ try {
     StartFixture $serviceShort $false $serviceArgs
     ExpectExit 42
     $facts = [IO.File]::ReadAllText($reportPath) | ConvertFrom-Json
-    if (-not $facts.arguments_exact -or $facts.console_attached -or -not $facts.in_job) { throw 'The actual shared service entry did not preserve its child contract.' }
+    if (-not $facts.arguments_exact -or $facts.console_attached -or -not $facts.in_job -or -not $facts.application_lease) { throw 'The actual shared service entry did not preserve its child contract.' }
     Remove-Item -LiteralPath $reportPath
     Record 'actual-shared-service-starts-quietly-through-distinct-short-alias'
     $sharedMarker = Join-Path $env:ProgramFiles ('.' + [IO.Path]::GetFileName($sharedService) + '.branespace-update-pending')
@@ -269,7 +269,7 @@ try {
     $stderr = Join-Path $work 'quiet-launcher.stderr.log'
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $python
-    $start.Arguments = '-B -m unittest -v tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher'
+    $start.Arguments = '-B -m unittest -v tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher tests.unit.release.web_shell_delivery.windows.test_windows_application_lease tests.unit.app.runtime.test_web_shell_protocol tests.system.computer.windows.test_native_process'
     $start.WorkingDirectory = (Get-Location).Path
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true

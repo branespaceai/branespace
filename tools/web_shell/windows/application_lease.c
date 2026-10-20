@@ -289,3 +289,14 @@ done:
     free_principals(&identities);
     return result;
 }
+
+
+int branespace_windows_application_environment(HANDLE lease) {
+    BY_HANDLE_FILE_INFORMATION info;
+    wchar_t identity[128];
+    if (!GetFileInformationByHandle(lease, &info)) return 0;
+    unsigned long long index = ((unsigned long long)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+    if (FAILED(StringCchPrintfW(identity, 128, L"%llu:%lu:%llu",
+        (unsigned long long)(ULONG_PTR)lease, (unsigned long)info.dwVolumeSerialNumber, index))) return 0;
+    return SetEnvironmentVariableW(L"BRANESPACE_WINDOWS_APPLICATION_LEASE", identity) != 0;
+}

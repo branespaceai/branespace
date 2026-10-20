@@ -58,6 +58,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     for (const wchar_t *p = argv[2]; *p; ++p) if (*p < 32) goto done;
     int custody = branespace_windows_application_lease(module, &lease);
     if (custody != BRANESPACE_LEASE_OK) { result = (DWORD)custody; goto done; }
+    if (!branespace_windows_application_environment(lease)) goto done;
     const wchar_t *arguments[] = {python, L"-I", L"-B", L"-m", L"branespace", L"shell",
                                  L"service", L"run", L"--home", argv[2]};
     for (size_t i = 0; i < sizeof(arguments) / sizeof(arguments[0]); ++i)

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from branespace.app.runtime.custody.application import application_child
+from branespace.app.runtime.custody.application import application_child, windows_application_child
 
 from .control import WebShellControlError, WebShellUpdateResult
 
@@ -155,9 +155,9 @@ def _popen(
         )
         _require_distinct_windows_handles(handles)
         process = None
-        with _SPAWN_LOCK:
-            marked: list[int] = []
-            try:
+        try:
+            with windows_application_child(environment) as (child_environment, leases), _SPAWN_LOCK:
+                marked: list[int] = []
                 try:
                     for handle in handles:
                         if os.get_handle_inheritable(handle):
@@ -168,11 +168,11 @@ def _popen(
                         command,
                         close_fds=True,
                         startupinfo=subprocess.STARTUPINFO(
-                            lpAttributeList={"handle_list": handles}
+                            lpAttributeList={"handle_list": (*handles, *leases)}
                         ),
                         creationflags=subprocess.CREATE_NO_WINDOW,
                         cwd=Path(sys.executable).anchor,
-                        env=environment,
+                        env=child_environment,
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
@@ -186,14 +186,14 @@ def _popen(
                             restoration_error = exc
                     if restoration_error is not None:
                         raise restoration_error
-            except BaseException:
-                if process is not None:
-                    process.kill()  # The retained Popen handle, never a PID lookup.
-                    process.wait(timeout=2)
-                    for stream in (process.stdout, process.stderr):
-                        if stream is not None:
-                            stream.close()
-                raise
+        except BaseException:
+            if process is not None:
+                process.kill()  # The retained Popen handle, never a PID lookup.
+                process.wait(timeout=2)
+                for stream in (process.stdout, process.stderr):
+                    if stream is not None:
+                        stream.close()
+            raise
         return process
     return subprocess.Popen(
         command,

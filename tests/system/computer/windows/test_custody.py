@@ -49,7 +49,7 @@ class FakeApi:
         return True
 
     def environment(self):
-        return c.create_unicode_buffer("SystemRoot=C:\\Windows\0\0")
+        return {"SystemRoot": "C:\\Windows"}
 
     @contextmanager
     def attributes(self, *args):
@@ -159,3 +159,30 @@ class WindowsCustodyTests(unittest.TestCase):
             )
         self.assertEqual(api.create_calls, 0)
         self.assertEqual(api.closed, [31])
+
+    def test_failed_lease_cleanup_retains_already_created_child_receipt(self):
+        api = FakeApi()
+
+        @contextmanager
+        def interrupted_lease(environment):
+            yield environment, (71,)
+            raise RuntimeError("fixture lease cleanup interrupted")
+
+        with (
+            patch.object(native, "WindowsProcessApi", return_value=api),
+            patch.object(native, "set_socket_inheritable"),
+            patch.object(native, "windows_application_child", interrupted_lease),
+        ):
+            receipt = native.create_worker(
+                ("C:\\Python\\python.exe", "-I", "-c", "pass"),
+                inherited_sockets=(51, 61),
+                before_create=lambda: None,
+            )
+        self.assertFalse(receipt.launch_succeeded)
+        custody = WindowsChildCustody()
+        with self.assertRaises(RuntimeError):
+            custody.adopt(receipt)
+        self.assertEqual(custody.snapshot()[0], "OWNED_RUNNING")
+        self.assertEqual(custody.terminate(), ("EXACT_EXITED", 72))
+        self.assertEqual(api.create_calls, 1)
+        self.assertEqual(api.closed, [31, 21, 11])
