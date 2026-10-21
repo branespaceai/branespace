@@ -17825,3 +17825,60 @@ Supervisor retirement, listener/startup custody, all-owner coordination,
 protected replacement, storage admission and restart/completion/repair remain
 to be connected and rehearsed. No exhaustive suite, dependent repin, release
 artifact, compatibility lock, canonical qualification or public publication ran.
+
+
+### Windows stopped-listener transfer — R&D, 2026-10-21
+
+The installed supervisor now exposes a closed listener-copy operation only for
+its exact stopped generation, update ID and selection digest. It gives the
+connected OS-verified ordinary process one copy of each exclusive loopback
+listener, retaining and rechecking the peer process throughout duplication.
+No PID is accepted from a request. The receiver holds its storage admission
+reservation, validates response identity and both sockets, and confirms the
+persisted Shell origin is unchanged. Partial imports close their copies; an
+uncertain offer never replays or releases the originals.
+
+This uses [Windows socket duplication](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsaduplicatesocketw)
+through Python's native socket support. It preserves the existing listener rather
+than releasing its port during handoff. The operation grants no supervisor
+retirement, database admission, file replacement or service restart.
+
+Implementation source: `bdd0188023f62f3fc883091f662939a7a7be6a67`.
+Local verification ran 72 tests in 2.116 seconds: 60 passed and 12 Windows-only
+checks were skipped on macOS.
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer.WindowsListenerTransferLogicTests tests.unit.app.runtime.test_web_shell_control tests.unit.app.server.test_native_update_control
+```
+
+The first focused Windows run
+[`39656666935`](https://github.com/branespaceai/branespace/actions/runs/39656666935)
+passed both new real-process listener checks through the actual supervisor control
+loop. Copies remained usable at the same ports after the inert original process
+exited; a competing bind, stale update, repeated offer and non-stopped generation
+were refused. Storage admission remained reserved until the receiver claimed its
+own exclusive lock. The source fixture substitutes settled children and opens no
+Core/database, so this is not a running-application update rehearsal.
+
+The ten existing native pipe tests then failed in fixture setup: `Path.home()`
+requires profile environment variables omitted by the sanitized ordinary-account
+launcher. Commit `d9054bb7c98b43ce3f0d44512ff962d4c35f374c` changes only that
+test fixture to a disposable temporary directory. The original failure log is
+retained at `/private/tmp/brane-windows-listener-job-119418656942-failure.log`.
+
+The corrected run
+[`39657668724`](https://github.com/branespaceai/branespace/actions/runs/39657668724)
+passed at `d9054bb7c98b43ce3f0d44512ff962d4c35f374c`. Job `119422144821`
+ran from 18:59:36 to 19:03:52 UTC. Both separate-process listener tests and all
+ten native control-pipe regressions passed (12 tests, 7.655 seconds), as did the
+three storage-admission process tests (4.035 seconds) and existing native
+preparation/cancellation and installer-disconnect checks. Its log is retained at
+`/private/tmp/brane-windows-listener-job-119422144821-success.log`.
+
+Ruff, formatting and diff checks passed. The architecture guard passed with 7,355
+source files, 1,357 Git-owned directories, 949 legacy Python packages and the
+existing 478 warnings. No structural exclusions or architecture decisions were
+added. Native retirement still needs a confirmed durable installer hold before
+old runtime/startup custody can be released. All-owner coordination, replacement,
+storage admission, restart/completion/repair and the complete PowerShell/Chocolatey
+workflow remain outstanding. No release qualification or public publication ran.
