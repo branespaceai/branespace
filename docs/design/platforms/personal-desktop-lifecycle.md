@@ -5,6 +5,34 @@ the bounded personal desktop startup amendment; ADR-164 retains child recovery
 and settlement, and ADR-174 retains managed-service authority. This document is
 an implementation plan, not additional architecture authority.
 
+## Current goal status — 2026-10-22
+
+The five-part goal remains active in R&D. The working implementation is on private
+branches; the main development checkout has not received the completed integration.
+The dated checkpoints below describe their exact scope and test substitutions.
+They do not qualify a distributable release.
+
+| Area | Verified implementation progress | Remaining goal work |
+| --- | --- | --- |
+| Onboarding and browser continuity | Focused installed macOS/Linux setup, storage selection, pairing, conversations and reconnection | Consolidated fresh-install/browser workflow after branch integration, including Windows |
+| Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature and protected-payload checks | Complete Windows installation orchestration and application-release automation |
+| Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows update reaches protected file completion and public registration publication | Windows private completion, previous-running-instance restart and explicit interrupted repair; combined final rehearsals |
+
+The database-ownership correction has selected-adapter implementations and focused
+provider evidence. This does not substitute for the combined fresh-environment
+check. No benchmark is required here; the owner will assess performance during
+that testing. The four web apps have successful credentialed GitHub staging
+deployments. Final signed application-release orchestration remains separate.
+
+Finish Windows update/recovery and package integration, resolve Homebrew, finish
+release automation, then integrate and rehearse the combined source. Release
+qualification requires its explicit entry approval. The owner retains fresh-env
+acceptance, final public documentation and public launch for the planned new-thread
+handoff. No production deployment or public repository/package publication is
+implied by this tracker.
+
 ## Goal and completion checkpoints — 2026-10-15
 
 The owner explicitly set completion of the whole five-part installation and
@@ -18503,3 +18531,182 @@ all three protocol layers' refusal to replay or cancel after an uncertain effect
 No new architecture decision, database routine or task re-registration was added.
 Final native completion, public record advancement, restart and explicit repair
 remain integration work. This is R&D, not release qualification.
+
+
+### Windows application-file completion — R&D, 2026-10-22
+
+The native Windows coordinator can now complete its application-file phase after
+every affected account confirms its private replacement selection. The original
+candidate and public inventory remain current throughout that phase. The native
+guard rechecks the installed root and entry identities, retained old entry paths,
+protected reservation records and exact publication association. It archives the
+file journal under the update ID, then renames the installed pending record to
+`<application>.branespace-completed.<update-id>` without overwriting an existing
+receipt. The receipt remains readable under live native custody. The retained old
+application keeps its own startup hold.
+
+This is file completion only. Each affected instance's private selected journal
+still blocks ordinary startup, and public installation records remain unchanged.
+Neither the receipt nor child exit clears a private journal, starts Core or reports
+whole-update success. Public record advancement, private completion, restart and
+explicit repair remain integration work. The fixed pending/journal filenames are
+free after successful completion, so they do not collide with the next update.
+
+Implementation: `aa595c34a5dba355e98590ad9361f71cc26a7cf7`, corrected by
+`6341e6d8592f8db78948d52db6e27160757eb93a`.
+
+- Strict MinGW compilation/linking passed with `-std=c11 -Wall -Wextra -Werror
+  -Wconversion -Wshadow`. The changed guard, candidate, coordinator and integration
+  probe compiled; native directory and coordinator probes linked successfully.
+- The focused Windows run
+  [39689048652](https://github.com/branespaceai/branespace/actions/runs/39689048652)
+  passed on the corrected revision (job `119530362160`,
+  22:47:49–22:48:54 UTC on 2026-10-21). MSVC used `/W4 /WX`. Six real completion
+  cases cover success, receipt collision, journal collision, replaced entry,
+  pending-record reader and journal reader. They verify no replay after a reader
+  closes, preserved collision bytes, protected readback under live custody and
+  retained old/staged holds. Successful completion permits a fresh reservation
+  and fixed-name journal creation without changing the earlier receipt; this is
+  a filesystem check, not a complete second update.
+- The all-account contract verifies completion only after all selected replies,
+  unchanged current inventory/candidate, one-shot failure and refusal to reopen
+  prior phases. The focused job skips account creation, certificates, Python setup
+  and private database work; the integrated mode remains separate.
+- Ruff, workflow YAML parsing, `git diff --check` and affected structural checks
+  passed without exceptions. The largest affected native module has 636 physical
+  lines; existing directory limits remain unchanged.
+
+The initial Windows run
+[39688321882](https://github.com/branespaceai/branespace/actions/runs/39688321882)
+compiled but exited inside the directory probe before any account/database work.
+Its log is retained at `/private/tmp/brane-windows-completion-119527940095-failed.log`.
+The probe initially buffered output and omitted its native exit code. Static
+stack-usage inspection found a nested path with approximately 1.1 MiB of fixed
+path buffers. Production completion scratch and fixture path buffers now use
+bounded heap allocation with explicit cleanup. Measured compiler frames for the
+new completion function, entry check and fixture became 272, 160 and 192 bytes.
+The focused native run then passed. Probe output is now unbuffered, reports its
+last case and records the native exit code. The failed run did not retain enough
+diagnostics to prove its exact Windows exception code.
+
+The expanded run [39689297487](https://github.com/branespaceai/branespace/actions/runs/39689297487)
+reached the completion scenario but exhausted the existing six-minute native-step
+budget after the earlier inspection/transfer/preparation scenarios. The log is
+retained at `/private/tmp/brane-windows-file-completion-119531205248-failure.log`.
+That timeout did not establish whether the final scenario itself was stalled.
+
+Revision `3f5a01201c981c73599d46b4b2998f10dd373f31` separates the inspection and
+completion fixtures into independent jobs, with each original nine-minute job
+and six-minute native-step limit unchanged. The full Windows-owner dispatch still
+runs both; `windows-completion` selects the latter for focused work. Each fixture
+uses a fresh ordinary account and database. The source setup was separated from
+inspection assertions without substituting its real selected SQLite database.
+Native phase diagnostics now identify publication, admission, selection and file
+completion independently.
+
+Both jobs passed in private run
+[39690752612](https://github.com/branespaceai/branespace/actions/runs/39690752612).
+Completion job `119536056522` ran from 23:02:42 to 23:05:56 UTC on 2026-10-21.
+Its signed native acquisition/materialization and real ordinary-account SQLite
+admission/private selection reached protected file completion. It verified the
+old/new payload inventories, the readable completion receipt, retained old-tree
+startup exclusion, private selected journal and unchanged public inventory, then
+removed only fixture-owned task/registration state. Inspection job `119536056011`
+also passed its independent native channel, preflight, transfer, retirement,
+cancellation, disconnect and reserved-stop checks. Both report `qualified: false`.
+Their logs are `/private/tmp/brane-windows-completion-119536056522-success.log`
+and `/private/tmp/brane-windows-inspection-119536056011-success.log`.
+
+Useful local records:
+`/private/tmp/brane-native-completion-stack.log`,
+`/private/tmp/brane-native-completion-stack-fixed.log`,
+`/private/tmp/brane-windows-files-119530362160-success.log`.
+
+The review challenged early/partial account completion, unreadable receipts under
+live installer custody, collisions on later updates, lost completion acknowledgments,
+changed entry identities and native reader interference. The no-overwrite rename
+and access checks follow Microsoft's
+[FILE_RENAME_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info)
+and [file-opening rules](https://learn.microsoft.com/en-us/windows/desktop/FileIO/creating-and-opening-files).
+A journal entry alone records an attempted transition; the final protected receipt
+is the file-completion evidence. Uncertain results preserve private startup fences
+and require explicit reconciliation. Host administrators remain trusted; this does
+not claim whole-update completion, arbitrary power-loss qualification or isolation
+from a hostile administrator.
+
+Commands used for the bounded hosted checks:
+
+```text
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-files -f extended_regression=false
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-owner -f extended_regression=false
+```
+
+No exhaustive suite, final artifact, compatibility-lock regeneration, dependent
+repository repin, production deployment or release qualification was performed.
+
+### Windows public registration publication — R&D, 2026-10-22
+
+The native Windows update now advances each ordinary account's public installation
+records after every private selection and protected application-file completion.
+The coordinator releases its frozen public-record handles and byte lock once;
+the captured original records remain inert, and the released snapshot cannot
+claim current inventory custody. Each retained account then performs the existing
+same-owner compare-and-swap through the native consumer interface.
+
+The participant independently binds its original public subset, installed path,
+candidate compatibility digest and update ID to its captured request. It retains
+its current private snapshot and selected-storage maintenance custody, requires
+the exact selected registration journal, and reads the protected native completion
+receipt before and after publication. Receipt names use the canonical native
+application name, preserving the existing Windows path-alias handling. The
+private journal remains selected, the outer attempt becomes published, and
+ordinary startup is still rejected. This step neither clears a private journal
+nor starts a service or removes an unconfirmed participant task.
+
+Implementation: `ad0886c52229a70245ec6d2b1a19d7e258b143a7`.
+The private native run
+[39692228890](https://github.com/branespaceai/branespace/actions/runs/39692228890)
+passed on that exact revision. Job `119540925999` ran from 23:15:35 to 23:18:21 UTC
+on 2026-10-21. It compiled the helpers with MSVC `/W4 /WX`, authenticated and
+materialized a signed disposable package, admitted the ordinary account's real
+SQLite selection, published the replacement private selection, completed the
+protected files, and read back the changed public record through the native
+consumer interface. It verified unchanged task definition/runner state, the
+remaining private startup veto, rejection of foreign update IDs and mismatched
+completion digests, retained old/new payload bytes, then fixture-only cleanup.
+The fixture deliberately disconnects before private completion. Its synthetic
+runtime/release admission, inert service entry and credentialed hosted peer remain
+explicit test seams; it is not a complete running-instance update rehearsal.
+The log is `/private/tmp/brane-windows-publication-119540925999-success.log`.
+
+Focused local commands used Python 3.14 with `-B`:
+
+```text
+-m unittest -v tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation
+# 34 passed in 25.507 seconds.
+-m unittest -v tests.unit.release.web_shell_delivery.posix.test_native_custody_restart.NativeStoppedRegistrationTests
+# 10 passed in 13.603 seconds.
+-m unittest -v tests.architecture.application.test_desktop_service_boundary
+# 13 passed in 0.028 seconds.
+```
+
+The shared public-publication checks were factored without changing the POSIX
+caller's native-guard and full-inventory requirements. Windows request decoding
+now belongs beside native application-intent handling and has two concrete
+consumers. Strict MinGW compilation/linking passed for changed native sources
+and the coordinator/directory probes with `-Wall -Wextra -Werror -Wconversion
+-Wshadow`; `/private/tmp/brane-publication-compile.log` retains that result.
+The disposable compiler container has no mounts, is unprivileged and is stopped.
+Scoped Ruff, formatting, whitespace and the five affected directory/source limits
+passed, with no new exception. The largest affected Python module is 981 lines.
+
+The substantive review challenged early inventory release, foreign completion
+proof, original-public/private selection mismatch, partial account publication,
+lost CAS acknowledgement and accidental startup. The native coordinator contract
+covers early-phase rejection, one thaw, all-account publication ordering and
+uncertain thaw/first/second account failures without replay. The two account
+contract uses substitutes; real simultaneous Windows account updates remain
+separate integrated work. Private completion, previously-running instance restart,
+terminal task settlement and interrupted repair remain unfinished. No exhaustive
+suite, release repin, final artifact, canonical qualification or public deployment
+was performed.
