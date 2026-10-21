@@ -10,11 +10,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx2
-
 from branespace.app.runtime.desktop import inputs
 from branespace.app.runtime.desktop.files import DesktopServiceError
-from branespace.app.runtime.managed.issuer_transport import BoundedHttpsTransport, ManagedHttpsError
 from branespace.app.runtime.web_shell import runtime_support
 
 MAX_INDEX_BYTES = 65_536
@@ -222,6 +219,15 @@ def read_distribution(resources: Path) -> Distribution | None:
 
 def fetch_index(distribution: Distribution) -> bytes:
     """Reuse the owned HTTPS worker for bounded DNS/TLS/response lifetime."""
+    try:
+        import httpx2
+
+        from branespace.app.runtime.managed.issuer_transport import (
+            BoundedHttpsTransport,
+            ManagedHttpsError,
+        )
+    except ImportError:
+        raise UpdateCheckError("update_check_unavailable") from None
     # HTTP canonicalizes an explicit default port; compare the same URL spelling.
     expected = str(httpx2.URL(distribution.index_url))
 

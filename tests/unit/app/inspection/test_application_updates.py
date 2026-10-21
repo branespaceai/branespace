@@ -4,6 +4,8 @@ import hashlib
 import io
 import json
 import ssl
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -338,11 +340,15 @@ class UpdateSelectionTests(unittest.TestCase):
             updates.read_distribution(self.root)
 
     def test_explicit_default_https_port_matches_the_http_clients_canonical_request(self):
+        import httpx2
+
+        from branespace.app.runtime.managed import issuer_transport
+
         distribution = updates.replace(
             self.distribution, origin="https://releases.example.test:443"
         )
         captured = []
-        real_transport = updates.BoundedHttpsTransport
+        real_transport = issuer_transport.BoundedHttpsTransport
 
         def transport(**kwargs):
             instance = real_transport(**kwargs)
@@ -350,14 +356,14 @@ class UpdateSelectionTests(unittest.TestCase):
             def respond(request):
                 kwargs["validate_endpoint"](str(request.url))
                 captured.append(str(request.url))
-                return updates.httpx2.Response(
+                return httpx2.Response(
                     200, headers={"content-type": "application/json"}, content=index()
                 )
 
             instance.handle_request = respond
             return instance
 
-        with patch.object(updates, "BoundedHttpsTransport", side_effect=transport):
+        with patch.object(issuer_transport, "BoundedHttpsTransport", side_effect=transport):
             self.assertEqual(updates.fetch_index(distribution), index())
         self.assertEqual(
             captured, ["https://releases.example.test/downloads/updates/v1/stable/macos/arm64.json"]
@@ -370,6 +376,50 @@ class UpdateSelectionTests(unittest.TestCase):
                 updates.check(self.root), {"state": "update_check", "status": "not_configured"}
             )
         fetch.assert_not_called()
+
+    def test_missing_optional_transport_does_not_break_unconfigured_checks(self):
+        # The prepared app includes these dependencies. A source/server install
+        # can omit them; its local metadata check must remain usable.
+        code = """
+import importlib.abc, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+class NoOptionalTransport(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {'httpx2', 'authlib'}:
+            raise ModuleNotFoundError(fullname)
+sys.meta_path.insert(0, NoOptionalTransport())
+from branespace.app.runtime.inspection import application_updates as updates
+from branespace.app.cli.main import main
+root = Path(sys.argv[2])
+distribution = updates.read_distribution(root)
+try:
+    updates.fetch_index(distribution)
+except updates.UpdateCheckError as error:
+    assert str(error) == 'update_check_unavailable'
+else:
+    raise AssertionError('missing transport claimed success')
+(root / 'distribution.json').unlink()
+raise SystemExit(main(['shell', 'desktop', 'check-updates', '--resources', str(root)]))
+"""
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                code,
+                str(Path(__file__).resolve().parents[4]),
+                str(self.root),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout), {"state": "update_check", "status": "not_configured"}
+        )
 
     def test_failed_fetch_and_changed_configuration_are_closed_failures(self):
         with patch.object(updates.runtime_support, "current_host", return_value=HOST):

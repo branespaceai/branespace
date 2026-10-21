@@ -206,7 +206,7 @@ jobs:
           constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
           PY
           python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" setuptools
-          python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server]'
+          python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server,identity]'
           python -m pip check
 
       - name: Check manual update discovery without an instance

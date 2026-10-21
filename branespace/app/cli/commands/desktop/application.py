@@ -10,7 +10,6 @@ from branespace.app.runtime.custody import direct_repair, direct_update, persona
 from branespace.app.runtime.desktop import application, management, replacement, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.selection import paths_for
-from branespace.app.runtime.inspection import application_updates
 from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
 from branespace.app.runtime.web_shell.supervisor import launch_web_shell
 from branespace.bootstrap.home.paths import resolve_home
@@ -97,6 +96,8 @@ def register_app_parser(commands, *, add_home_argument) -> None:
 
 def run_app_command(args) -> int:
     if args.action == "check-updates":
+        from branespace.app.runtime.inspection import application_updates
+
         result = application_updates.check(args.resources)
         print(json.dumps(result, separators=(",", ":")))
         return 1 if result["status"] == "failed" else 0

@@ -38,7 +38,13 @@ def _desktop_module():
     return module
 
 
-ui = _desktop_module()
+ui = _desktop_module() if sys.platform != "win32" else None
+
+
+def setUpModule():
+    global ui
+    if sys.platform == "win32":
+        ui = _desktop_module()
 
 
 class WindowsDesktopTests(unittest.TestCase):
