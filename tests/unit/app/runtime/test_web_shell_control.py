@@ -408,9 +408,9 @@ print('verified',flush=True)
 @unittest.skipUnless(os.name == "nt", "Requires native local Windows pipes and NTFS")
 class WindowsNativeControlTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(
-            dir=Path.home(), prefix="branespace-control-test-"
-        )
+        # A sanitized ordinary-account launch may intentionally omit profile
+        # environment variables. These are disposable fixtures, not user homes.
+        self.temporary = tempfile.TemporaryDirectory(prefix="branespace-control-test-")
         self.addCleanup(self.temporary.cleanup)
         self.home = Path(self.temporary.name) / "home"
         self.listener = bind_installed_runtime_control(self.home)
