@@ -434,9 +434,25 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Extraction retains the same effective directory hold while its worker runs.
   These handles do not make a directory containing open files movable; publication
   must account for the retained entry-image handles explicitly.
-  Selected-storage admission, replacement, registration/restart, completion and
-  repair remain integration work; stopped readiness grants none of those
-  authorities. Full simultaneous multi-account private execution remains unproven.
+  The installer prepares a second authenticated, inert candidate before private
+  preparation/stop so the original candidate remains available to its ordinary
+  update workers. The second tree receives a protected pending record before
+  materialization and retained native image-write gates after verification.
+  Only the all-stopped coordinator may attempt publication, once. It retains the
+  installed reservation, records exact file identities and attempted renames in
+  a flushed operational journal, and reserves a pending name for the retained old
+  tree before moving anything. Entry images move under their existing handles to
+  a private exchange directory before directory relocation; destination objects
+  are never overwritten. The previous tree is retained and the authenticated
+  second tree occupies the installed path. Only new-image write gates are then
+  released; installed and retained startup holds remain. Partial failure retains
+  files, journal and reservations for explicit reconciliation, without automatic
+  retry, reversal or a completion claim. The original candidate and public
+  inventory stay held through this stage. Native file publication alone grants
+  no database admission, registration change or restart.
+  Selected-storage admission, registration/restart, completion and repair remain
+  integration work. Full simultaneous multi-account private execution remains
+  unproven.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete
@@ -463,9 +479,8 @@ Branespace is currently a local-first, same-user, trusted-host system:
   interpreter image and compatibility record through use. Editing caller selection
   buffers cannot replace the captured policy. A live candidate conveys no private
   instance, storage-admission or file-replacement authority, and does not qualify
-  the runtime or release. Protected acquisition and the mutating ordinary-user
-  update bridge remain separate integration work; these components are not release
-  qualification.
+  the runtime or release. Complete PowerShell/Chocolatey acquisition-and-update
+  workflows remain integration work; these components are not release qualification.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.

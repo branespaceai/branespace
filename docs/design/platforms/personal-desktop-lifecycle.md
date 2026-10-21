@@ -18252,3 +18252,108 @@ completion/repair, simultaneous real multi-account execution and full
 PowerShell/Chocolatey update rehearsals remain unfinished. This is focused R&D;
 no release qualification, exhaustive suite, final artifact, repin or public
 publication ran, and the main development checkout and instances remain untouched.
+
+
+### Windows retained application publication — R&D, 2026-10-21
+
+Implementation `0ed58db676ae8e973344cc58e34417c9c61bc45b` connects stopped native
+custody to application-file publication. This implements Accepted ADR-162's
+existing installation-owner boundary; it does not change storage authority.
+Before private preparation or stop, the installer materializes and verifies a
+second inert copy from the retained authenticated payload. The original candidate
+continues to serve ordinary account update workers. This additional copy avoids
+renaming a directory containing their mapped executables; it requires temporary
+space for that copy and preserves the current fast-fail behavior if staging fails.
+
+The native guard records old/new root and entry-image identities and each attempted
+rename before dispatch. It moves held entry images through a private exchange
+directory, retains the old tree, places the new tree at the installed path, then
+restores each set of entries to its own tree. No destination is overwritten. A
+pending record is reserved for the retained old tree before movement; closing the
+installer therefore does not enable that copy to start. Installed and staging
+holds also survive. The exact original candidate and public inventory stay held.
+File-phase completion releases only the new entry-image write gates, permitting
+later ordinary-user verification while the installed startup hold remains.
+Repeated publication or cancellation after publication dispatch is refused.
+
+The challenge review traced open-child directory rename restrictions, borrowed
+payload/candidate lifetime, interruption after entry relocation, destination
+collision and the previous copy's startup behavior after guard closure. It added
+the retained-tree hold before integration, and separate negative probes preserve
+old/new bytes after an occupied destination or a held child interrupts publication.
+These guard probes use inert bytes; the account integration separately authenticates
+real native entrypoints and hashes every retained and published application file.
+No private database, binding, selection or service-state change is authorized by
+this phase.
+
+Strict MinGW compilation/linking passed with `-std=c11 -Wall -Wextra -Werror
+-Wconversion`. Ruff passed for the changed ordinary-account fixture. The skill
+structure checks cover custody, installation, Windows task probes and package
+fixtures with no exclusions or new exceptions.
+
+The acquisition regression
+[`39679756684`](https://github.com/branespaceai/branespace/actions/runs/39679756684)
+passed at the implementation source. Job `119498850508` ran 21:33:33–21:37:08 UTC:
+authenticated payloads, hostile archive rejection, fresh candidate admission,
+entrypoint integrity, extraction failure retention and native startup/registration
+checks passed. Python ran 33 tests in 2.743 seconds: 32 passed and the argument
+encoder case skipped because the prepared native argument probe covers Windows.
+The complete log is `/private/tmp/brane-publication-download-119498850508-success.log`.
+
+The first owner run
+[`39679654518`](https://github.com/branespaceai/branespace/actions/runs/39679654518)
+stopped before the new publication checks: the existing silent-handshake fixture
+started its 250 ms timeout before launching the ordinary client's process, which
+then failed to open the pipe (`raw-silent` exit 33). The log remains at
+`/private/tmp/brane-publication-owner-119498505237-failure.log`. Fixture correction
+`63f86320750d645eabaab89c07ed95e7e982d5c4` waits for an observed client connection
+before starting that same timeout and holds the silent client until the parent
+observes server settlement. Parent process deadlines bound both barriers. The
+native channel implementation is unchanged; the fixture also checks refusal of a
+second handshake attempt and a bounded timeout result.
+
+That correction's first native build, run
+[`39680396027`](https://github.com/branespaceai/branespace/actions/runs/39680396027),
+was rejected by MSVC's warning-as-error policy because a new handshake elapsed-time
+variable shadowed the existing frame-timeout variable. Correction
+`deec144f6369a6308b6326f193d6641bacd567b2` names the two measurements separately;
+MinGW also passed with `-Wshadow` enabled. No compiler rule was relaxed. The failed
+build log remains at `/private/tmp/brane-publication-channel-119501069146-failure.log`.
+
+The corrected owner run
+[`39680819688`](https://github.com/branespaceai/branespace/actions/runs/39680819688)
+passed at `deec144f6369a6308b6326f193d6641bacd567b2`. Job `119502532053` ran
+21:41:35–21:48:47 UTC. The synchronized silent-handshake case passed. Native guard
+probes verified successful publication, refusal of an occupied retained path, and
+interruption by an open non-entry child after entry images had moved into the
+exchange directory. Every case retained the expected old/new bytes and pending
+records; repeated publication was refused. Coordinator contracts covered ordering,
+failed staging before private preparation, partial stop and one-shot publication.
+
+The authenticated ordinary-account scenario verified all old and new file hashes,
+exact file counts, an empty exchange directory and the final file-phase journal.
+The original candidate stayed current after publication. Both installed and
+retained native entry images could be mapped after guard release but their actual
+application-lease entry refused startup with the pending status. The account's
+selected database bytes, storage binding, registration selection, service state and
+public record remained unchanged; its private attempt retained the stopped phase.
+This is one real ordinary account with portable release/runtime admission
+substitutions and a dormant registration, not a full running-Core update or real
+simultaneous multi-account rehearsal. Three storage-transfer tests, 12 listener/
+control tests and four retirement tests also passed. The full log is
+`/private/tmp/brane-publication-owner-119502532053-success.log`.
+
+The focused commands were `gh workflow run ci.yml --repo branespaceai/branespace
+--ref codex/macos-package-coordinator-rnd -f focused_check=windows-owner
+-f extended_regression=false` and the same dispatch with
+`focused_check=windows-download`. Subsequent commits changed only the channel test
+fixture; the successful acquisition run covers identical production C sources.
+No broad regression suite was run for these native-only changes. Documentation
+closeout used `git diff --check`, exact source/run-coordinate checks and the scoped
+structure checker.
+
+Selected-storage admission after publication, registration/restart, final completion
+and explicit repair, real simultaneous multi-account execution and complete
+PowerShell/Chocolatey rehearsals remain required. This record is focused R&D,
+not release qualification, final artifact construction, a repin or public release.
+The main development checkout and its instances are unchanged.
