@@ -272,6 +272,7 @@ def native_candidate_substitutions():
 
     from branespace.app.runtime.custody import direct_update, storage
     from branespace.app.runtime.desktop import application, management, windows
+    from branespace.app.runtime.web_shell import release_custody
     from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
     if "--package-owner-preflight" not in sys.argv and "--package-owner-prepare" not in sys.argv:
@@ -307,4 +308,15 @@ def native_candidate_substitutions():
     windows.WindowsUserTask.start = forbidden
     windows.WindowsUserTask.stop = forbidden
     windows.WindowsUserTask.publish = forbidden
-    storage.admit_selected_core_update = forbidden
+    if "--package-owner-preflight" in sys.argv:
+        storage.admit_selected_core_update = forbidden
+    else:
+        # Only the synthetic release verifier is substituted. The native signed
+        # archive/candidate and provider's real canonical admission still run.
+        def installed_release(**kwargs):
+            record = kwargs["compatibility_record_path"]
+            assert hashlib.sha256(record.read_bytes()).hexdigest() == (
+                kwargs["expected_compatibility_record_sha256"].removeprefix("sha256:")
+            )
+
+        release_custody.verify_web_shell_release = installed_release

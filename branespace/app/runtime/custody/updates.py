@@ -356,12 +356,35 @@ class PackagePreparationCustody:
 
 
 class _WindowsPackagePreparation:
-    """Private preparation and stopped custody; the native installer owns app files."""
+    """Private update custody and storage admission; the installer owns app files."""
 
-    def __init__(self, anchor, snapshot, plans, raw, update_id, selection_digest, installed):
+    def __init__(self, anchor, snapshot, inspected, raw, update_id, selection_digest, installed):
+        import json
+
         from branespace.app.runtime.desktop.files import directory, json_bytes, write_bytes
         from branespace.bootstrap.windows.custody import create_private_directory
 
+        from .storage import SelectedStorageUpdateScope
+
+        plans, scopes = inspected
+        if (
+            type(scopes) is not tuple
+            or len(scopes) != len(plans)
+            or any(
+                (scope is None and plan.storage_before != plan.storage_after)
+                or (
+                    scope is not None
+                    and (
+                        type(scope) is not SelectedStorageUpdateScope
+                        or scope.intent.before != plan.storage_before
+                        or scope.intent.after != plan.storage_after
+                    )
+                )
+                for plan, scope in zip(plans, scopes, strict=True)
+            )
+        ):
+            raise DesktopServiceError("storage_selection_changed")
+        self.scopes = scopes
         self.owner = os.getpid(), threading.get_ident()
         self.custody = ExitStack()
         self.active, self.state = True, "inspected"
@@ -387,6 +410,10 @@ class _WindowsPackagePreparation:
                     "selection_sha256": selection_digest,
                     "private_registrations_sha256": snapshot.sha256,
                     "registrations": [plan.evidence() for plan in plans],
+                    "storage_intents": [
+                        None if scope is None else json.loads(scope.intent.to_bytes())
+                        for scope in scopes
+                    ],
                 }
             ),
         )
@@ -498,6 +525,53 @@ class _WindowsPackagePreparation:
         self._phase("stopped")
         return "stopped"
 
+    def admit(self):
+        """Admit the inspected storage only after the native parent publishes files."""
+        from branespace.app.runtime.desktop.application import RELEASE_FILES
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+        from branespace.bootstrap.storage.runtime import require_storage_maintenance
+
+        from .application import windows_update_reservation
+        from .storage import admit_selected_core_update
+
+        self._require("stopped")
+        preparation = self.preparation
+        preparation.snapshot.require_current()
+        with windows_update_reservation(
+            self.installed, preparation.update_id, preparation.selection_digest
+        ):
+            # All plans were derived from this one verified candidate. Capture
+            # its release at the installed paths before any database admission.
+            spec = preparation.plans[0].after.spec
+            verify_web_shell_release(
+                **{key: getattr(spec, key) for key in RELEASE_FILES},
+                expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+            )
+            for plan in preparation.plans:
+                home = plan.before.spec.app_home
+                require_storage_maintenance(preparation.storage[home], home)
+                if capture_settled_binding(home) != plan.storage_before:
+                    raise DesktopServiceError("storage_selection_changed")
+            # An uncertain effect cannot reopen admission, cancel the update,
+            # or grant startup. Retain the exact private intents for repair.
+            self._phase("admitting_storage")
+            for plan, scope in zip(preparation.plans, self.scopes, strict=True):
+                home = plan.after.spec.app_home
+                if scope is not None:
+                    admit_selected_core_update(
+                        home, custody=preparation.storage[home], expected=scope
+                    )
+                if (
+                    capture_settled_binding(home) != plan.storage_after
+                    or select_core_storage(home).binding != plan.storage_after
+                ):
+                    raise DesktopServiceError("storage_selection_changed")
+            preparation.snapshot.require_current()
+        self._phase("storage_admitted")
+        return "admitted"
+
     def cancel(self):
         self._require("inspected", "preparing", "prepared")
         self._phase("cancelling")
@@ -512,7 +586,15 @@ class _WindowsPackagePreparation:
         if not self.active:
             return
         self._require(
-            "inspected", "preparing", "prepared", "cancelling", "cancelled", "stopping", "stopped"
+            "inspected",
+            "preparing",
+            "prepared",
+            "cancelling",
+            "cancelled",
+            "stopping",
+            "stopped",
+            "admitting_storage",
+            "storage_admitted",
         )
         try:
             if self.state in {"inspected", "preparing", "prepared"}:
@@ -560,7 +642,7 @@ def _windows_preparation_session(source, destination, candidate, update_id):
     disconnect closes stdin. Pre-stop preparation cancels cooperatively; after
     stop dispatch, the journal and native hold require explicit reconciliation.
     Private handles close only as that participant exits, never as proof of
-    completion. Publication, replacement and restart remain unavailable here.
+    completion. File replacement, registration and restart remain unavailable here.
     """
     import hashlib
 
@@ -604,7 +686,7 @@ def _windows_preparation_session(source, destination, candidate, update_id):
             inspected,
         ):
             participant = _WindowsPackagePreparation(
-                anchor, snapshot, inspected[0], raw, update_id, selection, installed
+                anchor, snapshot, inspected, raw, update_id, selection, installed
             )
             try:
                 reply("inspected", digest)
@@ -616,6 +698,8 @@ def _windows_preparation_session(source, destination, candidate, update_id):
                         reply(participant.prepare(), digest)
                     elif command == b"stop":
                         reply(participant.stop(), digest)
+                    elif command == b"admit":
+                        reply(participant.admit(), digest)
                     elif command == b"cancel":
                         participant.cancel()
                         break

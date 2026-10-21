@@ -185,12 +185,13 @@ static int preflight(int argc, wchar_t **argv) {
                     before_access, after_access);
                 if (!wcscmp(argv[12], L"publish")) {
                     verified = verified && bw_owner_group_publish(group) && !bw_owner_group_publish(group) &&
-                        !bw_owner_group_ready(group) && !bw_owner_group_cancel(group) && bw_candidate_current(candidate);
+                        !bw_owner_group_ready(group) && !bw_owner_group_cancel(group) && bw_candidate_current(candidate) &&
+                        bw_owner_group_admit(group) && !bw_owner_group_admit(group) && !bw_owner_group_cancel(group);
                 }
-                /* Deliberate loss before private admission/completion. The real
-                 * guard and private journals survive both stopped/file-published. */
+                /* Deliberate loss before registration/completion. Real database
+                 * admission is observed separately by the ordinary fixture. */
                 bw_owner_group_release(group);
-                printf("%s=%d\n", !wcscmp(argv[12], L"publish") ? "application-published-and-reservation-retained" :
+                printf("%s=%d\n", !wcscmp(argv[12], L"publish") ? "application-published-storage-admitted-and-reservation-retained" :
                     "preparation-stopped-and-reservation-retained", verified);
                 code = verified ? 0 : 4;
             } else if (!wcscmp(argv[12], L"disconnect")) {

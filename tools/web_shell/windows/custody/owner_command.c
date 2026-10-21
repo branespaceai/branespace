@@ -371,12 +371,12 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
     if (!preparation_read(output, response, &received) || received != size ||
         memcmp(response, expected, size) || WaitForSingleObject(initial_writer, 5000) != WAIT_OBJECT_0 ||
         !initial->complete || !bw_owner_send(channel, expected, size, 5000)) return 0;
-    int state = 0; /* inspected, prepared, stop dispatched, stopped */
+    int state = 0; /* inspected, prepared, stop dispatched, stopped, admission dispatched */
     for (;;) {
         if (!bw_owner_receive(channel, command, sizeof(command), &received, 120000)) return 0;
         size = preparation_reply(expected, "cancel", digest);
         int cancel = received == size && !memcmp(command, expected, size);
-        int stop = 0;
+        int stop = 0, admit = 0;
         if (cancel) {
             if (state >= 2) return 0;
         } else {
@@ -386,13 +386,20 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
                 if (state != 1) return 0;
                 state = 2;
             } else {
-                size = preparation_reply(expected, "prepare", digest);
-                if (state || received != size || memcmp(command, expected, size)) return 0;
-                state = 1;
+                size = preparation_reply(expected, "admit", digest);
+                admit = received == size && !memcmp(command, expected, size);
+                if (admit) {
+                    if (state != 3) return 0;
+                    state = 4;
+                } else {
+                    size = preparation_reply(expected, "prepare", digest);
+                    if (state || received != size || memcmp(command, expected, size)) return 0;
+                    state = 1;
+                }
             }
         }
         if (!preparation_write(input, command, received)) return 0;
-        size = preparation_reply(expected, cancel ? "cancelled" : stop ? "stopped" : "ready", digest);
+        size = preparation_reply(expected, cancel ? "cancelled" : stop ? "stopped" : admit ? "admitted" : "ready", digest);
         if (!preparation_read(output, response, &received) || received != size ||
             memcmp(response, expected, size)) return 0;
         if (stop) {

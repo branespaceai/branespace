@@ -8,7 +8,7 @@
 #error All-account update coordination belongs only to the native installer.
 #endif
 
-enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, CANCELLING, CANCELLED };
+enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, CANCELLING, CANCELLED };
 struct bw_owner_group {
     const BwConsumerSnapshot *inventory;
     BwVerifiedCandidate *candidate;
@@ -144,5 +144,18 @@ int bw_owner_group_publish(BwOwnerGroup *g) {
     if (!bw_publication_place(g->publication, g->candidate, g->guard, g->intent, g->intent_size) ||
         !current(g)) return 0;
     g->phase = PUBLISHED;
+    return 1;
+}
+
+int bw_owner_group_admit(BwOwnerGroup *g) {
+    if (!g || g->phase != PUBLISHED || !current(g)) return 0;
+    g->phase = ADMITTING;
+    /* One shared observation budget for this phase; expiration preserves the
+     * pending hold and any uncertain admission, never retries or kills owners. */
+    ULONGLONG until = GetTickCount64() + 120000;
+    for (size_t i = 0; i < g->count; ++i)
+        if (!bw_owner_preparation_admit(g->owners[i], remaining(until))) return 0;
+    if (!current(g)) return 0;
+    g->phase = ADMITTED;
     return 1;
 }

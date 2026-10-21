@@ -18,6 +18,7 @@ BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *snapshot
 int bw_owner_preparation_prepare(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_reservation(BwOwnerPreparation *owner, char body[192], DWORD *length);
 int bw_owner_preparation_stop(BwOwnerPreparation *owner, DWORD timeout_ms);
+int bw_owner_preparation_admit(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_cancel(BwOwnerPreparation *owner, DWORD timeout_ms);
 void bw_owner_preparation_release(BwOwnerPreparation *owner);
 
@@ -30,7 +31,9 @@ void bw_owner_preparation_release(BwOwnerPreparation *owner);
  * Prepare materializes a second inert candidate before stopping instances;
  * Publish moves the held new files into place and retains the old tree. Failure
  * retains both pending holds and its rename journal for explicit repair.
- * No API admits storage, restarts or clears the pending record.
+ * After publication, Admit asks every ordinary participant to admit only its
+ * inspected selected-storage scope. Failure retains all holds; this API never
+ * publishes registrations, restarts or clears the pending record.
  * Cancellation is possible only before the reservation attempt. Release never
  * reports completion or removes an unconfirmed participant task. */
 typedef struct bw_owner_group BwOwnerGroup;
@@ -39,6 +42,7 @@ BwOwnerGroup *bw_owner_group_open(const BwConsumerSnapshot *snapshot,
 int bw_owner_group_prepare(BwOwnerGroup *group);
 int bw_owner_group_stop(BwOwnerGroup *group);
 int bw_owner_group_publish(BwOwnerGroup *group);
+int bw_owner_group_admit(BwOwnerGroup *group);
 int bw_owner_group_cancel(BwOwnerGroup *group);
 int bw_owner_group_ready(BwOwnerGroup *group);
 void bw_owner_group_release(BwOwnerGroup *group);

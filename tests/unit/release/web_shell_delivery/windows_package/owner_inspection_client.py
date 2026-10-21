@@ -153,8 +153,29 @@ try:
                     write_bytes(paths.state, before_state, replace=True)
                 if scenario == "changed":
                     write_bytes(paths.selection, original, replace=True)
-            assert hashlib.sha256(database.read_bytes()).hexdigest() == before_db
-            assert read_bindings(home) == before_bindings and read_maintenance(home) is None
+            if scenario == "publish":
+                from branespace.app.runtime.storage.selection import (
+                    _binding_descriptor,
+                    admitted_provider,
+                    select_core_storage,
+                )
+
+                # This fixture seeded a synthetic prior code digest in this
+                # long-lived observer; the real candidate has a fresh cache.
+                admitted_provider.cache_clear()
+                expected_binding = replace(
+                    before_bindings[1],
+                    artifact_digest=_binding_descriptor(before_bindings[1], home).artifact_digest,
+                    selection_revision=before_bindings[1].selection_revision + 1,
+                )
+                assert read_bindings(home) == (before_bindings[0], expected_binding)
+                assert select_core_storage(home).binding == expected_binding
+                assert read_maintenance(home).before == before_bindings[1]
+                assert read_maintenance(home).after == expected_binding
+                assert hashlib.sha256(database.read_bytes()).hexdigest() != before_db
+            else:
+                assert hashlib.sha256(database.read_bytes()).hexdigest() == before_db
+                assert read_bindings(home) == before_bindings and read_maintenance(home) is None
             assert (
                 paths.selection.read_bytes() == original
                 and paths.state.read_bytes() == before_state
@@ -169,7 +190,11 @@ try:
 
                 attempt = paths.directory.parent.parent / "package-updates" / command["id"]
                 assert read_json(attempt / "state.json")["phase"] == (
-                    "stopped" if scenario in {"stop", "publish"} else "cancelled"
+                    "storage_admitted"
+                    if scenario == "publish"
+                    else "stopped"
+                    if scenario == "stop"
+                    else "cancelled"
                 )
                 assert read_json(attempt / "intent.json")["update_id"] == command["id"]
                 with (
@@ -190,7 +215,10 @@ try:
                         + "\n"
                     )
                     print(
-                        "native-preparation-stop-retained-with-private-data-unchanged", flush=True
+                        "native-preparation-storage-admitted-with-identity-and-registration-unchanged"
+                        if scenario == "publish"
+                        else "native-preparation-stop-retained-with-private-data-unchanged",
+                        flush=True,
                     )
                 else:
                     print(

@@ -383,6 +383,28 @@ class PackagePreparationTests(unittest.TestCase):
         participant.group.cancel.assert_not_called()
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "stopping")
 
+    def test_protocol_admission_requires_stop_and_retains_nonterminal_success(self):
+        result, responses, _observations, attempt = self.protocol(["admit"])
+        self.assertEqual((result, responses), (1, ["inspected", "unavailable"]))
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
+        for ending in ([], ["admit"], ["cancel"]):
+            self.update = str(uuid4())
+            self.plan = replace(self.plan, update_id=self.update)
+            with (
+                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
+                patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+                patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
+            ):
+                result, responses, _observations, attempt = self.protocol(
+                    ["prepare", "stop", "admit", *ending]
+                )
+            self.assertEqual(
+                (result, responses),
+                (1, ["inspected", "ready", "stopped", "admitted", "unavailable"]),
+            )
+            self.assertEqual(read_json(attempt / "state.json")["phase"], "storage_admitted")
+            self.assert_released()
+
     def test_protocol_prior_request_is_retained_and_never_replayed(self):
         self.protocol(["cancel"])
         result, responses, _observations, attempt = self.protocol(["prepare", "cancel"])
