@@ -17543,3 +17543,65 @@ outcomes without reusing the read-only task's termination behavior. Protected
 acquisition, dormant-owner reconciliation, replacement/completion/repair and the
 complete PowerShell/Chocolatey rehearsal remain unfinished. The high-level goal
 stays active; release qualification and public release remain separate.
+
+### Windows update-owner task lifetime — R&D, 2026-10-21
+
+The native scheduler adapter now has a separate profile for the future fixed
+ordinary-account update participant. It retains the same protected task identity,
+limited interactive token and independently verified owner channel. Unlike the
+read-only preflight task, it has no Scheduler execution deadline or hard-termination
+fallback. The read-only cleanup entry refuses this profile. Releasing the installer
+object does not stop or delete its task. Terminal cleanup requires the trusted
+coordinator to have verified a cancellation/completion reply and settled private
+custody, then observes the exact task idle with no hidden running instances before
+removal. It never calls Stop. Unknown, changed and still-running tasks are retained.
+This implements the accepted Windows normal-update boundary; no ADR choice changes.
+
+The live inert fixture exposed a Scheduler observation race: an instance can exit
+between collection enumeration and `IRunningTask::get_Path`, returning
+`SCHED_E_TASK_NOT_RUNNING` (`0x8004130b`). Cleanup now marks that snapshot unsettled
+and re-observes within its existing deadline. It does not interpret the error as
+absence or retry registration, launch, cancellation, Stop or deletion. Other
+observation failures still refuse cleanup. Microsoft's
+[`get_Path` documentation](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/nf-taskschd-irunningtask-get_path)
+confirms that reading the property refreshes the running instance. The deterministic
+native regression covers the disappearing instance, fresh empty snapshot, exact
+hidden instance, unrelated task and unavailable/malformed observations.
+
+The preceding failure is retained on the Windows VM under
+`C:\Program Files\BranespaceTaskLifecycleRnD-fdcaee42a94b46d1949eebc14d6077ea`.
+An earlier fixture assertion also incorrectly compared the COM account name with
+its SID; it now resolves the name and compares the exact SID. That first failure
+is retained under `BranespaceTaskLifecycleRnD-793bab75c4b547148a298a094c60b3fb`.
+No product identity or cleanup requirement was relaxed for the fixture.
+
+Local verification passed 21 checks:
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection tests.unit.release.web_shell_delivery.windows.test_windows_launcher_build
+python -B tools/repository/architecture_guard.py --check
+```
+
+The native fixture and enumeration regression compiled with MinGW C11
+`-Wall -Wextra -Werror -Wconversion`. Architecture checks passed with the existing
+478 warnings. The fixtures are in the sibling `windows_tasks` directory to retain
+the repository's directory-shape rule. The corrected native fixture SHA-256 is
+`724277b50719f2b08ae5f5b47dc8101bfac8d553f820fba672a1a67cca625c73`.
+On Windows Server 2025, it passed four scenarios: cooperative cancellation cleanup,
+installer exit while the ordinary participant remains running, refusal to clean an
+altered definition, and refusal to clean altered task security. Three fresh repeats
+also passed after the observed enumeration race was fixed. All four runs verified
+the native ordinary-account peer and removed their own test tasks. They opened no
+database, changed no instance, and supplied no password. Reports remain under
+`C:\Program Files\BranespaceTaskLifecycleRnD-` with suffixes
+`fa6d9a86ced94c918821528d2275a573`, `b4c9742b683c437d86260f160f8f9dee`,
+`d05551d757db45a1954ce7df3a56c6b3` and `ffffda44db654c43869a52ea5204cde5`.
+Hosted MSVC execution is recorded separately after the focused run settles.
+
+This is a task-lifetime component, not a completed Windows update. The production
+launcher does not yet dispatch `--branespace-package-update`; the live test uses an
+inert fixture PE with that entry. It opens no database, changes no instance and
+replaces no application. Private preparation/cancellation, durable holds, dormant
+owner handling, replacement/completion/repair and the full PowerShell/Chocolatey
+rehearsal remain outstanding. No release qualification, dependent repin, final
+artifact, compatibility lock or public publication was performed.

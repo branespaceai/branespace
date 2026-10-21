@@ -1,4 +1,5 @@
-/* Local Task Scheduler adapter for the installer-owned read-only handoff.
+/* Local Task Scheduler adapter for fixed ordinary-owner handoffs.
+ * Read-only inspection may be stopped; an update participant must settle itself.
  * This cannot launch an arbitrary command or a privileged application action. */
 #ifndef UNICODE
 #define UNICODE
@@ -19,10 +20,13 @@
 #endif
 
 #define TASK_XML_LIMIT 65536U
+#define INSTANCES_CHANGED (-2)
+enum purpose { INSPECTION, PREFLIGHT, UPDATE };
 static const wchar_t task_security[] = L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
 
 struct bw_owner_launch {
     DWORD thread;
+    enum purpose purpose;
     int com_ready, attempted, registered, removed;
     struct bw_principals principals;
     struct bw_namespace space;
@@ -136,7 +140,7 @@ done:
     return task;
 }
 
-static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wchar_t *id, int preflight) {
+static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wchar_t *id) {
     IRegistrationInfo *info = NULL;
     IPrincipal *principal = NULL;
     ITaskSettings *settings = NULL;
@@ -145,9 +149,11 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     IAction *action = NULL;
     IExecAction *exec = NULL;
     BSTR author = SysAllocString(L"Branespace installation owner");
-    BSTR description = SysAllocString(preflight ? L"Temporary read-only Branespace candidate preflight" : L"Temporary read-only Branespace registration inspection");
-    BSTR context = SysAllocString(L"InspectionOwner");
-    BSTR duration = SysAllocString(L"PT2M");
+    BSTR description = SysAllocString(l->purpose == UPDATE ? L"Temporary Branespace update participant" :
+        l->purpose == PREFLIGHT ? L"Temporary read-only Branespace candidate preflight" :
+        L"Temporary read-only Branespace registration inspection");
+    BSTR context = SysAllocString(l->purpose == UPDATE ? L"UpdateOwner" : L"InspectionOwner");
+    BSTR duration = SysAllocString(l->purpose == UPDATE ? L"PT0S" : L"PT2M");
     BSTR image = SysAllocString(executable);
     BSTR directory = SysAllocString(l->space.application);
     BSTR security = SysAllocString(task_security), arguments = NULL;
@@ -155,7 +161,8 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     int ok = 0;
     VARIANT sddl; VariantInit(&sddl); V_VT(&sddl) = VT_BSTR; V_BSTR(&sddl) = security;
     REQUIRE(author && description && context && duration && image && directory && security &&
-        SUCCEEDED(StringCchPrintfW(command, 128, L"%s %s", preflight ? L"--branespace-package-preflight" : L"--branespace-package-inspect", id)) &&
+        SUCCEEDED(StringCchPrintfW(command, 128, L"%s %s", l->purpose == UPDATE ? L"--branespace-package-update" :
+            l->purpose == PREFLIGHT ? L"--branespace-package-preflight" : L"--branespace-package-inspect", id)) &&
         (arguments = SysAllocString(command)));
     CALL_OK(ITaskService_NewTask(l->service, 0, &l->definition));
     CALL_OK(ITaskDefinition_get_RegistrationInfo(l->definition, &info));
@@ -172,7 +179,7 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     CALL_OK(ITaskSettings_put_Enabled(settings, VARIANT_TRUE));
     CALL_OK(ITaskSettings_put_Hidden(settings, VARIANT_TRUE));
     CALL_OK(ITaskSettings_put_AllowDemandStart(settings, VARIANT_TRUE));
-    CALL_OK(ITaskSettings_put_AllowHardTerminate(settings, VARIANT_TRUE));
+    CALL_OK(ITaskSettings_put_AllowHardTerminate(settings, l->purpose == UPDATE ? VARIANT_FALSE : VARIANT_TRUE));
     CALL_OK(ITaskSettings_put_DisallowStartIfOnBatteries(settings, VARIANT_FALSE));
     CALL_OK(ITaskSettings_put_StopIfGoingOnBatteries(settings, VARIANT_FALSE));
     CALL_OK(ITaskSettings_put_StartWhenAvailable(settings, VARIANT_FALSE));
@@ -203,11 +210,11 @@ done:
     return ok;
 }
 
-static BwOwnerLaunch *prepare(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id, int preflight) {
+static BwOwnerLaunch *prepare(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id, enum purpose purpose) {
     if (!uuid(id) || !canonical_owner(owner_sid)) return NULL;
     BwOwnerLaunch *l = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*l));
     if (!l) return NULL;
-    l->thread = GetCurrentThreadId(); l->bin = l->image = INVALID_HANDLE_VALUE;
+    l->thread = GetCurrentThreadId(); l->purpose = purpose; l->bin = l->image = INVALID_HANDLE_VALUE;
     wchar_t bin[PATH_CAPACITY], image[PATH_CAPACITY], path[128];
     BSTR root = NULL;
     VARIANT empty; VariantInit(&empty);
@@ -216,7 +223,7 @@ static BwOwnerLaunch *prepare(const wchar_t *application, const wchar_t *owner_s
         bw_namespace_open(application, &l->principals, &l->space, 0) &&
         SUCCEEDED(StringCchPrintfW(bin, PATH_CAPACITY, L"%s\\bin", l->space.application)) &&
         SUCCEEDED(StringCchPrintfW(image, PATH_CAPACITY, L"%s\\Branespace.exe", bin)) &&
-        SUCCEEDED(StringCchPrintfW(path, 128, L"\\ai.branespace.package-inspect.%s", id)));
+        SUCCEEDED(StringCchPrintfW(path, 128, L"\\ai.branespace.package-%s.%s", purpose == UPDATE ? L"update" : L"inspect", id)));
     l->bin = bw_open_path(bin, 1); l->image = bw_open_path(image, 0);
     REQUIRE(l->bin != INVALID_HANDLE_VALUE && l->image != INVALID_HANDLE_VALUE &&
         bw_access_profile(l->bin, &l->principals, 2, 1) == 2 &&
@@ -227,7 +234,7 @@ static BwOwnerLaunch *prepare(const wchar_t *application, const wchar_t *owner_s
     REQUIRE((root = SysAllocString(L"\\")) && (l->path = SysAllocString(path)) &&
         (l->owner = SysAllocString(owner_sid)));
     CALL_OK(ITaskService_GetFolder(l->service, root, &l->folder));
-    REQUIRE(definition_for(l, image, id, preflight));
+    REQUIRE(definition_for(l, image, id));
     ok = 1;
 done:
     SysFreeString(root);
@@ -236,10 +243,13 @@ done:
 }
 
 BwOwnerLaunch *bw_owner_launch_prepare(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
-    return prepare(application, owner_sid, id, 0);
+    return prepare(application, owner_sid, id, INSPECTION);
 }
 BwOwnerLaunch *bw_owner_launch_preflight(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
-    return prepare(application, owner_sid, id, 1);
+    return prepare(application, owner_sid, id, PREFLIGHT);
+}
+BwOwnerLaunch *bw_owner_launch_update(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
+    return prepare(application, owner_sid, id, UPDATE);
 }
 
 /* Hidden tasks are missing from GetInstances(0) on supported Windows hosts.
@@ -247,21 +257,26 @@ BwOwnerLaunch *bw_owner_launch_preflight(const wchar_t *application, const wchar
 static int instances(BwOwnerLaunch *l) {
     IRunningTaskCollection *tasks = NULL;
     LONG count = 0;
-    int found = 0;
+    int found = 0, failure = -1;
     if (FAILED(ITaskService_GetRunningTasks(l->service, TASK_ENUM_HIDDEN, &tasks)) ||
         FAILED(IRunningTaskCollection_get_Count(tasks, &count)) || count < 0 || count > 65536) goto failed;
     for (LONG i = 1; i <= count; ++i) {
         IRunningTask *task = NULL; BSTR path = NULL;
         VARIANT index; VariantInit(&index); V_VT(&index) = VT_I4; V_I4(&index) = i;
-        int ok = SUCCEEDED(IRunningTaskCollection_get_Item(tasks, index, &task)) &&
-            SUCCEEDED(IRunningTask_get_Path(task, &path)) && path;
+        HRESULT item_result = IRunningTaskCollection_get_Item(tasks, index, &task);
+        HRESULT path_result = SUCCEEDED(item_result) ? IRunningTask_get_Path(task, &path) : item_result;
+        int ok = SUCCEEDED(item_result) && SUCCEEDED(path_result) && path;
+        /* get_Path refreshes the running instance. It may have exited since
+         * enumeration; this snapshot proves neither absence nor failure. */
+        if (SUCCEEDED(item_result) && path_result == SCHED_E_TASK_NOT_RUNNING)
+            failure = INSTANCES_CHANGED;
         if (ok && !wcscmp(path, l->path)) ++found;
         SysFreeString(path); RELEASE(task);
         if (!ok) goto failed;
     }
     RELEASE(tasks); return found;
 failed:
-    RELEASE(tasks); return -1;
+    RELEASE(tasks); return failure;
 }
 
 int bw_owner_launch_start(BwOwnerLaunch *l) {
@@ -289,24 +304,29 @@ done:
     return ok;
 }
 
-int bw_owner_launch_finish(BwOwnerLaunch *l, DWORD timeout_ms) {
+static int settle(BwOwnerLaunch *l, DWORD timeout_ms, int stop_read_only) {
     IRegisteredTask *task = NULL;
     TASK_STATE state = TASK_STATE_UNKNOWN;
     int ok = 0;
     REQUIRE(authorized(l) && timeout_ms && timeout_ms <= 30000);
     if (l->removed || !l->attempted) return 1;
     REQUIRE(l->registered && (task = current(l)));
-    /* Only the fixed read-only task is stoppable here. The owner channel grants
-     * no update action, so this cannot kill Core or abandon a storage mutation. */
-    CALL_OK(IRegisteredTask_Stop(task, 0));
+    /* An update participant is never stopped here, including on timeout or a
+     * lost response. Only its protocol can release private update custody. */
+    if (stop_read_only) {
+        REQUIRE(l->purpose != UPDATE);
+        CALL_OK(IRegisteredTask_Stop(task, 0));
+    }
     RELEASE(task);
     ULONGLONG until = GetTickCount64() + timeout_ms;
     while (GetTickCount64() < until) {
         REQUIRE((task = current(l)));
         CALL_OK(IRegisteredTask_get_State(task, &state));
         int count = instances(l);
-        REQUIRE(count >= 0);
+        REQUIRE(count >= 0 || count == INSTANCES_CHANGED);
         RELEASE(task);
+        /* Re-observe a stale read within this same deadline. No registration,
+         * launch, cancellation, Stop or deletion is retried here. */
         if (state == TASK_STATE_READY && count == 0) {
             CALL_OK(ITaskFolder_DeleteTask(l->folder, l->path, 0));
             HRESULT missing = ITaskFolder_GetTask(l->folder, l->path, &task);
@@ -318,6 +338,19 @@ int bw_owner_launch_finish(BwOwnerLaunch *l, DWORD timeout_ms) {
 done:
     RELEASE(task);
     return ok;
+}
+
+int bw_owner_launch_finish(BwOwnerLaunch *l, DWORD timeout_ms) {
+    if (!l || l->purpose == UPDATE) return 0;
+    return settle(l, timeout_ms, 1);
+}
+
+int bw_owner_launch_complete_update(BwOwnerLaunch *l, enum bw_owner_update_terminal terminal, DWORD timeout_ms) {
+    /* The trusted coordinator supplies this only after the exact authenticated
+     * owner-channel terminal reply. Scheduler state alone is not completion. */
+    if (!l || l->purpose != UPDATE || !l->attempted ||
+        (terminal != BW_OWNER_UPDATE_CANCELLED && terminal != BW_OWNER_UPDATE_COMPLETED)) return 0;
+    return settle(l, timeout_ms, 0);
 }
 
 void bw_owner_launch_release(BwOwnerLaunch *l) {

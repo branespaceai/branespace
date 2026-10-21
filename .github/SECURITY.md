@@ -353,6 +353,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   and inventory currentness plus exact task cleanup remain required. This
   read-only task's termination rule must not be reused for a mutating participant;
   long-lived Windows update preparation and replacement remain separate work.
+  The separate native update-task profile has no execution deadline, restart or
+  trigger, disables Scheduler hard termination, and cannot use the read-only
+  stop/cleanup entry. Releasing installer handles never stops or removes it.
+  Its cleanup entry requires the trusted coordinator to have received an exact
+  authenticated terminal reply after private custody settles; task exit or a
+  lost response is not confirmation. It waits for the unchanged task to become
+  idle with no hidden running instances before removal, never calling Stop.
+  Running, queued, changed or unconfirmed tasks remain registered. This adapter
+  neither authorizes an update nor implements its owner protocol. The ordinary
+  update entry, durable preparation and replacement integration remain pending.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete
