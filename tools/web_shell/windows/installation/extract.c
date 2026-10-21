@@ -25,7 +25,7 @@
 
 static const wchar_t private_acl[] = L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
 static const wchar_t shared_acl[] = L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)";
-static const char completed[] = "branespace-extracted-v1\n";
+static const char completed[] = "extraction-inputs\nextraction-inventory\nextraction-materialization\nextraction-access\nbranespace-extracted-v1\n";
 
 static int worker_command(wchar_t *image, wchar_t *command) {
     HMODULE module = GetModuleHandleW(NULL);
@@ -102,8 +102,8 @@ static int worker(const wchar_t *destination, HANDLE archive, DWORD timeout_ms) 
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     BOOL initialized = FALSE;
     wchar_t *env = NULL, *command = NULL, image[COMMAND_LIMIT];
-    char response[64] = {0}, diagnostic[1024] = {0};
-    DWORD response_size = 0, diagnostic_size = 0, exit_code = 75;
+    char response[128] = {0}, diagnostic[1024] = {0};
+    DWORD response_size = 0, diagnostic_size = 0, exit_code = 75, active = MAXDWORD;
     int output_end = 0, error_end = 0, ok = 0;
     const size_t env_capacity = PATH_CAPACITY * 8U;
     env = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, env_capacity * sizeof(wchar_t));
@@ -150,7 +150,8 @@ static int worker(const wchar_t *destination, HANDLE archive, DWORD timeout_ms) 
         DWORD observed = 0;
         CHECK(QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), &observed) &&
             observed == sizeof(accounting));
-        if (output_end && error_end && !accounting.ActiveProcesses && WaitForSingleObject(child.hProcess, 0) == WAIT_OBJECT_0) break;
+        active = accounting.ActiveProcesses;
+        if (output_end && error_end && !active && WaitForSingleObject(child.hProcess, 0) == WAIT_OBJECT_0) break;
         CHECK(GetTickCount64() < until);
         Sleep(5);
     }
@@ -159,7 +160,13 @@ static int worker(const wchar_t *destination, HANDLE archive, DWORD timeout_ms) 
     ok = 1;
 done:
 #ifdef BRANESPACE_EXTRACT_TRACE
-    if (!ok && diagnostic_size) fwrite(diagnostic, 1, diagnostic_size, stderr);
+    if (!ok) {
+        if (child.hProcess) GetExitCodeProcess(child.hProcess, &exit_code);
+        fprintf(stderr, "worker-exit=%lu active=%lu output-ended=%d error-ended=%d\n",
+            (unsigned long)exit_code, (unsigned long)active, output_end, error_end);
+        if (response_size) fwrite(response, 1, response_size, stderr);
+        if (diagnostic_size) fwrite(diagnostic, 1, diagnostic_size, stderr);
+    }
 #endif
     if (job) CloseHandle(job); /* Only the fresh, uncommitted extraction worker. */
     if (child.hProcess) { WaitForSingleObject(child.hProcess, 5000); CloseHandle(child.hProcess); }

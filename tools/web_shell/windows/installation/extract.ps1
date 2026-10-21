@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $archive=$null; $stream=$null; $phase='inputs'
 try {
+    [Console]::Out.Write("extraction-inputs`n")
     Add-Type -AssemblyName System.IO.Compression
     $root=$env:BRANESPACE_EXTRACT_ROOT
     if ($root -cnotmatch '\A[A-Za-z]:\\' -or $root.Contains('/') -or $root.EndsWith('\') -or
@@ -12,6 +13,7 @@ try {
     $stream=[IO.FileStream]::new($handle,[IO.FileAccess]::Read,65536,$false)
     $archive=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
     $phase='inventory'
+    [Console]::Out.Write("extraction-inventory`n")
     # Application-package inventory only. These are not user-file admission limits.
     if ($archive.Entries.Count -lt 1 -or $archive.Entries.Count -gt 100000) {throw 'inventory'}
     $entries=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -58,6 +60,7 @@ try {
     $drive=[IO.DriveInfo]::new($root.Substring(0,3))
     if ($total -gt $drive.AvailableFreeSpace) {throw 'space'}
     $phase='materialization'
+    [Console]::Out.Write("extraction-materialization`n")
     $privateDirectory=[Security.AccessControl.DirectorySecurity]::new()
     $privateDirectory.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
     $privateFile=[Security.AccessControl.FileSecurity]::new()
@@ -98,6 +101,7 @@ try {
         }
     }
     $phase='access'
+    [Console]::Out.Write("extraction-access`n")
     foreach ($item in $ordered) {
         $path=$nativeRoot+'\'+$item.name.Replace('/','\')
         if ($item.directory) {[IO.Directory]::SetAccessControl($path,$sharedDirectory)}
