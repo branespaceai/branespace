@@ -289,7 +289,7 @@ int bw_owner_send(BwOwnerChannel *c, const void *body, size_t length, DWORD time
     if (!body || !length || length > BW_OWNER_FRAME_LIMIT || !deadline(timeout_ms, &until)) goto fail;
     BYTE header[4];
     DWORD size = (DWORD)length;
-    for (unsigned i = 0; i < 4; ++i) header[i] = (BYTE)(size >> (i * 8));
+    for (unsigned i = 0; i < 4; ++i) header[i] = (BYTE)(size >> ((3U - i) * 8));
     if (!transfer(c, header, 4, 1, until) || !transfer(c, (void *)body, size, 1, until)) goto fail;
     return 1;
 fail:
@@ -304,7 +304,7 @@ int bw_owner_receive(BwOwnerChannel *c, void *body, size_t capacity, size_t *len
     DWORD size = 0;
     if (!body || !length || !capacity || capacity > BW_OWNER_FRAME_LIMIT || !deadline(timeout_ms, &until) ||
         !transfer(c, header, 4, 0, until)) goto fail;
-    for (unsigned i = 0; i < 4; ++i) size |= (DWORD)header[i] << (i * 8);
+    for (unsigned i = 0; i < 4; ++i) size |= (DWORD)header[i] << ((3U - i) * 8);
     if (!size || size > capacity || !transfer(c, body, size, 0, until)) goto fail;
     *length = size; return 1;
 fail:

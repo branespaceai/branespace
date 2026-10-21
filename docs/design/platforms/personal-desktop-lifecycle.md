@@ -16448,3 +16448,51 @@ records, exact native task checks and the absence of installer-launched app code
 These are component results, not release qualification. Native cross-account
 coordination, selected-storage reconciliation, authenticated file replacement,
 completion/repair and PowerShell/Chocolatey delivery remain open.
+
+### Windows temporary owner channel — R&D checkpoint, 2026-10-21
+
+The native component in `tools/web_shell/windows/custody/owner_channel.c` is
+implemented as an isolated rehearsal input. It is **not connected to the product
+installer or private update coordinator**, and its successful ordinary-account
+exchange remains unverified. The endpoint is administrator-owned, local-only,
+first-instance protected and limited to the selected account plus trusted host
+administrators/SYSTEM. The client grants identification only. A failed transfer
+closes the connection; this component supplies no phase retry or file authority.
+
+MSVC compilation now passes. Fresh-account setup was moved before the timed
+exchange; the five-second channel deadline was not increased. Native run
+[39521714006](https://github.com/branespaceai/branespace/actions/runs/39521714006)
+on `7314889c3` isolated the failure to the ordinary client's `CreateFileW`, with
+native error 5, before descriptor inspection or handshake. Bounded test-only
+stage diagnostics contain no account IDs, payloads or private paths. The log is
+`/private/tmp/brane-windows-owner-stage-39521714006.log`.
+
+Explicit medium integrity with no-write-up was then added and read back alongside
+the exact DACL. The same failure persisted in
+[39522024926](https://github.com/branespaceai/branespace/actions/runs/39522024926),
+on `837c77518`; the label was therefore **not established as the cause**. The
+foreign-account and low-integrity open denials completed before the intended
+client failed. Its log is
+`/private/tmp/brane-windows-owner-integrity-39522024926.log`. Microsoft's
+[integrity documentation](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control)
+explains the separate label check; it does not resolve this observed access error.
+
+An inert access-mask comparison was prepared without broadening product rights.
+GitHub [run 39522359466](https://github.com/branespaceai/branespace/actions/runs/39522359466)
+refused to allocate a runner because of account billing/spending capacity. It ran
+no test steps. The refusal is retained in
+`/private/tmp/brane-windows-owner-rights-runner-refusal-39522359466.txt`.
+Jump Desktop exposes the existing CodexBuddy shell but currently rejects input.
+A separate current-user, data-free diagnostic is prepared at
+`/private/tmp/branespace-windows-owner-rights-20261021/run.txt`; its execution and
+result remain pending. It creates no account or persistent object.
+
+Review also found that the new frame bound covered fewer records than the native
+inventory permits. The bound now derives from the existing 4,096-record limit
+and record width, plus the existing request overhead. Four-byte big-endian
+framing matches the established owner protocol. The fixture now includes an
+empty-frame rejection alongside partial/oversized frames and maximum-size
+transfer. These latest changes pass MinGW C11 compilation with
+`-Wall -Wextra -Werror -Wconversion`, scoped structure checks (no exclusions) and
+`git diff --check`; their native Windows execution is pending. No exhaustive
+suite, compatibility pin, application rebuild or release qualification ran.

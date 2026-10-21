@@ -27,7 +27,7 @@ static int server(const char *sid, const char *id, const char *scenario) {
         return !accepted && !again ? 0 : 12;
     }
     if (!accepted) { bw_owner_close(channel); return 13; }
-    if (!strcmp(scenario, "partial") || !strcmp(scenario, "oversized")) {
+    if (!strcmp(scenario, "partial") || !strcmp(scenario, "oversized") || !strcmp(scenario, "empty")) {
         char data[64]; size_t count = 999;
         int received = bw_owner_receive(channel, data, sizeof(data), &count, 1000);
         int replay = bw_owner_send(channel, "again", 5, 100);
@@ -112,7 +112,8 @@ static int raw_client(const char *sid, const char *id, const char *scenario) {
         CloseHandle(pipe); return !got || count == 0 ? 0 : 35;
     }
     if (!got || count != 1 || ack != 0x42) { CloseHandle(pipe); return 36; }
-    BYTE header[4] = {8, 0, 0, 0};
+    BYTE header[4] = {0, 0, 0, 8};
+    if (!strcmp(scenario, "empty")) memset(header, 0, sizeof(header));
     if (!strcmp(scenario, "oversized")) memset(header, 255, sizeof(header));
     int ok = WriteFile(pipe, header, 4, &count, NULL) && count == 4;
     if (!strcmp(scenario, "partial")) ok = ok && WriteFile(pipe, "two", 3, &count, NULL) && count == 3;

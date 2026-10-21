@@ -2,13 +2,16 @@
 #define BRANESPACE_WINDOWS_OWNER_CHANNEL_H
 #include <windows.h>
 #include <stddef.h>
+#include "consumer_registry.h"
 
 /* Temporary local installer/ordinary-owner transport.
  * Single caller, one phase at a time. It grants neither file
  * replacement nor instance authority; closed update requests remain mandatory.
  * The administrator owns the medium-integrity server object. The client has no
  * CREATE_PIPE_INSTANCE or WRITE_DAC access and confers identification only. */
-#define BW_OWNER_FRAME_LIMIT (512UL * 1024UL + 8192UL)
+/* Existing owner protocol: four-byte big-endian length, then public request.
+ * The bound holds the complete shared inventory, not only one user's records. */
+#define BW_OWNER_FRAME_LIMIT (BW_CONSUMER_LIMIT * BW_CONSUMER_RECORD_LIMIT + 4096UL + 128UL)
 typedef struct bw_owner_channel BwOwnerChannel;
 BwOwnerChannel *bw_owner_listen(const char *owner_sid, const char *update_id);
 int bw_owner_accept(BwOwnerChannel *channel, DWORD timeout_ms);

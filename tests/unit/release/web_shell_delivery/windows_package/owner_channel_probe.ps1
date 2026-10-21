@@ -126,7 +126,7 @@ try {
     }
     Record 'two-ordinary-owners-exchange-maximum-frames-with-only-the-administrator'
     Record 'foreign-account-low-integrity-access-and-duplicate-listeners-refused'
-    foreach ($scenario in @('silent','impersonation','elevated','partial','oversized','deadline')) {
+    foreach ($scenario in @('silent','impersonation','elevated','partial','oversized','empty','deadline')) {
         $id = [guid]::NewGuid().ToString()
         $sid = $accounts[0].Sid.Value
         $server = StartProbe 'server' $sid $id $scenario
