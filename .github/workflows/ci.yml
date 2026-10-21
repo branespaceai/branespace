@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-download, windows-storage, linux-dnf]
+        options: [all, windows-download, windows-owner, windows-storage, linux-dnf]
 
 permissions:
   contents: read
@@ -144,6 +144,25 @@ jobs:
           BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST: "1"
         run: |
           & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
+
+  windows-owner:
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' }}
+    name: Windows / native owner channel (unqualified)
+    runs-on: windows-2025
+    timeout-minutes: 3
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Verify the temporary native account channel
+        shell: powershell
+        timeout-minutes: 2
+        env:
+          BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST: "1"
+        run: >-
+          & ./tests/unit/release/web_shell_delivery/windows_package/owner_channel_probe.ps1
 
   windows-storage:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' }}

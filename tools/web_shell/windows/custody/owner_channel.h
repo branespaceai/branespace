@@ -1,0 +1,20 @@
+#ifndef BRANESPACE_WINDOWS_OWNER_CHANNEL_H
+#define BRANESPACE_WINDOWS_OWNER_CHANNEL_H
+#include <windows.h>
+#include <stddef.h>
+
+/* Temporary local installer/ordinary-owner transport.
+ * Single caller, one phase at a time. It grants neither file
+ * replacement nor instance authority; closed update requests remain mandatory.
+ * The administrator owns the server object. The owner's client gets no
+ * CREATE_PIPE_INSTANCE, WRITE_DAC or impersonation authority. */
+#define BW_OWNER_FRAME_LIMIT (512UL * 1024UL + 8192UL)
+typedef struct bw_owner_channel BwOwnerChannel;
+BwOwnerChannel *bw_owner_listen(const char *owner_sid, const char *update_id);
+int bw_owner_accept(BwOwnerChannel *channel, DWORD timeout_ms);
+BwOwnerChannel *bw_owner_connect(const char *update_id, DWORD timeout_ms);
+int bw_owner_send(BwOwnerChannel *channel, const void *body, size_t length, DWORD timeout_ms);
+int bw_owner_receive(BwOwnerChannel *channel, void *body, size_t capacity, size_t *length, DWORD timeout_ms);
+/* Any uncertain/invalid I/O poisons the connection. These calls never replay. */
+void bw_owner_close(BwOwnerChannel *channel);
+#endif
