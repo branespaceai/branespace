@@ -197,14 +197,20 @@ try {
     Record 'native-inspection-coordinator-contracts'
     # The disposable certificate is local to this hosted runner and removed in
     # finally. It authenticates actual native entries; no release trust is set.
+    Write-Host 'preflight-fixture-create-disposable-certificate'
     $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=Branespace owner RnD '+[guid]::NewGuid()) `
         -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -HashAlgorithm SHA256
-    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
+    # Match authenticode_probe.ps1: CurrentUser Root insertion can wait for a
+    # desktop confirmation in headless Windows. This entire VM is disposable.
+    Write-Host 'preflight-fixture-trust-disposable-machine-certificate'
+    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
     $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite); $store.Add($certificate)
+    Write-Host 'preflight-fixture-sign-native-entries'
     foreach ($name in @('Branespace.exe','OwnerInspectionProbe.exe')) {
         $signed = Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath (Join-Path $work $name) -Certificate $certificate -HashAlgorithm SHA256
         if ($signed.Status -ne 'Valid') { throw 'Disposable native signature failed.' }
     }
+    Write-Host 'preflight-fixture-native-entries-signed'
     $bin = Join-Path $shared 'bin'
     $runtime = Join-Path $shared 'runtime'
     $null = New-Item -ItemType Directory -Path $bin,$runtime, $candidate
