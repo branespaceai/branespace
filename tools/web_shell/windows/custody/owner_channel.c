@@ -81,7 +81,8 @@ static int descriptor_ok(HANDLE pipe, PSID expected, const struct bw_principals 
         if (!IsValidSid(sid) || GetLengthSid(sid) + offsetof(ACCESS_ALLOWED_ACE, SidStart) != ace->Header.AceSize) goto done;
         unsigned bit = EqualSid(sid, expected) ? 1U : EqualSid(sid, p->administrators) ? 2U :
             EqualSid(sid, p->system) ? 4U : 0U;
-        if (!bit || seen & bit || ace->Mask != (bit == 1 ? OWNER_ACCESS : FILE_ALL_ACCESS)) goto done;
+        DWORD expected_access = bit == 1 ? (DWORD)OWNER_ACCESS : (DWORD)FILE_ALL_ACCESS;
+        if (!bit || seen & bit || ace->Mask != expected_access) goto done;
         seen |= bit;
     }
     result = seen == 7;
