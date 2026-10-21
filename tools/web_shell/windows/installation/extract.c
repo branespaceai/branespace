@@ -199,7 +199,9 @@ int bw_extract_payload(BwVerifiedPayload *payload, const wchar_t *destination, D
     SECURITY_ATTRIBUTES security = {sizeof(security), descriptor, FALSE};
     CHECK(CreateDirectoryW(native, &security));
     result = BW_EXTRACT_RETAINED;
-    root = CreateFileW(native, READ_CONTROL | FILE_READ_ATTRIBUTES | WRITE_DAC,
+    /* Keep the new root in share-access arbitration while its worker runs;
+     * metadata/ACL rights alone do not exclude DELETE opens. */
+    root = CreateFileW(native, READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | WRITE_DAC,
         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
     CHECK(root != INVALID_HANDLE_VALUE && bw_facts(root, 1) && bw_access_profile(root, &principals, 4, 1) == 4 &&
         bw_canonical(root, current) && !wcscmp(current, space.application));
