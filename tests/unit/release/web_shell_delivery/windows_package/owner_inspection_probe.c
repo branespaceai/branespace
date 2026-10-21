@@ -7,6 +7,7 @@
 #include <string.h>
 #include "owner_channel.h"
 #include "consumer_registry.h"
+#include "owner_launch.h"
 
 static int digest(const char *body, size_t length, char output[67]) {
     BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
@@ -20,7 +21,8 @@ static int digest(const char *body, size_t length, char output[67]) {
     for (unsigned i=0;i<32;++i) { output[2+i*2]=hex[raw[i]>>4]; output[3+i*2]=hex[raw[i]&15]; }
     output[66]='\n';ok=1;
 done:
-    if (hash) BCryptDestroyHash(hash); if (algorithm) BCryptCloseAlgorithmProvider(algorithm,0);
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm,0);
     return ok;
 }
 
@@ -33,7 +35,9 @@ int wmain(int argc,wchar_t **argv) {
         Sleep(10000); return 99;
     }
     if (argc==3 && !wcscmp(argv[1],L"initialize")) return bw_consumer_initialize(argv[2])==1?0:1;
-    if (argc!=6 || wcscmp(argv[1],L"serve")) return 2;
+    if (argc!=6 || (wcscmp(argv[1],L"serve") && wcscmp(argv[1],L"schedule"))) return 2;
+    int schedule=!wcscmp(argv[1],L"schedule");
+    BwOwnerLaunch *launch=NULL;
     char sid[184],id[37],expected[67];
     if (!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[3],-1,sid,sizeof(sid),NULL,NULL) ||
         !WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[4],-1,id,sizeof(id),NULL,NULL)) return 3;
@@ -60,6 +64,10 @@ int wmain(int argc,wchar_t **argv) {
     channel=bw_owner_listen(sid,id);
     if (!channel) goto done;
     puts("ready");fflush(stdout);
+    if (schedule) {
+        launch=bw_owner_launch_prepare(argv[2],argv[3],argv[4]);
+        if (!launch || !bw_owner_launch_start(launch)) { code=5;goto done; }
+    }
     char response[128];size_t length=0;
     if (!bw_owner_accept(channel,10000) || !bw_owner_send(channel,request,used,10000) ||
         !bw_owner_receive(channel,response,sizeof(response),&length,120000)) goto done;
@@ -68,7 +76,14 @@ int wmain(int argc,wchar_t **argv) {
         (!success && (length!=3 || memcmp(response,"-1\n",3))) || !bw_consumers_current(snapshot)) goto done;
     puts(success?"verified-public-request-only":"closed-failure-no-private-output");code=0;
 done:
-    bw_owner_close(channel);bw_consumers_release(snapshot);
+    bw_owner_close(channel);
+    if (launch) {
+        int clean=bw_owner_launch_finish(launch,5000);
+        printf("temporary-task-cleanup=%d\n",clean);
+        bw_owner_launch_release(launch);
+        if (!clean) code=6;
+    }
+    bw_consumers_release(snapshot);
     if (request) HeapFree(GetProcessHeap(),0,request);
     return code;
 }

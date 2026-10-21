@@ -74,75 +74,26 @@ function Finished($child) {
     if ($code -ne 0) { throw ('Fixture {0}: exit={1}; output={2}; errors={3}' -f $child.Role,$code,$output,$child.Errors.Result) }
 }
 function ProbeInteractiveInspection {
-    # Feasibility only: use the OS's existing interactive token, never the
-    # password used to create the disposable account in the surrounding fixture.
+    # No account password is passed to the product's native scheduler adapter.
+    # The hosted fixture account has no desktop login; an accepted request is
+    # intentionally not sufficient evidence that inspection ran.
     $id = [guid]::NewGuid().ToString()
-    $taskName = 'ai.branespace.package-inspection-rnd.' + $id
-    $scheduler = New-Object -ComObject 'Schedule.Service'
-    $scheduler.Connect()
-    $folder = $scheduler.GetFolder('\')
-    $definition = $scheduler.NewTask(0)
-    $definition.Principal.UserId = $account.Sid.Value
-    $definition.Principal.LogonType = 3
-    $definition.Principal.RunLevel = 0
-    $definition.Settings.Enabled = $true
-    $definition.Settings.Hidden = $true
-    $definition.Settings.AllowDemandStart = $true
-    $definition.Settings.DisallowStartIfOnBatteries = $false
-    $definition.Settings.StopIfGoingOnBatteries = $false
-    $definition.Settings.RunOnlyIfIdle = $false
-    $definition.Settings.StartWhenAvailable = $false
-    $definition.Settings.MultipleInstances = 2
-    $definition.Settings.ExecutionTimeLimit = 'PT2M'
-    $action = $definition.Actions.Create(0)
-    $action.Path = Join-Path $bin 'Branespace.exe'
-    $action.Arguments = '--branespace-package-inspect ' + $id
-    $action.WorkingDirectory = $shared
-    $task = $null
-    $server = $null
-    $observation = [ordered]@{logon_type=3;run_level=0;password_supplied=$false;verified=$false;task_removed=$false}
-    try {
-        $task = $folder.RegisterTaskDefinition($taskName,$definition,18,$account.Sid.Value,$null,3,'O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)')
-        $security = [Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(5))
-        if ($security.Owner.Value -cne 'S-1-5-32-544' -or
-            -not $security.ControlFlags.HasFlag([Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -or
-            $security.DiscretionaryAcl.Count -ne 2) { throw 'Unexpected temporary task security.' }
-        $observed = @{}
-        foreach ($ace in $security.DiscretionaryAcl) {
-            $sid = $ace.SecurityIdentifier.Value
-            if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.AceFlags -ne 0 -or
-                $ace.AceQualifier -ne [Security.AccessControl.AceQualifier]::AccessAllowed -or
-                $ace.AccessMask -ne 2032127 -or $sid -notin @('S-1-5-32-544','S-1-5-18') -or
-                $observed.ContainsKey($sid)) { throw 'Unexpected temporary task access.' }
-            $observed[$sid] = $true
-        }
-        $server = StartChild $probe ('serve "{0}" {1} {2} valid' -f $shared,$account.Sid.Value,$id) $false 'installer-interactive-token'
-        Line $server 'ready'
-        try { $null = $task.Run($null); $observation['run_hresult'] = 0 } catch {
-            $cause = $_.Exception
-            while ($null -ne $cause.InnerException) { $cause = $cause.InnerException }
-            $observation['run_hresult'] = $cause.HResult
-        }
-        if (-not $server.Process.WaitForExit(15000)) { throw 'Interactive inspection exceeded its bounded wait.' }
-        $response = $server.Process.StandardOutput.ReadToEnd().Trim()
-        if (-not $server.Errors.Wait(2000)) { throw 'Interactive inspection output did not settle.' }
-        $observation['server_exit'] = $server.Process.ExitCode
-        $observation['task_state'] = $task.State
-        $observation['last_task_result'] = $task.LastTaskResult
-        $observation.verified = $server.Process.ExitCode -eq 0 -and $response -ceq 'verified-public-request-only'
-        if ($response -and -not $observation.verified) { throw 'Unexpected inspection response.' }
-        $server.Process.Dispose(); $server.Closed = $true
-    } finally {
-        if ($null -ne $task) {
-            # Only this data-free, freshly registered inspection task is ours.
-            # Stopping a read-only fixture is not product update readiness.
-            $task.Stop(0)
-            $folder.DeleteTask($taskName,0)
-            $observation.task_removed = $true
-        }
-        $result['interactive_token_probe'] = $observation
-        Write-Host ($observation | ConvertTo-Json -Compress)
+    $server = StartChild $probe ('schedule "{0}" {1} {2} valid' -f $shared,$account.Sid.Value,$id) $false 'installer-interactive-token'
+    Line $server 'ready'
+    if (-not $server.Process.WaitForExit(30000)) { throw 'Native interactive inspection did not settle.' }
+    $response = $server.Process.StandardOutput.ReadToEnd().Trim()
+    if (-not $server.Errors.Wait(2000)) { throw 'Native scheduler diagnostics did not settle.' }
+    [IO.File]::WriteAllText((Join-Path $work 'native-interactive-inspection.log'),$response+"`n"+$server.Errors.Result)
+    $observation = [ordered]@{password_supplied=$false;server_exit=$server.Process.ExitCode;verified=$false;task_removed=$false}
+    if ($server.Process.ExitCode -eq 0 -and $response -ceq "verified-public-request-only`r`ntemporary-task-cleanup=1") {
+        $observation.verified = $true
+    } elseif ($server.Process.ExitCode -ne 4 -or $response -cne 'temporary-task-cleanup=1') {
+        throw ('Native scheduler check failed: '+$response+' '+$server.Errors.Result)
     }
+    $observation.task_removed = $true
+    $server.Process.Dispose(); $server.Closed = $true
+    $result['interactive_token_probe'] = $observation
+    Write-Host ($observation | ConvertTo-Json -Compress)
     Record $(if ($observation.verified) {'scheduler-launched-native-owner-without-password'} else {'interactive-token-unavailable-no-inspection-or-file-change'})
 }
 
@@ -153,6 +104,7 @@ try {
     $developer = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
     $custody = (Resolve-Path './tools/web_shell/windows/custody').Path
     $launchers = (Resolve-Path './tools/web_shell/windows/launchers').Path
+    $installation = (Resolve-Path './tools/web_shell/windows/installation').Path
     $fixtures = (Resolve-Path './tests/unit/release/web_shell_delivery/windows_package').Path
     $build = Join-Path $work 'build.cmd'
     $commands = @(
@@ -161,7 +113,7 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"{1}" "{1}\Branespace.c" "{0}\consumer_command.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\application_lease.c" "{0}\application_files.c" "{0}\owner_channel.c" "{0}\owner_command.c" advapi32.lib shell32.lib user32.lib bcrypt.lib /Fe:"{2}\Branespace.exe" /Fo:"{2}\\" /link /SUBSYSTEM:WINDOWS' -f $custody,$launchers,$work),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'exit /b %errorlevel%'
     ) -join "`r`n"
     [IO.File]::WriteAllText($build,$commands,[Text.ASCIIEncoding]::new())
