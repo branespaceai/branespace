@@ -12,6 +12,7 @@ import json
 import os
 import sqlite3
 import sys
+from contextlib import ExitStack
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -134,6 +135,85 @@ def exercise(installed, candidate, paths, selected, shared):
             snapshot.require_current()
         unchanged()
         checks.append("ordinary-account-inspects-exact-selected-storage-without-mutation")
+
+        # This ordinary fixture calls the shared preparation owner directly;
+        # the native read-only preflight entrypoint remains read-only. Future
+        # installer protocol wiring must retain the same live private custody.
+        from branespace.app.runtime.custody.updates import PackagePreparationCustody
+        from branespace.app.runtime.desktop.files import is_locked, locked
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+        from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        def rejected_lock(factory, expected):
+            try:
+                with factory():
+                    raise AssertionError("A competing operation acquired prepared custody")
+            except expected:
+                pass
+
+        with inspect(candidate) as (snapshot, prepared), ExitStack() as custody:
+            preparation = PackagePreparationCustody(
+                snapshot,
+                prepared[0],
+                update_id=update_id,
+                selection_digest="c" * 64,
+                custody=custody,
+            )
+            assert preparation.prepare() == "ready" and preparation.group is None
+            assert is_locked(paths.directory / "runner.lock")
+            rejected_lock(lambda: locked(paths.directory / "runner.lock"), DesktopServiceError)
+            rejected_lock(
+                lambda: _acquire_installed_runtime_lock(paths.home),
+                WebShellRuntimeAlreadyActiveError,
+            )
+            rejected_lock(
+                lambda: personal_storage_maintenance(paths.home, require_existing=True),
+                CoreStorageUnavailable,
+            )
+            unchanged()
+        with (
+            locked(paths.directory / "runner.lock"),
+            _acquire_installed_runtime_lock(paths.home),
+            personal_storage_maintenance(paths.home, require_existing=True),
+        ):
+            pass
+        unchanged()
+        checks.append("ordinary-windows-preparation-excludes-startup-and-storage-then-releases")
+
+        with inspect(candidate) as (snapshot, prepared), ExitStack() as custody:
+            preparation = PackagePreparationCustody(
+                snapshot,
+                prepared[0],
+                update_id=update_id,
+                selection_digest="c" * 64,
+                custody=custody,
+            )
+            with _acquire_installed_runtime_lock(paths.home):
+                try:
+                    preparation.prepare()
+                except WebShellRuntimeAlreadyActiveError:
+                    pass
+                else:
+                    raise AssertionError("A busy runtime was admitted for preparation")
+            assert is_locked(paths.directory / "runner.lock")
+            try:
+                preparation.prepare()
+            except DesktopServiceError as error:
+                assert str(error) == "update_incomplete", str(error)
+            else:
+                raise AssertionError("Uncertain preparation was replayed")
+        with (
+            locked(paths.directory / "runner.lock"),
+            _acquire_installed_runtime_lock(paths.home),
+            personal_storage_maintenance(paths.home, require_existing=True),
+        ):
+            pass
+        unchanged()
+        checks.append("failed-windows-preparation-retains-partial-custody-without-replay")
 
         private_candidate = paths.home / "private-candidate"
         directory(private_candidate, private=True, create=True)

@@ -252,6 +252,93 @@ class InstanceUpdateGroup:
         return self._state
 
 
+class PackagePreparationCustody:
+    """Private preparation shared by native package update participants.
+
+    The caller retains its verified candidate, live registration snapshot and
+    operational journal. It owns the supplied ExitStack and must cancel any
+    prepared running group before releasing that stack on a pre-stop exit. This
+    object acquires only ordinary-account custody; it never stops an instance,
+    admits storage, replaces application files or claims native completion.
+    """
+
+    def __init__(self, snapshot, plans, *, update_id, selection_digest, custody):
+        from .registration_update import RegistrationUpdatePlan
+
+        if (
+            type(custody) is not ExitStack
+            or type(plans) is not tuple
+            or not 1 <= len(plans) <= 64
+            or len(plans) != len(snapshot.consumers)
+            or any(
+                type(plan) is not RegistrationUpdatePlan
+                or plan.update_id != update_id
+                or plan.before != consumer.selection
+                or plan.before.spec.app_home != consumer.paths.home
+                for consumer, plan in zip(snapshot.consumers, plans, strict=True)
+            )
+        ):
+            raise DesktopServiceError("invalid_update_registration")
+        WebShellUpdateRequest(
+            str(uuid4()), "prepare_update", str(uuid4()), update_id, selection_digest
+        )
+        self.snapshot, self.plans, self.custody = snapshot, plans, custody
+        self.update_id, self.selection_digest = update_id, selection_digest
+        self.owner = os.getpid(), threading.get_ident()
+        self.started = False
+        self.runner_gates, self.runtimes, self.storage = {}, {}, {}
+        self.group = None
+
+    def prepare(self):
+        import sys
+
+        from branespace.app.runtime.desktop import windows
+        from branespace.app.runtime.desktop.files import locked
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+        if self.started or self.owner != (os.getpid(), threading.get_ident()):
+            raise DesktopServiceError("update_incomplete")
+        if sys.platform == "win32":
+            windows.user_sid()  # Native ordinary identity, never an inherited account name.
+        elif (
+            sys.platform not in {"darwin", "linux"}
+            or os.getuid() == 0
+            or os.getuid() != os.geteuid()
+            or os.getgid() != os.getegid()
+        ):
+            raise DesktopServiceError("desktop_user_required")
+        self.snapshot.require_current()
+        self.started = True  # A failed acquisition may retain custody; never replay it.
+        for consumer, plan in zip(self.snapshot.consumers, self.plans, strict=True):
+            if not plan.was_running:
+                home = consumer.paths.home
+                gate = self.custody.enter_context(ExitStack())
+                self.runner_gates[home] = gate
+                gate.enter_context(locked(consumer.paths.directory / "runner.lock"))
+                self.runtimes[home] = self.custody.enter_context(
+                    _acquire_installed_runtime_lock(home)
+                )
+                self.storage[home] = self.custody.enter_context(
+                    personal_storage_maintenance(home, require_existing=True)
+                )
+        running = tuple(plan.before.spec.app_home for plan in self.plans if plan.was_running)
+        if running:
+            self.group = InstanceUpdateGroup(
+                running, update_id=self.update_id, selection_digest=self.selection_digest
+            )
+            if self.group.prepare(timeout_seconds=15) != "ready":
+                raise DesktopServiceError("update_postponed")
+        self.snapshot.require_current()
+        for plan in self.plans:
+            if capture_settled_binding(plan.before.spec.app_home) != plan.storage_before:
+                raise DesktopServiceError("storage_selection_changed")
+        return "ready"
+
+
 class _PackageOwnerRetirement:
     """One ordinary account; shared package files remain the native parent's job.
 

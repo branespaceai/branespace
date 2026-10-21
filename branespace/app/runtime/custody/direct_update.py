@@ -76,7 +76,7 @@ from .storage import (
     admit_selected_core_update,
     inspect_selected_core_update,
 )
-from .updates import InstanceUpdateGroup
+from .updates import InstanceUpdateGroup, PackagePreparationCustody
 
 
 class DirectUpdateIncomplete(DesktopServiceError):
@@ -400,29 +400,21 @@ class _PackageOwnerUpdate:
         self._require("inspected")
         self._unchanged()
         self._phase("preparing")
-        for consumer, plan in zip(self.snapshot.consumers, self.inspected.plans, strict=True):
-            if not plan.was_running:
-                home = consumer.paths.home
-                gate = self._custody.enter_context(ExitStack())
-                self._runner_gates[home] = gate
-                gate.enter_context(locked(consumer.paths.directory / "runner.lock"))
-                self._runtimes[home] = self._custody.enter_context(
-                    _acquire_installed_runtime_lock(home)
-                )
-                self._storage[home] = self._custody.enter_context(
-                    personal_storage_maintenance(home, require_existing=True)
-                )
-        running = tuple(
-            plan.before.spec.app_home for plan in self.inspected.plans if plan.was_running
+        preparation = PackagePreparationCustody(
+            self.snapshot,
+            self.inspected.plans,
+            update_id=self.inspected.intent.update_id,
+            selection_digest=self.inspected.intent.selection_digest,
+            custody=self._custody,
         )
-        if running:
-            self._group = InstanceUpdateGroup(
-                running,
-                update_id=self.inspected.intent.update_id,
-                selection_digest=self.inspected.intent.selection_digest,
-            )
-            if self._group.prepare(timeout_seconds=15) != "ready":
-                raise DesktopServiceError("update_postponed")
+        self._runner_gates = preparation.runner_gates
+        self._runtimes, self._storage = preparation.runtimes, preparation.storage
+        try:
+            preparation.prepare()
+        finally:
+            # Preserve a partially prepared group so cancellation can reconcile
+            # it even when preparation lost a reply or a later binding changed.
+            self._group = preparation.group
         self._unchanged()
         self._phase("prepared")
         return "ready"

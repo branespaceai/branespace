@@ -292,6 +292,8 @@ try {
     Line $held 'ready'
     Send $client @{operation='preflight';candidate=$candidate}
     foreach ($check in @('ordinary-account-inspects-exact-selected-storage-without-mutation',
+                        'ordinary-windows-preparation-excludes-startup-and-storage-then-releases',
+                        'failed-windows-preparation-retains-partial-custody-without-replay',
                         'private-candidate-refused','rejected-release-preserves-storage-and-registration',
                         'unsettled-runtime-postponed','prior-update-hold-preserved')) {
         Line $client $check 90000
