@@ -59,6 +59,14 @@ try:
         command = json.loads(input())
         if command["operation"] == "finish":
             break
+        if command["operation"] == "storage-transfer":
+            from tests.unit.release.web_shell_delivery.windows_tasks.test_storage_transfer import (
+                exercise_native_transfers,
+            )
+
+            exercise_native_transfers()
+            print("ordinary-process-storage-transfer-checks-passed", flush=True)
+            continue
         if command["operation"] == "preflight":
             from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import (
                 exercise,

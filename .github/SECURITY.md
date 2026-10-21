@@ -369,7 +369,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   journals the attempt privately without replaying an existing request ID. The
   native bridge forwards only exact bounded status replies, never child text.
   Lost connections request cooperative pre-stop cancellation; no timeout kills
-  the mutating child. A cancelled reply requires private contexts and the child
+  the mutating child. Windows runtime and maintenance admission take a shared
+  gate before their ordinary storage lock. After running instances prepare,
+  their updater retains that gate exclusively, preventing an admission gap
+  while the old runtime releases its process-owned lock and the updater acquires
+  its own exclusive lock. The reservation grants no shutdown, database changes
+  or application replacement. Cancellation releases admission before reopening
+  Core intake; a failed claim retains admission until its owning scope closes.
+  A cancelled reply requires private contexts and the child
   process to settle before the installer may remove the unchanged idle task.
   Stop, storage admission, replacement, completion and repair remain separate
   work; this preparation entry cannot authorize or execute those phases.

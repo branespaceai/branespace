@@ -164,6 +164,46 @@ class PackagePreparationTests(unittest.TestCase):
             owner.cancel()
         owner._phase.assert_called_once_with("cancelling")
 
+    def test_windows_running_preparation_fences_admission_until_before_cancellation(self):
+        group, transfer = MagicMock(), MagicMock()
+        group.prepare.return_value = "ready"
+        events = []
+
+        @contextmanager
+        def reservation(home):
+            self.assertEqual(home, self.paths.home)
+            events.append("reserved")
+            try:
+                yield transfer
+            finally:
+                events.append("released")
+
+        def cancel(**_kwargs):
+            events.append("cancelled")
+            return "postponed"
+
+        group.cancel.side_effect = cancel
+        participant = self.preparation(replace(self.plan, was_running=True))
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.object(windows, "user_sid", return_value="S-1-5-21-1-2-3-1001"),
+            patch.object(updates, "InstanceUpdateGroup", return_value=group),
+            patch(
+                "branespace.bootstrap.storage.runtime.windows_storage_transfer",
+                side_effect=reservation,
+            ),
+        ):
+            self.assertEqual(participant.prepare(), "ready")
+        self.assertEqual(participant.transfers, {self.paths.home: transfer})
+        self.assertEqual(events, ["reserved"])
+        owner = updates._WindowsPackagePreparation.__new__(updates._WindowsPackagePreparation)
+        owner._require, owner._phase = MagicMock(), MagicMock()
+        owner.preparation, owner.custody = participant, self.custody
+        owner.cancel()
+        self.assertEqual(events, ["reserved", "released", "cancelled"])
+        transfer.claim.assert_not_called()
+        group.stop.assert_not_called()
+
     def protocol(self, commands, *, bad_binding=False, running=False, snapshot_exit_error=False):
         raw = (
             "branespace.windows_package_preparation.v1\n"

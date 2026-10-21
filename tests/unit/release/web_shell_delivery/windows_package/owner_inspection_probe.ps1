@@ -302,6 +302,9 @@ try {
     Line $client 'preflight-checked'
     $held.Process.StandardInput.WriteLine('release'); $held.Process.StandardInput.Flush()
     Line $held 'public-inventory-unchanged'; Finished $held
+    Send $client @{operation='storage-transfer'}
+    Line $client 'ordinary-process-storage-transfer-checks-passed' 90000
+    Record 'ordinary-windows-storage-admission-transfer-between-processes'
     # Construct one authenticated R&D package. Its explicit Python sitecustomize
     # substitutes only release-byte/runtime admission, as the internal fixture
     # above does. Native verification, extraction and private storage remain real.

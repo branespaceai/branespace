@@ -3,7 +3,7 @@
 import os
 import stat
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -16,13 +16,14 @@ _MAINTENANCE_KEY = object()
 class StorageMaintenanceCustody:
     """Live same-thread proof of the existing exclusive home runtime gate."""
 
-    def __init__(self, home: Path, *, _key, _native=None):
+    def __init__(self, home: Path, *, _key, _native=None, _windows=None):
         if _key is not _MAINTENANCE_KEY:
             raise CoreStorageUnavailable("Core maintenance custody is unavailable.")
         self._home = home
         self._owner = (os.getpid(), threading.get_ident())
         self._active = True
         self._native = _native
+        self._windows = _windows
 
     def require(self, home: Path) -> None:
         if (
@@ -33,6 +34,8 @@ class StorageMaintenanceCustody:
             raise CoreStorageUnavailable("Core maintenance custody is unavailable.")
         if self._native is not None:
             _require_native_maintenance(home, *self._native)
+        if self._windows is not None:
+            self._windows.require()
 
 
 class StorageRuntimeCustody:
@@ -291,25 +294,116 @@ def _open_gate(directory, name, require_existing):
         raise
 
 
+class WindowsStorageTransfer:
+    """Keep admissions closed while an exact updater waits for old runtime exit.
+
+    Windows byte-range locks remain with their acquiring process. This object
+    retains the separate admission gate, then acquires its own exclusive storage
+    lock after the old runtime releases it. It grants no shutdown, database
+    mutation or application replacement; those belong to the caller's bound plan.
+    """
+
+    def __init__(self, home, admission, *, _key):
+        if _key is not _MAINTENANCE_KEY:
+            raise CoreStorageUnavailable("Windows storage transfer is unavailable.")
+        self._home, self._admission = home, admission
+        self._owner = (os.getpid(), threading.get_ident())
+        self._stack = ExitStack()
+        self._state, self._maintenance = "reserved", None
+
+    def _require(self, state):
+        if self._state != state or self._owner != (os.getpid(), threading.get_ident()):
+            raise CoreStorageUnavailable("Windows storage transfer is unavailable.")
+        self._admission.require()
+
+    def claim(self):
+        """One acquisition after confirmed settlement; failure retains admission."""
+        from branespace.bootstrap.windows.custody import locked_directory
+
+        self._require("reserved")
+        self._state = "claiming"
+        retained = self._stack.enter_context(
+            locked_directory(self._home / "config", filename=RUNTIME_LOCK_FILENAME, exclusive=True)
+        )
+        self._admission.require()
+        self._maintenance = StorageMaintenanceCustody(
+            self._home, _key=_MAINTENANCE_KEY, _windows=retained
+        )
+        self._state = "claimed"
+        return self._maintenance
+
+    def close(self):
+        if self._state == "closed":
+            return
+        if self._owner != (os.getpid(), threading.get_ident()):
+            raise CoreStorageUnavailable("Windows storage transfer is unavailable.")
+        self._state = "closed"
+        if self._maintenance is not None:
+            self._maintenance._active = False
+        self._stack.close()
+
+
+@contextmanager
+def windows_storage_transfer(home: Path):
+    """Trusted same-user updater scope; never creates a home or missing gate.
+
+    Keep this context through exclusive acquisition and selected-storage work.
+    Closing it settles this process's locks, not a durable update or another
+    process's custody. The native update owner separately retains uncertain work.
+    """
+    if os.name != "nt":
+        raise CoreStorageUnavailable("Windows storage transfer requires a Windows host.")
+    from branespace.bootstrap.windows.custody import locked_directory
+
+    with locked_directory(
+        home / "config", filename=RUNTIME_ADMISSION_FILENAME, exclusive=True
+    ) as admission:
+        transfer = WindowsStorageTransfer(home, admission, _key=_MAINTENANCE_KEY)
+        try:
+            yield transfer
+        finally:
+            transfer.close()
+
+
+@contextmanager
+def _windows_runtime_custody(home, *, shared, require_existing):
+    from branespace.bootstrap.windows.custody import locked_directory
+
+    custody = None
+    with ExitStack() as retained:
+        # Every new runtime and maintenance operation passes this gate. Release
+        # shared admission only after its ordinary runtime lock is acquired.
+        with locked_directory(
+            home / "config",
+            filename=RUNTIME_ADMISSION_FILENAME,
+            exclusive=False,
+            create=not require_existing,
+        ) as admission:
+            directory = retained.enter_context(
+                locked_directory(
+                    home / "config",
+                    filename=RUNTIME_LOCK_FILENAME,
+                    exclusive=not shared,
+                    create=not require_existing,
+                )
+            )
+            admission.require()
+        if not shared:
+            custody = StorageMaintenanceCustody(home, _key=_MAINTENANCE_KEY, _windows=directory)
+        try:
+            yield custody
+        finally:
+            if custody is not None:
+                custody._active = False
+
+
 @contextmanager
 def _runtime_custody(home: Path, *, shared: bool, require_existing: bool = False):
     if os.name == "nt":
-        from branespace.bootstrap.windows.custody import locked_directory
-
-        custody = None
-        with locked_directory(
-            home / "config",
-            filename=RUNTIME_LOCK_FILENAME,
-            exclusive=not shared,
-            create=not require_existing,
-        ):
-            if not shared:
-                custody = StorageMaintenanceCustody(home, _key=_MAINTENANCE_KEY)
-            try:
-                yield custody
-            finally:
-                if custody is not None:
-                    custody._active = False
+        with _windows_runtime_custody(
+            home, shared=shared, require_existing=require_existing
+        ) as custody:
+            yield custody
         return
     if os.name != "posix":
         raise CoreStorageUnavailable("Core runtime custody requires a POSIX host.")

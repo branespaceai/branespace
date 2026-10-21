@@ -256,9 +256,9 @@ class PackagePreparationCustody:
     """Private preparation shared by native package update participants.
 
     The caller retains its verified candidate, live registration snapshot and
-    operational journal. It owns the supplied ExitStack and must cancel any
-    prepared running group before releasing that stack on a pre-stop exit. This
-    object acquires only ordinary-account custody; it never stops an instance,
+    operational journal. On pre-stop exit, release Windows admission transfers,
+    cancel the running group, then close the supplied ExitStack. This object
+    acquires only ordinary-account custody; it never stops an instance,
     admits storage, replaces application files or claims native completion.
     """
 
@@ -287,6 +287,7 @@ class PackagePreparationCustody:
         self.owner = os.getpid(), threading.get_ident()
         self.started = False
         self.runner_gates, self.runtimes, self.storage = {}, {}, {}
+        self.transfers, self._transfer_gates = {}, None
         self.group = None
 
     def prepare(self):
@@ -332,11 +333,26 @@ class PackagePreparationCustody:
             )
             if self.group.prepare(timeout_seconds=15) != "ready":
                 raise DesktopServiceError("update_postponed")
+            if sys.platform == "win32":
+                from branespace.bootstrap.storage.runtime import windows_storage_transfer
+
+                self._transfer_gates = self.custody.enter_context(ExitStack())
+                for home in running:
+                    self.transfers[home] = self._transfer_gates.enter_context(
+                        windows_storage_transfer(home)
+                    )
         self.snapshot.require_current()
         for plan in self.plans:
             if capture_settled_binding(plan.before.spec.app_home) != plan.storage_before:
                 raise DesktopServiceError("storage_selection_changed")
         return "ready"
+
+    def release_windows_transfers(self):
+        """Before pre-stop cancellation reopens Core intake, release admission."""
+        if self.owner != (os.getpid(), threading.get_ident()):
+            raise DesktopServiceError("update_incomplete")
+        if self._transfer_gates is not None:
+            self._transfer_gates.close()
 
 
 class _WindowsPackagePreparation:
@@ -408,6 +424,7 @@ class _WindowsPackagePreparation:
     def cancel(self):
         self._require("inspected", "preparing", "prepared")
         self._phase("cancelling")
+        self.preparation.release_windows_transfers()
         group = self.preparation.group
         if group is not None and group.cancel(timeout_seconds=15) != "postponed":
             raise DesktopServiceError("update_incomplete")
