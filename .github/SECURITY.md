@@ -384,6 +384,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   listeners, and checks the unchanged persisted Shell origin. Partial imports
   close their copies; lost offers never replay or release the originals. This
   phase neither retires the supervisor nor authorizes replacement or restart.
+  The installer-only native reservation creates and flushes the protected exact
+  pending request before old image exit, retaining the application namespace.
+  Reservation itself grants no file replacement or owner shutdown. One later
+  claim must acquire both entry-image write gates after ordinary settlement and
+  revalidate the retained record. Failed or repeated claims cannot resume in
+  place; partial gates remain until close, and the durable startup hold requires
+  explicit repair.
+  Closing or losing the controller never deletes that hold. Existing direct
+  begin mode still refuses a busy image before publishing its pending request.
   A cancelled reply requires private contexts and the child
   process to settle before the installer may remove the unchanged idle task.
   Stop, storage admission, replacement, completion and repair remain separate

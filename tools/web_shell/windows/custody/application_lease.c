@@ -131,6 +131,9 @@ int branespace_windows_application_environment(HANDLE lease) {
 struct branespace_windows_update_guard {
     struct bw_namespace space;
     HANDLE images[2], record;
+    BYTE intent[4096];
+    DWORD length;
+    LONG claimable;
 };
 
 static int guard_close_handles(BranespaceWindowsUpdateGuard *guard) {
@@ -211,6 +214,31 @@ done:
     return result;
 }
 
+/* Only the original live reservation may progress, once. The held application
+ * directory and marker cannot be replaced between reservation and this claim.
+ * Failure preserves the durable hold and any acquired image gates; explicit
+ * repair must reconcile the request instead of silently retrying it. */
+int branespace_windows_update_guard_claim(BranespaceWindowsUpdateGuard *guard) {
+    struct bw_principals identities = {0};
+    int result = BRANESPACE_GUARD_INVALID;
+    if (!guard || InterlockedCompareExchange(&guard->claimable, 0, 1) != 1) return result;
+    if (!bw_principals(&identities)) goto done;
+    result = BRANESPACE_GUARD_REVIEW;
+    if (!guard_record(guard->record, &identities, guard->intent, guard->length) ||
+        guard->space.app == INVALID_HANDLE_VALUE ||
+        bw_access_profile(guard->space.app, &identities, 2, 1) != 2) goto done;
+    result = guard_images(guard, &identities, guard->space.app, 0);
+    if (result != BRANESPACE_GUARD_OK) goto done;
+    result = BRANESPACE_GUARD_REVIEW;
+    if (!guard_record(guard->record, &identities, guard->intent, guard->length) ||
+        !FlushFileBuffers(guard->record) || !CloseHandle(guard->space.app)) goto done;
+    guard->space.app = INVALID_HANDLE_VALUE;
+    result = BRANESPACE_GUARD_OK;
+done:
+    bw_free_principals(&identities);
+    return result;
+}
+
 int branespace_windows_update_guard(const wchar_t *application,
     const void *intent, DWORD length, enum branespace_windows_guard_mode mode, BranespaceWindowsUpdateGuard **output) {
     struct bw_principals identities = {0};
@@ -222,14 +250,16 @@ int branespace_windows_update_guard(const wchar_t *application,
     *output = NULL;
     if (!intent || !length || length > sizeof(captured) ||
         (mode != BRANESPACE_GUARD_BEGIN && mode != BRANESPACE_GUARD_RESUME &&
-         mode != BRANESPACE_GUARD_INITIAL)) return result;
+         mode != BRANESPACE_GUARD_INITIAL && mode != BRANESPACE_GUARD_RESERVE)) return result;
     int resume = mode == BRANESPACE_GUARD_RESUME;
+    int reserve = mode == BRANESPACE_GUARD_RESERVE;
     memcpy(captured, intent, length);
     guard = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*guard));
     phase = 1;
     if (!guard || !bw_principals(&identities)) goto done;
     phase = 2;
-    if (!bw_namespace_open(application, &identities, &guard->space, mode != BRANESPACE_GUARD_BEGIN) ||
+    if (!bw_namespace_open(application, &identities, &guard->space,
+                           resume || mode == BRANESPACE_GUARD_INITIAL) ||
         (mode == BRANESPACE_GUARD_INITIAL && guard->space.app != INVALID_HANDLE_VALUE)) goto done;
     phase = 3;
     if (resume) {
@@ -246,8 +276,10 @@ int branespace_windows_update_guard(const wchar_t *application,
         }
     }
     phase = 4;
-    result = guard_images(guard, &identities, guard->space.app, mode != BRANESPACE_GUARD_BEGIN);
-    if (result != BRANESPACE_GUARD_OK) goto done;
+    if (!reserve) {
+        result = guard_images(guard, &identities, guard->space.app, mode != BRANESPACE_GUARD_BEGIN);
+        if (result != BRANESPACE_GUARD_OK) goto done;
+    }
     result = BRANESPACE_GUARD_REVIEW;
     phase = 5;
     if (!resume) {
@@ -266,7 +298,11 @@ int branespace_windows_update_guard(const wchar_t *application,
     phase = 6;
     if (!guard_record(guard->record, &identities, captured, length) ||
         !FlushFileBuffers(guard->record)) goto done;
-    if (guard->space.app != INVALID_HANDLE_VALUE) {
+    if (reserve) {
+        memcpy(guard->intent, captured, length);
+        guard->length = length;
+        guard->claimable = 1;
+    } else if (guard->space.app != INVALID_HANDLE_VALUE) {
         if (!CloseHandle(guard->space.app)) goto done;
         guard->space.app = INVALID_HANDLE_VALUE;
     }

@@ -143,15 +143,17 @@ function StartGuard([string]$application, [string]$intent, [string]$mode='begin'
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    $start.RedirectStandardInput = $true
     $script:guardProcess = [Diagnostics.Process]::Start($start)
 }
-function GuardHeld {
+function GuardLine([string]$expected) {
     $line = $guardProcess.StandardOutput.ReadLineAsync()
-    if (-not $line.Wait(10000) -or $line.Result -cne 'held') {
+    if (-not $line.Wait(10000) -or $line.Result -cne $expected) {
         if (-not $guardProcess.HasExited) { $guardProcess.Kill(); $null = $guardProcess.WaitForExit(5000) }
-        throw ('Guard did not hold: {0}; {1}' -f $guardProcess.ExitCode,$guardProcess.StandardError.ReadToEnd())
+        throw ('Guard did not respond: {0}; {1}' -f $guardProcess.ExitCode,$guardProcess.StandardError.ReadToEnd())
     }
 }
+function GuardHeld { GuardLine 'held' }
 function GuardExit([int]$expected) {
     if (-not $guardProcess.WaitForExit(5000) -or $guardProcess.ExitCode -ne $expected) {
         if (-not $guardProcess.HasExited) { $guardProcess.Kill(); $null = $guardProcess.WaitForExit(5000) }
@@ -384,6 +386,61 @@ try {
     $null = $stopEvent.Set()
     ExpectExit 0
     Record 'busy-native-application-postpones-before-pending-record'
+
+    # Reserve before old-image exit; no write custody is claimed by publication.
+    foreach ($earlyClaim in @($true,$false)) {
+        StartFixture $guardExe $true
+        $line = $process.StandardOutput.ReadLineAsync()
+        if (-not $line.Wait(5000) -or $line.Result -notmatch '^ready ') { throw 'Reservation fixture did not start.' }
+        StartGuard $guardShared 'reserved-request' 'reserve'
+        GuardHeld
+        if ($process.HasExited -or (ReadGuardRequest) -cne 'reserved-request') { throw 'Reservation disrupted the old process or changed intent.' }
+        $running = $process
+        $process = $null
+        try { StartFixture $guardExe; ExpectExit 75 } finally { $process = $running }
+        $firstGuard = $guardProcess
+        $guardProcess = $null
+        try { StartGuard $guardShared 'reserved-request' 'resume'; GuardExit 75 } finally { $guardProcess = $firstGuard }
+        if ($earlyClaim) {
+            $guardProcess.StandardInput.WriteLine('claim')
+            GuardLine 'claim=75'
+            $guardProcess.StandardInput.WriteLine('claim')
+            GuardLine 'claim=71'
+            $guardProcess.StandardInput.WriteLine('close')
+            GuardExit 0
+            if ($process.HasExited -or (ReadGuardRequest) -cne 'reserved-request') { throw 'Busy claim released the hold or stopped the old process.' }
+            $null = $stopEvent.Set(); ExpectExit 0
+            StartGuard $guardShared 'reserved-request' 'resume'; GuardHeld
+            $null = $stopEvent.Set(); GuardExit 0
+            Record 'reserved-image-claim-is-one-shot-and-busy-preserves-the-hold'
+        } else {
+            $null = $stopEvent.Set(); ExpectExit 0
+            $guardProcess.StandardInput.WriteLine('claim')
+            GuardLine 'claim=0'
+            foreach ($entry in @($guardExe,$guardGui)) { RejectWrite $entry }
+            $guardProcess.StandardInput.WriteLine('claim')
+            GuardLine 'claim=71'
+            $guardProcess.StandardInput.WriteLine('close')
+            GuardExit 0
+            if ((ReadGuardRequest) -cne 'reserved-request') { throw 'Successful image claim erased the unfinished update.' }
+            Record 'durable-reservation-blocks-starts-before-and-after-old-image-exit'
+        }
+        StartFixture $guardExe; ExpectExit 75
+        Remove-Item -LiteralPath $guardMarker
+    }
+    StartGuard $guardShared 'interrupted-reservation' 'reserve'; GuardHeld
+    $guardProcess.Kill(); $null = $guardProcess.WaitForExit(5000)
+    $guardProcess.Dispose(); $guardProcess = $null
+    StartFixture $guardExe; ExpectExit 75
+    StartGuard $guardShared 'different-reservation' 'reserve'; GuardExit 76
+    if ((ReadGuardRequest) -cne 'interrupted-reservation') { throw 'Interrupted reservation lost its exact intent.' }
+    StartGuard $guardShared 'interrupted-reservation' 'resume'; GuardHeld
+    $null = $stopEvent.Set(); GuardExit 0
+    Remove-Item -LiteralPath $guardMarker
+    Record 'interrupted-reservation-retains-exact-hold-for-repair'
+    StartGuard ($guardShared + '.absent') 'reserved-request' 'reserve'; GuardExit 71
+    StartGuard $privateApp 'reserved-request' 'reserve'; GuardExit 71
+    Record 'reservation-requires-existing-administrator-owned-application'
 
     StartGuard $guardShared 'exact-request-A'
     GuardHeld
