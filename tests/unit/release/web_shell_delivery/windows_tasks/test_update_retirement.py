@@ -397,6 +397,78 @@ class WindowsRetirementNativeTests(unittest.TestCase):
                 receipt.close()
         self.assertFalse((self.home / "data/branespace.sqlite3").exists())
 
+    def test_update_participant_joins_receipt_exit_and_private_lock_acquisition(self):
+        from branespace.app.runtime.custody import updates
+        from branespace.app.runtime.desktop import windows
+        from branespace.app.runtime.desktop.files import is_locked, read_json
+        from branespace.bootstrap.storage import maintenance
+        from branespace.bootstrap.windows.custody import create_private_directory
+
+        with (
+            self.source() as (source, observation, _ports),
+            runtime.windows_storage_transfer(self.home) as transfer,
+        ):
+            directory = self.home / "fixture-service"
+            attempt = self.home / "fixture-attempt"
+            create_private_directory(directory)
+            create_private_directory(attempt)
+            paths = SimpleNamespace(home=self.home, directory=directory)
+            binding, selection = object(), object()
+            group = SimpleNamespace(stop=lambda **kwargs: "stopped", observations=(observation,))
+            snapshot = SimpleNamespace(
+                consumers=(SimpleNamespace(paths=paths, selection=selection),),
+                require_current=lambda: None,
+            )
+            plan = SimpleNamespace(
+                was_running=True,
+                before=SimpleNamespace(spec=SimpleNamespace(app_home=self.home)),
+                storage_before=binding,
+            )
+            participant = updates._WindowsPackagePreparation.__new__(
+                updates._WindowsPackagePreparation
+            )
+            participant.owner = os.getpid(), threading.get_ident()
+            participant.active, participant.state = True, "prepared"
+            participant.installed, participant.received, participant.attempt = (
+                self.application,
+                {},
+                attempt,
+            )
+            participant.custody = ExitStack()
+            participant.preparation = SimpleNamespace(
+                snapshot=snapshot,
+                plans=(plan,),
+                group=group,
+                update_id=UPDATE_ID,
+                selection_digest=SELECTION_DIGEST,
+                transfers={self.home: transfer},
+                runner_gates={},
+                runtimes={},
+                storage={},
+            )
+            try:
+                with (
+                    patch.object(windows.WindowsUserTask, "require_retirement_ready") as idle,
+                    patch.object(maintenance, "capture_settled_binding", return_value=binding),
+                ):
+                    self.assertEqual(participant.stop(), "stopped")
+                idle.assert_called_once_with(selection)
+                self.assertEqual(participant.received[self.home].state, "retired")
+                self.assertTrue(is_locked(directory / "runner.lock"))
+                runtime.require_storage_maintenance(
+                    participant.preparation.storage[self.home], self.home
+                )
+                self.assertEqual(read_json(attempt / "state.json")["phase"], "stopped")
+                self.assertEqual(source.wait(timeout=3), 0)
+                from branespace.app.runtime.desktop.files import DesktopServiceError
+
+                with self.assertRaises(DesktopServiceError):
+                    participant.stop()
+            finally:
+                participant.close()
+            self.assertFalse(is_locked(directory / "runner.lock"))
+            self.assertEqual(read_json(attempt / "state.json")["phase"], "stopped")
+
     def test_missing_receipt_does_not_retire_original_supervisor(self):
         with (
             self.source() as (source, observation, ports),

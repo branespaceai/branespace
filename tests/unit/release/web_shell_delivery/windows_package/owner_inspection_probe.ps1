@@ -185,7 +185,7 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\owner_preparation.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\owner_preparation.c" "{0}\application_lease.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_launch.c" "{0}\owner_channel.c" "{0}\application_files.c" "{1}\..\windows_tasks\lifecycle_probe.c" advapi32.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskLifecycle.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
@@ -385,7 +385,7 @@ try {
         Finished $server
         Record ('authenticated-native-candidate-private-storage-preflight-'+$scenario)
     }
-    foreach ($scenario in @('valid','disconnect')) {
+    foreach ($scenario in @('valid','disconnect','unreserved','stop')) {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation-'+$scenario
         $materializations.Add($destination)
         $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
@@ -398,8 +398,16 @@ try {
             Finished $server
             Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
         } else {
-            Line $client 'native-preparation-disconnect-cancelled-with-private-data-unchanged' 60000
-            Line $server 'preparation-disconnected-after-ready=1' 60000
+            if ($scenario -ceq 'stop') {
+                Line $client 'native-preparation-stop-retained-with-private-data-unchanged' 60000
+                Line $server 'preparation-stopped-and-reservation-retained=1' 60000
+            } elseif ($scenario -ceq 'unreserved') {
+                Line $client 'native-preparation-unreserved-cancelled-with-private-data-unchanged' 60000
+                Line $server 'preparation-unreserved-stop-refused=1' 60000
+            } else {
+                Line $client 'native-preparation-disconnect-cancelled-with-private-data-unchanged' 60000
+                Line $server 'preparation-disconnected-after-ready=1' 60000
+            }
             Finished $server
             # The product must retain this unconfirmed task. Only this fixture,
             # after its separate private-custody verification, retires it.
@@ -414,9 +422,21 @@ try {
                 throw 'Unconfirmed disposable preparation task has unexpected live state or definition.'
             }
             [ordered]@{request_id=$id;state=$task.State;xml=$task.Xml;security=$task.GetSecurityDescriptor(5)} |
-                ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $work 'retained-preparation-task.json')
+                ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $work ('retained-preparation-task-'+$scenario+'.json'))
             $folder.DeleteTask($path,0)
-            Record 'installer-disconnect-cancelled-private-custody-and-retained-unconfirmed-task'
+            if ($scenario -ceq 'stop') {
+                $marker = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
+                $retained = [IO.File]::ReadAllText($marker)
+                if ($retained -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) { throw 'Native stop hold changed.' }
+                [IO.File]::WriteAllText((Join-Path $work 'retained-stop-reservation.txt'),$retained)
+                # Explicit teardown of this data-free application fixture only.
+                Remove-Item -LiteralPath $marker -Force
+                Record 'authenticated-native-stop-retained-private-journal-and-reservation'
+            } elseif ($scenario -ceq 'unreserved') {
+                Record 'native-stop-without-exact-reservation-refused'
+            } else {
+                Record 'installer-disconnect-cancelled-private-custody-and-retained-unconfirmed-task'
+            }
         }
     }
     Send $client @{operation='finish'}

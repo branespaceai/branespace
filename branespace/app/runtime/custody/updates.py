@@ -356,15 +356,16 @@ class PackagePreparationCustody:
 
 
 class _WindowsPackagePreparation:
-    """Private, pre-stop participant; only its native installer owns app files."""
+    """Private preparation and stopped custody; the native installer owns app files."""
 
-    def __init__(self, anchor, snapshot, plans, raw, update_id, selection_digest):
+    def __init__(self, anchor, snapshot, plans, raw, update_id, selection_digest, installed):
         from branespace.app.runtime.desktop.files import directory, json_bytes, write_bytes
         from branespace.bootstrap.windows.custody import create_private_directory
 
         self.owner = os.getpid(), threading.get_ident()
         self.custody = ExitStack()
         self.active, self.state = True, "inspected"
+        self.installed, self.received = installed, {}
         self.preparation = PackagePreparationCustody(
             snapshot,
             plans,
@@ -421,6 +422,82 @@ class _WindowsPackagePreparation:
         self._phase("prepared")
         return "ready"
 
+    def stop(self):
+        from branespace.app.runtime.desktop import windows
+        from branespace.app.runtime.desktop.files import locked
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+
+        from .application import windows_update_reservation
+        from .handoff import prepare_windows_update_retirement
+
+        self._require("prepared")
+        preparation = self.preparation
+        preparation.snapshot.require_current()
+        running = {plan.before.spec.app_home for plan in preparation.plans if plan.was_running}
+        if set(preparation.transfers) != running:
+            raise DesktopServiceError("update_incomplete")
+        # The native owner publishes this only after every account prepares.
+        # Hold its exact record through settlement and private lock acquisition.
+        with windows_update_reservation(
+            self.installed, preparation.update_id, preparation.selection_digest
+        ):
+            self._phase("stopping")
+            group = preparation.group
+            if group is not None:
+                result = group.stop(timeout_seconds=30)
+                if result != "stopped":
+                    raise DesktopServiceError(
+                        "update_postponed" if result == "postponed" else "update_incomplete"
+                    )
+                observations = group.observations
+                if (
+                    len(observations) != len(running)
+                    or {item.home for item in observations} != running
+                ):
+                    raise DesktopServiceError("update_incomplete")
+                for observation in observations:
+                    home = observation.home
+                    transfer = preparation.transfers[home]
+                    receipt = prepare_windows_update_retirement(observation, transfer)
+                    self.received[home] = receipt  # Retain before dispatching the acknowledgement.
+                    self.custody.callback(receipt.close)
+                    receipt.retire()
+                    preparation.storage[home] = transfer.claim()
+                    consumer = next(
+                        item for item in preparation.snapshot.consumers if item.paths.home == home
+                    )
+                    gate = self.custody.enter_context(ExitStack())
+                    preparation.runner_gates[home] = gate
+                    gate.enter_context(locked(consumer.paths.directory / "runner.lock"))
+                    preparation.runtimes[home] = self.custody.enter_context(
+                        _acquire_installed_runtime_lock(home)
+                    )
+            elif running:
+                raise DesktopServiceError("update_incomplete")
+            for consumer, plan in zip(
+                preparation.snapshot.consumers, preparation.plans, strict=True
+            ):
+                # Never cancel a Scheduler task to manufacture stopped readiness.
+                agent = windows.WindowsUserTask(consumer.paths)
+                deadline = time.monotonic() + 5
+                while True:
+                    try:
+                        agent.require_retirement_ready(consumer.selection)
+                    except DesktopServiceError as error:
+                        if str(error) != "service_stop_unverified" or time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.1)
+                    else:
+                        break
+                if capture_settled_binding(consumer.paths.home) != plan.storage_before:
+                    raise DesktopServiceError("storage_selection_changed")
+            preparation.snapshot.require_current()
+        self._phase("stopped")
+        return "stopped"
+
     def cancel(self):
         self._require("inspected", "preparing", "prepared")
         self._phase("cancelling")
@@ -434,7 +511,9 @@ class _WindowsPackagePreparation:
     def close(self):
         if not self.active:
             return
-        self._require("inspected", "preparing", "prepared", "cancelling", "cancelled")
+        self._require(
+            "inspected", "preparing", "prepared", "cancelling", "cancelled", "stopping", "stopped"
+        )
         try:
             if self.state in {"inspected", "preparing", "prepared"}:
                 self.cancel()
@@ -478,9 +557,10 @@ def _windows_preparation_session(source, destination, candidate, update_id):
     """Closed framed protocol behind the native installer/account peer checks.
 
     The native entry owns deadlines and EOF. It never kills this mutating child;
-    disconnect closes stdin so this context cancels preparation and releases its
-    private custody. Child text other than exact public replies is not forwarded.
-    Stop, publication and replacement are deliberately unavailable at this entry.
+    disconnect closes stdin. Pre-stop preparation cancels cooperatively; after
+    stop dispatch, the journal and native hold require explicit reconciliation.
+    Private handles close only as that participant exits, never as proof of
+    completion. Publication, replacement and restart remain unavailable here.
     """
     import hashlib
 
@@ -524,7 +604,7 @@ def _windows_preparation_session(source, destination, candidate, update_id):
             inspected,
         ):
             participant = _WindowsPackagePreparation(
-                anchor, snapshot, inspected[0], raw, update_id, selection
+                anchor, snapshot, inspected[0], raw, update_id, selection, installed
             )
             try:
                 reply("inspected", digest)
@@ -534,6 +614,8 @@ def _windows_preparation_session(source, destination, candidate, update_id):
                         raise DesktopServiceError("invalid_application_update")
                     if command == b"prepare":
                         reply(participant.prepare(), digest)
+                    elif command == b"stop":
+                        reply(participant.stop(), digest)
                     elif command == b"cancel":
                         participant.cancel()
                         break

@@ -567,6 +567,14 @@ class WindowsUserTask:
         if not self._request("inspect", selection)["registered"]:
             raise DesktopServiceError("registration_changed")
 
+    def require_retirement_ready(self, selection) -> None:
+        """Observe the exact registered task as idle, without signalling it."""
+        result = self._request("inspect", selection)
+        if not result["registered"]:
+            raise DesktopServiceError("registration_changed")
+        if result["state"] not in {1, 3} or result["instances"] != 0:
+            raise DesktopServiceError("service_stop_unverified")
+
     def registered(self) -> bool:
         return self._request("inspect")["registered"]
 

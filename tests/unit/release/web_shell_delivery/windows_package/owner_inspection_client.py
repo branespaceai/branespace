@@ -158,7 +158,9 @@ try:
                 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 
                 attempt = paths.directory.parent.parent / "package-updates" / command["id"]
-                assert read_json(attempt / "state.json")["phase"] == "cancelled"
+                assert read_json(attempt / "state.json")["phase"] == (
+                    "stopped" if scenario == "stop" else "cancelled"
+                )
                 assert read_json(attempt / "intent.json")["update_id"] == command["id"]
                 with (
                     locked(paths.directory / "runner.lock"),
@@ -166,12 +168,27 @@ try:
                     personal_storage_maintenance(home, require_existing=True),
                 ):
                     pass
-                print(
-                    "native-preparation-"
-                    + ("disconnect-" if scenario == "disconnect" else "")
-                    + "cancelled-with-private-data-unchanged",
-                    flush=True,
-                )
+                if scenario == "stop":
+                    intent = read_json(attempt / "intent.json")
+                    assert (
+                        app.parent / ("." + app.name + ".branespace-update-pending")
+                    ).read_text() == (
+                        "branespace.windows_package_reservation.v1\n"
+                        + command["id"]
+                        + "\n"
+                        + intent["selection_sha256"]
+                        + "\n"
+                    )
+                    print(
+                        "native-preparation-stop-retained-with-private-data-unchanged", flush=True
+                    )
+                else:
+                    print(
+                        "native-preparation-"
+                        + (scenario + "-" if scenario in {"disconnect", "unreserved"} else "")
+                        + "cancelled-with-private-data-unchanged",
+                        flush=True,
+                    )
             else:
                 print("native-preflight-checked", flush=True)
             continue

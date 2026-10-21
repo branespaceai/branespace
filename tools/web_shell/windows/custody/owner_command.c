@@ -370,20 +370,31 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
     if (!preparation_read(output, response, &received) || received != size ||
         memcmp(response, expected, size) || WaitForSingleObject(initial_writer, 5000) != WAIT_OBJECT_0 ||
         !initial->complete || !bw_owner_send(channel, expected, size, 5000)) return 0;
-    int prepared = 0;
+    int state = 0; /* inspected, prepared, stop dispatched, stopped */
     for (;;) {
         if (!bw_owner_receive(channel, command, sizeof(command), &received, 120000)) return 0;
         size = preparation_reply(expected, "cancel", digest);
         int cancel = received == size && !memcmp(command, expected, size);
-        if (!cancel) {
-            size = preparation_reply(expected, "prepare", digest);
-            if (prepared || received != size || memcmp(command, expected, size)) return 0;
-            prepared = 1; /* Never replay an uncertain phase. */
+        int stop = 0;
+        if (cancel) {
+            if (state >= 2) return 0;
+        } else {
+            size = preparation_reply(expected, "stop", digest);
+            stop = received == size && !memcmp(command, expected, size);
+            if (stop) {
+                if (state != 1) return 0;
+                state = 2;
+            } else {
+                size = preparation_reply(expected, "prepare", digest);
+                if (state || received != size || memcmp(command, expected, size)) return 0;
+                state = 1;
+            }
         }
         if (!preparation_write(input, command, received)) return 0;
-        size = preparation_reply(expected, cancel ? "cancelled" : "ready", digest);
+        size = preparation_reply(expected, cancel ? "cancelled" : stop ? "stopped" : "ready", digest);
         if (!preparation_read(output, response, &received) || received != size ||
             memcmp(response, expected, size)) return 0;
+        if (stop) state = 3;
         if (cancel) {
             DWORD exit_code = 1;
             /* Child acknowledgement alone is insufficient: its private contexts
@@ -475,8 +486,8 @@ done:
     if (input) CloseHandle(input);
     if (output) CloseHandle(output);
     if (child_output) CloseHandle(child_output);
-    /* EOF requests cooperative pre-stop cancellation. No timeout or task
-     * cleanup may kill a participant while its storage work is settling. */
+    /* EOF cancels only pre-stop preparation; later interruption retains its
+     * journal and protected hold. Never kill a settling participant. */
     if (child.hProcess) { WaitForSingleObject(child.hProcess, INFINITE); CloseHandle(child.hProcess); }
     if (child.hThread) CloseHandle(child.hThread);
     if (job) CloseHandle(job); /* No KILL_ON_JOB_CLOSE for this operation. */

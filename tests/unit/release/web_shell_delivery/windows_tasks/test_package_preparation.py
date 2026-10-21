@@ -313,6 +313,76 @@ class PackagePreparationTests(unittest.TestCase):
             self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
             self.assert_released()
 
+    def test_stopped_protocol_retains_journal_and_never_cancels_after_dispatch(self):
+        for ending in ([], ["stop"], ["cancel"]):
+            self.update = str(uuid4())
+            self.plan = replace(self.plan, update_id=self.update)
+            with (
+                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
+                patch.object(windows.WindowsUserTask, "require_retirement_ready") as idle,
+            ):
+                result, responses, _observations, attempt = self.protocol(
+                    ["prepare", "stop", *ending]
+                )
+            self.assertEqual(
+                (result, responses), (1, ["inspected", "ready", "stopped", "unavailable"])
+            )
+            self.assertEqual(read_json(attempt / "state.json")["phase"], "stopped")
+            idle.assert_called_once_with(self.selected)
+            self.assert_released()
+
+    def test_missing_native_reservation_cannot_stop_or_admit_storage(self):
+        with (
+            patch(
+                "branespace.app.runtime.custody.application.windows_update_reservation",
+                side_effect=OSError("fixture absent hold"),
+            ),
+            patch.object(windows.WindowsUserTask, "require_retirement_ready") as idle,
+        ):
+            result, responses, _observations, attempt = self.protocol(["prepare", "stop"])
+        self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
+        idle.assert_not_called()
+        self.assert_released()
+
+    def test_unconfirmed_retirement_keeps_received_custody_and_stop_journal(self):
+        from branespace.app.runtime.custody import handoff
+
+        participant = self.preparation(replace(self.plan, was_running=True))
+        participant.transfers[self.paths.home] = MagicMock()
+        participant.group = MagicMock()
+        participant.group.stop.return_value = "stopped"
+        participant.group.observations = (
+            updates.InstanceUpdateObservation(
+                self.paths.home, str(uuid4()), self.update, "c" * 64, "stopped"
+            ),
+        )
+        owner = updates._WindowsPackagePreparation.__new__(updates._WindowsPackagePreparation)
+        owner.owner = participant.owner
+        owner.active, owner.state = True, "prepared"
+        owner.preparation, owner.custody = participant, self.custody
+        owner.installed, owner.received = Path("/inert-installed"), {}
+        owner.attempt = self.paths.directory / "fixture-stop"
+        owner.attempt.mkdir(mode=0o700)
+        receipt = MagicMock()
+        receipt.retire.side_effect = control_error = OSError("fixture acknowledgement lost")
+        with (
+            patch("branespace.app.runtime.custody.application.windows_update_reservation"),
+            patch.object(handoff, "prepare_windows_update_retirement", return_value=receipt),
+            self.assertRaises(OSError) as caught,
+        ):
+            owner.stop()
+        self.assertIs(caught.exception, control_error)
+        self.assertEqual(owner.received, {self.paths.home: receipt})
+        receipt.close.assert_not_called()
+        participant.transfers[self.paths.home].claim.assert_not_called()
+        with self.assertRaises(DesktopServiceError):
+            owner.cancel()
+        owner.close()
+        receipt.close.assert_called_once()
+        participant.group.cancel.assert_not_called()
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "stopping")
+
     def test_protocol_prior_request_is_retained_and_never_replayed(self):
         self.protocol(["cancel"])
         result, responses, _observations, attempt = self.protocol(["prepare", "cancel"])
@@ -339,6 +409,35 @@ class PackagePreparationTests(unittest.TestCase):
         )
         self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
         self.assert_released()
+
+
+class WindowsTaskRetirementReadinessTests(unittest.TestCase):
+    def test_idle_exact_registration_requires_no_scheduler_mutation(self):
+        for state in (1, 3):
+            agent = windows.WindowsUserTask(None)
+            agent._request = MagicMock(
+                return_value={"registered": True, "state": state, "instances": 0}
+            )
+            selected = object()
+            agent.require_retirement_ready(selected)
+            agent._request.assert_called_once_with("inspect", selected)
+
+    def test_busy_unknown_or_missing_task_is_refused_without_signalling(self):
+        for registered, state, instances in (
+            (False, 0, 0),
+            (True, 4, 0),
+            (True, 3, 1),
+            (True, 2, 0),
+            (True, 0, 0),
+        ):
+            agent = windows.WindowsUserTask(None)
+            agent._request = MagicMock(
+                return_value={"registered": registered, "state": state, "instances": instances}
+            )
+            selected = object()
+            with self.assertRaises(DesktopServiceError):
+                agent.require_retirement_ready(selected)
+            agent._request.assert_called_once_with("inspect", selected)
 
 
 if __name__ == "__main__":

@@ -188,9 +188,10 @@ jobs:
           PYTHON
           python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-preflight-constraints.txt" cryptography
 
-      - name: Verify read-only inspection through the real native entry
+      - name: Verify native inspection and update custody
         shell: powershell
-        timeout-minutes: 4
+        # Includes reserved stop and unreserved-stop rejection after preparation.
+        timeout-minutes: 5
         env:
           BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST: "1"
         run: >-

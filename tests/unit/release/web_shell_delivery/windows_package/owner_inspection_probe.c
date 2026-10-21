@@ -10,6 +10,7 @@
 #include "owner_launch.h"
 #include "owner_inspection.h"
 #include "owner_preparation.h"
+#include "application_guard.h"
 
 static int digest(const char *body, size_t length, char output[67]) {
     BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
@@ -152,7 +153,29 @@ static int preflight(int argc, wchar_t **argv) {
     if (!wcscmp(argv[1], L"prepare")) {
         BwOwnerPreparation *owner = bw_owner_preparation_open(snapshot, candidate, sid, id);
         int ready = owner && bw_owner_preparation_prepare(owner);
-        if (!wcscmp(argv[12], L"disconnect")) {
+        if (!wcscmp(argv[12], L"stop")) {
+            char request[192]; DWORD length = 0;
+            BranespaceWindowsUpdateGuard *guard = NULL;
+            int reserved = ready && bw_owner_preparation_reservation(owner, request, &length) &&
+                branespace_windows_update_guard(argv[2], request, length,
+                    BRANESPACE_GUARD_RESERVE, &guard) == BRANESPACE_GUARD_OK;
+            int stopped = reserved && bw_owner_preparation_stop(owner);
+            int repeated = stopped && bw_owner_preparation_stop(owner);
+            int cancelled = stopped && bw_owner_preparation_cancel(owner);
+            int claimed = stopped && branespace_windows_update_guard_claim(guard) == BRANESPACE_GUARD_OK;
+            /* No replacement: deliberately disconnect after confirmed custody.
+             * Ordinary journals and the protected marker must survive. */
+            bw_owner_preparation_release(owner);
+            int closed = guard && branespace_windows_update_guard_close(guard) == BRANESPACE_GUARD_OK;
+            int verified = reserved && stopped && !repeated && !cancelled && claimed && closed;
+            printf("preparation-stopped-and-reservation-retained=%d\n", verified);
+            code = verified ? 0 : 4;
+        } else if (!wcscmp(argv[12], L"unreserved")) {
+            int stopped = ready && bw_owner_preparation_stop(owner);
+            bw_owner_preparation_release(owner);
+            printf("preparation-unreserved-stop-refused=%d\n", ready && !stopped);
+            code = ready && !stopped ? 0 : 4;
+        } else if (!wcscmp(argv[12], L"disconnect")) {
             /* Deliberately lose the installer after readiness, without sending
              * cancel or asserting that the ordinary participant has settled. */
             bw_owner_preparation_release(owner);
