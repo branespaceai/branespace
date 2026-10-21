@@ -59,6 +59,14 @@ try:
         command = json.loads(input())
         if command["operation"] == "finish":
             break
+        if command["operation"] == "prepare-storage":
+            from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import (
+                prepare_storage,
+            )
+
+            prepare_storage(paths, client)
+            print("ordinary-owner-stopped-storage-prepared", flush=True)
+            continue
         if command["operation"] == "listener-transfer":
             from tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer import (
                 exercise_native_listeners,

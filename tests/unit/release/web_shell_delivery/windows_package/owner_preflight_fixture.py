@@ -37,19 +37,11 @@ def _temporary_database_probe():
     return True
 
 
-def exercise(installed, candidate, paths, selected, shared):
-    from branespace.app.runtime.custody import direct_update, storage
-    from branespace.app.runtime.desktop import application, management, runner, windows
-    from branespace.app.runtime.desktop.files import (
-        DesktopServiceError,
-        directory,
-        json_bytes,
-        write_bytes,
-    )
+def prepare_storage(paths, shared):
+    """Seed one stopped real database independently of the inspection cases."""
+    from branespace.app.runtime.desktop import runner, windows
+    from branespace.app.runtime.desktop.files import directory
     from branespace.app.runtime.storage import selection
-    from branespace.bootstrap.storage.files import read_bindings
-    from branespace.bootstrap.storage.maintenance import read_maintenance
-    from branespace.data_layer.sqlite.database.manager import database_path
 
     assert windows.user_sid() == shared._facts[1]
     assert windows.user_paths() == (paths.user_home, paths.local_state_home)
@@ -73,6 +65,22 @@ def exercise(installed, candidate, paths, selected, shared):
     with patch.object(selection, "_artifact_digest", return_value="0" * 64):
         selection.initialize_selected_core(paths.home)
     runner.record(paths, "stopped", attempts=[])
+
+
+def exercise(installed, candidate, paths, selected, shared):
+    from branespace.app.runtime.custody import direct_update, storage
+    from branespace.app.runtime.desktop import application, management, runner, windows
+    from branespace.app.runtime.desktop.files import (
+        DesktopServiceError,
+        directory,
+        json_bytes,
+        write_bytes,
+    )
+    from branespace.bootstrap.storage.files import read_bindings
+    from branespace.bootstrap.storage.maintenance import read_maintenance
+    from branespace.data_layer.sqlite.database.manager import database_path
+
+    prepare_storage(paths, shared)
     before = read_bindings(paths.home)
     saved_selection, saved_state = paths.selection.read_bytes(), paths.state.read_bytes()
     database = database_path(paths.home)

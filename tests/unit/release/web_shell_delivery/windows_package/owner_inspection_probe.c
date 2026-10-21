@@ -137,6 +137,12 @@ static int directory_move_access(const wchar_t *application) {
     return CloseHandle(directory) ? 1 : -1;
 }
 
+static int observed_update_phase(const char *phase, int result) {
+    fprintf(stderr, "native-update-phase name=%s result=%d\n", phase, result);
+    fflush(stderr);
+    return result;
+}
+
 /* Entire native authentication/materialization/owner-preflight chain. Only the
  * fixture child's portable-release checks are substituted; its storage is real. */
 static int preflight(int argc, wchar_t **argv) {
@@ -184,11 +190,15 @@ static int preflight(int argc, wchar_t **argv) {
                 fprintf(stderr, "stopped-directory-custody before_access=%d after_access=%d\n",
                     before_access, after_access);
                 if (!wcscmp(argv[12], L"publish")) {
-                    verified = verified && bw_owner_group_publish(group) && !bw_owner_group_publish(group) &&
-                        !bw_owner_group_ready(group) && !bw_owner_group_cancel(group) && bw_candidate_current(candidate) &&
-                        bw_owner_group_admit(group) && !bw_owner_group_admit(group) &&
-                        bw_owner_group_select(group) && !bw_owner_group_select(group) && !bw_owner_group_cancel(group) &&
-                        bw_owner_group_complete_files(group) && !bw_owner_group_complete_files(group);
+                    verified = observed_update_phase("publish", verified && bw_owner_group_publish(group) &&
+                        !bw_owner_group_publish(group) && !bw_owner_group_ready(group) &&
+                        !bw_owner_group_cancel(group) && bw_candidate_current(candidate));
+                    verified = observed_update_phase("admit", verified && bw_owner_group_admit(group) &&
+                        !bw_owner_group_admit(group));
+                    verified = observed_update_phase("select", verified && bw_owner_group_select(group) &&
+                        !bw_owner_group_select(group) && !bw_owner_group_cancel(group));
+                    verified = observed_update_phase("complete-files", verified && bw_owner_group_complete_files(group) &&
+                        !bw_owner_group_complete_files(group));
                 }
                 /* Deliberate loss after native file completion and before public
                  * registration/private completion. Private journals must still fence starts. */

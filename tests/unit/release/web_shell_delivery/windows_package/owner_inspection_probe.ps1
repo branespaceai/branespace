@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 # Disposable installer/ordinary-owner integration, including retained application replacement.
-param([switch]$NativeFilesOnly)
+param([ValidateSet('all','files','inspection','completion')][string]$Scope='all')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
@@ -18,7 +18,7 @@ $payload = $shared + '-payload'
 $materializations = New-Object Collections.Generic.List[string]
 $completionFiles = New-Object Collections.Generic.List[string]
 $children = New-Object Collections.Generic.List[object]
-$result = [ordered]@{qualified=$false; passed=$false; stage='compile'; checks=@()}
+$result = [ordered]@{qualified=$false; passed=$false; stage='compile'; scope=$Scope; checks=@()}
 function Record([string]$name) {
     $script:result.stage = $name
     $script:result.checks += $name
@@ -240,7 +240,7 @@ try {
     & (Join-Path $work 'OwnerGroupContract.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Native all-account coordination regression failed.' }
     Record 'native-all-account-preparation-stop-and-failure-contracts'
-    if ($NativeFilesOnly) { $result.passed=$true; return }
+    if ($Scope -ceq 'files') { $result.passed=$true; return }
     # The disposable certificate is local to this hosted runner and removed in
     # finally. It authenticates actual native entries; no release trust is set.
     Write-Host 'preflight-fixture-create-disposable-certificate'
@@ -277,7 +277,7 @@ try {
     Seal $bin $true; Seal $runtime $true; Seal $shared $true; Seal $candidate $true
     & $probe initialize $shared
     if ($LASTEXITCODE -ne 0) { throw 'Shared registration setup failed.' }
-    ProbeCurrentInteractiveOwner
+    if ($Scope -cne 'completion') { ProbeCurrentInteractiveOwner }
     $name = 'brn' + [guid]::NewGuid().ToString('N').Substring(0,12)
     $random = New-Object byte[] 32
     $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -290,80 +290,87 @@ try {
     $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-owner'
     Line $client 'ready'
     Record 'ordinary-owner-published-real-private-selection-and-task'
-    ProbeInteractiveInspection
-    ProbeLaunchControls
-    & (Join-Path $work 'OwnerTaskEnumeration.exe')
-    if ($LASTEXITCODE -ne 0) { throw 'Native task enumeration regressions failed.' }
-    Record 'native-task-enumeration-exit-race-and-failure-regressions'
     . (Join-Path $fixtures '..\windows_tasks\task_controls.ps1')
-    ProbeUpdateTaskDefinition
-    foreach ($scenario in @('valid','changed')) {
-        $id = [guid]::NewGuid().ToString()
-        $server = StartChild $probe ('coordinate "{0}" {1} {2} {3}' -f $shared,$account.Sid.Value,$id,$scenario) $false ('coordinator-'+$scenario)
-        Line $server 'ready'
-        # This hosted account has no desktop login. The separate credentialed
-        # fixture launches the same real ordinary native peer; this tests full
-        # coordination, not password-free interactive-token launch evidence.
-        Send $client @{operation='inspect';scenario=$scenario;id=$id}
-        Line $client 'checked' 45000
-        Line $server $(if ($scenario -ceq 'valid') {'inspection-result=1'} else {'inspection-result=-1'})
-        Finished $server
-        Record ('native-installer-coordinator-'+$scenario)
-    }
-    foreach ($scenario in @('valid','changed','malformed','oversized-output')) {
-        if ($scenario -ceq 'oversized-output') {
-            Copy-Item -LiteralPath (Join-Path $runtime 'python.exe') -Destination (Join-Path $work 'retained-python.exe')
-            Copy-Item -LiteralPath $probe -Destination (Join-Path $runtime 'python.exe') -Force
-            Seal (Join-Path $runtime 'python.exe') $false
+    if ($Scope -cne 'completion') {
+        ProbeInteractiveInspection
+        ProbeLaunchControls
+        & (Join-Path $work 'OwnerTaskEnumeration.exe')
+        if ($LASTEXITCODE -ne 0) { throw 'Native task enumeration regressions failed.' }
+        Record 'native-task-enumeration-exit-race-and-failure-regressions'
+        ProbeUpdateTaskDefinition
+        foreach ($scenario in @('valid','changed')) {
+            $id = [guid]::NewGuid().ToString()
+            $server = StartChild $probe ('coordinate "{0}" {1} {2} {3}' -f $shared,$account.Sid.Value,$id,$scenario) $false ('coordinator-'+$scenario)
+            Line $server 'ready'
+            # This hosted account has no desktop login. The separate credentialed
+            # fixture launches the same real ordinary native peer; this tests full
+            # coordination, not password-free interactive-token launch evidence.
+            Send $client @{operation='inspect';scenario=$scenario;id=$id}
+            Line $client 'checked' 45000
+            Line $server $(if ($scenario -ceq 'valid') {'inspection-result=1'} else {'inspection-result=-1'})
+            Finished $server
+            Record ('native-installer-coordinator-'+$scenario)
         }
-        $id = [guid]::NewGuid().ToString()
-        $server = StartChild $probe ('serve "{0}" {1} {2} {3}' -f $shared,$account.Sid.Value,$id,$scenario) $false ('installer-'+$scenario)
-        Line $server 'ready'
-        Send $client @{operation='inspect';scenario=$scenario;id=$id}
-        Line $client 'checked' 45000
-        Line $server $(if ($scenario -ceq 'valid') {'verified-public-request-only'} else {'closed-failure-no-private-output'})
-        Finished $server
-        Record ('actual-native-inspection-'+$scenario)
+        foreach ($scenario in @('valid','changed','malformed','oversized-output')) {
+            if ($scenario -ceq 'oversized-output') {
+                Copy-Item -LiteralPath (Join-Path $runtime 'python.exe') -Destination (Join-Path $work 'retained-python.exe')
+                Copy-Item -LiteralPath $probe -Destination (Join-Path $runtime 'python.exe') -Force
+                Seal (Join-Path $runtime 'python.exe') $false
+            }
+            $id = [guid]::NewGuid().ToString()
+            $server = StartChild $probe ('serve "{0}" {1} {2} {3}' -f $shared,$account.Sid.Value,$id,$scenario) $false ('installer-'+$scenario)
+            Line $server 'ready'
+            Send $client @{operation='inspect';scenario=$scenario;id=$id}
+            Line $client 'checked' 45000
+            Line $server $(if ($scenario -ceq 'valid') {'verified-public-request-only'} else {'closed-failure-no-private-output'})
+            Finished $server
+            Record ('actual-native-inspection-'+$scenario)
+        }
+        # Restore the fixture runtime after the hostile-output case. The preflight
+        # API's portable runtime/release checks are explicitly substituted; native
+        # shared/private ACLs, account identity, task and database inspection are real.
+        Copy-Item -LiteralPath (Join-Path $work 'retained-python.exe') -Destination (Join-Path $runtime 'python.exe') -Force
+        Seal (Join-Path $runtime 'python.exe') $false
+        $held = StartChild $probe ('hold "{0}"' -f $shared) $false 'preflight-public-inventory'
+        Line $held 'ready'
+        Send $client @{operation='preflight';candidate=$candidate}
+        foreach ($check in @('ordinary-account-inspects-exact-selected-storage-without-mutation',
+                            'ordinary-windows-preparation-excludes-startup-and-storage-then-releases',
+                            'failed-windows-preparation-retains-partial-custody-without-replay',
+                            'private-candidate-refused','rejected-release-preserves-storage-and-registration',
+                            'unsettled-runtime-postponed','prior-update-hold-preserved')) {
+            Line $client $check 90000
+            Record $check
+        }
+        Line $client 'preflight-checked'
+        $held.Process.StandardInput.WriteLine('release'); $held.Process.StandardInput.Flush()
+        Line $held 'public-inventory-unchanged'; Finished $held
+        Send $client @{operation='storage-transfer'}
+        Line $client 'ordinary-process-storage-transfer-checks-passed' 90000
+        Record 'ordinary-windows-storage-admission-transfer-between-processes'
+        Send $client @{operation='listener-transfer'}
+        Line $client 'ordinary-process-listener-transfer-checks-passed' 90000
+        Record 'ordinary-windows-supervisor-listener-transfer-between-processes'
+        # Administrator-owned pending record, with the same read/write ownership
+        # and FILE_SHARE_READ lifetime as the native reservation. No file replacement.
+        $reservation = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
+        $request = "branespace.windows_package_reservation.v1`nb9e6149a-8324-4fab-aa59-037e3fe1a955`n"+('a'*64)+"`n"
+        [IO.File]::WriteAllBytes($reservation,[Text.Encoding]::ASCII.GetBytes($request))
+        Seal $reservation $false
+        $reservationWriter = [IO.FileStream]::new($reservation,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
+        Send $client @{operation='retirement'}
+        Line $client 'ordinary-process-retirement-checks-passed' 90000
+        $reservationWriter.Dispose(); $reservationWriter = $null
+        if ([IO.File]::ReadAllText($reservation) -cne $request) { throw 'Retirement modified the protected pending record.' }
+        Remove-Item -LiteralPath $reservation -Force
+        $reservation = $null
+        Record 'ordinary-windows-supervisor-retires-after-exact-listener-receipt-with-reservation'
     }
-    # Restore the fixture runtime after the hostile-output case. The preflight
-    # API's portable runtime/release checks are explicitly substituted; native
-    # shared/private ACLs, account identity, task and database inspection are real.
-    Copy-Item -LiteralPath (Join-Path $work 'retained-python.exe') -Destination (Join-Path $runtime 'python.exe') -Force
-    Seal (Join-Path $runtime 'python.exe') $false
-    $held = StartChild $probe ('hold "{0}"' -f $shared) $false 'preflight-public-inventory'
-    Line $held 'ready'
-    Send $client @{operation='preflight';candidate=$candidate}
-    foreach ($check in @('ordinary-account-inspects-exact-selected-storage-without-mutation',
-                        'ordinary-windows-preparation-excludes-startup-and-storage-then-releases',
-                        'failed-windows-preparation-retains-partial-custody-without-replay',
-                        'private-candidate-refused','rejected-release-preserves-storage-and-registration',
-                        'unsettled-runtime-postponed','prior-update-hold-preserved')) {
-        Line $client $check 90000
-        Record $check
+    if ($Scope -ceq 'completion') {
+        Send $client @{operation='prepare-storage'}
+        Line $client 'ordinary-owner-stopped-storage-prepared' 90000
+        Record 'ordinary-owner-stopped-storage-prepared'
     }
-    Line $client 'preflight-checked'
-    $held.Process.StandardInput.WriteLine('release'); $held.Process.StandardInput.Flush()
-    Line $held 'public-inventory-unchanged'; Finished $held
-    Send $client @{operation='storage-transfer'}
-    Line $client 'ordinary-process-storage-transfer-checks-passed' 90000
-    Record 'ordinary-windows-storage-admission-transfer-between-processes'
-    Send $client @{operation='listener-transfer'}
-    Line $client 'ordinary-process-listener-transfer-checks-passed' 90000
-    Record 'ordinary-windows-supervisor-listener-transfer-between-processes'
-    # Administrator-owned pending record, with the same read/write ownership
-    # and FILE_SHARE_READ lifetime as the native reservation. No file replacement.
-    $reservation = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
-    $request = "branespace.windows_package_reservation.v1`nb9e6149a-8324-4fab-aa59-037e3fe1a955`n"+('a'*64)+"`n"
-    [IO.File]::WriteAllBytes($reservation,[Text.Encoding]::ASCII.GetBytes($request))
-    Seal $reservation $false
-    $reservationWriter = [IO.FileStream]::new($reservation,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
-    Send $client @{operation='retirement'}
-    Line $client 'ordinary-process-retirement-checks-passed' 90000
-    $reservationWriter.Dispose(); $reservationWriter = $null
-    if ([IO.File]::ReadAllText($reservation) -cne $request) { throw 'Retirement modified the protected pending record.' }
-    Remove-Item -LiteralPath $reservation -Force
-    $reservation = $null
-    Record 'ordinary-windows-supervisor-retires-after-exact-listener-receipt-with-reservation'
     # Construct one authenticated R&D package. Its explicit Python sitecustomize
     # substitutes only release-byte/runtime admission, as the internal fixture
     # above does. Native verification, extraction and private storage remain real.
@@ -414,7 +421,8 @@ try {
     finally { $sha.Dispose() }
     foreach ($file in Get-ChildItem -LiteralPath $payload -File) { Seal $file.FullName $false }
     Seal $payload $true
-    foreach ($scenario in @('valid','busy','changed')) {
+    $preflights = if ($Scope -ceq 'completion') {@()} else {@('valid','busy','changed')}
+    foreach ($scenario in $preflights) {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-'+$scenario
         $materializations.Add($destination)
         $arguments='preflight "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
@@ -429,7 +437,12 @@ try {
     }
     $oldInventory=@{}
     foreach ($file in Get-ChildItem -LiteralPath $shared -File -Recurse) { $oldInventory[$file.FullName.Substring($shared.Length+1)]=(Get-FileHash -LiteralPath $file.FullName).Hash }
-    foreach ($scenario in @('valid','disconnect','unreserved','stop','publish')) {
+    $preparations = switch ($Scope) {
+        'completion' {@('publish')}
+        'inspection' {@('valid','disconnect','unreserved','stop')}
+        default {@('valid','disconnect','unreserved','stop','publish')}
+    }
+    foreach ($scenario in $preparations) {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation-'+$scenario
         $materializations.Add($destination)
         $materializations.Add($shared+'.branespace-next.'+$id)
