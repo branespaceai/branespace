@@ -68,7 +68,7 @@ try:
                 print(check, flush=True)
             print("preflight-checked", flush=True)
             continue
-        if command["operation"] == "native-preflight":
+        if command["operation"] in {"native-preflight", "native-prepare"}:
             from branespace.app.runtime.desktop import runner
             from branespace.bootstrap.storage.files import read_bindings
             from branespace.bootstrap.storage.maintenance import read_maintenance
@@ -100,7 +100,9 @@ try:
                 result = subprocess.run(
                     [
                         str(Path(command["candidate"]) / "bin/Branespace.exe"),
-                        "--branespace-package-preflight",
+                        "--branespace-package-update"
+                        if command["operation"] == "native-prepare"
+                        else "--branespace-package-preflight",
                         command["id"],
                     ],
                     stdin=subprocess.DEVNULL,
@@ -124,7 +126,25 @@ try:
                 and paths.state.read_bytes() == before_state
             )
             assert client._record("active") == before_public
-            print("native-preflight-checked", flush=True)
+            if command["operation"] == "native-prepare":
+                from branespace.app.runtime.desktop.files import locked, read_json
+                from branespace.app.runtime.web_shell.installed_endpoints import (
+                    _acquire_installed_runtime_lock,
+                )
+                from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+                attempt = paths.directory.parent.parent / "package-updates" / command["id"]
+                assert read_json(attempt / "state.json")["phase"] == "cancelled"
+                assert read_json(attempt / "intent.json")["update_id"] == command["id"]
+                with (
+                    locked(paths.directory / "runner.lock"),
+                    _acquire_installed_runtime_lock(home),
+                    personal_storage_maintenance(home, require_existing=True),
+                ):
+                    pass
+                print("native-preparation-cancelled-with-private-data-unchanged", flush=True)
+            else:
+                print("native-preflight-checked", flush=True)
             continue
         scenario = command["scenario"]
         if scenario == "changed":

@@ -9,6 +9,7 @@
 #include "consumer_registry.h"
 #include "owner_launch.h"
 #include "owner_inspection.h"
+#include "owner_preparation.h"
 
 static int digest(const char *body, size_t length, char output[67]) {
     BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
@@ -148,16 +149,25 @@ static int preflight(int argc, wchar_t **argv) {
     int code = 3;
     if (!candidate || bw_consumers_freeze(argv[2], 0, &snapshot) != BW_CONSUMERS_OK) goto done;
     puts("candidate-ready"); fflush(stdout);
-    int result = bw_preflight_registered_owner(snapshot, candidate, sid, id);
-    printf("preflight-result=%d\n", result);
-    code = result == (!wcscmp(argv[12], L"valid") ? BW_CONSUMERS_OK : BW_CONSUMERS_UNAVAILABLE) ? 0 : 4;
+    if (!wcscmp(argv[1], L"prepare")) {
+        BwOwnerPreparation *owner = bw_owner_preparation_open(snapshot, candidate, sid, id);
+        int ready = owner && bw_owner_preparation_prepare(owner);
+        int cancelled = ready && bw_owner_preparation_cancel(owner);
+        bw_owner_preparation_release(owner);
+        printf("preparation-result=%d\n", ready && cancelled);
+        code = ready && cancelled ? 0 : 4;
+    } else {
+        int result = bw_preflight_registered_owner(snapshot, candidate, sid, id);
+        printf("preflight-result=%d\n", result);
+        code = result == (!wcscmp(argv[12], L"valid") ? BW_CONSUMERS_OK : BW_CONSUMERS_UNAVAILABLE) ? 0 : 4;
+    }
 done:
     bw_consumers_release(snapshot); bw_candidate_release(candidate); bw_payload_release(payload);
     return code;
 }
 
 int wmain(int argc,wchar_t **argv) {
-    if (argc > 1 && !wcscmp(argv[1], L"preflight")) return preflight(argc, argv);
+    if (argc > 1 && (!wcscmp(argv[1], L"preflight") || !wcscmp(argv[1], L"prepare"))) return preflight(argc, argv);
     /* This PE also stands in for a child that refuses to read its request and
      * emits untrusted output. The parent must close its job/writer and redact it. */
     if (argc>=2 && !wcscmp(argv[1],L"-I")) {

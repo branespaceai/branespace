@@ -126,3 +126,7 @@ void bw_candidate_release(BwVerifiedCandidate *candidate) {
     bw_namespace_close(&candidate->space); bw_free_principals(&candidate->principals);
     HeapFree(GetProcessHeap(), 0, candidate);
 }
+
+int bw_candidate_selection_digests(BwVerifiedCandidate *c, char archive[65], char compatibility[65]) {
+    return bw_candidate_current(c) && bw_payload_selection_digests(c->payload, archive, compatibility);
+}

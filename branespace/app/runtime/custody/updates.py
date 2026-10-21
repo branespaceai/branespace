@@ -339,6 +339,220 @@ class PackagePreparationCustody:
         return "ready"
 
 
+class _WindowsPackagePreparation:
+    """Private, pre-stop participant; only its native installer owns app files."""
+
+    def __init__(self, anchor, snapshot, plans, raw, update_id, selection_digest):
+        from branespace.app.runtime.desktop.files import directory, json_bytes, write_bytes
+        from branespace.bootstrap.windows.custody import create_private_directory
+
+        self.owner = os.getpid(), threading.get_ident()
+        self.custody = ExitStack()
+        self.active, self.state = True, "inspected"
+        self.preparation = PackagePreparationCustody(
+            snapshot,
+            plans,
+            update_id=update_id,
+            selection_digest=selection_digest,
+            custody=self.custody,
+        )
+        workspace = anchor.directory.parent.parent / "package-updates"
+        directory(workspace, private=True, create=True)
+        self.attempt = workspace / update_id
+        create_private_directory(self.attempt)  # Exact interrupted IDs are never replayed.
+        write_bytes(self.attempt / "request", raw)
+        write_bytes(
+            self.attempt / "intent.json",
+            json_bytes(
+                {
+                    "schema": "branespace.windows_package_preparation.v1",
+                    "update_id": update_id,
+                    "selection_sha256": selection_digest,
+                    "private_registrations_sha256": snapshot.sha256,
+                    "registrations": [plan.evidence() for plan in plans],
+                }
+            ),
+        )
+        self._phase("inspected")
+
+    def _require(self, *states):
+        if (
+            not self.active
+            or self.owner != (os.getpid(), threading.get_ident())
+            or self.state not in states
+        ):
+            raise DesktopServiceError("update_incomplete")
+
+    def _phase(self, phase):
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+        self.state = phase
+        write_bytes(
+            self.attempt / "state.json",
+            json_bytes(
+                {
+                    "schema": "branespace.package_owner_update_state.v1",
+                    "phase": phase,
+                }
+            ),
+            replace=True,
+        )
+
+    def prepare(self):
+        self._require("inspected")
+        self._phase("preparing")
+        self.preparation.prepare()
+        self._phase("prepared")
+        return "ready"
+
+    def cancel(self):
+        self._require("inspected", "preparing", "prepared")
+        self._phase("cancelling")
+        group = self.preparation.group
+        if group is not None and group.cancel(timeout_seconds=15) != "postponed":
+            raise DesktopServiceError("update_incomplete")
+        self.custody.close()
+        self._phase("cancelled")
+
+    def close(self):
+        if not self.active:
+            return
+        self._require("inspected", "preparing", "prepared", "cancelling", "cancelled")
+        try:
+            if self.state in {"inspected", "preparing", "prepared"}:
+                self.cancel()
+        finally:
+            self.active = False
+            self.custody.close()
+
+
+def _windows_preparation_request(raw, update_id):
+    import hashlib
+    import re
+    from uuid import UUID
+
+    from .registrations import _package_owner_records
+
+    if type(raw) is not bytes or not 0 < len(raw) <= 64 * 1024:
+        raise DesktopServiceError("invalid_application_update")
+    fields = raw.split(b"\n", 6)
+    if (
+        len(fields) != 7
+        or fields[0] != b"branespace.windows_package_preparation.v1"
+        or type(update_id) is not str
+        or str(UUID(update_id)) != update_id
+        or fields[1] != update_id.encode("ascii")
+        or any(re.fullmatch(rb"[0-9a-f]{64}", field) is None for field in fields[2:5])
+        or not fields[5]
+        or any(byte < 32 or byte == 127 for byte in fields[5])
+    ):
+        raise DesktopServiceError("invalid_application_update")
+    installed = Path(fields[5].decode("utf-8"))
+    if not installed.is_absolute() or installed == installed.parent or ".." in installed.parts:
+        raise DesktopServiceError("invalid_app_bundle")
+    anchor, records = _package_owner_records(fields[6])
+    # The common prefix binds the full native inventory and authenticated
+    # candidate archive; each account's reply additionally binds its own records.
+    selection_digest = hashlib.sha256(b"\n".join(fields[:6]) + b"\n").hexdigest()
+    return anchor, installed, records, fields[4].decode("ascii"), selection_digest
+
+
+def _windows_preparation_session(source, destination, candidate, update_id):
+    """Closed framed protocol behind the native installer/account peer checks.
+
+    The native entry owns deadlines and EOF. It never kills this mutating child;
+    disconnect closes stdin so this context cancels preparation and releases its
+    private custody. Child text other than exact public replies is not forwarded.
+    Stop, publication and replacement are deliberately unavailable at this entry.
+    """
+    import hashlib
+
+    from branespace.app.runtime.desktop import application, windows
+
+    from .direct_update import inspect_package_update
+
+    def frame(limit):
+        def receive(size):
+            value = bytearray()
+            while len(value) < size:
+                chunk = source.read(size - len(value))
+                if not chunk:
+                    raise DesktopServiceError("update_incomplete")
+                value.extend(chunk)
+            return bytes(value)
+
+        length = int.from_bytes(receive(4), "big")
+        if not 0 < length <= limit:
+            raise DesktopServiceError("invalid_application_update")
+        return receive(length)
+
+    def reply(state, digest):
+        body = state.encode("ascii") + b"\n" + digest + b"\n"
+        destination.write(len(body).to_bytes(4, "big") + body)
+        destination.flush()
+
+    digest = b"0" * 64
+    try:
+        windows.user_sid()
+        raw = frame(64 * 1024)
+        digest = hashlib.sha256(raw).hexdigest().encode("ascii")
+        anchor, installed, records, compatibility, selection = _windows_preparation_request(
+            raw, update_id
+        )
+        spec = application.app_spec(candidate, anchor.home)
+        if spec.expected_compatibility_record_sha256 != "sha256:" + compatibility:
+            raise DesktopServiceError("update_selection_changed")
+        with inspect_package_update(anchor, installed, spec, records, update_id=update_id) as (
+            snapshot,
+            inspected,
+        ):
+            participant = _WindowsPackagePreparation(
+                anchor, snapshot, inspected[0], raw, update_id, selection
+            )
+            try:
+                reply("inspected", digest)
+                while True:
+                    command, separator, binding = frame(96).partition(b"\n")
+                    if not separator or binding != digest + b"\n":
+                        raise DesktopServiceError("invalid_application_update")
+                    if command == b"prepare":
+                        reply(participant.prepare(), digest)
+                    elif command == b"cancel":
+                        participant.cancel()
+                        break
+                    else:
+                        raise DesktopServiceError("invalid_application_update")
+            finally:
+                participant.close()
+        # Exact terminal success follows both private custody and snapshot exit.
+        reply("cancelled", digest)
+        return 0
+    except Exception:
+        with suppress(OSError, DesktopServiceError):
+            reply("unavailable", digest)
+        return 1
+
+
+def _windows_package_preparation_main():
+    import sys
+
+    from .registrations import _owner_preflight_temporary
+
+    try:
+        if (
+            sys.platform != "win32"
+            or len(sys.argv) != 4
+            or sys.argv[1] != "--package-owner-prepare"
+        ):
+            return 1
+        with _owner_preflight_temporary(purpose="package-update"):
+            return _windows_preparation_session(
+                sys.stdin.buffer, sys.stdout.buffer, Path(sys.argv[2]), sys.argv[3]
+            )
+    except Exception:
+        return 1
+
+
 class _PackageOwnerRetirement:
     """One ordinary account; shared package files remain the native parent's job.
 
@@ -553,6 +767,15 @@ def _package_owner_retirement_main():
 
 if __name__ == "__main__":
     # Keep the native receiver's exact observation class identity when run by -m.
-    from branespace.app.runtime.custody.updates import _package_owner_retirement_main
+    import sys
 
-    raise SystemExit(_package_owner_retirement_main())
+    from branespace.app.runtime.custody.updates import (
+        _package_owner_retirement_main,
+        _windows_package_preparation_main,
+    )
+
+    raise SystemExit(
+        _windows_package_preparation_main()
+        if len(sys.argv) > 1 and sys.argv[1] == "--package-owner-prepare"
+        else _package_owner_retirement_main()
+    )

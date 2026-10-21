@@ -31,6 +31,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD result = LAUNCH_FAILED;
+    int preparation = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-update");
     int inventory = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-consumers");
     int inspection = argv && argc >= 2 && (!wcscmp(argv[1], L"--branespace-package-inspect") ||
         !wcscmp(argv[1], L"--branespace-package-preflight"));
@@ -47,6 +48,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     if (!size || size >= COMMAND_LIMIT) goto done;
     size = GetLongPathNameW(module, module, COMMAND_LIMIT);
     if (!size || size >= COMMAND_LIMIT) goto done;
+    if (preparation) {
+        if (!desktop_application(module, application)) goto done;
+        result = (DWORD)bw_owner_preparation_command(application, argc, argv);
+        goto done;
+    }
     if (inspection) {
         if (!desktop_application(module, application)) goto done;
         result = (DWORD)bw_owner_inspection_command(application, argc, argv);
@@ -111,7 +117,7 @@ done:
     if (attributes) HeapFree(GetProcessHeap(), 0, attributes);
     if (null_io != INVALID_HANDLE_VALUE) CloseHandle(null_io);
     if (argv) LocalFree(argv);
-    if (inventory || inspection) return (int)result;
+    if (inventory || inspection || preparation) return (int)result;
     if (result == BRANESPACE_LEASE_PENDING) MessageBoxW(NULL,
         L"A Branespace update is unfinished. Complete or repair it with the installation owner before opening Branespace.",
         L"Branespace", MB_OK | MB_ICONINFORMATION);

@@ -3,6 +3,11 @@
 #include <windows.h>
 #include "consumer_registry.h"
 
+#define BW_OWNER_PREPARATION_SCHEMA "branespace.windows_package_preparation.v1\n"
+#define BW_OWNER_PREPARATION_LIMIT 65536UL
+/* Mutating preparation uses a non-terminating child and closed phase replies. */
+int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t **argv);
+
 #define BW_OWNER_PREFLIGHT_SCHEMA "branespace.package_owner_preflight.v1\n"
 #define BW_OWNER_APPLICATION_LIMIT 4096U
 #define BW_OWNER_INSPECTION_SCHEMA "branespace.package_owner_inspect.v1\n"

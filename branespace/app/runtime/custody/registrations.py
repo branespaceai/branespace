@@ -834,7 +834,7 @@ def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = Fa
 
 
 @contextmanager
-def _owner_preflight_temporary():
+def _owner_preflight_temporary(*, purpose="package-preflight"):
     """Private scratch for this single-use native Windows child only.
 
     Neither inherited environment nor the shared application chooses SQLite's
@@ -846,7 +846,9 @@ def _owner_preflight_temporary():
 
     windows.user_sid()
     _user, local = windows.user_paths()
-    scratch = local / "branespace/temporary" / ("package-preflight-" + uuid4().hex)
+    if purpose not in {"package-preflight", "package-update"}:
+        raise DesktopServiceError("invalid_application_update")
+    scratch = local / "branespace/temporary" / (purpose + "-" + uuid4().hex)
     windows.private_directory(scratch, create=True)
     previous = {name: os.environ.get(name) for name in ("TEMP", "TMP")}
     prior_directory = tempfile.tempdir

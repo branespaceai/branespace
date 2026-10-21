@@ -184,7 +184,7 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\owner_preparation.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_launch.c" "{0}\owner_channel.c" "{0}\application_files.c" "{1}\..\windows_tasks\lifecycle_probe.c" advapi32.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskLifecycle.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
@@ -364,6 +364,16 @@ try {
         Finished $server
         Record ('authenticated-native-candidate-private-storage-preflight-'+$scenario)
     }
+    $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation'
+    $materializations.Add($destination)
+    $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} valid' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin
+    $server=StartChild $probe $arguments $false 'authenticated-preparation'
+    Line $server 'candidate-ready' 45000
+    Send $client @{operation='native-prepare';candidate=$destination;id=$id;scenario='valid'}
+    Line $client 'native-preparation-cancelled-with-private-data-unchanged' 60000
+    Line $server 'preparation-result=1' 60000
+    Finished $server
+    Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
     Send $client @{operation='finish'}
     Line $client 'ordinary-owner-cleanup-complete'
     Finished $client

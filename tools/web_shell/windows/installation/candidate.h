@@ -15,5 +15,6 @@ BwVerifiedCandidate *bw_candidate_prepare(BwVerifiedPayload *payload,
 int bw_candidate_current(BwVerifiedCandidate *candidate);
 /* Borrowed canonical path, valid only with the live current candidate. */
 const wchar_t *bw_candidate_application(BwVerifiedCandidate *candidate);
+int bw_candidate_selection_digests(BwVerifiedCandidate *candidate, char archive[65], char compatibility[65]);
 void bw_candidate_release(BwVerifiedCandidate *candidate);
 #endif

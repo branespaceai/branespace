@@ -28,5 +28,7 @@ int bw_payload_current(BwVerifiedPayload *payload);
  * prove neither archive membership nor permission to execute a caller's path. */
 int bw_payload_entry(BwVerifiedPayload *payload, HANDLE file, const wchar_t *path);
 int bw_payload_compatibility(BwVerifiedPayload *payload, HANDLE file);
+/* Copy only the already authenticated, retained selection coordinates. */
+int bw_payload_selection_digests(BwVerifiedPayload *payload, char archive[65], char compatibility[65]);
 void bw_payload_release(BwVerifiedPayload *payload);
 #endif

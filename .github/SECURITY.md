@@ -352,7 +352,7 @@ Branespace is currently a local-first, same-user, trusted-host system:
   inspection. Candidate
   and inventory currentness plus exact task cleanup remain required. This
   read-only task's termination rule must not be reused for a mutating participant;
-  long-lived Windows update preparation and replacement remain separate work.
+  the separate preparation entry uses a non-terminating child lifetime.
   The separate native update-task profile has no execution deadline, restart or
   trigger, disables Scheduler hard termination, and cannot use the read-only
   stop/cleanup entry. Releasing installer handles never stops or removes it.
@@ -361,8 +361,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   lost response is not confirmation. It waits for the unchanged task to become
   idle with no hidden running instances before removal, never calling Stop.
   Running, queued, changed or unconfirmed tasks remain registered. This adapter
-  neither authorizes an update nor implements its owner protocol. The ordinary
-  update entry, durable preparation and replacement integration remain pending.
+  alone does not authorize an update. The closed ordinary update entry now
+  supports pre-stop preparation and cancellation: its request binds the full
+  public inventory, authenticated candidate archive and compatibility digests,
+  installed application and that account's active records. The account derives
+  its own private paths, retains registration and selected-storage custody, and
+  journals the attempt privately without replaying an existing request ID. The
+  native bridge forwards only exact bounded status replies, never child text.
+  Lost connections request cooperative pre-stop cancellation; no timeout kills
+  the mutating child. A cancelled reply requires private contexts and the child
+  process to settle before the installer may remove the unchanged idle task.
+  Stop, storage admission, replacement, completion and repair remain separate
+  work; this preparation entry cannot authorize or execute those phases.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete

@@ -1,17 +1,20 @@
 """Private package preparation, using actual runtime and selected-storage locks."""
 
 import hashlib
+import io
 import sys
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-from branespace.app.runtime.custody import direct_update, updates
+from branespace.app.runtime.custody import direct_update, registrations, updates
 from branespace.app.runtime.custody.registration_update import RegistrationUpdatePlan
-from branespace.app.runtime.desktop.files import DesktopServiceError, is_locked, locked
+from branespace.app.runtime.desktop import application, windows
+from branespace.app.runtime.desktop.files import DesktopServiceError, is_locked, locked, read_json
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
@@ -160,6 +163,142 @@ class PackagePreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
             owner.cancel()
         owner._phase.assert_called_once_with("cancelling")
+
+    def protocol(self, commands, *, bad_binding=False, running=False, snapshot_exit_error=False):
+        raw = (
+            "branespace.windows_package_preparation.v1\n"
+            + self.update
+            + "\n"
+            + "d" * 64
+            + "\n"
+            + "e" * 64
+            + "\n"
+            + "b" * 64
+            + "\n/installed\nowned-records\n"
+        ).encode()
+        digest = hashlib.sha256(raw).hexdigest().encode()
+
+        def frame(body):
+            return len(body).to_bytes(4, "big") + body
+
+        incoming = frame(raw) + b"".join(
+            frame(command.encode() + b"\n" + (b"0" * 64 if bad_binding else digest) + b"\n")
+            for command in commands
+        )
+        plan = replace(self.plan, was_running=running)
+        observations = []
+        active = False
+
+        @contextmanager
+        def inspect(*_args, **_kwargs):
+            nonlocal active
+            active = True
+            try:
+                yield self.snapshot, ((plan,), (None,))
+            finally:
+                active = False
+                if snapshot_exit_error:
+                    raise DesktopServiceError("fixture private path must never be forwarded")
+
+        class FragmentedInput(io.BytesIO):
+            def read(self, size):
+                return super().read(min(size, 3))
+
+        paths = self.paths
+
+        class ObservedOutput(io.BytesIO):
+            def write(self, value):
+                phase = value[4:].split(b"\n")[0]
+                observations.append((phase, active, is_locked(paths.directory / "runner.lock")))
+                return super().write(value)
+
+        output = ObservedOutput()
+        with (
+            patch.object(windows, "user_sid", return_value="S-1-5-21-1-2-3-1001"),
+            patch.object(
+                registrations,
+                "_package_owner_records",
+                return_value=(self.paths, (b"owned-records\n",)),
+            ),
+            patch.object(application, "app_spec", return_value=plan.after.spec),
+            patch.object(direct_update, "inspect_package_update", side_effect=inspect),
+            patch(
+                "branespace.bootstrap.windows.custody.create_private_directory",
+                side_effect=lambda path: path.mkdir(mode=0o700),
+            ),
+        ):
+            self.snapshot.sha256 = "a" * 64
+            result = updates._windows_preparation_session(
+                FragmentedInput(incoming), output, Path("/candidate"), self.update
+            )
+        responses, encoded = [], io.BytesIO(output.getvalue())
+        while length := encoded.read(4):
+            body = encoded.read(int.from_bytes(length, "big"))
+            phase, binding, empty = body.split(b"\n")
+            self.assertEqual((binding, empty), (digest, b""))
+            responses.append(phase.decode())
+        attempt = self.paths.directory.parent.parent / "package-updates" / self.update
+        return result, responses, observations, attempt
+
+    def test_protocol_terminal_reply_follows_private_custody_and_snapshot_exit(self):
+        result, responses, observations, attempt = self.protocol(["prepare", "cancel"])
+        self.assertEqual((result, responses), (0, ["inspected", "ready", "cancelled"]))
+        self.assertEqual(
+            observations,
+            [(b"inspected", True, False), (b"ready", True, True), (b"cancelled", False, False)],
+        )
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
+        self.assert_released()
+
+    def test_protocol_lost_peer_cancels_pre_stop_custody_without_claiming_confirmation(self):
+        result, responses, _observations, attempt = self.protocol(["prepare"])
+        self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
+        self.assert_released()
+
+    def test_protocol_mismatched_binding_cannot_prepare(self):
+        result, responses, _observations, attempt = self.protocol(["prepare"], bad_binding=True)
+        self.assertEqual((result, responses), (1, ["inspected", "unavailable"]))
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
+        self.assert_released()
+
+    def test_protocol_refuses_stop_and_repeated_prepare_without_replaying(self):
+        for commands in (["prepare", "prepare"], ["stop"]):
+            self.update = str(uuid4())
+            self.plan = replace(self.plan, update_id=self.update)
+            result, responses, _observations, attempt = self.protocol(commands)
+            self.assertEqual(result, 1)
+            self.assertEqual(responses[-1], "unavailable")
+            self.assertEqual(responses.count("ready"), int(commands[0] == "prepare"))
+            self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
+            self.assert_released()
+
+    def test_protocol_prior_request_is_retained_and_never_replayed(self):
+        self.protocol(["cancel"])
+        result, responses, _observations, attempt = self.protocol(["prepare", "cancel"])
+        self.assertEqual((result, responses), (1, ["unavailable"]))
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
+        self.assert_released()
+
+    def test_protocol_unknown_cancellation_keeps_journal_and_does_not_retry(self):
+        group = MagicMock()
+        group.prepare.return_value = "ready"
+        group.cancel.return_value = "unavailable"
+        with patch.object(updates, "InstanceUpdateGroup", return_value=group):
+            result, responses, _observations, attempt = self.protocol(
+                ["prepare", "cancel"], running=True
+            )
+        self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelling")
+        group.cancel.assert_called_once_with(timeout_seconds=15)
+        group.stop.assert_not_called()
+
+    def test_protocol_snapshot_cleanup_failure_cannot_publish_terminal_success(self):
+        result, responses, _observations, _attempt = self.protocol(
+            ["prepare", "cancel"], snapshot_exit_error=True
+        )
+        self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
+        self.assert_released()
 
 
 if __name__ == "__main__":

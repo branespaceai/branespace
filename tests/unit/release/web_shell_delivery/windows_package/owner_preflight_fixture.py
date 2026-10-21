@@ -274,7 +274,7 @@ def native_candidate_substitutions():
     from branespace.app.runtime.desktop import application, management, windows
     from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
-    if "--package-owner-preflight" not in sys.argv:
+    if "--package-owner-preflight" not in sys.argv and "--package-owner-prepare" not in sys.argv:
         return
 
     def spec(root, home):
@@ -288,7 +288,12 @@ def native_candidate_substitutions():
         assert _temporary_database_probe()
         return WebShellLaunchSpec(
             **{key: root / "release" / name for key, name in application.RELEASE_FILES.items()},
-            expected_compatibility_record_sha256="sha256:" + "b" * 64,
+            expected_compatibility_record_sha256="sha256:"
+            + (
+                hashlib.sha256((root / "release/shell-compatibility.json").read_bytes()).hexdigest()
+                if "--package-owner-prepare" in sys.argv
+                else "b" * 64
+            ),
             app_home=home,
             plugin_source_roots=(root / "plugins",),
         )

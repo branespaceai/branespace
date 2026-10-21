@@ -355,3 +355,9 @@ void bw_payload_release(BwVerifiedPayload *p) {
     bw_namespace_close(&p->space); bw_free_principals(&p->principals);
     HeapFree(GetProcessHeap(), 0, p);
 }
+
+int bw_payload_selection_digests(BwVerifiedPayload *p, char archive[65], char compatibility[65]) {
+    if (!archive || !compatibility || !bw_payload_current(p)) return 0;
+    memcpy(archive, p->archive, 65); memcpy(compatibility, p->compatibility, 65);
+    return 1;
+}
