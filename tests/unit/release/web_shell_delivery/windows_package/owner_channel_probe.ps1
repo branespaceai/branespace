@@ -76,7 +76,7 @@ try {
         '@echo off',
         ('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /I"{0}" "{0}\owner_channel.c" "{0}\application_files.c" "{1}" advapi32.lib /Fe:"{2}\OwnerChannelProbe.exe" /Fo:"{2}\\"' -f $custody,$probe,$work),
+        ('cl /nologo /std:c11 /W4 /WX /DBRANESPACE_OWNER_CHANNEL_TRACE /DUNICODE /D_UNICODE /I"{0}" "{0}\owner_channel.c" "{0}\application_files.c" "{1}" advapi32.lib /Fe:"{2}\OwnerChannelProbe.exe" /Fo:"{2}\\"' -f $custody,$probe,$work),
         'exit /b %errorlevel%'
     ) -join "`r`n"
     [IO.File]::WriteAllText($build,$command,[Text.ASCIIEncoding]::new())

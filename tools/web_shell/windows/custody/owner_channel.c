@@ -16,6 +16,13 @@
 #define OWNER_ACCESS (READ_CONTROL | SYNCHRONIZE | FILE_READ_DATA | FILE_WRITE_DATA)
 #define CHANNEL_CAPACITY 384
 
+#ifdef BRANESPACE_OWNER_CHANNEL_TRACE
+#include <stdio.h>
+#define CHANNEL_TRACE(stage, error) fprintf(stderr, "owner-channel %s native=%lu\n", stage, (unsigned long)(error))
+#else
+#define CHANNEL_TRACE(stage, error) ((void)0)
+#endif
+
 struct bw_owner_channel {
     HANDLE pipe;
     PSID owner;
@@ -64,14 +71,17 @@ static int descriptor_ok(HANDLE pipe, PSID expected, const struct bw_principals 
     DWORD revision = 0;
     unsigned seen = 0;
     int result = 0;
-    if (GetFileType(pipe) != FILE_TYPE_PIPE ||
-        GetSecurityInfo(pipe, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-            &owner, NULL, &acl, NULL, &descriptor) != ERROR_SUCCESS) goto done;
+    if (GetFileType(pipe) != FILE_TYPE_PIPE) { CHANNEL_TRACE("descriptor-type", GetLastError()); goto done; }
+    DWORD error = GetSecurityInfo(pipe, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        &owner, NULL, &acl, NULL, &descriptor);
+    if (error != ERROR_SUCCESS) { CHANNEL_TRACE("descriptor-read", error); goto done; }
     if (!descriptor || !IsValidSecurityDescriptor(descriptor) || !owner || !IsValidSid(owner) ||
         (!EqualSid(owner, p->administrators) && !EqualSid(owner, p->system)) ||
         !acl || !IsValidAcl(acl) || acl->AclRevision != ACL_REVISION || acl->AceCount != 3 ||
         !GetSecurityDescriptorControl(descriptor, &control, &revision) ||
-        (control & (SE_DACL_PRESENT | SE_DACL_PROTECTED)) != (SE_DACL_PRESENT | SE_DACL_PROTECTED)) goto done;
+        (control & (SE_DACL_PRESENT | SE_DACL_PROTECTED)) != (SE_DACL_PRESENT | SE_DACL_PROTECTED)) {
+        CHANNEL_TRACE("descriptor-profile", 0); goto done;
+    }
     for (DWORD i = 0; i < acl->AceCount; ++i) {
         ACCESS_ALLOWED_ACE *ace = NULL;
         if (!GetAce(acl, i, (void **)&ace) || !ace ||
@@ -233,14 +243,20 @@ BwOwnerChannel *bw_owner_connect(const char *update_id, DWORD timeout_ms) {
     ULONGLONG until;
     wchar_t name[CHANNEL_CAPACITY];
     if (!deadline(timeout_ms, &until) || !bw_principals(&p) || administrator(&p) != 0 ||
-        !ConvertSidToStringSidA(p.user, &sid) || !name_for(sid, update_id, name) || !(c = allocate(sid))) goto fail;
+        !ConvertSidToStringSidA(p.user, &sid) || !name_for(sid, update_id, name) || !(c = allocate(sid))) {
+        CHANNEL_TRACE("client-principal-or-name", GetLastError()); goto fail;
+    }
     /* Exact rights deliberately exclude FILE_CREATE_PIPE_INSTANCE (also named
      * FILE_APPEND_DATA), which GENERIC_WRITE would otherwise confer. */
     c->pipe = CreateFileW(name, OWNER_ACCESS, 0, NULL, OPEN_EXISTING,
         FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION | SECURITY_EFFECTIVE_ONLY, NULL);
-    if (c->pipe == INVALID_HANDLE_VALUE || !descriptor_ok(c->pipe, p.user, &p)) goto fail;
+    if (c->pipe == INVALID_HANDLE_VALUE) { CHANNEL_TRACE("client-open", GetLastError()); goto fail; }
+    if (!descriptor_ok(c->pipe, p.user, &p)) { CHANNEL_TRACE("client-descriptor", GetLastError()); goto fail; }
     BYTE hello = 0x41, acknowledged = 0;
-    if (!transfer(c, &hello, 1, 1, until) || !transfer(c, &acknowledged, 1, 0, until) || acknowledged != 0x42) goto fail;
+    if (!transfer(c, &hello, 1, 1, until)) { CHANNEL_TRACE("client-hello", GetLastError()); goto fail; }
+    if (!transfer(c, &acknowledged, 1, 0, until) || acknowledged != 0x42) {
+        CHANNEL_TRACE("client-acknowledgement", GetLastError()); goto fail;
+    }
     c->ready = 1;
     LocalFree(sid); bw_free_principals(&p); return c;
 fail:
