@@ -296,6 +296,42 @@ def publish_package_registration_update(
     ):
         raise DesktopServiceError("invalid_update_registration")
     snapshot.require_package_intent(application_guard.intent, package_records)
+    return _publish_package_registration_update(
+        snapshot, plan, custody, application_guard.require_completed, vault
+    )
+
+
+def publish_windows_package_registration_update(snapshot, plan, *, custody, request):
+    """Publish this account's exact records only after native file completion."""
+    from .application import windows_update_completion
+    from .application_guard import windows_package_request
+
+    if type(snapshot) is not RegistrationSnapshot or type(plan) is not RegistrationUpdatePlan:
+        raise DesktopServiceError("invalid_update_registration")
+    anchor, application, records, compatibility, digest = windows_package_request(
+        request, plan.update_id
+    )
+    snapshot.require_current()
+    if (
+        anchor.platform != "win32"
+        or anchor != snapshot._anchor
+        or application != snapshot._application
+        or plan.after.spec.expected_compatibility_record_sha256 != "sha256:" + compatibility
+    ):
+        raise DesktopServiceError("registration_changed")
+    expected = []
+    for consumer in snapshot.consumers:
+        shared = SharedPackageRegistration.for_selection(consumer.paths, consumer.selection)
+        if shared is None or shared._command != application / "bin/Branespace.exe":
+            raise DesktopServiceError("registration_changed")
+        expected.append(shared._record("active"))
+    if not expected or sorted(records) != sorted(expected):
+        raise DesktopServiceError("registration_changed")
+    with windows_update_completion(application, plan.update_id, digest) as require_completed:
+        return _publish_package_registration_update(snapshot, plan, custody, require_completed)
+
+
+def _publish_package_registration_update(snapshot, plan, custody, require_completed, vault=None):
     home = plan.after.spec.app_home
     consumer = next((item for item in snapshot._current_consumers if item.paths.home == home), None)
     original = next((item for item in snapshot.consumers if item.paths.home == home), None)
@@ -321,9 +357,9 @@ def publish_package_registration_update(
     after = SharedPackageRegistration.for_selection(paths, plan.after)
     if before is None or after is None:
         raise DesktopServiceError("invalid_update_registration")
-    application_guard.require_completed()
+    require_completed()
     before.publish_replacement(after)
-    application_guard.require_completed()
+    require_completed()
     snapshot.require_current()
     require_storage_maintenance(custody, home)
     if _read(paths) != current or capture_settled_binding(home) != plan.storage_after:

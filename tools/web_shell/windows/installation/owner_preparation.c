@@ -208,6 +208,19 @@ int bw_owner_preparation_select(BwOwnerPreparation *owner, DWORD timeout) {
     owner->state = 7; return 1;
 }
 
+int bw_owner_preparation_publish(BwOwnerPreparation *owner, DWORD timeout) {
+    if (!timeout || timeout > 120000 || !owner || owner->state != 7 ||
+        owner->thread != GetCurrentThreadId() || !bw_consumers_thawed(owner->inventory) ||
+        !bw_candidate_current(owner->candidate)) return 0;
+    ULONGLONG until = GetTickCount64() + timeout;
+    char body[96]; size_t length = frame(owner, "publish", body);
+    owner->state = 2;
+    if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
+        !received(owner, "published", until) || !bw_consumers_thawed(owner->inventory) ||
+        !bw_candidate_current(owner->candidate)) return 0;
+    owner->state = 8; return 1;
+}
+
 int bw_owner_preparation_cancel(BwOwnerPreparation *owner, DWORD timeout) {
     if (!timeout || timeout > 120000) return 0;
     ULONGLONG until = GetTickCount64() + timeout;

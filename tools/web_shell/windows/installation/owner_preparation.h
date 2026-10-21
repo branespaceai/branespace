@@ -20,6 +20,7 @@ int bw_owner_preparation_reservation(BwOwnerPreparation *owner, char body[192], 
 int bw_owner_preparation_stop(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_admit(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_select(BwOwnerPreparation *owner, DWORD timeout_ms);
+int bw_owner_preparation_publish(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_cancel(BwOwnerPreparation *owner, DWORD timeout_ms);
 void bw_owner_preparation_release(BwOwnerPreparation *owner);
 
@@ -39,7 +40,7 @@ void bw_owner_preparation_release(BwOwnerPreparation *owner);
  * Cancellation is possible only before the reservation attempt. Release never
  * reports completion or removes an unconfirmed participant task. */
 typedef struct bw_owner_group BwOwnerGroup;
-BwOwnerGroup *bw_owner_group_open(const BwConsumerSnapshot *snapshot,
+BwOwnerGroup *bw_owner_group_open(BwConsumerSnapshot *snapshot,
     BwVerifiedCandidate *candidate, const char *update_id);
 int bw_owner_group_prepare(BwOwnerGroup *group);
 int bw_owner_group_stop(BwOwnerGroup *group);
@@ -49,6 +50,9 @@ int bw_owner_group_select(BwOwnerGroup *group);
 /* Separate file completion after every selected reply. Private startup journals
  * and the public inventory lease remain held; no instance is started/completed. */
 int bw_owner_group_complete_files(BwOwnerGroup *group);
+/* Release public inventory custody and ask each retained account for exact CAS.
+ * Private journals still exclude startup; no task/instance is completed here. */
+int bw_owner_group_publish_registrations(BwOwnerGroup *group);
 int bw_owner_group_cancel(BwOwnerGroup *group);
 int bw_owner_group_ready(BwOwnerGroup *group);
 void bw_owner_group_release(BwOwnerGroup *group);

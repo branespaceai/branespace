@@ -199,11 +199,13 @@ static int preflight(int argc, wchar_t **argv) {
                         !bw_owner_group_select(group) && !bw_owner_group_cancel(group));
                     verified = observed_update_phase("complete-files", verified && bw_owner_group_complete_files(group) &&
                         !bw_owner_group_complete_files(group));
+                    verified = observed_update_phase("public-records", verified && bw_owner_group_publish_registrations(group) &&
+                        !bw_owner_group_publish_registrations(group));
                 }
-                /* Deliberate loss after native file completion and before public
-                 * registration/private completion. Private journals must still fence starts. */
+                /* Deliberate loss after public records and before private completion.
+                 * Private journals must still fence starts. */
                 bw_owner_group_release(group);
-                printf("%s=%d\n", !wcscmp(argv[12], L"publish") ? "application-files-completed-with-private-startup-held" :
+                printf("%s=%d\n", !wcscmp(argv[12], L"publish") ? "public-records-published-with-private-startup-held" :
                     "preparation-stopped-and-reservation-retained", verified);
                 code = verified ? 0 : 4;
             } else if (!wcscmp(argv[12], L"disconnect")) {

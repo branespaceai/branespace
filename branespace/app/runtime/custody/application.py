@@ -224,13 +224,8 @@ def application_child_process(environment: dict[str, str]):
 
 
 @contextmanager
-def windows_update_reservation(application, update_id, selection_digest):
-    """Hold the exact administrator-owned pending request during retirement.
-
-    This proves a durable startup hold, not installer liveness or permission to
-    replace files. The application comes from the supervisor's own launch spec.
-    The shared marker is operational state; private instance readers are unchanged.
-    """
+def _windows_update_record(application, update_id, selection_digest, *, completed):
+    """Read an exact protected pending/completed record under native custody."""
     from pathlib import Path
     from uuid import UUID
 
@@ -265,7 +260,12 @@ def windows_update_reservation(application, update_id, selection_digest):
             size = native.name(handles[-1], name, len(name), 0)
             if not 0 < size < len(name) or not name.value.startswith("\\\\?\\"):
                 raise ApplicationCustodyError("The native update reservation is unavailable.")
-            marker = "." + Path(name.value).name + ".branespace-update-pending"
+            application_name = Path(name.value).name
+            marker = (
+                application_name + ".branespace-completed." + update_id
+                if completed
+                else "." + application_name + ".branespace-update-pending"
+            )
             validate_windows_component(marker)
             # Reopen the same metadata handle for bounded reading while the installer
             # retains write custody. Sharing write does not grant this reader a write.
@@ -287,9 +287,25 @@ def windows_update_reservation(application, update_id, selection_digest):
                             raise ApplicationCustodyError("The native update reservation changed.")
 
                     require()
-                    yield
+                    yield require
                     require()
                 finally:
                     api.close(owned)
     except (OSError, PluginRuntimeArtifactError, DesktopServiceError) as error:
         raise ApplicationCustodyError("The native update reservation is unavailable.") from error
+
+
+@contextmanager
+def windows_update_reservation(application, update_id, selection_digest):
+    """Hold the exact pending intent; this grants no replacement or startup."""
+    with _windows_update_record(application, update_id, selection_digest, completed=False):
+        yield
+
+
+@contextmanager
+def windows_update_completion(application, update_id, selection_digest):
+    """Hold exact file-completion proof; private instance completion is separate."""
+    with _windows_update_record(
+        application, update_id, selection_digest, completed=True
+    ) as require:
+        yield require

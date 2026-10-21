@@ -29,7 +29,7 @@ struct bw_consumer_snapshot {
     size_t count;
     wchar_t root[PATH_CAPACITY];
     char sha256[65];
-    int locked;
+    int locked, thaw_state;
 };
 
 #ifdef BRANESPACE_WINDOWS_INSTALLER
@@ -108,7 +108,8 @@ static int namespace_open(const wchar_t *application, BwConsumerSnapshot *s, int
 void bw_consumers_release(BwConsumerSnapshot *s) {
     if (!s) return;
     if (s->records_held) {
-        for (size_t i = 0; i < s->count; ++i) CloseHandle(s->records_held[i]);
+        for (size_t i = 0; i < s->count; ++i)
+            if (s->records_held[i] != INVALID_HANDLE_VALUE) CloseHandle(s->records_held[i]);
         HeapFree(GetProcessHeap(), 0, s->records_held);
     }
     if (s->records) HeapFree(GetProcessHeap(), 0, s->records);
@@ -460,6 +461,27 @@ int bw_consumers_current(const BwConsumerSnapshot *s) {
     }
     if (check.records) HeapFree(GetProcessHeap(), 0, check.records);
     return same;
+}
+
+int bw_consumers_thaw(BwConsumerSnapshot *s) {
+    if (!s || s->thaw_state || !bw_consumers_current(s)) return BW_CONSUMERS_UNAVAILABLE;
+    s->thaw_state = 1; /* One attempt. A partial release cannot be replayed. */
+    int closed = 1;
+    if (s->records_held) {
+        for (size_t i = 0; i < s->count; ++i) {
+            if (CloseHandle(s->records_held[i])) s->records_held[i] = INVALID_HANDLE_VALUE;
+            else closed = 0;
+        }
+        if (!closed) return BW_CONSUMERS_UNAVAILABLE;
+        HeapFree(GetProcessHeap(), 0, s->records_held); s->records_held = NULL;
+    }
+    OVERLAPPED offset = {0};
+    if (!UnlockFileEx(s->lock, 0, 1, 0, &offset)) return BW_CONSUMERS_UNAVAILABLE;
+    s->locked = 0; s->thaw_state = 2;
+    return BW_CONSUMERS_OK;
+}
+int bw_consumers_thawed(const BwConsumerSnapshot *s) {
+    return s && s->thaw_state == 2 && !s->locked && !s->records_held && s->records;
 }
 
 #endif /* Installer-only all-account inventory. */

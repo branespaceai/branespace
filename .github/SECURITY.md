@@ -474,8 +474,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   renaming, changed entries and receipt collisions leave completion unavailable;
   uncertain completion never retries. The old application remains blocked, while
   private journals still block affected instance startup. Native file completion
-  neither advances public records nor clears private journals or starts instances.
-  Public record publication, private completion, restart and explicit repair remain
+  does not clear private journals or start instances. After file completion, the
+  coordinator releases the frozen public inventory once. Each retained ordinary
+  participant rechecks its original public subset, current private selection,
+  selected-storage custody and exact protected completion receipt before its own
+  public-record compare-and-swap. Foreign/missing receipts, changed records and
+  uncertain replies cannot authorize retry or another participant's publication.
+  A published reply still retains private startup exclusion. Private completion,
+  restart and explicit repair remain
   integration work. Full simultaneous multi-account private execution remains unproven.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates

@@ -371,13 +371,14 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
     if (!preparation_read(output, response, &received) || received != size ||
         memcmp(response, expected, size) || WaitForSingleObject(initial_writer, 5000) != WAIT_OBJECT_0 ||
         !initial->complete || !bw_owner_send(channel, expected, size, 5000)) return 0;
-    int state = 0; /* inspected, prepared, stopping, stopped, admitted, selected, cancelled */
+    int state = 0; /* inspected, prepared, stopping, stopped, admitted, selected, cancelled, published */
     static const struct transition {
         int before, after;
         const char *command, *reply;
     } transitions[] = {
         {0, 1, "prepare", "ready"}, {1, 2, "stop", "stopped"},
         {3, 4, "admit", "admitted"}, {4, 5, "select", "selected"},
+        {5, 7, "publish", "published"},
         {0, 6, "cancel", "cancelled"}, {1, 6, "cancel", "cancelled"}
     };
     for (;;) {

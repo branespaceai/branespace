@@ -141,6 +141,56 @@ class PackageAdmissionTests(unittest.TestCase):
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "registering")
         self.assertEqual(capture_settled_binding(self.paths.home), self.after)
 
+    def test_publication_requires_selection_and_keeps_private_startup_custody(self):
+        owner = self.stopped()
+        with patch(
+            "branespace.app.runtime.custody.registration_update.publish_windows_package_registration_update"
+        ) as publish:
+            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                owner.publish()
+            publish.assert_not_called()
+            owner.admit()
+            with patch(
+                "branespace.app.runtime.custody.registration_update.publish_registration_update"
+            ):
+                owner.select()
+            self.assertEqual(owner.publish(), "published")
+            publish.assert_called_once_with(
+                self.snapshot,
+                self.plan,
+                custody=owner.preparation.storage[self.paths.home],
+                request=b"fixture-request",
+            )
+            self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
+            for command in (owner.publish, owner.select, owner.admit, owner.cancel):
+                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                    command()
+            self.assertEqual(publish.call_count, 1)
+        owner.close()
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "published")
+
+    def test_unknown_public_record_publication_is_not_replayed_or_cancelled(self):
+        owner = self.stopped()
+        owner.admit()
+        with patch(
+            "branespace.app.runtime.custody.registration_update.publish_registration_update"
+        ):
+            owner.select()
+        with patch(
+            "branespace.app.runtime.custody.registration_update.publish_windows_package_registration_update",
+            side_effect=OSError("fixture lost public CAS acknowledgement"),
+        ) as publish:
+            with self.assertRaisesRegex(OSError, "lost public CAS acknowledgement"):
+                owner.publish()
+            for command in (owner.publish, owner.cancel):
+                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                    command()
+            self.assertEqual(publish.call_count, 1)
+        self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
+        owner.close()
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "publishing")
+        self.assertEqual(capture_settled_binding(self.paths.home), self.after)
+
     def test_selection_refuses_inventory_drift_before_publication(self):
         owner = self.stopped()
         owner.admit()

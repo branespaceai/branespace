@@ -8,9 +8,9 @@
 #error All-account update coordination belongs only to the native installer.
 #endif
 
-enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, SELECTING, SELECTED, COMPLETING_FILES, FILES_COMPLETED, CANCELLING, CANCELLED };
+enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, SELECTING, SELECTED, COMPLETING_FILES, FILES_COMPLETED, PUBLISHING_REGISTRATIONS, REGISTRATIONS_PUBLISHED, CANCELLING, CANCELLED };
 struct bw_owner_group {
-    const BwConsumerSnapshot *inventory;
+    BwConsumerSnapshot *inventory;
     BwVerifiedCandidate *candidate;
     BwCandidatePublication *publication;
     BwOwnerPreparation **owners;
@@ -44,7 +44,7 @@ void bw_owner_group_release(BwOwnerGroup *g) {
     HeapFree(GetProcessHeap(), 0, g);
 }
 
-BwOwnerGroup *bw_owner_group_open(const BwConsumerSnapshot *snapshot,
+BwOwnerGroup *bw_owner_group_open(BwConsumerSnapshot *snapshot,
     BwVerifiedCandidate *candidate, const char *id) {
     size_t count = 0, own = 0;
     const struct bw_consumer *records = bw_consumers_records(snapshot, &count);
@@ -176,5 +176,19 @@ int bw_owner_group_complete_files(BwOwnerGroup *g) {
     g->phase = COMPLETING_FILES;
     if (!bw_publication_complete(g->publication, g->candidate, g->guard) || !current(g)) return 0;
     g->phase = FILES_COMPLETED;
+    return 1;
+}
+
+int bw_owner_group_publish_registrations(BwOwnerGroup *g) {
+    if (!g || g->phase != FILES_COMPLETED || !current(g)) return 0;
+    g->phase = PUBLISHING_REGISTRATIONS;
+    /* Each ordinary native CAS needs the registry lock and its record handle.
+     * Release only after all selected replies and protected file completion. */
+    if (bw_consumers_thaw(g->inventory) != BW_CONSUMERS_OK) return 0;
+    ULONGLONG until = GetTickCount64() + 120000;
+    for (size_t i = 0; i < g->count; ++i)
+        if (!bw_owner_preparation_publish(g->owners[i], remaining(until))) return 0;
+    if (!bw_consumers_thawed(g->inventory) || !bw_candidate_current(g->candidate)) return 0;
+    g->phase = REGISTRATIONS_PUBLISHED;
     return 1;
 }

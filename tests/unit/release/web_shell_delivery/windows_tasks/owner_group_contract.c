@@ -30,7 +30,8 @@ static int stale, stale_on_stop, marker, guarded, bad_stage, bad_publish;
 static unsigned stages, publications, stage_releases, admissions;
 static int bad_admit, bad_select;
 static unsigned selections, completions;
-static int bad_completion;
+static int bad_completion, thawed, bad_thaw, bad_record;
+static unsigned thaws, record_publications;
 static DWORD prepare_delay, budgets[2];
 static const char *scenario;
 
@@ -44,7 +45,8 @@ static void reset(const char *name) {
     bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
     stale = stale_on_stop = marker = guarded = bad_stage = bad_publish = 0; prepare_delay = 5;
     stages = publications = stage_releases = admissions = selections = completions = 0;
-    bad_admit = bad_select = bad_completion = 0;
+    bad_admit = bad_select = bad_completion = thawed = bad_thaw = bad_record = 0;
+    thaws = record_publications = 0;
     snapshot.count = 3;
     for (unsigned i = 0; i < 3; ++i) {
         struct bw_consumer *r = &snapshot.records[i];
@@ -62,7 +64,24 @@ const wchar_t *bw_consumers_application(const BwConsumerSnapshot *s) {
     check(s == &snapshot, "foreign application"); return app;
 }
 int bw_consumers_current(const BwConsumerSnapshot *s) {
-    check(s == &snapshot, "foreign inventory currentness"); return !stale;
+    check(s == &snapshot, "foreign inventory currentness"); return !stale && !thawed;
+}
+int bw_consumers_thaw(BwConsumerSnapshot *s) {
+    check(s == &snapshot && !thaws && completions == 1 && !marker && guarded && !stale,
+        "public thaw before protected completion or repeated");
+    ++thaws;
+    if (bad_thaw) return BW_CONSUMERS_UNAVAILABLE;
+    thawed = 1; return BW_CONSUMERS_OK;
+}
+int bw_consumers_thawed(const BwConsumerSnapshot *s) {
+    check(s == &snapshot, "foreign thawed inventory"); return thawed;
+}
+int bw_owner_preparation_publish(BwOwnerPreparation *o, DWORD timeout) {
+    check(thawed && o->state == 7 && timeout && timeout <= 120000 && guarded && !marker,
+        "public record publication before completion/thaw or selected reply");
+    ++record_publications; o->state = 2;
+    if (bad_record == o->number) return 0;
+    o->state = 8; return 1;
 }
 int bw_candidate_current(BwVerifiedCandidate *c) {
     check(c == &candidate, "foreign candidate"); return !stale;
@@ -257,6 +276,26 @@ int main(void) {
     check(!bw_owner_group_complete_files(g) && !completions, "stale file completion dispatched");
     retained(g);
     puts("file-completion-follows-all-private-selections-and-does-not-replay");
+    reset("public-record-publication"); g = prepared();
+    check(!bw_owner_group_publish_registrations(g) && bw_owner_group_stop(g) && bw_owner_group_publish(g) &&
+        bw_owner_group_admit(g) && bw_owner_group_select(g) && !bw_owner_group_publish_registrations(g) &&
+        !thaws && bw_owner_group_complete_files(g) && bw_owner_group_publish_registrations(g),
+        "public record lifecycle");
+    check(thaws == 1 && record_publications == 2 && !bw_consumers_current(&snapshot) &&
+        !bw_owner_group_publish_registrations(g) && !bw_owner_group_complete_files(g) &&
+        !bw_owner_group_select(g) && !bw_owner_group_cancel(g), "public phase reopened");
+    bw_owner_group_release(g); check(releases == 2 && !marker, "public completion release");
+    for (int failure = 0; failure <= 2; ++failure) {
+        reset("public-record-uncertain"); g = prepared();
+        check(bw_owner_group_stop(g) && bw_owner_group_publish(g) && bw_owner_group_admit(g) &&
+            bw_owner_group_select(g) && bw_owner_group_complete_files(g), "file completion failed");
+        bad_thaw = failure == 0; bad_record = failure;
+        check(!bw_owner_group_publish_registrations(g) && !bw_owner_group_publish_registrations(g) &&
+            thaws == 1 && record_publications == (unsigned)failure,
+            "unknown public phase repeated or another owner continued");
+        bw_owner_group_release(g); check(releases == 2 && !marker, "unknown phase release");
+    }
+    puts("public-records-follow-file-completion-and-release-frozen-inventory-once");
     reset("publication-uncertain"); g = prepared(); check(bw_owner_group_stop(g), "stop failed");
     bad_publish = 1;
     check(!bw_owner_group_publish(g) && !bw_owner_group_publish(g) && publications == 1 &&

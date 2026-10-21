@@ -322,3 +322,30 @@ class NativeApplicationGuard:
 
     def __exit__(self, *_):
         self.close()
+
+
+def windows_package_request(raw, update_id):
+    from .registrations import _package_owner_records
+
+    if type(raw) is not bytes or not 0 < len(raw) <= 64 * 1024:
+        raise DesktopServiceError("invalid_application_update")
+    fields = raw.split(b"\n", 6)
+    if (
+        len(fields) != 7
+        or fields[0] != b"branespace.windows_package_preparation.v1"
+        or type(update_id) is not str
+        or str(UUID(update_id)) != update_id
+        or fields[1] != update_id.encode("ascii")
+        or any(re.fullmatch(rb"[0-9a-f]{64}", field) is None for field in fields[2:5])
+        or not fields[5]
+        or any(byte < 32 or byte == 127 for byte in fields[5])
+    ):
+        raise DesktopServiceError("invalid_application_update")
+    installed = Path(fields[5].decode("utf-8"))
+    if not installed.is_absolute() or installed == installed.parent or ".." in installed.parts:
+        raise DesktopServiceError("invalid_app_bundle")
+    anchor, records = _package_owner_records(fields[6])
+    # The common prefix binds the full native inventory and authenticated
+    # candidate archive; each account's reply additionally binds its own records.
+    selection_digest = hashlib.sha256(b"\n".join(fields[:6]) + b"\n").hexdigest()
+    return anchor, installed, records, fields[4].decode("ascii"), selection_digest

@@ -214,7 +214,17 @@ try:
             else:
                 assert paths.selection.read_bytes() == original
             assert paths.state.read_bytes() == before_state
-            assert client._record("active") == before_public
+            if scenario == "publish":
+                replacement_shared = SharedPackageRegistration.for_selection(paths, replacement)
+                assert replacement_shared is not None
+                assert replacement_shared._record("active") != before_public
+                assert client._request("observe", client._registration) == (
+                    1,
+                    replacement_shared._record("active"),
+                )
+                client = replacement_shared
+            else:
+                assert client._request("observe", client._registration) == (1, before_public)
             if command["operation"] == "native-prepare":
                 from branespace.app.runtime.desktop.files import locked, read_json
                 from branespace.app.runtime.web_shell.installed_endpoints import (
@@ -224,7 +234,7 @@ try:
 
                 attempt = paths.directory.parent.parent / "package-updates" / command["id"]
                 assert read_json(attempt / "state.json")["phase"] == (
-                    "selected"
+                    "published"
                     if scenario == "publish"
                     else "stopped"
                     if scenario == "stop"
@@ -249,12 +259,27 @@ try:
                         + "\n"
                     )
                     if scenario == "publish":
+                        from branespace.app.runtime.custody.application import (
+                            ApplicationCustodyError,
+                            windows_update_completion,
+                        )
+
+                        for identity, selection_digest in (
+                            (str(uuid4()), intent["selection_sha256"]),
+                            (command["id"], "0" * 64),
+                        ):
+                            try:
+                                with windows_update_completion(app, identity, selection_digest):
+                                    raise AssertionError("Foreign file completion was accepted")
+                            except ApplicationCustodyError:
+                                pass
+                        replacement_shared.require_active()
                         assert not marker.exists() and not Path(str(marker) + ".files").exists()
                         assert (
                             Path(str(receipt) + ".files").read_text().endswith("complete-files\n")
                         )
                     print(
-                        "native-files-completed-with-private-startup-still-held"
+                        "native-public-records-published-with-private-startup-still-held"
                         if scenario == "publish"
                         else "native-preparation-stop-retained-with-private-data-unchanged",
                         flush=True,
