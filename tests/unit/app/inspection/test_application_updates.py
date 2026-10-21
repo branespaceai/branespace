@@ -130,6 +130,61 @@ class UpdateSelectionTests(unittest.TestCase):
     def setUp(self):
         self.root, self.config, self.distribution = configured(self)
 
+    def test_native_selection_rechecks_exact_offer_and_never_reselects_changed_bytes(self):
+        offered = release()
+        with (
+            patch.object(updates.runtime_support, "current_host", return_value=HOST),
+            patch.object(updates, "fetch_index", return_value=index(offered)) as fetch,
+        ):
+            shown = updates.check(self.root)
+            selected = updates.select_update(self.root, expected_proposal=shown["proposal_sha256"])
+            self.assertEqual(selected["status"], "selected")
+            self.assertEqual(selected["candidate"], offered)
+            self.assertEqual(selected["distribution"]["origin"], self.distribution.origin)
+            offered["delivery"]["sha256"] = "sha256:" + "c" * 64
+            fetch.return_value = index(offered)
+            changed = updates.select_update(self.root, expected_proposal=shown["proposal_sha256"])
+            self.assertEqual(
+                changed,
+                {
+                    "state": "update_selection",
+                    "status": "failed",
+                    "reason": "update_selection_changed",
+                },
+            )
+            self.assertNotIn("candidate", changed)
+
+    def test_selection_requires_an_explicit_observation_before_network(self):
+        with patch.object(updates, "fetch_index", side_effect=AssertionError("unexpected request")):
+            for expected in (None, "", "a" * 63, "A" * 64, True):
+                result = updates.select_update(self.root, expected_proposal=expected)
+                self.assertEqual(result["reason"], "update_selection_changed")
+
+    def test_selection_does_not_open_instance_paths(self):
+        from argparse import Namespace
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from branespace.app.cli.commands.desktop import application as cli
+
+        output = StringIO()
+        with (
+            patch.object(updates.runtime_support, "current_host", return_value=HOST),
+            patch.object(updates, "fetch_index", return_value=index(release())),
+            patch.object(
+                cli, "paths_for", side_effect=AssertionError("instance must stay untouched")
+            ),
+        ):
+            shown = updates.check(self.root)
+            args = Namespace(
+                action="select-update",
+                resources=self.root,
+                expected_update=shown["proposal_sha256"],
+            )
+            with redirect_stdout(output):
+                self.assertEqual(cli.run_app_command(args), 0)
+        self.assertEqual(json.loads(output.getvalue())["status"], "selected")
+
     def test_higher_version_and_same_version_packaging_revision_are_offered(self):
         for offered in (release(), release("1.0.0", 2)):
             with self.subTest(offered=offered["version"]):

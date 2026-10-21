@@ -68,6 +68,7 @@ def register_app_parser(commands, *, add_home_argument) -> None:
         choices=(
             "verify",
             "check-updates",
+            "select-update",
             "status",
             "open",
             "enable",
@@ -95,10 +96,16 @@ def register_app_parser(commands, *, add_home_argument) -> None:
 
 
 def run_app_command(args) -> int:
-    if args.action == "check-updates":
+    if args.action in {"check-updates", "select-update"}:
         from branespace.app.runtime.inspection import application_updates
 
-        result = application_updates.check(args.resources)
+        result = (
+            application_updates.check(args.resources)
+            if args.action == "check-updates"
+            else application_updates.select_update(
+                args.resources, expected_proposal=args.expected_update
+            )
+        )
         print(json.dumps(result, separators=(",", ":")))
         return 1 if result["status"] == "failed" else 0
 

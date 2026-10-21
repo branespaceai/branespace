@@ -16772,3 +16772,94 @@ connect an accepted proposal to exact candidate acquisition and the native Updat
 action; integrate native manager availability and Windows distribution. The
 Homebrew upgrade/uninstall compatibility gap remains. Qualification and public
 launch are separate; neither is claimed by these R&D checks.
+
+
+### Direct personal macOS Update action — R&D, 2026-10-21
+
+This implements the selected-offer handoff under the accepted manual update
+boundary. `shell desktop select-update` repeats the bounded advisory check and
+requires the exact proposal shown to the owner. Changed bytes or distribution
+configuration fail without returning a candidate. This command still does not
+open an instance, acquire application code, change storage, or stop a service.
+
+The Mac app preparer accepts an explicit update origin, channel, track and
+installation owner together; it derives version/build/compatibility from the
+actual application inputs. Omitted configuration remains offline. The signing
+step places the selected Developer ID team in the app's sealed Info.plist.
+Downloaded metadata cannot choose that team.
+
+For an installed personal direct app, Check for updates can now offer Update.
+The native app acquires only the accepted image from the configured HTTPS origin,
+with no redirects, retries, cookies or credentials. It streams into a new private
+workspace, enforces the exact expected byte count independently of system curl,
+and invokes the existing native image/app signature, notarization, compatibility
+and capture verifier. The separate native entry accepts ordinary accounts only;
+it never executes downloaded code or performs installation. The captured app
+must retain the selected distribution/channel/owner and release coordinates.
+
+Only after these checks does the old window open the authenticated candidate and
+exit. The candidate validates its closed handoff, waits for the old window to
+close, and uses the existing normal-update plan/confirmation commands. It does
+not stop another window forcibly, replace active work, switch database providers,
+or replay uncertain work. Existing interrupted-update repair still asks for its
+separate confirmation. First-run foreground setup is not interrupted by Update.
+Shared `/Applications` and package-manager Update actions are not implemented by
+this personal-app slice.
+
+Focused verification:
+
+- 35 selection/packaging checks passed before native composition. The subsequent
+  changed selection and assembly scope passed 33 checks. The exact commands were
+  `python -B -m unittest -q tests.unit.app.inspection.test_application_updates
+  tests.unit.release.web_shell_delivery.posix.test_macos_package.MacPackagePreparationTests`
+  and `python -B -m unittest -q
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopAppPackagingTests
+  tests.unit.app.inspection.test_application_updates`.
+- `python -B -m unittest -q
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopWindowLocationTests
+  tests.unit.release.web_shell_delivery.posix.test_macos_updates` passed 12 checks
+  in 16.745 seconds, including compilation/linking of the complete native window,
+  actual Core-to-Swift selection, changed channels/coordinates, absent signer pin,
+  unsigned image rejection, and bounded/truncated/unsuccessful stream handling.
+- The added actual system-downloader check uses a disposable local TLS server:
+  default OS trust rejects its uninstalled test CA; a subprocess-only test CA
+  allows the exact download, and a redirect receives no second request. Production
+  accepts no caller-supplied CA. This test neither changes system trust nor
+  contacts a real release server. The added exact test passed in 5.783 seconds.
+- Three existing normal-update integration cases passed in 23.222 seconds:
+  `NormalDirectUpdateTests.test_native_installer_commands_run_the_composed_update`,
+  `test_running_core_and_shell_update_at_the_same_origin_and_pid`, and
+  `test_busy_stopped_consumer_postpones_before_file_replacement` in
+  `tests.unit.app.desktop.test_replacement`. These compose real native controls,
+  disposable SQLite and Core/Shell processes; their release authentication is
+  synthetic. They are not a substitute for the final signed GUI rehearsal.
+- The real native acquisition entry also exercised the previously notarized,
+  data-free image from the earlier bootstrap fixture. The owner team was accepted,
+  a different team rejected, copied files belonged to the ordinary account, and
+  exact metadata/digest survived capture. No application was executed or installed.
+  Result: `/private/tmp/brane-native-update-capture-u5edw253/result.json`.
+- The corrected website paths now compose with actual native release-coordinate
+  projection and Core selection on both architectures. Web commit `8a05ab5`
+  uses the supported minimum OS as its label, rather than the build-host patch.
+  Result: `/private/tmp/brane-update-native-coordinate-t5mvavfk/result.json`.
+
+Review corrected the initial Swift dictionary typing error (diagnostic retained
+at `/private/tmp/branespace-update-first-typecheck-20261021.log`), retained the
+AppKit delegate across the new multi-file entry point, and normalized the old
+window's path comparison. It also removed reliance on curl's version-sensitive
+unknown-length size handling: the native reader now caps every write itself.
+[The curl manual](https://curl.se/docs/manpage.html#--max-filesize) documents that
+pre-8.4.0 behavior. Scoped structure checks passed in eight affected directories
+without exclusions; report:
+`/private/tmp/branespace-native-update-structure-20261021.json`. Focused Ruff and
+format checks passed. No Core development home or running owner instance changed.
+
+The source is implemented but not active in an already installed app. No release
+artifact was rebuilt, compatibility lock repinned, advisory index published, or
+qualification performed. The complete signed GUI workflow from hosted index
+through installed restart remains an integrated rehearsal to perform. Private
+acquisition workspaces are retained; automatic disposal after confirmed success
+is also still to be integrated. Native manager offers/availability, shared Mac
+Update, the Homebrew compatibility gap, and Windows shared-installer/PowerShell/
+Chocolatey integration remain open. These are explicit remaining plan tasks,
+not a public-readiness or goal-completion claim.

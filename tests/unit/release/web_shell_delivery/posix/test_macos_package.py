@@ -150,6 +150,10 @@ class MacPackagePreparationTests(unittest.TestCase):
             payload_inventory(app / "Contents/Resources"),
             payload_inventory(self.resources),
         )
+        self.assertEqual(
+            plistlib.loads((app / "Contents/Info.plist").read_bytes())["BranespaceDeveloperTeamID"],
+            self.signing.team_id,
+        )
         self.assertFalse(report["release_qualified"])
         self.assertFalse(report["publication_eligible"])
         self.assertEqual(report["notarization"], "not_submitted")

@@ -31,9 +31,10 @@ from branespace.app.runtime.desktop.files import (  # noqa: E402
     directory,
     json_bytes,
 )
+from branespace.app.runtime.inspection.application_updates import read_distribution  # noqa: E402
 from branespace.app.runtime.web_shell.installed_core import capture_release_file  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
-from tools.web_shell.delivery.macos_release import release_coordinates  # noqa: E402
+from tools.web_shell.delivery.macos_release import MacOSRelease, release_coordinates  # noqa: E402
 from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE  # noqa: E402
 from tools.web_shell.distribution.desktop_runtime import inspect_runtime_inventory  # noqa: E402
 from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
@@ -143,6 +144,35 @@ def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> No
             raise AppBuildError("Verification unexpectedly initialized an instance.")
 
 
+def write_distribution(
+    resources: Path, coordinates: MacOSRelease, configuration: dict[str, str] | None
+) -> None:
+    """Install explicit operational inputs before the application is sealed."""
+    if configuration is None:
+        return
+    if set(configuration) != {"origin", "channel", "track", "installation_owner"}:
+        raise AppBuildError(
+            "Choose an explicit update origin, channel, track and installation owner."
+        )
+    value = {
+        "schema": "branespace.application_distribution.v1",
+        **configuration,
+        "platform": "macos",
+        "architecture": coordinates.architecture,
+        "version": coordinates.version,
+        "revision": coordinates.bundle_build,
+        "compatibility_sha256": coordinates.compatibility_sha256,
+    }
+    path = resources / "distribution.json"
+    with path.open("xb") as output:
+        output.write(json_bytes(value))
+    path.chmod(0o600)
+    try:
+        read_distribution(resources)
+    except ValueError, OSError, DesktopServiceError:
+        raise AppBuildError("Update distribution differs from the exact app inputs.") from None
+
+
 def build_app(
     *,
     runtime: Path,
@@ -151,6 +181,7 @@ def build_app(
     bundle_build: int,
     output: Path,
     plugin_sources: tuple[PluginSource, ...],
+    distribution: dict[str, str] | None = None,
 ) -> None:
     if sys.platform != "darwin" or platform.machine() not in {"arm64", "x86_64"}:
         raise AppBuildError("Build each macOS architecture on its matching native host.")
@@ -199,6 +230,7 @@ def build_app(
             json_bytes({"schema": APP_SCHEMA, "compatibility_sha256": expected_digest})
         )
         manifest.chmod(0o600)
+        write_distribution(resources, coordinates, distribution)
         # Licenses and notices supplied inside the runtime/release stay intact.
         environment = {
             "HOME": str(workspace),
@@ -266,6 +298,11 @@ def build_app(
                     "-import-objc-header",
                     str(native / "application_lease.h"),
                     *native_objects,
+                    *(
+                        ["-parse-as-library", str(native.parent / "delivery/MacOSUpdate.swift")]
+                        if source == "DesktopApp.swift"
+                        else []
+                    ),
                     str(Path(__file__).with_name(source)),
                     "-o",
                     str(destination),
@@ -318,7 +355,21 @@ def main() -> int:
         metavar=("REPOSITORY", "COMMIT", "CATALOG"),
         help="Exact clean Git repository and repository-relative catalog (repeatable).",
     )
+    parser.add_argument("--update-origin")
+    parser.add_argument("--update-channel", choices=("staging", "production"))
+    parser.add_argument("--update-track", choices=("stable", "preview"))
+    parser.add_argument("--installation-owner", choices=("direct", "homebrew"))
     args = parser.parse_args()
+    options = {
+        "origin": args.update_origin,
+        "channel": args.update_channel,
+        "track": args.update_track,
+        "installation_owner": args.installation_owner,
+    }
+    if any(value is not None for value in options.values()) and not all(options.values()):
+        parser.error(
+            "Update configuration requires origin, channel, track and installation owner together."
+        )
     try:
         build_app(
             runtime=args.runtime,
@@ -326,6 +377,7 @@ def main() -> int:
             expected_digest=args.expected_compatibility_sha256,
             bundle_build=args.bundle_build,
             output=args.output,
+            distribution=options if any(options.values()) else None,
             plugin_sources=tuple(
                 PluginSource(Path(root), commit, catalog)
                 for root, commit, catalog in args.plugin_source

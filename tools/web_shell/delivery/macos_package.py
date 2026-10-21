@@ -151,6 +151,12 @@ def prepare_package(
         resources = copied / "Contents/Resources"
         resources_before = payload_inventory(resources)
         verify_prepared_runtime(copied, signing=signing, workspace=workspace)
+        # Local update trust comes from the selected signing owner, never from
+        # downloaded metadata. The outer Developer ID seal covers this value.
+        info_path = copied / "Contents/Info.plist"
+        info = plistlib.loads(capture_release_file(info_path, role="app info").contents)
+        info["BranespaceDeveloperTeamID"] = signing.team_id
+        info_path.write_bytes(plistlib.dumps(info))
         for name in ("Branespace", "BranespaceCLI"):
             signing.sign(
                 copied / "Contents/MacOS" / name, workspace=workspace, label=f"launcher-{name}"

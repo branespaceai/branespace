@@ -872,7 +872,7 @@ class DesktopWindowLocationTests(unittest.TestCase):
         native = source.parent.parent / "native"
         # Compile the whole production window and its real native entries. Do not
         # launch it or acquire a real instance, service, browser or database.
-        subprocess.run(
+        compiled = subprocess.run(
             [
                 "/usr/bin/xcrun",
                 "swiftc",
@@ -886,14 +886,17 @@ class DesktopWindowLocationTests(unittest.TestCase):
                 "-import-objc-header",
                 str(native / "application_lease.h"),
                 *map(str, sorted(root.glob("*.o"))),
+                "-parse-as-library",
+                str(native.parent / "delivery/MacOSUpdate.swift"),
                 str(source),
                 "-o",
                 str(root / "native-gui"),
             ],
             capture_output=True,
-            check=True,
             timeout=60,
         )
+        if compiled.returncode:
+            raise RuntimeError(compiled.stderr.decode())
         # Execute the actual presentation function without starting AppKit's event
         # loop. These file locations are inert; they confer no runtime authority.
         probe = root / "location.swift"

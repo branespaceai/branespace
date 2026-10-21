@@ -44,8 +44,8 @@ func desktopUpdateCheckMessage(_ reply: [String: Any]) -> String {
     }
 }
 
-// Presentation only. Python owns release verification and the existing native
-// lifecycle; this process never sees a pairing URL or database credentials.
+// Presentation only. Native acquisition and the Python lifecycle own release
+// verification; this process never sees a pairing URL or database credentials.
 final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private let heading = NSTextField(labelWithString: "Welcome to Branespace")
@@ -63,6 +63,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var backupButton: NSButton!
     private var checkUpdatesButton: NSButton!
     private var checkingUpdates = false
+    private var acquiringUpdate = false
     private var timer: Timer?
     private var polling = false
     private var busy = false
@@ -150,6 +151,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         render()
         if installed { refresh() }
+        else if CommandLine.arguments.contains("--branespace-apply-update") { beginSelectedUpdate() }
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
     }
 
@@ -187,6 +189,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             detail.stringValue = busy
                 ? "Checking and preparing the app files. Please keep this window open."
                 : "Install this app in your Applications folder, or update the existing app. Python is included. Your instance data stays outside the app."
+        } else if acquiringUpdate {
+            heading.stringValue = "Downloading Branespace"
+            detail.stringValue = "The update will be verified before installation. Running workspaces remain available during the download."
         } else if busy {
             heading.stringValue = "Getting Branespace ready"
             detail.stringValue = "Please wait. Complete database setup in your browser if it opens."
@@ -344,9 +349,83 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let alert = NSAlert()
             alert.messageText = "Branespace updates"
             alert.informativeText = desktopUpdateCheckMessage(reply)
-            alert.addButton(withTitle: "OK")
-            alert.beginSheetModal(for: self.window)
+            let proposal = reply["proposal_sha256"] as? String
+            let canUpdate = reply["status"] as? String == "available" && proposal.map {
+                DesktopUpdateCandidate.matches($0, "^[0-9a-f]{64}$")
+            } == true && Bundle.main.bundleURL.standardizedFileURL.path == self.destination.standardizedFileURL.path
+                && self.foreground?.isRunning != true
+            if canUpdate {
+                alert.informativeText += "\n\nUpdate will verify the download, restart idle running instances and preserve your databases and browser pairing. Active work postpones installation."
+                alert.addButton(withTitle: "Update")
+                alert.addButton(withTitle: "Later")
+            } else { alert.addButton(withTitle: "OK") }
+            alert.beginSheetModal(for: self.window) { response in
+                if canUpdate && response == .alertFirstButtonReturn, let proposal { self.acquireUpdate(proposal) }
+            }
         }
+    }
+
+    private func acquireUpdate(_ proposal: String) {
+        guard !busy, foreground?.isRunning != true else { return }
+        busy = true
+        acquiringUpdate = true
+        render()
+        request("select-update", expectedUpdate: proposal) { reply in
+            do {
+                let candidate = try DesktopUpdateCandidate(selection: reply, proposal: proposal,
+                    resources: self.resources, info: Bundle.main.infoDictionary ?? [:])
+                DispatchQueue.global().async {
+                    do {
+                        let application = try candidate.acquire(resources: self.resources)
+                        DispatchQueue.main.async {
+                            let configuration = NSWorkspace.OpenConfiguration()
+                            configuration.createsNewApplicationInstance = true
+                            configuration.arguments = candidate.handoffArguments
+                            NSWorkspace.shared.openApplication(at: application, configuration: configuration) { _, error in
+                                DispatchQueue.main.async {
+                                    self.busy = false
+                                    self.acquiringUpdate = false
+                                    if error == nil { NSApp.terminate(nil) }
+                                    else { self.updateAcquisitionFailed() }
+                                }
+                            }
+                        }
+                    } catch { DispatchQueue.main.async { self.updateAcquisitionFailed() } }
+                }
+            } catch { self.updateAcquisitionFailed() }
+        }
+    }
+
+    private func updateAcquisitionFailed() {
+        busy = false
+        acquiringUpdate = false
+        render()
+        showError("The update could not be prepared", "The selected release changed, could not be downloaded, or did not pass verification. Your installed app and running workspaces are unchanged. Check for updates again when ready.")
+    }
+
+    private func beginSelectedUpdate() {
+        do {
+            let (_, distribution) = try DesktopUpdateCandidate.document(resources.appendingPathComponent("distribution.json"))
+            guard DesktopUpdateCandidate.acceptsHandoff(Array(CommandLine.arguments.dropFirst()),
+                distribution: distribution, info: Bundle.main.infoDictionary ?? [:]) else { throw CocoaError(.fileReadCorruptFile) }
+            busy = true
+            render()
+            waitForPreviousWindow(until: Date().addingTimeInterval(15))
+        } catch { showError("The update selection changed", "Check for updates again from the installed Branespace app. No installation was started.") }
+    }
+
+    private func waitForPreviousWindow(until deadline: Date) {
+        let previous = NSWorkspace.shared.runningApplications.contains {
+            $0.bundleURL?.standardizedFileURL.path == destination.standardizedFileURL.path
+        }
+        if !previous { busy = false; replaceApp(confirmed: true); return }
+        guard Date() < deadline else {
+            busy = false
+            render()
+            showError("The previous window is still open", "Close the installed Branespace window, then choose Update installed Branespace here. Background workspaces may keep running.")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.waitForPreviousWindow(until: deadline) }
     }
 
     private func refresh() {
@@ -541,9 +620,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func replaceApp() {
+    private func replaceApp(confirmed: Bool = false) {
         if NSWorkspace.shared.runningApplications.contains(where: {
-            $0.bundleURL?.standardizedFileURL == destination.standardizedFileURL
+            $0.bundleURL?.standardizedFileURL.path == destination.standardizedFileURL.path
         }) {
             showError("Close the installed Branespace window", "Close the app in Applications, then return here. Its background instances may keep running; this updater will coordinate them after you confirm.")
             return
@@ -561,7 +640,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
             let repair = state == "update_repair_ready"
-            guard self.confirm(repair ? "Finish interrupted update?" : "Update installed Branespace?",
+            guard (confirmed && !repair) || self.confirm(repair ? "Finish interrupted update?" : "Update installed Branespace?",
                 repair
                     ? "Branespace will check this exact update and finish its remaining steps. A completed file replacement or database admission will not be repeated. Instances paused by this update will resume; other stopped instances stay stopped. Your workspaces and browser pairing stay in place."
                     : "Branespace will update this app and its registered instances, then restart the instances that are running now. Active work postpones the update. Your selected databases, workspaces and browser pairing stay in place. Stopped instances will stay stopped.",
@@ -642,25 +721,30 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-// Each native entry retains its own image. Foundation's child creation does
-// not inherit unrelated descriptors; BranespaceCLI acquires its own lease.
-let applicationLease: Int32 = {
-    // URL.path may normalize Unicode filenames. Feed native custody the exact
-    // filesystem spelling from realpath, just as the command launcher does.
-    guard let application = realpath(Bundle.main.bundleURL.path, nil) else { return -1 }
-    defer { free(application) }
-    guard let location = Bundle.main.executableURL,
-          let executable = realpath(location.path, nil) else { return -1 }
-    defer { free(executable) }
-    return branespace_application_lease(executable, application, 0)
-}()
-guard applicationLease >= 0 else {
-    let alert = NSAlert()
-    alert.messageText = "Branespace could not start"
-    alert.informativeText = String(cString: branespace_application_lease_error(applicationLease))
-    alert.runModal()
-    exit(126)
+@main
+struct BranespaceDesktopEntry {
+    static func main() {
+        // Each native entry retains its own image. Foundation's child creation does
+        // not inherit unrelated descriptors; BranespaceCLI acquires its own lease.
+        let applicationLease: Int32 = {
+            // URL.path may normalize Unicode filenames. Feed native custody the exact
+            // filesystem spelling from realpath, just as the command launcher does.
+            guard let application = realpath(Bundle.main.bundleURL.path, nil) else { return -1 }
+            defer { free(application) }
+            guard let location = Bundle.main.executableURL,
+                  let executable = realpath(location.path, nil) else { return -1 }
+            defer { free(executable) }
+            return branespace_application_lease(executable, application, 0)
+        }()
+        guard applicationLease >= 0 else {
+            let alert = NSAlert()
+            alert.messageText = "Branespace could not start"
+            alert.informativeText = String(cString: branespace_application_lease_error(applicationLease))
+            alert.runModal()
+            exit(126)
+        }
+        let delegate = DesktopApp()
+        NSApplication.shared.delegate = delegate
+        withExtendedLifetime(delegate) { NSApplication.shared.run() }
+    }
 }
-let delegate = DesktopApp()
-NSApplication.shared.delegate = delegate
-NSApplication.shared.run()

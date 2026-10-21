@@ -1,9 +1,11 @@
 #include "authentication.hpp"
+#include "replacement.h"
 #include "files.hpp"
 #include "../linux/sha256.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <array>
 #include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -454,4 +456,24 @@ std::string stage_authenticated_image(const fs::path &image, const fs::path &can
     mounted.detach();
     return digest;
 }
+}
+
+int branespace_macos_acquire_update_image(int argc, const char *const *argv) {
+    // An ordinary-account data capture only. This entry grants no root package
+    // authority, replacement, instance access, or execution of candidate code.
+    if (argc != 11 || !argv || !getuid() || getuid() != geteuid() || getgid() != getegid()) return 0;
+    for (int index = 0; index < argc; ++index)
+        if (!argv[index] || strnlen(argv[index], 4097) > 4096) return 0;
+    try {
+        namespace files = branespace::package_macos;
+        const std::string size(argv[10]);
+        if (size.empty() || size.size() > 10 || size.front() == '0' ||
+            size.find_first_not_of("0123456789") != std::string::npos) return 0;
+        const files::ImagePins image{argv[2], argv[9], std::stoull(size)};
+        const files::ReleasePins release{argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8]};
+        const std::filesystem::path workspace(argv[1]);
+        files::capture_authenticated_image(argv[0], workspace / "release.dmg", image);
+        files::stage_authenticated_image(workspace / "release.dmg", workspace / "application", image, release);
+        return 1;
+    } catch (const std::exception &) { return 0; }
 }

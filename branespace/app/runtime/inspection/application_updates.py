@@ -380,6 +380,66 @@ def select_candidate(
         raise UpdateCheckError("update_metadata_invalid") from None
 
 
+def proposal_digest(distribution: Distribution, candidate: dict) -> str:
+    selection = json.dumps(
+        {"configuration": distribution.configuration_sha256, "candidate": candidate},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return hashlib.sha256(selection).hexdigest()
+
+
+def select_update(resources: Path, *, expected_proposal: str | None) -> dict:
+    """Recheck an accepted observation for the native installation owner.
+
+    This is still read-only: it neither acquires candidate code nor interrupts
+    an instance. The native owner must authenticate the selected bytes afresh.
+    """
+    try:
+        if (
+            type(expected_proposal) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", expected_proposal) is None
+        ):
+            raise UpdateCheckError("update_selection_changed")
+        distribution = read_distribution(resources)
+        if distribution is None:
+            raise UpdateCheckError("update_configuration_invalid")
+        host = runtime_support.current_host()
+        if (
+            host.operating_system != distribution.platform
+            or runtime_support.architecture(host.architecture) != distribution.architecture
+        ):
+            raise UpdateCheckError("update_configuration_invalid")
+        candidate = select_candidate(fetch_index(distribution), distribution, host)
+        if read_distribution(resources) != distribution:
+            raise UpdateCheckError("update_configuration_invalid")
+        if candidate is None or proposal_digest(distribution, candidate) != expected_proposal:
+            raise UpdateCheckError("update_selection_changed")
+        return {
+            "state": "update_selection",
+            "status": "selected",
+            "proposal_sha256": expected_proposal,
+            "configuration_sha256": distribution.configuration_sha256,
+            "distribution": {
+                "origin": distribution.origin,
+                "channel": distribution.channel,
+                "track": distribution.track,
+                "platform": distribution.platform,
+                "architecture": distribution.architecture,
+                "installation_owner": distribution.installation_owner,
+            },
+            "candidate": candidate,
+        }
+    except UpdateCheckError as error:
+        return {"state": "update_selection", "status": "failed", "reason": str(error)}
+    except DesktopServiceError, OSError, ValueError, TypeError:
+        return {
+            "state": "update_selection",
+            "status": "failed",
+            "reason": "update_configuration_invalid",
+        }
+
+
 def check(resources: Path) -> dict:
     """Native public facts only; never start, stop, pair, install or open storage."""
     try:
@@ -404,15 +464,10 @@ def check(resources: Path) -> dict:
             "checked_at": int(time.time()),
         }
         if candidate:
-            selection = json.dumps(
-                {"configuration": distribution.configuration_sha256, "candidate": candidate},
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
             result.update(
                 available_version=candidate["version"],
                 available_revision=candidate["revision"],
-                proposal_sha256=hashlib.sha256(selection).hexdigest(),
+                proposal_sha256=proposal_digest(distribution, candidate),
             )
         return result
     except UpdateCheckError as error:
