@@ -173,13 +173,15 @@ static int preflight(int argc, wchar_t **argv) {
             BwOwnerGroup *group = bw_owner_group_open(snapshot, candidate, id);
             int ready = group && bw_owner_group_prepare(group);
             if (!wcscmp(argv[12], L"stop")) {
-                int excluded_before_stop = ready && directory_move_access(argv[2]) == 0;
+                int before_access = ready ? directory_move_access(argv[2]) : -2;
+                int excluded_before_stop = before_access == 0;
                 int stopped = excluded_before_stop && bw_owner_group_stop(group);
-                int released_after_stop = stopped && directory_move_access(argv[2]) == 1;
+                int after_access = stopped ? directory_move_access(argv[2]) : -2;
+                int released_after_stop = after_access == 1;
                 int verified = released_after_stop && bw_owner_group_ready(group) &&
                     !bw_owner_group_stop(group) && !bw_owner_group_cancel(group);
-                fprintf(stderr, "stopped-directory-custody before_excluded=%d after_released=%d\n",
-                    excluded_before_stop, released_after_stop);
+                fprintf(stderr, "stopped-directory-custody before_access=%d after_access=%d\n",
+                    before_access, after_access);
                 /* Deliberate loss after all-account stopped custody: no replacement
                  * or completion. The real guard and private journals must survive. */
                 bw_owner_group_release(group);

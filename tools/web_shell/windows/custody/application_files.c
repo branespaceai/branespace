@@ -146,7 +146,11 @@ HANDLE bw_open_path(const wchar_t *path, int directory) {
     if (length + 4 >= PATH_CAPACITY) return INVALID_HANDLE_VALUE;
     if (FAILED(StringCchCopyW(native, PATH_CAPACITY, L"\\\\?\\")) ||
         FAILED(StringCchCatW(native, PATH_CAPACITY, path))) return INVALID_HANDLE_VALUE;
-    HANDLE handle = CreateFileW(native, directory ? READ_CONTROL | FILE_READ_ATTRIBUTES : GENERIC_READ,
+    /* Metadata-only opens do not participate in normal read/write/delete share
+     * checks. LIST_DIRECTORY makes the no-SHARE_DELETE ancestor hold effective;
+     * the existing read/execute application profile already includes this right. */
+    HANDLE handle = CreateFileW(native,
+        directory ? READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY : GENERIC_READ,
         FILE_SHARE_READ | (directory ? FILE_SHARE_WRITE : 0), NULL, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (handle != INVALID_HANDLE_VALUE && !bw_facts(handle, directory)) {

@@ -220,11 +220,16 @@ try {
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_inspection.c" "{0}\consumer_record.c" "{0}\application_files.c" "{1}\owner_inspection_contract.c" advapi32.lib bcrypt.lib /Fe:"{2}\OwnerInspectionContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{0}\consumer_record.c" "{1}\..\windows_tasks\owner_group_contract.c" advapi32.lib /Fe:"{2}\OwnerGroupContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
+        'if errorlevel 1 exit /b %errorlevel%',
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /I"{0}" "{0}\application_files.c" "{1}\..\windows_tasks\directory_custody_probe.c" advapi32.lib /Fe:"{2}\DirectoryCustodyProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work),
         'exit /b %errorlevel%'
     ) -join "`r`n"
     [IO.File]::WriteAllText($build,$commands,[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) { throw 'Native inspection compilation failed.' }
+    & (Join-Path $work 'DirectoryCustodyProbe.exe') (Join-Path $work 'directory-custody')
+    if ($LASTEXITCODE -ne 0) { throw 'Native directory custody regression failed.' }
+    Record 'native-directory-custody-rename-and-release'
     & (Join-Path $work 'OwnerInspectionContract.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Native coordinator contract regression failed.' }
     Record 'native-inspection-coordinator-contracts'
