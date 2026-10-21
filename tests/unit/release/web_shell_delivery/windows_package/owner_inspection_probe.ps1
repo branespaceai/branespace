@@ -185,13 +185,15 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\owner_preparation.c" "{0}\application_lease.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\owner_preparation.c" "{3}\owner_group.c" "{0}\application_lease.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_launch.c" "{0}\owner_channel.c" "{0}\application_files.c" "{1}\..\windows_tasks\lifecycle_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskLifecycle.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{0}\application_files.c" "{1}\..\windows_tasks\enumeration_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskEnumeration.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_inspection.c" "{0}\consumer_record.c" "{0}\application_files.c" "{1}\owner_inspection_contract.c" advapi32.lib bcrypt.lib /Fe:"{2}\OwnerInspectionContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
+        'if errorlevel 1 exit /b %errorlevel%',
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{0}\consumer_record.c" "{1}\..\windows_tasks\owner_group_contract.c" advapi32.lib /Fe:"{2}\OwnerGroupContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'exit /b %errorlevel%'
     ) -join "`r`n"
     [IO.File]::WriteAllText($build,$commands,[Text.ASCIIEncoding]::new())
@@ -200,6 +202,9 @@ try {
     & (Join-Path $work 'OwnerInspectionContract.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Native coordinator contract regression failed.' }
     Record 'native-inspection-coordinator-contracts'
+    & (Join-Path $work 'OwnerGroupContract.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Native all-account coordination regression failed.' }
+    Record 'native-all-account-preparation-stop-and-failure-contracts'
     # The disposable certificate is local to this hosted runner and removed in
     # finally. It authenticates actual native entries; no release trust is set.
     Write-Host 'preflight-fixture-create-disposable-certificate'

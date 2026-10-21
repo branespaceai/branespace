@@ -8,12 +8,34 @@
  * Reservation bytes are common across those owners; they grant no mutation.
  * Stopped readiness retains private custody, never file replacement authority.
  * Releasing handles never stops or removes an unconfirmed participant task. */
+/* Inert common reservation derived from the live candidate and inventory,
+ * including an empty inventory. Returned bytes grant no operational custody. */
+int bw_owner_preparation_intent(const BwConsumerSnapshot *snapshot, BwVerifiedCandidate *candidate,
+    const char *update_id, char body[192], DWORD *length);
 typedef struct bw_owner_preparation BwOwnerPreparation;
 BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *snapshot,
-    BwVerifiedCandidate *candidate, const char *owner_sid, const char *update_id);
-int bw_owner_preparation_prepare(BwOwnerPreparation *owner);
+    BwVerifiedCandidate *candidate, const char *owner_sid, const char *update_id, DWORD timeout_ms);
+int bw_owner_preparation_prepare(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_reservation(BwOwnerPreparation *owner, char body[192], DWORD *length);
-int bw_owner_preparation_stop(BwOwnerPreparation *owner);
-int bw_owner_preparation_cancel(BwOwnerPreparation *owner);
+int bw_owner_preparation_stop(BwOwnerPreparation *owner, DWORD timeout_ms);
+int bw_owner_preparation_cancel(BwOwnerPreparation *owner, DWORD timeout_ms);
 void bw_owner_preparation_release(BwOwnerPreparation *owner);
+
+/* One installer transaction retains all account participants and their common
+ * reservation. The caller retains the borrowed candidate and inventory. Every
+ * account is inspected/prepared before a reservation or stop. Stop succeeds
+ * only after all accounts confirm and both native image gates are claimed.
+ * Channel waits during open/prepare/stop share two minutes; synchronous native
+ * calls, including COM, are not preemptible.
+ * No API replaces bytes, admits storage, restarts or clears the pending record.
+ * Cancellation is possible only before the reservation attempt. Release never
+ * reports completion or removes an unconfirmed participant task. */
+typedef struct bw_owner_group BwOwnerGroup;
+BwOwnerGroup *bw_owner_group_open(const BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *update_id);
+int bw_owner_group_prepare(BwOwnerGroup *group);
+int bw_owner_group_stop(BwOwnerGroup *group);
+int bw_owner_group_cancel(BwOwnerGroup *group);
+int bw_owner_group_ready(BwOwnerGroup *group);
+void bw_owner_group_release(BwOwnerGroup *group);
 #endif

@@ -1,0 +1,213 @@
+/* Closed-state regression for the native all-account coordinator. Real record
+ * validation and allocation; participant/guard effects and time are substituted. */
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static ULONGLONG clock_now;
+static ULONGLONG fixture_clock(void) { return clock_now; }
+#define GetTickCount64 fixture_clock
+#include "owner_group.c"
+#undef GetTickCount64
+
+struct bw_consumer_snapshot { struct bw_consumer records[65]; size_t count; };
+struct bw_verified_candidate { int unused; };
+struct bw_owner_preparation { int number, state; };
+struct branespace_windows_update_guard { int unused; };
+static struct bw_consumer_snapshot snapshot;
+static struct bw_verified_candidate candidate;
+static struct bw_owner_preparation owners[2];
+static struct branespace_windows_update_guard guard;
+static const wchar_t app[] = L"C:\\Program Files\\BranespaceFixture";
+static const char id[] = "b9e6149a-8324-4fab-aa59-037e3fe1a955";
+static const char body[] = "branespace.windows_package_reservation.v1\nb9e6149a-8324-4fab-aa59-037e3fe1a955\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+static unsigned opens, prepares, stops, cancels, releases, reservations, claims, closes;
+static int bad_open, bad_prepare, bad_binding, bad_stop, bad_cancel, bad_reserve, bad_claim;
+static int stale, stale_on_stop, marker, guarded;
+static DWORD prepare_delay, budgets[2];
+static const char *scenario;
+
+static void check(int result, const char *message) {
+    if (!result) { fprintf(stderr, "owner-group-contract %s: %s\n", scenario, message); exit(1); }
+}
+static void reset(const char *name) {
+    scenario = name; clock_now = 1000;
+    memset(&snapshot, 0, sizeof(snapshot)); memset(owners, 0, sizeof(owners));
+    opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
+    bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
+    stale = stale_on_stop = marker = guarded = 0; prepare_delay = 5;
+    snapshot.count = 3;
+    for (unsigned i = 0; i < 3; ++i) {
+        struct bw_consumer *r = &snapshot.records[i];
+        snprintf(r->sid, sizeof(r->sid), "S-1-5-21-123-456-789-%u", i < 2 ? 1001U : 1002U);
+        snprintf(r->registration, sizeof(r->registration), "ai.branespace.desktop.%024x", i);
+        memcpy(r->installation, id, sizeof(id));
+        memset(r->selection_sha256, 'a', 64); memset(r->definition_sha256, 'b', 64);
+        memcpy(r->state, "active", 7);
+    }
+}
+const struct bw_consumer *bw_consumers_records(const BwConsumerSnapshot *s, size_t *count) {
+    check(s == &snapshot, "foreign inventory"); *count = s->count; return s->records;
+}
+const wchar_t *bw_consumers_application(const BwConsumerSnapshot *s) {
+    check(s == &snapshot, "foreign application"); return app;
+}
+int bw_consumers_current(const BwConsumerSnapshot *s) {
+    check(s == &snapshot, "foreign inventory currentness"); return !stale;
+}
+int bw_candidate_current(BwVerifiedCandidate *c) {
+    check(c == &candidate, "foreign candidate"); return !stale;
+}
+int bw_owner_preparation_intent(const BwConsumerSnapshot *s, BwVerifiedCandidate *c,
+    const char *request_id, char output[192], DWORD *length) {
+    check(s == &snapshot && c == &candidate && !strcmp(request_id, id), "wrong common binding");
+    memcpy(output, body, sizeof(body)); *length = sizeof(body) - 1; return !stale;
+}
+BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *s,
+    BwVerifiedCandidate *c, const char *sid, const char *request_id, DWORD timeout) {
+    check(s == &snapshot && c == &candidate && !strcmp(request_id, id), "wrong participant binding");
+    check(timeout && timeout <= 120000 && opens < 2 && !prepares && !marker, "open order/budget");
+    unsigned n = opens++;
+    check(!strcmp(sid, snapshot.records[n ? 2 : 0].sid), "account duplicated, omitted or reordered");
+    clock_now += 5;
+    owners[n].number = (int)n + 1; owners[n].state = 1;
+    return bad_open == (int)n + 1 ? NULL : &owners[n];
+}
+int bw_owner_preparation_prepare(BwOwnerPreparation *o, DWORD timeout) {
+    check(opens == 2 && o->state == 1 && !marker && timeout && timeout <= 120000, "prepare before all inspections");
+    budgets[prepares++] = timeout; o->state = 2;
+    clock_now += prepare_delay < timeout ? prepare_delay : timeout;
+    if (bad_prepare == o->number || prepare_delay >= timeout) return 0;
+    o->state = 3; return 1;
+}
+int bw_owner_preparation_reservation(BwOwnerPreparation *o, char output[192], DWORD *length) {
+    check(o->state == 3 && !marker, "reservation binding after stop or before prepare");
+    memcpy(output, body, sizeof(body)); *length = sizeof(body) - 1;
+    if (bad_binding == o->number) output[*length - 2] = 'x';
+    return 1;
+}
+int bw_owner_preparation_stop(BwOwnerPreparation *o, DWORD timeout) {
+    check(marker && guarded && prepares == 2 && o->state == 3 && timeout && timeout <= 120000,
+          "stop before common reservation/all readiness");
+    ++stops; o->state = 2; clock_now += 5;
+    if (bad_stop == o->number) return 0;
+    o->state = 5; if (stale_on_stop == o->number) stale = 1;
+    return 1;
+}
+int bw_owner_preparation_cancel(BwOwnerPreparation *o, DWORD timeout) {
+    check(!marker && timeout && timeout <= 35000, "cancel after reservation or outside shared budget");
+    ++cancels; clock_now += 5;
+    if (bad_cancel == o->number || o->state == 2) return 0;
+    check(o->state == 1 || o->state == 3, "cancellation replayed");
+    o->state = 4; return 1;
+}
+void bw_owner_preparation_release(BwOwnerPreparation *o) {
+    check(o == &owners[0] || o == &owners[1], "foreign participant release"); ++releases;
+}
+int branespace_windows_update_guard(const wchar_t *application, const void *intent, DWORD length,
+    enum branespace_windows_guard_mode mode, BranespaceWindowsUpdateGuard **out) {
+    check(!wcscmp(application, app) && mode == BRANESPACE_GUARD_RESERVE && !reservations &&
+          length == sizeof(body)-1 && !memcmp(intent, body, length), "wrong reservation or replay");
+    for (unsigned i = 0; i < opens; ++i) check(owners[i].state == 3, "reserved before every account ready");
+    ++reservations; marker = 1; *out = NULL;
+    if (bad_reserve) return BRANESPACE_GUARD_REVIEW;
+    *out = &guard; guarded = 1; return BRANESPACE_GUARD_OK;
+}
+int branespace_windows_update_guard_claim(BranespaceWindowsUpdateGuard *g) {
+    check(g == &guard && marker && guarded && !claims, "invalid image claim");
+    for (unsigned i = 0; i < opens; ++i) check(owners[i].state == 5, "image claim before every stopped acknowledgement");
+    ++claims; return bad_claim ? BRANESPACE_GUARD_BUSY : BRANESPACE_GUARD_OK;
+}
+int branespace_windows_update_guard_close(BranespaceWindowsUpdateGuard *g) {
+    check(g == &guard && guarded && !closes, "guard closed twice");
+    ++closes; guarded = 0; return BRANESPACE_GUARD_OK;
+}
+static BwOwnerGroup *opened(void) {
+    BwOwnerGroup *g = bw_owner_group_open(&snapshot, &candidate, id);
+    check(g != NULL && !bw_owner_group_ready(g), "group open/readiness"); return g;
+}
+static BwOwnerGroup *prepared(void) {
+    BwOwnerGroup *g = opened(); check(bw_owner_group_prepare(g), "prepare failed"); return g;
+}
+static void retained(BwOwnerGroup *g) {
+    check(!bw_owner_group_ready(g) && !bw_owner_group_stop(g) && !bw_owner_group_cancel(g), "uncertain stop reopened");
+    bw_owner_group_release(g);
+    check(marker && releases == 2 && closes == (bad_reserve ? 0U : 1U), "failure lost hold or participant");
+}
+int main(void) {
+    reset("two-accounts");
+    BwOwnerGroup *g = opened();
+    check(opens == 2 && !bw_owner_group_stop(g), "did not deduplicate owners or stopped early");
+    check(bw_owner_group_prepare(g) && !bw_owner_group_prepare(g) && !bw_owner_group_ready(g), "prepare replay/readiness");
+    check(bw_owner_group_stop(g) && bw_owner_group_ready(g) && !bw_owner_group_stop(g) && !bw_owner_group_cancel(g), "complete stopped coordination");
+    stale = 1; check(!bw_owner_group_ready(g), "stale custody stayed ready");
+    bw_owner_group_release(g); check(marker && claims == 1 && closes == 1 && releases == 2, "close lost hold");
+    puts("all-account-preparation-precedes-stop-and-image-claim");
+
+    reset("empty-inventory"); snapshot.count = 0; g = prepared();
+    check(!opens && bw_owner_group_stop(g) && bw_owner_group_ready(g), "empty installation cannot acquire custody");
+    bw_owner_group_release(g); check(marker && !releases && claims == 1 && closes == 1, "empty lifecycle");
+    reset("late-unavailable-owner"); bad_open = 2;
+    check(!bw_owner_group_open(&snapshot, &candidate, id) && opens == 2 && releases == 1 && !prepares && !reservations,
+          "unavailable account was omitted");
+    puts("empty-inventory-and-unavailable-account-are-distinct");
+
+    reset("duplicate-registration"); snapshot.records[1] = snapshot.records[0];
+    check(!bw_owner_group_open(&snapshot, &candidate, id) && !opens, "duplicate registration admitted");
+    reset("unsorted-inventory"); snapshot.records[0] = snapshot.records[2];
+    check(!bw_owner_group_open(&snapshot, &candidate, id) && !opens, "unsorted inventory admitted");
+    reset("unsettled-record"); memcpy(snapshot.records[2].state, "retired", 8);
+    check(!bw_owner_group_open(&snapshot, &candidate, id) && !opens, "inactive record omitted");
+    reset("oversized-inventory"); snapshot.count = BW_CONSUMER_LIMIT + 1;
+    check(!bw_owner_group_open(&snapshot, &candidate, id) && !opens, "oversized inventory admitted");
+    reset("too-many-private-registrations"); snapshot.count = 65;
+    for (unsigned i = 1; i < 65; ++i) {
+        snapshot.records[i] = snapshot.records[0];
+        snprintf(snapshot.records[i].registration, sizeof(snapshot.records[i].registration),
+                 "ai.branespace.desktop.%024x", i);
+    }
+    check(!bw_owner_group_open(&snapshot, &candidate, id) && !opens, "private account bound checked after launch");
+    puts("whole-inventory-validation-precedes-any-account-launch");
+
+    reset("preparation-failed"); bad_prepare = 2; g = opened();
+    check(!bw_owner_group_prepare(g) && !bw_owner_group_stop(g) && !reservations && !stops, "failed prepare became stop");
+    check(!bw_owner_group_cancel(g) && cancels == 2 && !bw_owner_group_cancel(g), "uncertain cancellation claimed/replayed");
+    bw_owner_group_release(g); check(releases == 2 && !marker, "pre-stop custody not released");
+    reset("mismatched-common-binding"); bad_binding = 2; g = opened();
+    check(!bw_owner_group_prepare(g) && !bw_owner_group_stop(g) && !reservations && bw_owner_group_cancel(g), "different candidate binding joined");
+    bw_owner_group_release(g);
+    reset("normal-cancel"); g = prepared();
+    check(bw_owner_group_cancel(g) && cancels == 2 && !bw_owner_group_stop(g) && !bw_owner_group_cancel(g), "cancelled transaction reopened");
+    bw_owner_group_release(g); check(!marker && releases == 2, "cancel created hold");
+    reset("binding-changed-before-reservation"); g = prepared(); bad_binding = 2;
+    check(!bw_owner_group_stop(g) && !marker && bw_owner_group_cancel(g), "changed last binding reserved");
+    bw_owner_group_release(g);
+    reset("cancellation-failed"); g = prepared(); bad_cancel = 1;
+    check(!bw_owner_group_cancel(g) && cancels == 2 && !bw_owner_group_cancel(g) && !bw_owner_group_stop(g),
+          "failed cancellation skipped another owner or reopened transaction");
+    bw_owner_group_release(g);
+    puts("pre-stop-cancellation-does-not-hide-uncertainty-or-binding-mismatch");
+
+    reset("reservation-failed"); bad_reserve = 1; g = prepared();
+    check(!bw_owner_group_stop(g) && !stops && !claims, "failed reservation dispatched stop"); retained(g);
+    for (int n = 1; n <= 2; ++n) {
+        reset("stop-failed"); bad_stop = n; g = prepared();
+        check(!bw_owner_group_stop(g) && stops == (unsigned)n && !claims, "uncertain stop claimed images or continued"); retained(g);
+    }
+    reset("claim-failed"); bad_claim = 1; g = prepared();
+    check(!bw_owner_group_stop(g) && claims == 1, "failed image claim became ready"); retained(g);
+    reset("inventory-changed-after-stop"); stale_on_stop = 2; g = prepared();
+    check(!bw_owner_group_stop(g) && !claims, "changed inventory claimed images"); retained(g);
+    puts("post-reservation-failures-retain-hold-and-never-repeat-stop");
+
+    reset("shared-budget"); prepare_delay = 61000; g = opened();
+    check(!bw_owner_group_prepare(g) && prepares == 2 && budgets[1] < 60000 && !reservations,
+          "each owner received a fresh wait budget");
+    bw_owner_group_release(g);
+    reset("expired-before-reservation"); g = prepared(); clock_now += 120000;
+    check(!bw_owner_group_stop(g) && !marker && bw_owner_group_cancel(g), "expired preparation reserved or could not cancel");
+    bw_owner_group_release(g);
+    puts("one-shared-io-budget-with-separate-bounded-cancellation");
+    return 0;
+}

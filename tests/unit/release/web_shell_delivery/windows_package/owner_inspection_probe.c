@@ -151,41 +151,35 @@ static int preflight(int argc, wchar_t **argv) {
     if (!candidate || bw_consumers_freeze(argv[2], 0, &snapshot) != BW_CONSUMERS_OK) goto done;
     puts("candidate-ready"); fflush(stdout);
     if (!wcscmp(argv[1], L"prepare")) {
-        BwOwnerPreparation *owner = bw_owner_preparation_open(snapshot, candidate, sid, id);
-        int ready = owner && bw_owner_preparation_prepare(owner);
-        if (!wcscmp(argv[12], L"stop")) {
-            char request[192]; DWORD length = 0;
-            BranespaceWindowsUpdateGuard *guard = NULL;
-            int reserved = ready && bw_owner_preparation_reservation(owner, request, &length) &&
-                branespace_windows_update_guard(argv[2], request, length,
-                    BRANESPACE_GUARD_RESERVE, &guard) == BRANESPACE_GUARD_OK;
-            int stopped = reserved && bw_owner_preparation_stop(owner);
-            int repeated = stopped && bw_owner_preparation_stop(owner);
-            int cancelled = stopped && bw_owner_preparation_cancel(owner);
-            int claimed = stopped && branespace_windows_update_guard_claim(guard) == BRANESPACE_GUARD_OK;
-            /* No replacement: deliberately disconnect after confirmed custody.
-             * Ordinary journals and the protected marker must survive. */
-            bw_owner_preparation_release(owner);
-            int closed = guard && branespace_windows_update_guard_close(guard) == BRANESPACE_GUARD_OK;
-            int verified = reserved && stopped && !repeated && !cancelled && claimed && closed;
-            printf("preparation-stopped-and-reservation-retained=%d\n", verified);
-            code = verified ? 0 : 4;
-        } else if (!wcscmp(argv[12], L"unreserved")) {
-            int stopped = ready && bw_owner_preparation_stop(owner);
+        if (!wcscmp(argv[12], L"unreserved")) {
+            BwOwnerPreparation *owner = bw_owner_preparation_open(snapshot, candidate, sid, id, 120000);
+            int ready = owner && bw_owner_preparation_prepare(owner, 120000);
+            int stopped = ready && bw_owner_preparation_stop(owner, 120000);
             bw_owner_preparation_release(owner);
             printf("preparation-unreserved-stop-refused=%d\n", ready && !stopped);
             code = ready && !stopped ? 0 : 4;
-        } else if (!wcscmp(argv[12], L"disconnect")) {
-            /* Deliberately lose the installer after readiness, without sending
-             * cancel or asserting that the ordinary participant has settled. */
-            bw_owner_preparation_release(owner);
-            printf("preparation-disconnected-after-ready=%d\n", ready);
-            code = ready ? 0 : 4;
         } else {
-            int cancelled = ready && bw_owner_preparation_cancel(owner);
-            bw_owner_preparation_release(owner);
-            printf("preparation-result=%d\n", ready && cancelled);
-            code = ready && cancelled ? 0 : 4;
+            BwOwnerGroup *group = bw_owner_group_open(snapshot, candidate, id);
+            int ready = group && bw_owner_group_prepare(group);
+            if (!wcscmp(argv[12], L"stop")) {
+                int stopped = ready && bw_owner_group_stop(group);
+                int verified = stopped && bw_owner_group_ready(group) &&
+                    !bw_owner_group_stop(group) && !bw_owner_group_cancel(group);
+                /* Deliberate loss after all-account stopped custody: no replacement
+                 * or completion. The real guard and private journals must survive. */
+                bw_owner_group_release(group);
+                printf("preparation-stopped-and-reservation-retained=%d\n", verified);
+                code = verified ? 0 : 4;
+            } else if (!wcscmp(argv[12], L"disconnect")) {
+                bw_owner_group_release(group);
+                printf("preparation-disconnected-after-ready=%d\n", ready);
+                code = ready ? 0 : 4;
+            } else {
+                int cancelled = ready && bw_owner_group_cancel(group);
+                bw_owner_group_release(group);
+                printf("preparation-result=%d\n", ready && cancelled);
+                code = ready && cancelled ? 0 : 4;
+            }
         }
     } else {
         int result = bw_preflight_registered_owner(snapshot, candidate, sid, id);
