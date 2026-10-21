@@ -155,7 +155,15 @@ static int access_server(const char *sid, const char *id, const char *mask) {
         PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 5000, &attributes);
     LocalFree(descriptor);
     if (pipe == INVALID_HANDLE_VALUE) return 46;
-    ready(); Sleep(1000); CloseHandle(pipe); return 0;
+    /* The parent must observe the client result before retiring this inert
+     * pipe. A timed sleep races slower account/process startup on hosted VMs.
+     * Parent process deadlines and fixture cleanup bound a failed exchange. */
+    ready();
+    char instruction[16];
+    int released = fgets(instruction, sizeof(instruction), stdin) &&
+        !strcmp(instruction, "release\n");
+    CloseHandle(pipe);
+    return released ? 0 : 49;
 }
 
 static int access_client(const char *sid, const char *id, const char *mask) {

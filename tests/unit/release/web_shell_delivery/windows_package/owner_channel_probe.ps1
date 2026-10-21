@@ -39,6 +39,7 @@ function StartProbe([string]$mode, [string]$sid, [string]$id, [string]$scenario,
     $start.EnvironmentVariables['SYSTEMROOT'] = [IO.Directory]::GetParent([Environment]::SystemDirectory).FullName
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    $start.RedirectStandardInput = ($mode -ceq 'access-server')
     if ($account -ge 0) {
         $start.Domain = '.'; $start.UserName = $accounts[$account].Name
         $start.Password = $accounts[$account].Password; $start.LoadUserProfile = $true
@@ -110,9 +111,14 @@ try {
         $sid = $accounts[0].Sid.Value
         $server = StartProbe 'access-server' $sid $id $mask
         Ready $server
+        # Exercise launch latency beyond the previous one-second fixture sleep.
+        if ($mask -ceq '1f01ff') { Start-Sleep -Milliseconds 1500 }
         Finished (StartProbe 'access-client' $sid $id $mask 0)
+        $server.Process.StandardInput.WriteLine('release')
+        $server.Process.StandardInput.Flush()
         Finished $server
     }
+    Record 'inert-access-probe-retains-listener-until-client-completes'
     for ($i=0; $i -lt 2; $i++) {
         $id = [guid]::NewGuid().ToString()
         $sid = $accounts[$i].Sid.Value

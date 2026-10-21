@@ -17596,7 +17596,23 @@ database, changed no instance, and supplied no password. Reports remain under
 `C:\Program Files\BranespaceTaskLifecycleRnD-` with suffixes
 `fa6d9a86ced94c918821528d2275a573`, `b4c9742b683c437d86260f160f8f9dee`,
 `d05551d757db45a1954ce7df3a56c6b3` and `ffffda44db654c43869a52ea5204cde5`.
-Hosted MSVC execution is recorded separately after the focused run settles.
+The first hosted run, `39641172957` at `922e3ff3b51127c387fd7108289064d2af01b9d7`,
+stopped in an older access-mask fixture before reaching these new checks. Its
+one-second listener lifetime expired while the hosted runner was starting the
+client; the client correctly observed `ERROR_FILE_NOT_FOUND`. The fixture now
+retains its inert pipe until the parent observes the client result and explicitly
+releases it. A delayed-start case exceeds the old one-second window. Product
+access rights, channel deadlines and retry behavior are unchanged. The failure
+log is retained locally at
+`/private/tmp/brane-owner-task-job-119364786030-failure.log`.
+Hosted MSVC execution is recorded separately after the corrected focused run settles.
+
+The four idle registrations retained by earlier VM fixture failures were retired
+after rechecking their exact task paths, inert executable hashes, idle state and
+absence from the hidden-task running collection. Their task XML and security are
+saved beside the original reports as `retired-task-evidence.json`; all diagnostic
+files remain. No running task was stopped, and the final query found none of those
+four registrations remaining.
 
 This is a task-lifetime component, not a completed Windows update. The production
 launcher does not yet dispatch `--branespace-package-update`; the live test uses an
