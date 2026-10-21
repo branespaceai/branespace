@@ -142,8 +142,13 @@ done:
 /* Completion keeps the retained tree blocked and archives fixed operational
  * names. Faults are real native collisions, entry replacement and read handles. */
 static int completion_case(const wchar_t *parent, int fault) {
-    wchar_t app[PATH_CAPACITY], stage[PATH_CAPACITY], marker[PATH_CAPACITY], receipt[PATH_CAPACITY];
-    wchar_t journal[PATH_CAPACITY], archived[PATH_CAPACITY], previous[PATH_CAPACITY], path[PATH_CAPACITY];
+    struct fixture_paths {
+        wchar_t app[PATH_CAPACITY], stage[PATH_CAPACITY], marker[PATH_CAPACITY], receipt[PATH_CAPACITY];
+        wchar_t journal[PATH_CAPACITY], archived[PATH_CAPACITY], previous[PATH_CAPACITY], path[PATH_CAPACITY];
+    } *paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*paths));
+    if (!paths) return 0;
+    wchar_t *app = paths->app, *stage = paths->stage, *marker = paths->marker, *receipt = paths->receipt;
+    wchar_t *journal = paths->journal, *archived = paths->archived, *previous = paths->previous, *path = paths->path;
     BranespaceWindowsUpdateGuard *old = NULL, *next = NULL;
     HANDLE directory = INVALID_HANDLE_VALUE, reader = INVALID_HANDLE_VALUE;
     int ok = 0;
@@ -208,10 +213,12 @@ done:
     if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
     if (old) branespace_windows_update_guard_close(old);
     if (next) branespace_windows_update_guard_close(next);
+    HeapFree(GetProcessHeap(), 0, paths);
     return ok;
 }
 
 int wmain(int argc, wchar_t **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0);
     if (argc != 2) return 2;
     wchar_t leaf[PATH_CAPACITY], moved[PATH_CAPACITY], content[PATH_CAPACITY];
     if (FAILED(StringCchPrintfW(leaf, PATH_CAPACITY, L"%s\\original", argv[1])) ||
@@ -259,8 +266,10 @@ int wmain(int argc, wchar_t **argv) {
     if (!publication_case(argv[1], L"publication", 0) ||
         !publication_case(argv[1], L"collision", 1) ||
         !publication_case(argv[1], L"interrupted", 2)) goto done;
-    for (int fault = 0; fault <= 5; ++fault)
+    for (int fault = 0; fault <= 5; ++fault) {
+        printf("starting-file-completion-guard fault=%d\n", fault);
         if (!completion_case(argv[1], fault)) goto done;
+    }
     result = 0;
 done:
     if (observed != INVALID_HANDLE_VALUE) CloseHandle(observed);

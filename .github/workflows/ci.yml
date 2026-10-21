@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-download, windows-owner, windows-storage, linux-dnf, application-updates]
+        options: [all, windows-download, windows-owner, windows-files, windows-storage, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -149,7 +149,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
 
   windows-owner:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-files' }}
     name: Windows / native owner inspection (unqualified)
     runs-on: windows-2025
     # Includes cold MSVC setup and disposable Windows account/profile creation.
@@ -162,6 +162,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify the temporary native account channel
+        if: ${{ inputs.focused_check != 'windows-files' }}
         shell: powershell
         timeout-minutes: 4
         env:
@@ -170,11 +171,13 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows_package/owner_channel_probe.ps1
 
       - name: Install the fixture Python runtime
+        if: ${{ inputs.focused_check != 'windows-files' }}
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.14.5"
 
       - name: Install the pinned preflight cryptography dependency
+        if: ${{ inputs.focused_check != 'windows-files' }}
         shell: bash
         run: |
           python - <<'PYTHON'
@@ -194,8 +197,10 @@ jobs:
         timeout-minutes: 6
         env:
           BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST: "1"
+          BRANESPACE_WINDOWS_FILES_ONLY: ${{ inputs.focused_check == 'windows-files' && '1' || '0' }}
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows_package/owner_inspection_probe.ps1
+          -NativeFilesOnly:($env:BRANESPACE_WINDOWS_FILES_ONLY -ceq '1')
 
   windows-storage:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'application-updates' }}

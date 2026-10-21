@@ -563,9 +563,9 @@ static int completion_reopen(HANDLE *file, const wchar_t *path, const struct bw_
 }
 
 static int completion_entries(BranespaceWindowsUpdateGuard *old,
-    BranespaceWindowsUpdateGuard *next, const struct bw_principals *p) {
+    BranespaceWindowsUpdateGuard *next, const struct bw_principals *p,
+    wchar_t path[PATH_CAPACITY], wchar_t actual[PATH_CAPACITY]) {
     const wchar_t *names[] = {L"Branespace.exe", L"BranespaceService.exe"};
-    wchar_t path[PATH_CAPACITY], actual[PATH_CAPACITY];
     for (unsigned i = 0; i < 2; ++i) {
         BY_HANDLE_FILE_INFORMATION fact;
         if (next->images[i] != INVALID_HANDLE_VALUE ||
@@ -587,7 +587,10 @@ static int completion_entries(BranespaceWindowsUpdateGuard *old,
 int branespace_windows_update_guard_complete(BranespaceWindowsUpdateGuard *old,
     BranespaceWindowsUpdateGuard *next) {
     struct bw_principals p = {0}; BY_HANDLE_FILE_INFORMATION published;
-    wchar_t receipt[PATH_CAPACITY], journal[PATH_CAPACITY], archived[PATH_CAPACITY], actual[PATH_CAPACITY];
+    struct completion_paths {
+        wchar_t receipt[PATH_CAPACITY], journal[PATH_CAPACITY], archived[PATH_CAPACITY];
+        wchar_t scratch[PATH_CAPACITY], actual[PATH_CAPACITY];
+    } *paths = NULL;
     char id[37]; int result = BRANESPACE_GUARD_INVALID;
     if (!old || !next || old == next || old->mode != BRANESPACE_GUARD_RESERVE || !old->claimed ||
         old->publishing != 2 || !old->retained || next->mode != BRANESPACE_GUARD_INITIAL || next->materialized != 1 ||
@@ -595,6 +598,10 @@ int branespace_windows_update_guard_complete(BranespaceWindowsUpdateGuard *old,
         !publication_identity(old->intent, old->length, id)) return result;
     old->publishing = 3; /* A failed or uncertain completion is never repeated. */
     result = BRANESPACE_GUARD_REVIEW;
+    /* Full-length Windows paths are bounded scratch data, not call-stack state. */
+    paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*paths));
+    if (!paths) goto done;
+    wchar_t *receipt = paths->receipt, *journal = paths->journal, *archived = paths->archived, *actual = paths->actual;
     if (!bw_principals(&p) || !bw_facts(old->space.app, 1) ||
         bw_access_profile(old->space.app, &p, 2, 1) != 2 ||
         !bw_canonical(old->space.app, actual) || wcscmp(actual, old->space.application) ||
@@ -602,7 +609,7 @@ int branespace_windows_update_guard_complete(BranespaceWindowsUpdateGuard *old,
         !guard_record(old->record, &p, old->intent, old->length) ||
         !guard_record(next->record, &p, old->intent, old->length) ||
         !guard_record(old->retained->record, &p, old->intent, old->length) ||
-        !completion_entries(old, next, &p) ||
+        !completion_entries(old, next, &p, paths->scratch, actual) ||
         !publication_path(old->space.application, id, L"completed", receipt) ||
         FAILED(StringCchPrintfW(journal, PATH_CAPACITY, L"%s.files", old->space.marker)) ||
         FAILED(StringCchPrintfW(archived, PATH_CAPACITY, L"%s.files", receipt))) goto done;
@@ -622,6 +629,7 @@ int branespace_windows_update_guard_complete(BranespaceWindowsUpdateGuard *old,
     old->publishing = 4;
     result = BRANESPACE_GUARD_OK;
 done:
+    if (paths) HeapFree(GetProcessHeap(), 0, paths);
     bw_free_principals(&p);
     return result;
 }

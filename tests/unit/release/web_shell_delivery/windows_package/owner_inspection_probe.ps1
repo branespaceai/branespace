@@ -1,5 +1,6 @@
 #Requires -Version 5.1
 # Disposable installer/ordinary-owner integration, including retained application replacement.
+param([switch]$NativeFilesOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
@@ -230,7 +231,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Native inspection compilation failed.' }
     $directoryFixture=$shared+'-directory-custody'; $materializations.Add($directoryFixture)
     & (Join-Path $work 'DirectoryCustodyProbe.exe') $directoryFixture
-    if ($LASTEXITCODE -ne 0) { throw 'Native directory custody regression failed.' }
+    $result['native_directory_exit'] = $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) { throw ('Native directory custody regression failed; exit='+$LASTEXITCODE) }
     Record 'native-directory-custody-rename-and-release'
     & (Join-Path $work 'OwnerInspectionContract.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Native coordinator contract regression failed.' }
@@ -238,6 +240,7 @@ try {
     & (Join-Path $work 'OwnerGroupContract.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Native all-account coordination regression failed.' }
     Record 'native-all-account-preparation-stop-and-failure-contracts'
+    if ($NativeFilesOnly) { $result.passed=$true; return }
     # The disposable certificate is local to this hosted runner and removed in
     # finally. It authenticates actual native entries; no release trust is set.
     Write-Host 'preflight-fixture-create-disposable-certificate'
