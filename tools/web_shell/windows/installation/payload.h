@@ -24,5 +24,9 @@ BwVerifiedPayload *bw_payload_verify(const wchar_t *directory,
  * No candidate code or private instance is opened by this API. */
 HANDLE bw_payload_archive(BwVerifiedPayload *payload);
 int bw_payload_current(BwVerifiedPayload *payload);
+/* Internal candidate-owner checks against the captured selection. These alone
+ * prove neither archive membership nor permission to execute a caller's path. */
+int bw_payload_entry(BwVerifiedPayload *payload, HANDLE file, const wchar_t *path);
+int bw_payload_compatibility(BwVerifiedPayload *payload, HANDLE file);
 void bw_payload_release(BwVerifiedPayload *payload);
 #endif

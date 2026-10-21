@@ -34,6 +34,9 @@ struct bw_verified_payload {
     struct bw_namespace space;
     HANDLE files[INPUTS];
     BY_HANDLE_FILE_INFORMATION facts[INPUTS];
+    char version[24], architecture[16], compatibility[65], archive[65], pins[8][65];
+    const char *signers[8];
+    struct bw_payload_selection selection;
 };
 
 #ifdef BRANESPACE_PAYLOAD_TRACE
@@ -276,6 +279,18 @@ BwVerifiedPayload *bw_payload_verify(const wchar_t *directory, const struct bw_p
     if (!selection_ok(s)) return NULL;
     BwVerifiedPayload *p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*p));
     if (!p) return NULL;
+    /* Preserve the exact selection/policy across native trust calls and later
+     * candidate admission, independent of caller buffer lifetime or edits. */
+    memcpy(p->version, s->version, strlen(s->version)+1);
+    memcpy(p->architecture, s->architecture, strlen(s->architecture)+1);
+    memcpy(p->compatibility, s->compatibility_sha256, 65);
+    memcpy(p->archive, s->archive_sha256, 65);
+    for (size_t i = 0; i < s->signer_count; ++i) {
+        memcpy(p->pins[i], s->signer_sha256[i], 65); p->signers[i] = p->pins[i];
+    }
+    p->selection = (struct bw_payload_selection){p->version, p->architecture,
+        p->compatibility, p->archive, s->archive_bytes, p->signers, s->signer_count};
+    s = &p->selection;
     p->thread = GetCurrentThreadId(); p->space.app = INVALID_HANDLE_VALUE;
     for (unsigned i = 0; i < INPUTS; ++i) p->files[i] = INVALID_HANDLE_VALUE;
     wchar_t path[PATH_CAPACITY];
@@ -313,6 +328,24 @@ HANDLE bw_payload_archive(BwVerifiedPayload *p) {
     LARGE_INTEGER zero = {0};
     return bw_payload_current(p) && SetFilePointerEx(p->files[ARCHIVE], zero, NULL, FILE_BEGIN)
         ? p->files[ARCHIVE] : INVALID_HANDLE_VALUE;
+}
+
+/* These checks do not prove archive membership by themselves. The candidate
+ * owner calls them only on output from its own successful materialization. */
+int bw_payload_entry(BwVerifiedPayload *p, HANDLE file, const wchar_t *path) {
+    LARGE_INTEGER zero = {0};
+    return bw_payload_current(p) && path && bw_facts(file, 0) &&
+        bw_access_profile(file, &p->principals, 2, 0) == 2 &&
+        SetFilePointerEx(file, zero, NULL, FILE_BEGIN) &&
+        signed_by(file, path, &p->selection) && bw_payload_current(p);
+}
+
+int bw_payload_compatibility(BwVerifiedPayload *p, HANDLE file) {
+    BYTE raw[32]; char text[65];
+    if (!bw_payload_current(p) || !bw_facts(file, 0) ||
+        bw_access_profile(file, &p->principals, 2, 0) != 2 || !digest(file, raw)) return 0;
+    encoded(raw, text);
+    return !strcmp(text, p->compatibility) && bw_payload_current(p);
 }
 
 void bw_payload_release(BwVerifiedPayload *p) {

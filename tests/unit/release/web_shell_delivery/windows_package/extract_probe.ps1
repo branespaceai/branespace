@@ -10,6 +10,7 @@ $stage=Join-Path $env:ProgramFiles ('BranespaceExtractRnD-'+[Guid]::NewGuid().To
 $null=New-Item -ItemType Directory -Path $work,$stage
 $utf8=[Text.UTF8Encoding]::new($false)
 $checks=[Collections.Generic.List[string]]::new()
+$Selection=$Selection.Clone()
 function Seal([string]$path,[bool]$directory) {
     $acl=if ($directory) {[Security.AccessControl.DirectorySecurity]::new()} else {[Security.AccessControl.FileSecurity]::new()}
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)')
@@ -27,8 +28,14 @@ function Inputs($items,[switch]$InvalidArchive) {
             if ($item.ContainsKey('attributes')) {$entry.ExternalAttributes=$item.attributes}
             $output=$entry.Open()
             try {
-                $remaining=[long]$item.bytes
-                while ($remaining -gt 0) {$size=[int][Math]::Min($remaining,$buffer.Length);$output.Write($buffer,0,$size);$remaining-=$size}
+                if ($item.ContainsKey('file')) {
+                    $source=[IO.File]::OpenRead($item.file)
+                    try {$source.CopyTo($output,65536)} finally {$source.Dispose()}
+                } elseif ($item.ContainsKey('data')) {$output.Write($item.data,0,$item.data.Length)}
+                else {
+                    $remaining=[long]$item.bytes
+                    while ($remaining -gt 0) {$size=[int][Math]::Min($remaining,$buffer.Length);$output.Write($buffer,0,$size);$remaining-=$size}
+                }
             } finally {$output.Dispose()}
         }
     } finally {$archive.Dispose();$file.Dispose()}
@@ -46,12 +53,20 @@ function Inputs($items,[switch]$InvalidArchive) {
     Seal $catalog $false
     $script:chosen=$Selection.Clone();$script:chosen.ExpectedArchiveSha256=$doc.archive_sha256;$script:chosen.ExpectedArchiveBytes=$doc.archive_bytes
 }
-function Extract([string]$name,[int]$expected,[string]$destination,[string]$timeout='') {
+function StartExtract([string]$destination,[string]$mode,[bool]$interactive=$false) {
     $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$script:probe
     $start.Arguments='"{0}" {1} {2} {3} {4} {5} {6} "{7}"' -f $stage,$chosen.ExpectedVersion,$chosen.ExpectedArchitecture,$chosen.ExpectedCompatibilitySha256,$chosen.ExpectedArchiveSha256,$chosen.ExpectedArchiveBytes,$chosen.AllowedSignerSha256[0],$destination
-    if ($timeout) {$start.Arguments+=' '+$timeout}
+    if ($mode) {$start.Arguments+=' '+$mode}
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    $process=[Diagnostics.Process]::Start($start)
+    $start.RedirectStandardInput=$interactive
+    $prior=[Console]::InputEncoding
+    try {
+        [Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
+        return [Diagnostics.Process]::Start($start)
+    } finally {[Console]::InputEncoding=$prior}
+}
+function Extract([string]$name,[int]$expected,[string]$destination,[string]$mode='') {
+    $process=StartExtract $destination $mode
     try {
         $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(40000) -or -not $output.Wait(1000) -or -not $errors.Wait(1000)) {throw 'Extraction fixture deadline.'}
@@ -77,7 +92,7 @@ try {
     $build=Join-Path $work 'build.cmd'
     [IO.File]::WriteAllText($build,(@('@echo off',('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\payload.c" "{0}\application_files.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{0}\application_files.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) {throw 'Extraction compilation failed.'}
     Inputs @(@{name='small.txt';bytes=32},@{name='nested/data.bin';bytes=8388608},@{name='empty/';bytes=0},@{name=('powers'+[char]0x00b2+'.txt');bytes=16})
@@ -142,6 +157,85 @@ try {
     try {Extract 'reparse-ancestor-refused' 71 (Join-Path $link 'candidate')}
     finally {[IO.Directory]::Delete($link)}
     if ([IO.Directory]::Exists((Join-Path $destination 'candidate'))) {throw 'Reparse target changed.'}
+    # Inert PE files exercise native admission only, never runtime qualification.
+    $compatibility=$utf8.GetBytes("Disposable candidate compatibility bytes`n")
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try {$Selection.ExpectedCompatibilitySha256=[BitConverter]::ToString($hash.ComputeHash($compatibility)).Replace('-','').ToLowerInvariant()}
+    finally {$hash.Dispose()}
+    $signed=Join-Path $stage 'BranespaceInstaller.exe'
+    $candidateInputs=@(@{name='bin/Branespace.exe';file=$signed},@{name='bin/BranespaceService.exe';file=$signed},
+        @{name='runtime/python.exe';file=$signed},@{name='release/shell-compatibility.json';data=$compatibility})
+    Inputs $candidateInputs
+    $admitted=Join-Path $stage 'candidate-valid'
+    Extract 'candidate-signatures-and-selected-compatibility' 0 $admitted 'candidate'
+    Extract 'candidate-existing-output-not-readmitted' 75 $admitted 'candidate'
+    $heldPath=Join-Path $stage 'candidate-held'
+    $held=StartExtract $heldPath 'candidate-hold' $true
+    $errors=$held.StandardError.ReadToEndAsync()
+    try {
+        foreach ($expected in @('authenticated-payload','candidate-ready')) {
+            $line=$held.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(40000) -or $line.Result -cne $expected) {throw 'Candidate hold did not become ready.'}
+        }
+        foreach ($name in @('bin/Branespace.exe','bin/BranespaceService.exe','runtime/python.exe','release/shell-compatibility.json')) {
+            $path=Join-Path $heldPath $name
+            $blocked=$false
+            try {$stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read);$stream.Dispose()}
+            catch [IO.IOException] {$blocked=$true}
+            if (-not $blocked) {throw 'Candidate input was writable while admitted.'}
+            $blocked=$false
+            try {[IO.File]::Move($path,$path+'.moved')} catch [IO.IOException] {$blocked=$true}
+            if (-not $blocked) {throw 'Candidate input was replaceable while admitted.'}
+        }
+        $release=[Text.Encoding]::ASCII.GetBytes("release`n")
+        $held.StandardInput.BaseStream.Write($release,0,$release.Length);$held.StandardInput.BaseStream.Flush()
+        if (-not $held.WaitForExit(10000) -or -not $errors.Wait(1000) -or $held.ExitCode -ne 0) {throw 'Candidate release did not settle.'}
+        $stream=[IO.File]::Open((Join-Path $heldPath 'runtime/python.exe'),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $stream.Dispose()
+        $checks.Add('candidate-inputs-held-until-explicit-release')
+        Write-Host 'native-extraction-candidate-inputs-held-until-explicit-release'
+    } finally {
+        if (-not $held.HasExited) {$held.Kill();$null=$held.WaitForExit(5000)}
+        if ($errors.IsCompleted -and $errors.Result) {Write-Host $errors.Result}
+        $held.Dispose()
+    }
+    $wrong=$candidateInputs.Clone();$wrong[3]=@{name='release/shell-compatibility.json';data=$utf8.GetBytes('different')}
+    Inputs $wrong
+    Extract 'candidate-different-compatibility-refused' 75 (Join-Path $stage 'candidate-compatibility') 'candidate'
+    foreach ($index in @(0,1)) {
+        $wrong=$candidateInputs.Clone();$wrong[$index]=@{name=$candidateInputs[$index].name;file=$probe}
+        Inputs $wrong
+        Extract ('candidate-unsigned-entry-'+$index+'-refused') 75 (Join-Path $stage ('candidate-unsigned-'+$index)) 'candidate'
+    }
+    $wrong=$candidateInputs.Clone();$wrong[2]=@{name='runtime/python.exe';bytes=64}
+    Inputs $wrong
+    Extract 'candidate-nonexecutable-runtime-refused' 75 (Join-Path $stage 'candidate-runtime') 'candidate'
+    Inputs @($candidateInputs[0],$candidateInputs[2],$candidateInputs[3])
+    Extract 'candidate-missing-service-entry-refused' 75 (Join-Path $stage 'candidate-missing') 'candidate'
+    $foreign=$null;$trust=[Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
+    $trust.Open('ReadWrite')
+    try {
+        $foreign=New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=Foreign disposable '+[Guid]::NewGuid()) -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -HashAlgorithm SHA256
+        $trust.Add($foreign)
+        $foreignEntry=Join-Path $work 'foreign.exe';Copy-Item -LiteralPath $probe -Destination $foreignEntry
+        $null=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $foreignEntry -Certificate $foreign -HashAlgorithm SHA256
+        if ((Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $foreignEntry).Status -ne 'Valid') {throw 'Foreign fixture trust failed.'}
+        $wrong=$candidateInputs.Clone();$wrong[0]=@{name='bin/Branespace.exe';file=$foreignEntry}
+        Inputs $wrong
+        Extract 'candidate-trusted-but-unpinned-entry-refused' 75 (Join-Path $stage 'candidate-foreign') 'candidate'
+    } finally {
+        if ($null -ne $foreign) {$trust.Remove($foreign);Remove-Item -LiteralPath ('Cert:\CurrentUser\My\'+$foreign.Thumbprint) -Force;$foreign.Dispose()}
+        $trust.Close()
+    }
+    $fixture=Join-Path $work 'x86.cs';$x86=Join-Path $work 'x86.exe'
+    [IO.File]::WriteAllText($fixture,'public class Inert { public static int Main() { return 91; } }',$utf8)
+    $compiler=Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
+    & $compiler /nologo /target:exe /platform:x86 "/out:$x86" $fixture
+    if ($LASTEXITCODE -ne 0) {throw 'x86 fixture compilation failed.'}
+    $null=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $x86 -Certificate $Certificate -HashAlgorithm SHA256
+    $wrong=$candidateInputs.Clone();$wrong[0]=@{name='bin/Branespace.exe';file=$x86}
+    Inputs $wrong
+    Extract 'candidate-signed-wrong-architecture-refused' 75 (Join-Path $stage 'candidate-x86') 'candidate'
     Write-Host (([ordered]@{qualified=$false;payload_executed=$false;instance_opened=$false;passed=$true;checks=@($checks)})|ConvertTo-Json -Depth 4)
 } finally {
     if ([IO.Directory]::Exists($stage)) {Remove-Item -LiteralPath $stage -Recurse -Force}
