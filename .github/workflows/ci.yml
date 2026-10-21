@@ -104,7 +104,7 @@ jobs:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' }}
     name: Windows / native acquisition verification (unqualified)
     runs-on: windows-2025
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -119,11 +119,12 @@ jobs:
 
       - name: Verify signatures and exact payloads
         shell: powershell
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST: "1"
         # A non-exportable test key and trust exist only on this disposable
-        # hosted runner. No production identity, payload execution or Python.
+        # hosted runner. Includes strict native installer verification compilation;
+        # no production identity, payload execution or Python.
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
