@@ -63,21 +63,40 @@ static int name_for(const char *sid, const char *id, wchar_t name[CHANNEL_CAPACI
         L"\\\\.\\pipe\\Branespace.PackageOwner.%hs.%hs", sid, id));
 }
 
+/* The endpoint intentionally crosses high-to-medium integrity, but never allows
+ * a low-integrity process to write. This label changes no application-file ACL. */
+static int integrity_ok(PACL sacl) {
+    SYSTEM_MANDATORY_LABEL_ACE *ace = NULL;
+    BYTE medium[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(medium);
+    if (!sacl || !IsValidAcl(sacl) || sacl->AceCount != 1 ||
+        !GetAce(sacl, 0, (void **)&ace) || !ace ||
+        ace->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE || ace->Header.AceFlags ||
+        ace->Header.AceSize < offsetof(SYSTEM_MANDATORY_LABEL_ACE, SidStart) + 8 ||
+        ace->Mask != SYSTEM_MANDATORY_LABEL_NO_WRITE_UP) return 0;
+    PSID sid = &ace->SidStart;
+    return IsValidSid(sid) &&
+        GetLengthSid(sid) + offsetof(SYSTEM_MANDATORY_LABEL_ACE, SidStart) == ace->Header.AceSize &&
+        CreateWellKnownSid(WinMediumLabelSid, NULL, medium, &size) && EqualSid(sid, medium);
+}
+
 static int descriptor_ok(HANDLE pipe, PSID expected, const struct bw_principals *p) {
     PSECURITY_DESCRIPTOR descriptor = NULL;
     PSID owner = NULL;
-    PACL acl = NULL;
+    PACL acl = NULL, sacl = NULL;
     SECURITY_DESCRIPTOR_CONTROL control = 0;
     DWORD revision = 0;
     unsigned seen = 0;
     int result = 0;
     if (GetFileType(pipe) != FILE_TYPE_PIPE) { CHANNEL_TRACE("descriptor-type", GetLastError()); goto done; }
-    DWORD error = GetSecurityInfo(pipe, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-        &owner, NULL, &acl, NULL, &descriptor);
+    DWORD error = GetSecurityInfo(pipe, SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
+        &owner, NULL, &acl, &sacl, &descriptor);
     if (error != ERROR_SUCCESS) { CHANNEL_TRACE("descriptor-read", error); goto done; }
     if (!descriptor || !IsValidSecurityDescriptor(descriptor) || !owner || !IsValidSid(owner) ||
         (!EqualSid(owner, p->administrators) && !EqualSid(owner, p->system)) ||
         !acl || !IsValidAcl(acl) || acl->AclRevision != ACL_REVISION || acl->AceCount != 3 ||
+        !integrity_ok(sacl) ||
         !GetSecurityDescriptorControl(descriptor, &control, &revision) ||
         (control & (SE_DACL_PRESENT | SE_DACL_PROTECTED)) != (SE_DACL_PRESENT | SE_DACL_PROTECTED)) {
         CHANNEL_TRACE("descriptor-profile", 0); goto done;
@@ -167,7 +186,7 @@ BwOwnerChannel *bw_owner_listen(const char *owner_sid, const char *update_id) {
     if (!bw_principals(&p) || administrator(&p) != 1 || !(c = allocate(owner_sid)) ||
         EqualSid(c->owner, p.administrators) || EqualSid(c->owner, p.system) ||
         !name_for(owner_sid, update_id, name) ||
-        FAILED(StringCchPrintfW(sddl, 1024, L"O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x%x;;;%hs)",
+        FAILED(StringCchPrintfW(sddl, 1024, L"O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x%x;;;%hs)S:(ML;;NW;;;ME)",
             (unsigned)OWNER_ACCESS, owner_sid)) ||
         !ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, NULL)) goto fail;
     SECURITY_ATTRIBUTES attributes = {sizeof(attributes), descriptor, FALSE};

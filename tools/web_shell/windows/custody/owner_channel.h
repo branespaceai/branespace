@@ -6,8 +6,8 @@
 /* Temporary local installer/ordinary-owner transport.
  * Single caller, one phase at a time. It grants neither file
  * replacement nor instance authority; closed update requests remain mandatory.
- * The administrator owns the server object. The owner's client gets no
- * CREATE_PIPE_INSTANCE, WRITE_DAC or impersonation authority. */
+ * The administrator owns the medium-integrity server object. The client has no
+ * CREATE_PIPE_INSTANCE or WRITE_DAC access and confers identification only. */
 #define BW_OWNER_FRAME_LIMIT (512UL * 1024UL + 8192UL)
 typedef struct bw_owner_channel BwOwnerChannel;
 BwOwnerChannel *bw_owner_listen(const char *owner_sid, const char *update_id);

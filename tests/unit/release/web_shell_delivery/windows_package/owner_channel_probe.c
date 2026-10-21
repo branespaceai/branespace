@@ -74,15 +74,29 @@ static int client(const char *id, const char *scenario) {
     return sent ? 0 : 22;
 }
 
+static int lower_integrity(void) {
+    HANDLE token = NULL;
+    BYTE low[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(low);
+    if (!CreateWellKnownSid(WinLowLabelSid, NULL, low, &size) ||
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT | TOKEN_QUERY, &token)) return 0;
+    TOKEN_MANDATORY_LABEL label = {{low, SE_GROUP_INTEGRITY}};
+    int ok = SetTokenInformation(token, TokenIntegrityLevel, &label,
+        (DWORD)sizeof(label) + GetLengthSid(low));
+    CloseHandle(token);
+    return ok;
+}
+
 /* Raw misuse cannot get a successful channel from the product implementation. */
 static int raw_client(const char *sid, const char *id, const char *scenario) {
     wchar_t name[384];
     if (!name_for(sid, id, name)) return 30;
+    if (!strcmp(scenario, "low") && !lower_integrity()) return 38;
     DWORD flags = SECURITY_SQOS_PRESENT | SECURITY_EFFECTIVE_ONLY |
         (!strcmp(scenario, "impersonation") ? SECURITY_IMPERSONATION : SECURITY_IDENTIFICATION);
     HANDLE pipe = CreateFileW(name, READ_CONTROL | SYNCHRONIZE | FILE_READ_DATA | FILE_WRITE_DATA,
         0, NULL, OPEN_EXISTING, flags, NULL);
-    if (!strcmp(scenario, "foreign")) {
+    if (!strcmp(scenario, "foreign") || !strcmp(scenario, "low")) {
         if (pipe != INVALID_HANDLE_VALUE) { CloseHandle(pipe); return 31; }
         DWORD failure = GetLastError();
         if (failure != ERROR_ACCESS_DENIED) printf("foreign-open-failure %lu\n", failure);

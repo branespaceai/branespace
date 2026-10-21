@@ -109,12 +109,13 @@ try {
         $server = StartProbe 'server' $sid $id 'exchange'
         Ready $server
         Finished (StartProbe 'raw' $sid $id 'foreign' (1-$i))
+        Finished (StartProbe 'raw' $sid $id 'low' $i)
         $client = StartProbe 'client' $sid $id 'exchange' $i
         Finished $client
         Finished $server
     }
     Record 'two-ordinary-owners-exchange-maximum-frames-with-only-the-administrator'
-    Record 'foreign-account-access-and-duplicate-listeners-refused'
+    Record 'foreign-account-low-integrity-access-and-duplicate-listeners-refused'
     foreach ($scenario in @('silent','impersonation','elevated','partial','oversized','deadline')) {
         $id = [guid]::NewGuid().ToString()
         $sid = $accounts[0].Sid.Value
