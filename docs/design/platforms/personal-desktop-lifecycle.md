@@ -16708,3 +16708,33 @@ presentation checks; the broader storage/lifecycle lane is skipped for that
 selector. Push/ordinary Windows-storage checks retain their existing scope and
 include the discovery tests. The focused hosted execution is being checked
 separately from the local evidence above.
+
+
+### Native Windows update-discovery follow-up — R&D, 2026-10-21
+
+The focused hosted run passed at Core commit
+`f2886cc379c9ba8c67af102603bc4fd81dac0ba8`:
+[run 39577500399](https://github.com/branespaceai/branespace/actions/runs/39577500399).
+All **33 checks passed** in 22.237 seconds on Windows, including real local HTTPS,
+CLI checks without instance access, native pipe deadlines and desktop lifecycle
+presentation. The log is retained at
+`/private/tmp/branespace-update-discovery-windows-passed-39577500399.log`.
+
+Two earlier hosted failures exposed fixture/dependency assumptions rather than
+an application update attempt. A normal Git checkout is not a protected Windows
+application input; the fixture now copies only its two UI resources through the
+existing private-file routines. Its lifetime starts in module setup, so another
+suite's cleanup cannot remove it. The Windows job now installs the existing
+identity extra used by the packaged runtime. Update transport imports are lazy:
+an unconfigured source installation remains inspectable without those optional
+dependencies, and a configured check without them returns a closed failure.
+Absence of the optional distribution record is observed before the protected
+Windows reader; an existing record still receives the full custody checks.
+
+The failed runs and their logs remain available:
+[39575686800](https://github.com/branespaceai/branespace/actions/runs/39575686800)
+and [39576440935](https://github.com/branespaceai/branespace/actions/runs/39576440935).
+The final local focused invocation completed 44 checks with one native Windows
+skip; its strengthened optional-dependency CLI case passed separately. No broad
+suite, compatibility repin, application rebuild or release qualification was
+performed. The integration work listed above remains open.
