@@ -39,7 +39,7 @@ function StartProbe([string]$mode, [string]$sid, [string]$id, [string]$scenario,
     $start.EnvironmentVariables['SYSTEMROOT'] = [IO.Directory]::GetParent([Environment]::SystemDirectory).FullName
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
-    $start.RedirectStandardInput = ($mode -ceq 'access-server')
+    $start.RedirectStandardInput = ($mode -ceq 'access-server' -or $scenario -ceq 'silent')
     if ($account -ge 0) {
         $start.Domain = '.'; $start.UserName = $accounts[$account].Name
         $start.Password = $accounts[$account].Password; $start.LoadUserProfile = $true
@@ -149,8 +149,16 @@ try {
         $mode = if ($scenario -ceq 'deadline') {'client'} else {'raw'}
         $account = if ($scenario -ceq 'elevated') {-1} else {0}
         $client = StartProbe $mode $sid $id $scenario $account
-        Finished $client
-        Finished $server
+        if ($scenario -ceq 'silent') {
+            Ready $client
+            $server.Process.StandardInput.WriteLine('accept'); $server.Process.StandardInput.Flush()
+            Finished $server
+            $client.Process.StandardInput.WriteLine('release'); $client.Process.StandardInput.Flush()
+            Finished $client
+        } else {
+            Finished $client
+            Finished $server
+        }
         Record ('closed-channel-refuses-' + $scenario + '-without-replay')
     }
     $id = [guid]::NewGuid().ToString()

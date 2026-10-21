@@ -20,11 +20,22 @@ static int server(const char *sid, const char *id, const char *scenario) {
     BwOwnerChannel *duplicate = bw_owner_listen(sid, id);
     if (duplicate) { bw_owner_close(duplicate); bw_owner_close(channel); return 11; }
     ready();
-    int accepted = bw_owner_accept(channel, !strcmp(scenario, "silent") ? 250 : 5000);
+    /* Time the silent handshake only after the parent observes a connected
+     * client. Account creation/process startup is not a protocol deadline. */
+    int silent = !strcmp(scenario, "silent");
+    if (silent) {
+        char command[16];
+        if (!fgets(command, sizeof(command), stdin) || strcmp(command, "accept\n")) {
+            bw_owner_close(channel); return 18;
+        }
+    }
+    ULONGLONG started = GetTickCount64();
+    int accepted = bw_owner_accept(channel, silent ? 250 : 5000);
+    ULONGLONG elapsed = GetTickCount64() - started;
     if (!strcmp(scenario, "silent") || !strcmp(scenario, "impersonation") || !strcmp(scenario, "elevated")) {
         int again = bw_owner_accept(channel, 100);
         bw_owner_close(channel);
-        return !accepted && !again ? 0 : 12;
+        return !accepted && !again && (!silent || elapsed < 1500) ? 0 : 12;
     }
     if (!accepted) { bw_owner_close(channel); return 13; }
     if (!strcmp(scenario, "partial") || !strcmp(scenario, "oversized") || !strcmp(scenario, "empty")) {
@@ -103,8 +114,13 @@ static int raw_client(const char *sid, const char *id, const char *scenario) {
         if (failure != ERROR_ACCESS_DENIED) printf("foreign-open-failure %lu\n", failure);
         return failure == ERROR_ACCESS_DENIED ? 0 : 32;
     }
-    if (pipe == INVALID_HANDLE_VALUE) return 33;
-    if (!strcmp(scenario, "silent")) { sleep_ms(500); CloseHandle(pipe); return 0; }
+    if (pipe == INVALID_HANDLE_VALUE) { printf("raw-open-failure %lu\n", GetLastError()); return 33; }
+    if (!strcmp(scenario, "silent")) {
+        ready();
+        char command[16];
+        int released = fgets(command, sizeof(command), stdin) && !strcmp(command, "release\n");
+        CloseHandle(pipe); return released ? 0 : 39;
+    }
     BYTE hello = 0x41, ack = 0; DWORD count = 0;
     if (!WriteFile(pipe, &hello, 1, &count, NULL) || count != 1) { CloseHandle(pipe); return 34; }
     BOOL got = ReadFile(pipe, &ack, 1, &count, NULL);
