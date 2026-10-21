@@ -438,15 +438,15 @@ try {
     $oldInventory=@{}
     foreach ($file in Get-ChildItem -LiteralPath $shared -File -Recurse) { $oldInventory[$file.FullName.Substring($shared.Length+1)]=(Get-FileHash -LiteralPath $file.FullName).Hash }
     $preparations = switch ($Scope) {
-        'completion' {@('publish')}
+        'completion' {@('complete')}
         'inspection' {@('valid','disconnect','unreserved','stop')}
-        default {@('valid','disconnect','unreserved','stop','publish')}
+        default {@('valid','disconnect','unreserved','stop','complete')}
     }
     foreach ($scenario in $preparations) {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation-'+$scenario
         $materializations.Add($destination)
         $materializations.Add($shared+'.branespace-next.'+$id)
-        if ($scenario -ceq 'publish') {
+        if ($scenario -ceq 'complete') {
             $receipt=$shared+'.branespace-completed.'+$id
             $completionFiles.Add($receipt); $completionFiles.Add($receipt+'.files')
         }
@@ -461,9 +461,9 @@ try {
             Finished $server
             Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
         } else {
-            if ($scenario -in @('stop','publish')) {
-                Line $client $(if ($scenario -ceq 'publish') {'native-public-records-published-with-private-startup-still-held'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
-                Line $server $(if ($scenario -ceq 'publish') {'public-records-published-with-private-startup-held=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
+            if ($scenario -in @('stop','complete')) {
+                Line $client $(if ($scenario -ceq 'complete') {'native-stopped-private-update-completed-with-state-unchanged'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
+                Line $server $(if ($scenario -ceq 'complete') {'stopped-private-update-completed-and-task-settled=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
             } elseif ($scenario -ceq 'unreserved') {
                 Line $client 'native-preparation-unreserved-cancelled-with-private-data-unchanged' 60000
                 Line $server 'preparation-unreserved-stop-refused=1' 60000
@@ -477,22 +477,28 @@ try {
             $scheduler=New-Object -ComObject 'Schedule.Service'
             $scheduler.Connect(); $folder=$scheduler.GetFolder('\')
             $path=UpdateTaskPath $account.Sid.Value $id
-            $task=$folder.GetTask($path)
-            if ($task.State -eq 4 -or @($scheduler.GetRunningTasks(1) | Where-Object {$_.Path -ceq $path}).Count -ne 0 -or
-                $task.Definition.Actions.Count -ne 1 -or
-                $task.Definition.Actions.Item(1).Path -cne ($destination+'\bin\Branespace.exe') -or
-                $task.Definition.Actions.Item(1).Arguments -cne ('--branespace-package-update '+$id)) {
-                throw 'Unconfirmed disposable preparation task has unexpected live state or definition.'
+            if ($scenario -ceq 'complete') {
+                if (@($folder.GetTasks(1) | Where-Object {$_.Path -ceq $path}).Count -ne 0) {
+                    throw 'Confirmed completion did not remove its exact participant task.'
+                }
+            } else {
+                $task=$folder.GetTask($path)
+                if ($task.State -eq 4 -or @($scheduler.GetRunningTasks(1) | Where-Object {$_.Path -ceq $path}).Count -ne 0 -or
+                    $task.Definition.Actions.Count -ne 1 -or
+                    $task.Definition.Actions.Item(1).Path -cne ($destination+'\bin\Branespace.exe') -or
+                    $task.Definition.Actions.Item(1).Arguments -cne ('--branespace-package-update '+$id)) {
+                    throw 'Unconfirmed disposable preparation task has unexpected live state or definition.'
+                }
+                [ordered]@{request_id=$id;state=$task.State;xml=$task.Xml;security=$task.GetSecurityDescriptor(5)} |
+                    ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $work ('retained-preparation-task-'+$scenario+'.json'))
+                $folder.DeleteTask($path,0)
             }
-            [ordered]@{request_id=$id;state=$task.State;xml=$task.Xml;security=$task.GetSecurityDescriptor(5)} |
-                ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $work ('retained-preparation-task-'+$scenario+'.json'))
-            $folder.DeleteTask($path,0)
-            if ($scenario -in @('stop','publish')) {
+            if ($scenario -in @('stop','complete')) {
                 $marker = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
-                $retained = [IO.File]::ReadAllText($(if ($scenario -ceq 'publish') {$receipt} else {$marker}))
+                $retained = [IO.File]::ReadAllText($(if ($scenario -ceq 'complete') {$receipt} else {$marker}))
                 if ($retained -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) { throw 'Native stop hold changed.' }
                 [IO.File]::WriteAllText((Join-Path $work 'retained-stop-reservation.txt'),$retained)
-                if ($scenario -ceq 'publish') {
+                if ($scenario -ceq 'complete') {
                     $previous=$shared+'.branespace-previous.'+$id
                     $exchange=$shared+'.branespace-exchange.'+$id
                     $materializations.Add($previous); $materializations.Add($exchange)
@@ -519,7 +525,7 @@ try {
                         $entry.Process.Dispose(); $entry.Closed=$true
                     }
                     Copy-Item -LiteralPath ($receipt+'.files') -Destination (Join-Path $work 'retained-publication-journal.txt')
-                    Record 'authenticated-public-registration-publication-retains-private-startup-hold'
+                    Record 'authenticated-stopped-private-update-completion-and-native-task-settlement'
                 } else {
                     # Explicit teardown of this data-free stopped fixture only.
                     Remove-Item -LiteralPath $marker -Force

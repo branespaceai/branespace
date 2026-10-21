@@ -150,7 +150,7 @@ try:
                     for line in result.stderr.splitlines()
                     if re.fullmatch(rb"owner-channel [a-z-]+ native=[0-9]{1,10}", line)
                 )[:8]
-                assert result.returncode == (0 if scenario == "valid" else 75), (
+                assert result.returncode == (0 if scenario in {"valid", "complete"} else 75), (
                     scenario,
                     result.returncode,
                     channel_diagnostics,
@@ -161,7 +161,7 @@ try:
                     write_bytes(paths.state, before_state, replace=True)
                 if scenario == "changed":
                     write_bytes(paths.selection, original, replace=True)
-            if scenario == "publish":
+            if scenario == "complete":
                 from branespace.app.runtime.storage.selection import (
                     _binding_descriptor,
                     admitted_provider,
@@ -184,12 +184,11 @@ try:
             else:
                 assert hashlib.sha256(database.read_bytes()).hexdigest() == before_db
                 assert read_bindings(home) == before_bindings and read_maintenance(home) is None
-            if scenario == "publish":
+            if scenario == "complete":
                 from branespace.app.runtime.custody.registration_update import (
                     registration_update_pending,
                     require_no_registration_update,
                 )
-                from branespace.app.runtime.desktop.files import DesktopServiceError
                 from branespace.app.runtime.desktop.selection import load
 
                 replacement = replace(
@@ -203,18 +202,13 @@ try:
                     ),
                 )
                 assert load(paths) == replacement and replacement != selected
-                assert registration_update_pending(paths)
-                try:
-                    require_no_registration_update(paths)
-                except DesktopServiceError as error:
-                    assert str(error) == "update_incomplete"
-                else:
-                    raise AssertionError("Native file completion released private startup.")
+                assert not registration_update_pending(paths)
+                require_no_registration_update(paths)
                 agent.require_definition(replacement)
             else:
                 assert paths.selection.read_bytes() == original
             assert paths.state.read_bytes() == before_state
-            if scenario == "publish":
+            if scenario == "complete":
                 replacement_shared = SharedPackageRegistration.for_selection(paths, replacement)
                 assert replacement_shared is not None
                 assert replacement_shared._record("active") != before_public
@@ -234,8 +228,8 @@ try:
 
                 attempt = paths.directory.parent.parent / "package-updates" / command["id"]
                 assert read_json(attempt / "state.json")["phase"] == (
-                    "published"
-                    if scenario == "publish"
+                    "completed"
+                    if scenario == "complete"
                     else "stopped"
                     if scenario == "stop"
                     else "cancelled"
@@ -243,22 +237,39 @@ try:
                 assert read_json(attempt / "intent.json")["update_id"] == command["id"]
                 with (
                     locked(paths.directory / "runner.lock"),
-                    _acquire_installed_runtime_lock(home),
+                    _acquire_installed_runtime_lock(home) as runtime,
                     personal_storage_maintenance(home, require_existing=True),
                 ):
+                    from branespace.app.runtime.web_shell.processes import WebShellLaunchError
+
+                    runtime.require_windows(home)
+                    try:
+                        runtime.require_windows(home.parent)
+                        raise AssertionError("Foreign home borrowed runtime custody")
+                    except WebShellLaunchError:
+                        pass
+                    try:
+                        with _acquire_installed_runtime_lock(home):
+                            raise AssertionError("Retained runtime custody was not exclusive")
+                    except WebShellLaunchError:
+                        pass
+                try:
+                    runtime.require_windows(home)
+                    raise AssertionError("Closed Windows runtime custody was accepted")
+                except WebShellLaunchError:
                     pass
-                if scenario in {"stop", "publish"}:
+                if scenario in {"stop", "complete"}:
                     intent = read_json(attempt / "intent.json")
                     marker = app.parent / ("." + app.name + ".branespace-update-pending")
                     receipt = app.parent / (app.name + ".branespace-completed." + command["id"])
-                    assert (receipt if scenario == "publish" else marker).read_text() == (
+                    assert (receipt if scenario == "complete" else marker).read_text() == (
                         "branespace.windows_package_reservation.v1\n"
                         + command["id"]
                         + "\n"
                         + intent["selection_sha256"]
                         + "\n"
                     )
-                    if scenario == "publish":
+                    if scenario == "complete":
                         from branespace.app.runtime.custody.application import (
                             ApplicationCustodyError,
                             windows_update_completion,
@@ -279,8 +290,8 @@ try:
                             Path(str(receipt) + ".files").read_text().endswith("complete-files\n")
                         )
                     print(
-                        "native-public-records-published-with-private-startup-still-held"
-                        if scenario == "publish"
+                        "native-stopped-private-update-completed-with-state-unchanged"
+                        if scenario == "complete"
                         else "native-preparation-stop-retained-with-private-data-unchanged",
                         flush=True,
                     )

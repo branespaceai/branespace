@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.runtime.custody import receiver
-from branespace.app.runtime.custody.updates import InstanceUpdateObservation
+from branespace.app.runtime.custody.handoff import InstanceUpdateObservation
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,

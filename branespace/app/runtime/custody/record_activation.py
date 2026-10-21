@@ -37,8 +37,8 @@ from branespace.kernel.services.extensions.plugins.activation import (
     ACTIVATION_RECORD_SCHEMA_REQUIRED,
 )
 
+from .handoff import InstanceUpdateGroup
 from .registration_update import require_no_registration_update
-from .updates import InstanceUpdateGroup
 
 
 def complete_record_activation(*, home, plugin_source_roots, result, actor_id=None):

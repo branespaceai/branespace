@@ -31,7 +31,8 @@ static unsigned stages, publications, stage_releases, admissions;
 static int bad_admit, bad_select;
 static unsigned selections, completions;
 static int bad_completion, thawed, bad_thaw, bad_record;
-static unsigned thaws, record_publications;
+static unsigned thaws, record_publications, private_completions;
+static int bad_private_completion;
 static DWORD prepare_delay, budgets[2];
 static const char *scenario;
 
@@ -46,7 +47,8 @@ static void reset(const char *name) {
     stale = stale_on_stop = marker = guarded = bad_stage = bad_publish = 0; prepare_delay = 5;
     stages = publications = stage_releases = admissions = selections = completions = 0;
     bad_admit = bad_select = bad_completion = thawed = bad_thaw = bad_record = 0;
-    thaws = record_publications = 0;
+    thaws = record_publications = private_completions = 0;
+    bad_private_completion = 0;
     snapshot.count = 3;
     for (unsigned i = 0; i < 3; ++i) {
         struct bw_consumer *r = &snapshot.records[i];
@@ -82,6 +84,14 @@ int bw_owner_preparation_publish(BwOwnerPreparation *o, DWORD timeout) {
     ++record_publications; o->state = 2;
     if (bad_record == o->number) return 0;
     o->state = 8; return 1;
+}
+int bw_owner_preparation_complete(BwOwnerPreparation *o, DWORD timeout) {
+    check(thawed && o->state == 8 && record_publications == opens && !bad_record &&
+        timeout && timeout <= 120000 && guarded && !marker,
+        "private completion before every public publication or outside custody");
+    ++private_completions; o->state = 2;
+    if (bad_private_completion == o->number) return 0;
+    o->state = 4; return 1;
 }
 int bw_candidate_current(BwVerifiedCandidate *c) {
     check(c == &candidate, "foreign candidate"); return !stale;
@@ -296,6 +306,19 @@ int main(void) {
         bw_owner_group_release(g); check(releases == 2 && !marker, "unknown phase release");
     }
     puts("public-records-follow-file-completion-and-release-frozen-inventory-once");
+    for (int failure = 0; failure <= 2; ++failure) {
+        reset("private-completion"); g = prepared();
+        check(!bw_owner_group_complete(g) && bw_owner_group_stop(g) && bw_owner_group_publish(g) &&
+            bw_owner_group_admit(g) && bw_owner_group_select(g) && bw_owner_group_complete_files(g) &&
+            !bw_owner_group_complete(g) && bw_owner_group_publish_registrations(g), "completion order");
+        bad_private_completion = failure;
+        check(bw_owner_group_complete(g) == !failure &&
+            private_completions == (unsigned)(failure ? failure : 2), "completion result or skipped owner");
+        check(!bw_owner_group_complete(g) && !bw_owner_group_cancel(g) &&
+            !bw_owner_group_publish_registrations(g), "completed/uncertain phase replayed");
+        bw_owner_group_release(g); check(releases == 2 && !marker, "completion release");
+    }
+    puts("private-completion-follows-all-public-records-and-never-replays-uncertainty");
     reset("publication-uncertain"); g = prepared(); check(bw_owner_group_stop(g), "stop failed");
     bad_publish = 1;
     check(!bw_owner_group_publish(g) && !bw_owner_group_publish(g) && publications == 1 &&

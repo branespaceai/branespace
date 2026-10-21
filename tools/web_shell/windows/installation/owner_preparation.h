@@ -21,6 +21,7 @@ int bw_owner_preparation_stop(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_admit(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_select(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_publish(BwOwnerPreparation *owner, DWORD timeout_ms);
+int bw_owner_preparation_complete(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_cancel(BwOwnerPreparation *owner, DWORD timeout_ms);
 void bw_owner_preparation_release(BwOwnerPreparation *owner);
 
@@ -53,6 +54,9 @@ int bw_owner_group_complete_files(BwOwnerGroup *group);
 /* Release public inventory custody and ask each retained account for exact CAS.
  * Private journals still exclude startup; no task/instance is completed here. */
 int bw_owner_group_publish_registrations(BwOwnerGroup *group);
+/* Complete private registrations and settle/remove exact participant tasks.
+ * Unconfirmed completion is never replayed or converted to cancellation. */
+int bw_owner_group_complete(BwOwnerGroup *group);
 int bw_owner_group_cancel(BwOwnerGroup *group);
 int bw_owner_group_ready(BwOwnerGroup *group);
 void bw_owner_group_release(BwOwnerGroup *group);

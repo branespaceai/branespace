@@ -713,8 +713,8 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
         import fcntl
         import time
 
+        from branespace.app.runtime.custody.handoff import InstanceUpdateGroup
         from branespace.app.runtime.custody.receiver import receive_native_update_custody
-        from branespace.app.runtime.custody.updates import InstanceUpdateGroup
         from branespace.app.services.backups.personal import (
             create_personal_backup_under_maintenance,
         )

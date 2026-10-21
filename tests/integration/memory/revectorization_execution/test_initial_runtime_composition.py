@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.main.storage import invocation_storage_arguments
-from branespace.app.runtime.custody.updates import InstanceUpdateGroup
+from branespace.app.runtime.custody.handoff import InstanceUpdateGroup
 from branespace.app.runtime.storage.selection import (
     SelectedCoreStorage,
     initialize_selected_core,

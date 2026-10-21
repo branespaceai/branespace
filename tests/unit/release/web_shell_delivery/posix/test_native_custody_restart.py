@@ -535,7 +535,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
             ApplicationUpdateIntent,
             NativeApplicationGuard,
         )
-        from branespace.app.runtime.custody.updates import InstanceUpdateGroup
+        from branespace.app.runtime.custody.handoff import InstanceUpdateGroup
         from branespace.app.runtime.desktop import bundles
 
         self.complete_application()

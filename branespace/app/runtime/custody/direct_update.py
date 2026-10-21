@@ -57,6 +57,7 @@ from branespace.bootstrap.storage.runtime import (
 )
 
 from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard, _canonical
+from .handoff import InstanceUpdateGroup
 from .receiver import inspect_native_update_custody, receive_native_update_custody
 from .registration_update import (
     RegistrationUpdatePlan,
@@ -76,7 +77,7 @@ from .storage import (
     admit_selected_core_update,
     inspect_selected_core_update,
 )
-from .updates import InstanceUpdateGroup, PackagePreparationCustody
+from .updates import PackagePreparationCustody
 
 
 class DirectUpdateIncomplete(DesktopServiceError):

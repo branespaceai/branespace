@@ -371,14 +371,14 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
     if (!preparation_read(output, response, &received) || received != size ||
         memcmp(response, expected, size) || WaitForSingleObject(initial_writer, 5000) != WAIT_OBJECT_0 ||
         !initial->complete || !bw_owner_send(channel, expected, size, 5000)) return 0;
-    int state = 0; /* inspected, prepared, stopping, stopped, admitted, selected, cancelled, published */
+    int state = 0; /* inspected, prepared, stopping, stopped, admitted, selected, cancelled, published, completed */
     static const struct transition {
         int before, after;
         const char *command, *reply;
     } transitions[] = {
         {0, 1, "prepare", "ready"}, {1, 2, "stop", "stopped"},
         {3, 4, "admit", "admitted"}, {4, 5, "select", "selected"},
-        {5, 7, "publish", "published"},
+        {5, 7, "publish", "published"}, {7, 8, "complete", "completed"},
         {0, 6, "cancel", "cancelled"}, {1, 6, "cancel", "cancelled"}
     };
     for (;;) {
@@ -393,7 +393,7 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
         }
         if (!transition) return 0;
         state = transition->after; /* No next request is read before the exact reply. */
-        int stop = state == 2, cancel = state == 6;
+        int stop = state == 2, terminal = state == 6 || state == 8;
         if (!preparation_write(input, command, received)) return 0;
         size = preparation_reply(expected, transition->reply, digest);
         if (!preparation_read(output, response, &received) || received != size ||
@@ -409,7 +409,7 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
             installed->app = INVALID_HANDLE_VALUE;
             state = 3;
         }
-        if (cancel) {
+        if (terminal) {
             DWORD exit_code = 1;
             /* Child acknowledgement alone is insufficient: its private contexts
              * and process must settle before the native terminal reply. */
@@ -417,7 +417,7 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
                 !GetExitCodeProcess(process, &exit_code) || exit_code) return 0;
         }
         if (!bw_owner_send(channel, expected, size, 5000)) return 0;
-        if (cancel) return 1;
+        if (terminal) return 1;
     }
 }
 

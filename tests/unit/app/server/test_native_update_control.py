@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.app.runtime.custody.updates import InstanceUpdateGroup
+from branespace.app.runtime.custody.handoff import InstanceUpdateGroup
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
     WebShellUpdateRequest,
@@ -383,7 +383,7 @@ class InstanceUpdateCoordinationTests(unittest.TestCase):
         self.fail_cancel = set()
         self.enterContext(
             patch(
-                "branespace.app.runtime.custody.updates.request_installed_runtime_control",
+                "branespace.app.runtime.custody.handoff.request_installed_runtime_control",
                 side_effect=self.control,
             )
         )
@@ -471,7 +471,7 @@ class InstanceUpdateCoordinationTests(unittest.TestCase):
             return original(home, request, **kwargs)
 
         with patch(
-            "branespace.app.runtime.custody.updates.request_installed_runtime_control",
+            "branespace.app.runtime.custody.handoff.request_installed_runtime_control",
             side_effect=missing,
         ):
             self.assertEqual(self.group.prepare(), "postponed")
@@ -589,7 +589,7 @@ class InstanceUpdateCoordinationTests(unittest.TestCase):
             return original(home, request, **kwargs)
 
         with patch(
-            "branespace.app.runtime.custody.updates.request_installed_runtime_control",
+            "branespace.app.runtime.custody.handoff.request_installed_runtime_control",
             side_effect=not_received,
         ):
             self.assertEqual(self.group.prepare(timeout_seconds=0.08), "postponed")

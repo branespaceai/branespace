@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from uuid import UUID
 
@@ -301,8 +302,9 @@ def publish_package_registration_update(
     )
 
 
-def publish_windows_package_registration_update(snapshot, plan, *, custody, request):
-    """Publish this account's exact records only after native file completion."""
+@contextmanager
+def _windows_registration_completion(snapshot, plan, request):
+    """Bind the account's original inventory to the exact native completion."""
     from .application import windows_update_completion
     from .application_guard import windows_package_request
 
@@ -328,7 +330,82 @@ def publish_windows_package_registration_update(snapshot, plan, *, custody, requ
     if not expected or sorted(records) != sorted(expected):
         raise DesktopServiceError("registration_changed")
     with windows_update_completion(application, plan.update_id, digest) as require_completed:
+        yield require_completed
+
+
+def publish_windows_package_registration_update(snapshot, plan, *, custody, request):
+    """Publish this account's exact records only after native file completion."""
+    with _windows_registration_completion(snapshot, plan, request) as require_completed:
         return _publish_package_registration_update(snapshot, plan, custody, require_completed)
+
+
+def complete_windows_stopped_registration_update(
+    snapshot, plan, *, custody, runtime_custody, request
+):
+    """Finish a previously stopped Windows instance under its retained locks.
+
+    Public publication is read back, never repeated. A running instance requires
+    the separate listener-preserving restart path; this cannot mark it finished.
+    """
+    from branespace.app.runtime.desktop.runner import read_state
+    from branespace.app.runtime.desktop.windows import WindowsUserTask
+    from branespace.app.runtime.web_shell.installed_endpoints import InstalledRuntimeCustody
+
+    if (
+        type(plan) is not RegistrationUpdatePlan
+        or plan.was_running
+        or type(runtime_custody) is not InstalledRuntimeCustody
+    ):
+        raise DesktopServiceError("invalid_update_registration")
+    home, evidence = plan.after.spec.app_home, plan.evidence()
+    with _windows_registration_completion(snapshot, plan, request) as require_completed:
+        consumer = next(
+            (item for item in snapshot._current_consumers if item.paths.home == home), None
+        )
+        original = next((item for item in snapshot.consumers if item.paths.home == home), None)
+        if (
+            consumer is None
+            or original is None
+            or consumer.selection != plan.after
+            or original.selection != plan.before
+            or consumer.paths.platform != "win32"
+        ):
+            raise DesktopServiceError("registration_changed")
+        paths = consumer.paths
+        runtime_custody.require_windows(home)
+        require_storage_maintenance(custody, home)
+        current, state = _read(paths), read_state(paths)
+        if (
+            current is None
+            or current["phase"] not in ("selected", "completed")
+            or {key: current[key] for key in evidence} != evidence
+            or state["state"] not in ("stopped", "needs_attention")
+            or capture_settled_binding(home) != plan.storage_after
+            or select_core_storage(home).binding != plan.storage_after
+        ):
+            raise DesktopServiceError("update_registration_changed")
+        WindowsUserTask(paths).require_retirement_ready(plan.after)
+        shared = SharedPackageRegistration.for_selection(paths, plan.after)
+        if shared is None:
+            raise DesktopServiceError("invalid_update_registration")
+        shared.require_active()
+        require_completed()
+        snapshot.require_current()
+        runtime_custody.require_windows(home)
+        require_storage_maintenance(custody, home)
+        if (
+            _read(paths) != current
+            or read_state(paths) != state
+            or capture_settled_binding(home) != plan.storage_after
+        ):
+            raise DesktopServiceError("update_registration_changed")
+        completed = {**evidence, "phase": "completed"}
+        if current != completed:
+            write_bytes(paths.directory / _FILENAME, json_bytes(completed), replace=True)
+        if _read(paths) != completed:
+            raise DesktopServiceError("update_registration_changed")
+        require_completed()
+        return "completed"
 
 
 def _publish_package_registration_update(snapshot, plan, custody, require_completed, vault=None):

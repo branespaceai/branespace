@@ -477,7 +477,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
     def test_changed_staging_after_preparation_cancels_the_real_hold(self):
         from uuid import uuid4
 
-        from branespace.app.runtime.custody.updates import InstanceUpdateGroup
+        from branespace.app.runtime.custody.handoff import InstanceUpdateGroup
         from branespace.app.runtime.web_shell.control import (
             WebShellUpdateRequest,
             request_installed_runtime_control,

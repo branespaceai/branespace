@@ -46,6 +46,7 @@ from branespace.bootstrap.storage.runtime import (
 
 from . import direct_update as update
 from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard
+from .handoff import InstanceUpdateObservation
 from .receiver import (
     receive_native_update_custody,
     recover_native_update_custody,
@@ -65,7 +66,6 @@ from .storage import (
     inspect_selected_core_update_under_maintenance,
     resume_selected_core_update,
 )
-from .updates import InstanceUpdateObservation
 
 
 @dataclass(frozen=True, slots=True)

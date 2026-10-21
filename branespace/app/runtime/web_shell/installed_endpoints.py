@@ -94,6 +94,8 @@ class InstalledRuntimeCustody(ExitStack):
     def __init__(self):
         super().__init__()
         self._native_descriptor = None
+        self._windows_directory = None
+        self._windows_home = None
         self._native_owner = (os.getpid(), threading.get_ident())
 
     def duplicate_native_handle(self) -> int:
@@ -104,7 +106,20 @@ class InstalledRuntimeCustody(ExitStack):
             raise WebShellLaunchError("Installed runtime custody is unavailable.")
         return os.dup(self._native_descriptor)
 
+    def require_windows(self, home: Path) -> None:
+        """Validate this live Windows lock owner without unlocking or reopening it."""
+        if (
+            os.name != "nt"
+            or self._windows_directory is None
+            or self._windows_home != home
+            or self._native_owner != (os.getpid(), threading.get_ident())
+        ):
+            raise WebShellLaunchError("Installed runtime custody is unavailable.")
+        self._windows_directory.require()
+
     def __exit__(self, *arguments):
+        self._windows_directory = None
+        self._windows_home = None
         self._native_descriptor = None
         return super().__exit__(*arguments)
 
@@ -164,10 +179,10 @@ def _acquire_installed_runtime_lock(home: Path) -> ExitStack:
             locked_directory,
         )
 
-        with ExitStack() as custody:
+        with InstalledRuntimeCustody() as custody:
             try:
                 app_home = ensure_home(home)
-                custody.enter_context(
+                directory = custody.enter_context(
                     locked_directory(
                         app_home / "config",
                         filename=WEB_SHELL_RUNTIME_LOCK_FILENAME,
@@ -183,7 +198,10 @@ def _acquire_installed_runtime_lock(home: Path) -> ExitStack:
                 raise WebShellLaunchError(
                     "installed Web Shell runtime lock is unavailable."
                 ) from exc
-            return custody.pop_all()
+            retained = custody.pop_all()
+            retained._windows_directory = directory
+            retained._windows_home = app_home
+            return retained
     if os.name != "posix":
         raise WebShellLaunchError("installed Web Shell runtime locking is unsupported.")
     try:

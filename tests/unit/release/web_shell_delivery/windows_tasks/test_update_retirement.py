@@ -19,7 +19,7 @@ from uuid import uuid4
 
 import branespace
 from branespace.app.runtime.custody import application, handoff
-from branespace.app.runtime.custody.updates import InstanceUpdateObservation
+from branespace.app.runtime.custody.handoff import InstanceUpdateObservation
 from branespace.app.runtime.web_shell import control
 from branespace.app.runtime.web_shell.installed_endpoints import (
     _acquire_installed_runtime_lock,

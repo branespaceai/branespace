@@ -8,7 +8,7 @@
 #error All-account update coordination belongs only to the native installer.
 #endif
 
-enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, SELECTING, SELECTED, COMPLETING_FILES, FILES_COMPLETED, PUBLISHING_REGISTRATIONS, REGISTRATIONS_PUBLISHED, CANCELLING, CANCELLED };
+enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, SELECTING, SELECTED, COMPLETING_FILES, FILES_COMPLETED, PUBLISHING_REGISTRATIONS, REGISTRATIONS_PUBLISHED, COMPLETING_PRIVATE, COMPLETED, CANCELLING, CANCELLED };
 struct bw_owner_group {
     BwConsumerSnapshot *inventory;
     BwVerifiedCandidate *candidate;
@@ -190,5 +190,17 @@ int bw_owner_group_publish_registrations(BwOwnerGroup *g) {
         if (!bw_owner_preparation_publish(g->owners[i], remaining(until))) return 0;
     if (!bw_consumers_thawed(g->inventory) || !bw_candidate_current(g->candidate)) return 0;
     g->phase = REGISTRATIONS_PUBLISHED;
+    return 1;
+}
+
+int bw_owner_group_complete(BwOwnerGroup *g) {
+    if (!g || g->thread != GetCurrentThreadId() || g->phase != REGISTRATIONS_PUBLISHED ||
+        !bw_consumers_thawed(g->inventory) || !bw_candidate_current(g->candidate)) return 0;
+    g->phase = COMPLETING_PRIVATE;
+    ULONGLONG until = GetTickCount64() + 120000;
+    for (size_t i = 0; i < g->count; ++i)
+        if (!bw_owner_preparation_complete(g->owners[i], remaining(until))) return 0;
+    if (!bw_consumers_thawed(g->inventory) || !bw_candidate_current(g->candidate)) return 0;
+    g->phase = COMPLETED;
     return 1;
 }

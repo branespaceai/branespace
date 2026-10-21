@@ -29,8 +29,8 @@ from branespace.bootstrap.storage.runtime import (
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
+from .handoff import InstanceUpdateGroup
 from .registration_update import require_no_registration_update
-from .updates import InstanceUpdateGroup
 
 
 @dataclass(frozen=True)

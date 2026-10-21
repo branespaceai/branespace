@@ -179,7 +179,7 @@ static int preflight(int argc, wchar_t **argv) {
         } else {
             BwOwnerGroup *group = bw_owner_group_open(snapshot, candidate, id);
             int ready = group && bw_owner_group_prepare(group);
-            if (!wcscmp(argv[12], L"stop") || !wcscmp(argv[12], L"publish")) {
+            if (!wcscmp(argv[12], L"stop") || !wcscmp(argv[12], L"complete")) {
                 int before_access = ready ? directory_move_access(argv[2]) : -2;
                 int excluded_before_stop = before_access == 0;
                 int stopped = excluded_before_stop && bw_owner_group_stop(group);
@@ -189,7 +189,7 @@ static int preflight(int argc, wchar_t **argv) {
                     !bw_owner_group_stop(group) && !bw_owner_group_cancel(group);
                 fprintf(stderr, "stopped-directory-custody before_access=%d after_access=%d\n",
                     before_access, after_access);
-                if (!wcscmp(argv[12], L"publish")) {
+                if (!wcscmp(argv[12], L"complete")) {
                     verified = observed_update_phase("publish", verified && bw_owner_group_publish(group) &&
                         !bw_owner_group_publish(group) && !bw_owner_group_ready(group) &&
                         !bw_owner_group_cancel(group) && bw_candidate_current(candidate));
@@ -201,11 +201,13 @@ static int preflight(int argc, wchar_t **argv) {
                         !bw_owner_group_complete_files(group));
                     verified = observed_update_phase("public-records", verified && bw_owner_group_publish_registrations(group) &&
                         !bw_owner_group_publish_registrations(group));
+                    verified = observed_update_phase("private-completion", verified && bw_owner_group_complete(group) &&
+                        !bw_owner_group_complete(group));
                 }
-                /* Deliberate loss after public records and before private completion.
-                 * Private journals must still fence starts. */
+                /* Stop mode deliberately loses contact and retains private journals.
+                 * Complete mode settles the account before releasing the group. */
                 bw_owner_group_release(group);
-                printf("%s=%d\n", !wcscmp(argv[12], L"publish") ? "public-records-published-with-private-startup-held" :
+                printf("%s=%d\n", !wcscmp(argv[12], L"complete") ? "stopped-private-update-completed-and-task-settled" :
                     "preparation-stopped-and-reservation-retained", verified);
                 code = verified ? 0 : 4;
             } else if (!wcscmp(argv[12], L"disconnect")) {

@@ -20,7 +20,7 @@ from uuid import uuid4
 
 import branespace
 from branespace.app.runtime.custody import handoff
-from branespace.app.runtime.custody.updates import InstanceUpdateObservation
+from branespace.app.runtime.custody.handoff import InstanceUpdateObservation
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
     WebShellUpdateRequest,

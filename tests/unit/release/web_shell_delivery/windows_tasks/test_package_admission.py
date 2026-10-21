@@ -6,12 +6,20 @@ substituted here; the separate native rehearsal exercises those OS boundaries.
 
 import sys
 import unittest
+from contextlib import nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.custody import storage, updates
+from branespace.app.runtime.custody import registration_update, storage, updates
 from branespace.app.runtime.desktop import windows
-from branespace.app.runtime.desktop.files import DesktopServiceError, is_locked, read_json
+from branespace.app.runtime.desktop.files import (
+    DesktopServiceError,
+    is_locked,
+    json_bytes,
+    read_json,
+    write_bytes,
+)
 from branespace.app.runtime.storage import maintenance as storage_maintenance
 from branespace.app.runtime.storage import selection
 from branespace.bootstrap.storage.maintenance import capture_settled_binding, read_maintenance
@@ -190,6 +198,131 @@ class PackageAdmissionTests(unittest.TestCase):
         owner.close()
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "publishing")
         self.assertEqual(capture_settled_binding(self.paths.home), self.after)
+
+    def published(self):
+        owner = self.stopped()
+        owner.admit()
+        with (
+            patch.object(registration_update, "publish_registration_update"),
+            patch.object(registration_update, "publish_windows_package_registration_update"),
+        ):
+            owner.select()
+            owner.publish()
+        return owner
+
+    def test_completion_is_one_attempt_and_releases_custody_only_when_participant_closes(self):
+        owner = self.published()
+        with patch.object(
+            registration_update, "complete_windows_stopped_registration_update"
+        ) as finish:
+            self.assertEqual(owner.complete(), "completed")
+            finish.assert_called_once_with(
+                self.snapshot,
+                self.plan,
+                custody=owner.preparation.storage[self.paths.home],
+                runtime_custody=owner.preparation.runtimes[self.paths.home],
+                request=b"fixture-request",
+            )
+            self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
+            for command in (owner.complete, owner.publish, owner.cancel):
+                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                    command()
+        owner.close()
+        self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "completed")
+
+    def test_uncertain_completion_is_not_repeated_or_cancelled(self):
+        owner = self.published()
+        with patch.object(
+            registration_update,
+            "complete_windows_stopped_registration_update",
+            side_effect=OSError("fixture lost private completion reply"),
+        ) as finish:
+            with self.assertRaisesRegex(OSError, "lost private completion"):
+                owner.complete()
+            for command in (owner.complete, owner.cancel):
+                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                    command()
+            self.assertEqual(finish.call_count, 1)
+        owner.close()
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "completing")
+
+    def test_running_plan_cannot_be_finished_as_a_stopped_instance(self):
+        owner = self.published()
+        owner.preparation.plans = (replace(self.plan, was_running=True),)
+        with patch.object(
+            registration_update, "complete_windows_stopped_registration_update"
+        ) as finish:
+            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                owner.complete()
+            finish.assert_not_called()
+        self.assertEqual(owner.state, "published")
+
+    def completion_fixture(self):
+        owner = self.published()
+        native_paths = SimpleNamespace(
+            platform="win32",
+            home=self.paths.home,
+            directory=self.paths.directory,
+            state=self.paths.state,
+        )
+        self.snapshot.consumers = (SimpleNamespace(paths=native_paths, selection=self.plan.before),)
+        self.snapshot._current_consumers = (
+            SimpleNamespace(paths=native_paths, selection=self.plan.after),
+        )
+        journal = native_paths.directory / "registration-update.json"
+        write_bytes(journal, json_bytes({**self.plan.evidence(), "phase": "selected"}))
+        proof = self.enterContext(
+            patch.object(
+                registration_update,
+                "_windows_registration_completion",
+                side_effect=lambda *args: nullcontext(lambda: None),
+            )
+        )
+        shared = self.enterContext(
+            patch.object(registration_update.SharedPackageRegistration, "for_selection")
+        )
+        self.enterContext(
+            patch.object(type(owner.preparation.runtimes[self.paths.home]), "require_windows")
+        )
+
+        def complete(plan=None):
+            return registration_update.complete_windows_stopped_registration_update(
+                self.snapshot,
+                self.plan if plan is None else plan,
+                custody=owner.preparation.storage[self.paths.home],
+                runtime_custody=owner.preparation.runtimes[self.paths.home],
+                request=b"fixture-request",
+            )
+
+        return complete, journal, shared.return_value, proof
+
+    def test_private_completion_reads_back_exact_public_record_and_preserves_stopped_state(self):
+        complete, journal, shared, _ = self.completion_fixture()
+        before = self.paths.state.read_bytes() if self.paths.state.exists() else None
+        self.assertEqual(complete(), "completed")
+        self.assertEqual(read_json(journal), {**self.plan.evidence(), "phase": "completed"})
+        with patch.object(registration_update, "write_bytes") as write:
+            self.assertEqual(complete(), "completed")
+            write.assert_not_called()
+        self.assertEqual(shared.require_active.call_count, 2)
+        shared.publish_replacement.assert_not_called()
+        self.assertEqual(
+            self.paths.state.read_bytes() if self.paths.state.exists() else None, before
+        )
+
+    def test_missing_publication_or_foreign_private_journal_keeps_startup_hold(self):
+        complete, journal, shared, _ = self.completion_fixture()
+        shared.require_active.side_effect = DesktopServiceError("package_registration_incomplete")
+        with self.assertRaisesRegex(DesktopServiceError, "package_registration_incomplete"):
+            complete()
+        self.assertEqual(read_json(journal)["phase"], "selected")
+        shared.require_active.side_effect = None
+        foreign = {**self.plan.evidence(), "phase": "selected", "after_sha256": "f" * 64}
+        write_bytes(journal, json_bytes(foreign), replace=True)
+        with self.assertRaisesRegex(DesktopServiceError, "update_registration_changed"):
+            complete()
+        self.assertEqual(read_json(journal), foreign)
 
     def test_selection_refuses_inventory_drift_before_publication(self):
         owner = self.stopped()

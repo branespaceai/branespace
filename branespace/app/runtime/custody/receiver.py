@@ -34,7 +34,7 @@ from branespace.app.runtime.web_shell.control import (
 )
 from branespace.bootstrap.storage.runtime import borrow_native_storage_maintenance
 
-from .updates import InstanceUpdateObservation
+from .handoff import InstanceUpdateObservation
 
 
 class NativeUpdateCustody:

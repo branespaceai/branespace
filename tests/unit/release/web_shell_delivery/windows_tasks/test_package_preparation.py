@@ -290,6 +290,35 @@ class PackagePreparationTests(unittest.TestCase):
         self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
         self.assert_released()
 
+    def test_protocol_completion_reply_follows_private_custody_and_snapshot_exit(self):
+        for fail_exit in (False, True):
+            self.update = str(uuid4())
+            self.plan = replace(self.plan, update_id=self.update)
+            with (
+                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
+                patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+                patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
+                patch(
+                    "branespace.app.runtime.custody.registration_update.publish_registration_update"
+                ),
+                patch(
+                    "branespace.app.runtime.custody.registration_update.publish_windows_package_registration_update"
+                ),
+                patch(
+                    "branespace.app.runtime.custody.registration_update.complete_windows_stopped_registration_update"
+                ),
+            ):
+                result, replies, observed, attempt = self.protocol(
+                    ["prepare", "stop", "admit", "select", "publish", "complete"],
+                    snapshot_exit_error=fail_exit,
+                )
+            self.assertEqual(result, int(fail_exit))
+            self.assertEqual(replies[-1], "unavailable" if fail_exit else "completed")
+            if not fail_exit:
+                self.assertEqual(observed[-1], (b"completed", False, False))
+            self.assertEqual(read_json(attempt / "state.json")["phase"], "completed")
+            self.assert_released()
+
     def test_protocol_lost_peer_cancels_pre_stop_custody_without_claiming_confirmation(self):
         result, responses, _observations, attempt = self.protocol(["prepare"])
         self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
@@ -353,7 +382,7 @@ class PackagePreparationTests(unittest.TestCase):
         participant.group = MagicMock()
         participant.group.stop.return_value = "stopped"
         participant.group.observations = (
-            updates.InstanceUpdateObservation(
+            handoff.InstanceUpdateObservation(
                 self.paths.home, str(uuid4()), self.update, "c" * 64, "stopped"
             ),
         )
