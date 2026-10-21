@@ -84,7 +84,9 @@ static int raw_client(const char *sid, const char *id, const char *scenario) {
         0, NULL, OPEN_EXISTING, flags, NULL);
     if (!strcmp(scenario, "foreign")) {
         if (pipe != INVALID_HANDLE_VALUE) { CloseHandle(pipe); return 31; }
-        return GetLastError() == ERROR_ACCESS_DENIED ? 0 : 32;
+        DWORD failure = GetLastError();
+        if (failure != ERROR_ACCESS_DENIED) printf("foreign-open-failure %lu\n", failure);
+        return failure == ERROR_ACCESS_DENIED ? 0 : 32;
     }
     if (pipe == INVALID_HANDLE_VALUE) return 33;
     if (!strcmp(scenario, "silent")) { sleep_ms(500); CloseHandle(pipe); return 0; }

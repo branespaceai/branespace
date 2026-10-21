@@ -97,10 +97,15 @@ try {
         Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account
         $accounts += @{Name=$name; Sid=$account.SID; Password=$password}
     }
+    # Profile creation is OS account setup, not time in an established channel.
+    # Finish it for both accounts before beginning either five-second exchange.
+    for ($i=0; $i -lt 2; $i++) {
+        Finished (StartProbe 'cannot-listen' $accounts[$i].Sid.Value ([guid]::NewGuid().ToString()) 'ordinary' $i)
+    }
+    Record 'ordinary-owner-profiles-ready-with-no-listener-authority'
     for ($i=0; $i -lt 2; $i++) {
         $id = [guid]::NewGuid().ToString()
         $sid = $accounts[$i].Sid.Value
-        Finished (StartProbe 'cannot-listen' $sid $id 'ordinary' $i)
         $server = StartProbe 'server' $sid $id 'exchange'
         Ready $server
         Finished (StartProbe 'raw' $sid $id 'foreign' (1-$i))
@@ -141,6 +146,8 @@ try {
         if (-not $child.Closed) {
             if (-not $child.Process.HasExited) { $child.Process.Kill(); $null=$child.Process.WaitForExit(5000) }
             if ($child.Errors.Wait(2000)) { Write-Host $child.Errors.Result }
+            Write-Host ('unfinished-fixture role={0} exit={1}' -f $child.Role,$child.Process.ExitCode)
+            Write-Host $child.Process.StandardOutput.ReadToEnd()
             $child.Process.Dispose()
         }
     }
