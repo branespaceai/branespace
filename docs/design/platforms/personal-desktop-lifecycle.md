@@ -18131,3 +18131,65 @@ replacement, selected-storage admission, registration/restart, completion/repair
 and the complete PowerShell/Chocolatey update rehearsal remain unfinished.
 No exhaustive suite, release artifact, dependent repin, qualification or public
 publication ran. The main development checkout and instance were not changed.
+
+
+### Windows all-account preparation and stop — R&D, 2026-10-21
+
+Source `db7e484b0b3827bea8254c423d0c7e9a64f7b83c` adds the native installer
+coordinator over the existing private account participants. It validates the
+complete frozen inventory before launch, groups registrations by account, prepares
+every account and verifies their common candidate/inventory binding before the
+native reservation and settled stop. Image-write custody follows every required
+stopped acknowledgement. Empty inventory is distinct from an unavailable account.
+Partial or uncertain reservation/stop cannot be retried or cancelled in place;
+release preserves the native pending hold. The caller retains the candidate and
+inventory throughout. Preparation/stop channel waits share two minutes;
+cancellation has a separate 35-second channel budget. Synchronous native calls,
+including COM, are not preemptible, so these are not hard wall-clock guarantees.
+
+The native contract exercises two accounts and three registrations with real
+record validation but substituted participant/guard effects. It covers whole
+inventory rejection, grouping, ordered phases, binding mismatch, partial failures,
+uncertain cancellation, retained holds and shared deadlines. The real native
+candidate/ordinary-account fixture now invokes the coordinator for preparation,
+cancellation, installer disconnect and reserved stop. That integrated fixture
+still has one real ordinary account, portable-release/runtime substitutions and
+disposable selected storage; it is not a full running-Core update or simultaneous
+multi-account private rehearsal.
+
+The initial focused run
+[`39670731946`](https://github.com/branespaceai/branespace/actions/runs/39670731946)
+passed the coordinator contracts but failed at the existing native preflight
+fixture. Its manually launched peer could run after `candidate-ready` but before
+listener creation. The production scheduler path already creates the listener
+before launch. Fixture correction `4162455bd5981309797d123a00b8f1fa50731736`
+observes the listener without connecting through
+[WaitNamedPipeW](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-waitnamedpipew),
+then launches the manual peer. It also retains only bounded native channel stage
+and error facts on failure. The original failed log remains at
+`/private/tmp/brane-owner-group-job-119467620193-failure.log`.
+
+The corrected focused run
+[`39671974675`](https://github.com/branespaceai/branespace/actions/runs/39671974675)
+passed at that exact source. Job `119471919673` ran 20:38:02–20:45:10 UTC;
+the native step took 4 minutes 51 seconds under its six-minute limit. It observed
+the initial missing listener in all seven candidate/preparation scenarios (waits
+12–119 ms). All coordinator, native preparation/cancellation, reserved stop and
+fixture cleanup checks passed, as did three storage-transfer tests (7.754 s),
+12 listener/control tests (11.803 s) and four retirement tests (12.161 s).
+The complete log is `/private/tmp/brane-owner-group-job-119471919673-success.log`.
+
+Strict MinGW compilation and repository architecture checks passed. Because the
+repository architecture guard does not count C/PowerShell source lines, the skill
+structure checker separately covered native installation, coordinator tests and
+Windows package fixtures: each scope meets 15 entries and 1,000 source lines,
+without exclusions or new exceptions. Ruff/format checks passed for the changed
+Python fixture. The challenge review checked borrowed lifetimes, exact common
+binding, partial stop ordering and one-shot failure handling. It also identified
+the retained installed-directory reader as the next file-replacement prerequisite.
+
+Selected-storage admission after replacement, protected file publication,
+registration/restart, completion/repair and the complete PowerShell/Chocolatey
+workflow remain required. No release qualification, exhaustive suite, final
+artifact, dependent repin or public publication ran. The main development checkout
+and its instances were not changed.

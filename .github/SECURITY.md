@@ -418,9 +418,17 @@ Branespace is currently a local-first, same-user, trusted-host system:
   and native hold; private resources close with the exiting participant, without
   reporting completion or reopening intake. A cancelled reply requires private
   contexts and the child process to settle before the installer may remove the
-  unchanged idle task. All-owner coordination, selected-storage admission,
-  replacement, registration/restart, completion and repair remain integration
-  work; stopped readiness grants none of those authorities.
+  unchanged idle task. The installer coordinator validates the complete frozen
+  inventory before opening one participant per account, prepares all accounts,
+  and checks their common candidate/inventory binding before reserving or stopping.
+  All stopped acknowledgements precede the native image-write claim. An empty
+  inventory is distinct from an unavailable account. Channel waits share one
+  bounded budget; synchronous native calls are not preemptible. Reservation or
+  stop uncertainty prevents an in-place retry or cancellation and retains the
+  pending hold. Releasing the coordinator does not report completion.
+  Selected-storage admission, replacement, registration/restart, completion and
+  repair remain integration work; stopped readiness grants none of those
+  authorities. Full simultaneous multi-account private execution remains unproven.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete
