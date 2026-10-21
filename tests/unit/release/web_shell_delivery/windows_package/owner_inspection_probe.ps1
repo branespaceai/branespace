@@ -305,6 +305,9 @@ try {
     Send $client @{operation='storage-transfer'}
     Line $client 'ordinary-process-storage-transfer-checks-passed' 90000
     Record 'ordinary-windows-storage-admission-transfer-between-processes'
+    Send $client @{operation='listener-transfer'}
+    Line $client 'ordinary-process-listener-transfer-checks-passed' 90000
+    Record 'ordinary-windows-supervisor-listener-transfer-between-processes'
     # Construct one authenticated R&D package. Its explicit Python sitecustomize
     # substitutes only release-byte/runtime admission, as the internal fixture
     # above does. Native verification, extraction and private storage remain real.

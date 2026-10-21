@@ -212,6 +212,12 @@ class WindowsControlSecurity:
                 raise OSError(_ERROR)
 
     def require_peer(self, handle, *, server):
+        with self.peer_process(handle, server=server):
+            pass
+
+    @contextmanager
+    def peer_process(self, handle, *, server):
+        """Retain the OS-identified live peer while duplicating resources to it."""
         self.require_process_principal()
         identify = (
             self.kernel.GetNamedPipeClientProcessId
@@ -228,6 +234,11 @@ class WindowsControlSecurity:
         try:
             if self.process_user(process) != self.user:
                 raise OSError(_ERROR)
+            self.check(identify(handle, c.byref(again)))
+            if again.value != pid.value or self.kernel.WaitForSingleObject(process, 0) != 258:
+                raise OSError(_ERROR)
+            yield pid.value
+            self.require_process_principal()
             self.check(identify(handle, c.byref(again)))
             if again.value != pid.value or self.kernel.WaitForSingleObject(process, 0) != 258:
                 raise OSError(_ERROR)

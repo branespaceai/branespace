@@ -1,11 +1,13 @@
-"""Same-user exec handoff after exact Core/Shell update settlement."""
+"""Platform resource handoff after exact Core/Shell update settlement."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
 import os
+import socket
 import stat
 import threading
 from contextlib import suppress
@@ -123,7 +125,9 @@ class NativeUpdateHandoff:
 
 
 def prepare_update_handoff(*, directory: Path, runtime_gate, storage_gate, listeners):
-    """Stage the currently leased native command before exposing a live session."""
+    """Prepare the platform holder before exposing a live session."""
+    if os.name == "nt":
+        return WindowsUpdateHandoff(listeners[1:])
     try:
         source = application_child({})["pass_fds"]
         if not source:
@@ -191,3 +195,204 @@ def prepare_update_handoff(*, directory: Path, runtime_gate, storage_gate, liste
             os.close(descriptor)
     except ApplicationCustodyError as exc:
         raise OSError("Native update image custody is unavailable.") from exc
+
+
+WINDOWS_LISTENER_SCHEMA = "branespace.windows_update_listeners.v1"
+_WINDOWS_LISTENER_FIELDS = frozenset(
+    {"schema", "request_id", "generation_id", "update_id", "selection_digest"}
+)
+
+
+def _windows_listener_request(value):
+    from branespace.app.runtime.web_shell.control import WebShellControlError, WebShellUpdateRequest
+
+    if (
+        type(value) is not dict
+        or set(value) != _WINDOWS_LISTENER_FIELDS
+        or value["schema"] != WINDOWS_LISTENER_SCHEMA
+    ):
+        raise WebShellControlError("Windows update listener request is invalid.")
+    return WebShellUpdateRequest(
+        value["request_id"],
+        "stop_update",
+        value["generation_id"],
+        value["update_id"],
+        value["selection_digest"],
+    )
+
+
+def _windows_listener(listener):
+    address = listener.getsockname()
+    if (
+        listener.family != socket.AF_INET
+        or listener.type & 0xF != socket.SOCK_STREAM
+        or type(address) is not tuple
+        or len(address) != 2
+        or address[0] != "127.0.0.1"
+        or type(address[1]) is not int
+        or not 0 < address[1] <= 65535
+        or listener.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE) != 1
+        or listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) != 1
+    ):
+        raise OSError("Windows update listener is invalid.")
+    return address
+
+
+class WindowsUpdateHandoff:
+    """One stopped-generation listener offer; original runtime custody stays held.
+
+    This phase does not release locks, retire a supervisor or authorize a new
+    server. An uncertain/partial offer cannot be retried against another peer.
+    The owning update must separately establish retirement and restart custody.
+    """
+
+    def __init__(self, listeners):
+        if len(listeners) != 2:
+            raise OSError("Windows update listener custody is unavailable.")
+        self._listeners = tuple(listeners)
+        self._owner = os.getpid()
+        self._lock = threading.Lock()
+        self._issued, self._closed = False, False
+
+    def perform(self, result):
+        # Windows has no exec-style transfer. Keep the old supervisor alive until
+        # its separate retirement protocol confirms all replacement custody.
+        pass
+
+    def close(self):
+        with self._lock:
+            self._closed = True  # The supervisor, not this offer, owns originals.
+
+    def exchange(self, channel, payload, result):
+        from branespace.app.runtime.web_shell.control import WebShellControlError
+        from branespace.app.runtime.web_shell.windows_control import WindowsControlChannel
+
+        request = _windows_listener_request(payload)
+        with self._lock:
+            if (
+                os.name != "nt"
+                or self._owner != os.getpid()
+                or self._closed
+                or self._issued
+                or type(channel) is not WindowsControlChannel
+                or result.state != "stopped"
+                or any(
+                    getattr(request, name) != getattr(result, name)
+                    for name in ("generation_id", "update_id", "selection_digest")
+                )
+            ):
+                raise WebShellControlError("Windows update listener custody is unavailable.")
+            addresses = tuple(_windows_listener(listener) for listener in self._listeners)
+            if addresses[0] == addresses[1]:
+                raise WebShellControlError("Windows update listeners are not distinct.")
+            self._issued = True  # First native duplication may already have succeeded.
+            shared = channel.share_listeners(self._listeners)
+            if len(shared) != 2 or any(
+                type(value) is not bytes or not 0 < len(value) <= 2048 for value in shared
+            ):
+                raise WebShellControlError("Windows update listener duplication is unavailable.")
+            return payload | {
+                name: base64.b64encode(value).decode("ascii")
+                for name, value in zip(("core", "shell"), shared, strict=True)
+            }
+
+
+class WindowsListenerCustody:
+    """Current-thread copies of exact stopped listeners; not runtime authority."""
+
+    def __init__(self, home, listeners, metadata):
+        self.home, self._listeners, self.metadata = home, tuple(listeners), metadata
+        self._owner = os.getpid(), threading.get_ident()
+
+    def require(self, home):
+        if (
+            home != self.home
+            or self._owner != (os.getpid(), threading.get_ident())
+            or len(self._listeners) != 2
+        ):
+            raise OSError("Windows update listener custody is unavailable.")
+        addresses = tuple(_windows_listener(listener) for listener in self._listeners)
+        if addresses[0] == addresses[1] or addresses[1][1] != self.metadata.shell_port:
+            raise OSError("Windows update listeners differ from the installed origin.")
+        return self._listeners
+
+    def close(self):
+        listeners, self._listeners = self._listeners, ()
+        for listener in listeners:
+            listener.close()
+
+    def __enter__(self):
+        self.require(self.home)
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def receive_windows_update_listeners(observation, transfer):
+    """Copy listeners once over verified private control while admission is held."""
+    from uuid import uuid4
+
+    from branespace.app.runtime.web_shell.control import (
+        WebShellControlError,
+        _connect_control,
+        receive_control_payload,
+        send_control_payload,
+    )
+    from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+    from branespace.bootstrap.storage.runtime import WindowsStorageTransfer
+
+    from .updates import InstanceUpdateObservation
+
+    if (
+        os.name != "nt"
+        or type(observation) is not InstanceUpdateObservation
+        or observation.state != "stopped"
+        or type(transfer) is not WindowsStorageTransfer
+    ):
+        raise WebShellControlError("Windows listener receipt requires the exact stopped update.")
+    transfer.require_reserved(observation.home)
+    metadata = load_installed_runtime_metadata(observation.home)
+    if metadata is None or not metadata.initial_pairing_issued:
+        raise WebShellControlError("Windows listener receipt requires the installed origin.")
+    request = {
+        "schema": WINDOWS_LISTENER_SCHEMA,
+        "request_id": str(uuid4()),
+        "generation_id": observation.generation_id,
+        "update_id": observation.update_id,
+        "selection_digest": observation.selection_digest,
+    }
+    _windows_listener_request(request)
+    listeners = []
+    try:
+        with _connect_control(observation.home, 2.0) as channel:
+            send_control_payload(channel, request)
+            payload = receive_control_payload(channel)
+            if (
+                type(payload) is not dict
+                or set(payload) != set(request) | {"core", "shell"}
+                or any(payload[name] != value for name, value in request.items())
+            ):
+                raise WebShellControlError("Windows update listener response is invalid.")
+            for name in ("core", "shell"):
+                value = payload[name]
+                if type(value) is not str or not 0 < len(value) <= 2732:
+                    raise WebShellControlError("Windows update listener response is invalid.")
+                raw = base64.b64decode(value, validate=True)
+                if not 0 < len(raw) <= 2048:
+                    raise WebShellControlError("Windows update listener response is invalid.")
+                listener = socket.fromshare(raw)
+                listeners.append(listener)
+                listener.set_inheritable(False)
+        transfer.require_reserved(observation.home)
+        if load_installed_runtime_metadata(observation.home) != metadata:
+            raise WebShellControlError("Windows installed origin changed during transfer.")
+        custody = WindowsListenerCustody(observation.home, listeners, metadata)
+        custody.require(observation.home)
+        listeners = []
+        return custody
+    except (OSError, ValueError) as error:
+        raise WebShellControlError("Windows update listener receipt is unavailable.") from error
+    finally:
+        for listener in listeners:
+            listener.close()

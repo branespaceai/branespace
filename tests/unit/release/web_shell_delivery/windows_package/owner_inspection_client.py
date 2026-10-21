@@ -59,6 +59,14 @@ try:
         command = json.loads(input())
         if command["operation"] == "finish":
             break
+        if command["operation"] == "listener-transfer":
+            from tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer import (
+                exercise_native_listeners,
+            )
+
+            exercise_native_listeners()
+            print("ordinary-process-listener-transfer-checks-passed", flush=True)
+            continue
         if command["operation"] == "storage-transfer":
             from tests.unit.release.web_shell_delivery.windows_tasks.test_storage_transfer import (
                 exercise_native_transfers,

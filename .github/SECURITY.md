@@ -376,6 +376,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   its own exclusive lock. The reservation grants no shutdown, database changes
   or application replacement. Cancellation releases admission before reopening
   Core intake; a failed claim retains admission until its owning scope closes.
+  The installed Windows supervisor offers its Core/Shell listener copies only
+  for the exact stopped generation/update/selection, once per attempt. Socket
+  duplication targets the control pipe's OS-identified peer while retaining and
+  rechecking that live process; caller-supplied PIDs are refused. The receiver
+  retains storage admission, validates the bound response and exclusive loopback
+  listeners, and checks the unchanged persisted Shell origin. Partial imports
+  close their copies; lost offers never replay or release the originals. This
+  phase neither retires the supervisor nor authorizes replacement or restart.
   A cancelled reply requires private contexts and the child
   process to settle before the installer may remove the unchanged idle task.
   Stop, storage admission, replacement, completion and repair remain separate

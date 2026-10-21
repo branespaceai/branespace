@@ -56,6 +56,28 @@ class WindowsControlChannel:
             offset += count
         self.sent = True
 
+    def share_listeners(self, listeners):
+        """Duplicate only to this connected OS-verified peer, never a supplied PID.
+
+        Socket duplication leaves originals owned by the supervisor. A partial
+        export is uncertain, so the update owner must never replay the offer.
+        """
+        if (
+            self.closed
+            or self.listener is None
+            or type(listeners) is not tuple
+            or len(listeners) != 2
+        ):
+            raise OSError(_ERROR)
+        with (
+            self.pipe.exclusive(self.deadline),
+            self.pipe.api.security.peer_process(self.pipe.handle, server=True) as pid,
+        ):
+            shared = tuple(listener.share(pid) for listener in listeners)
+            if time.monotonic() >= self.deadline:
+                raise TimeoutError(_ERROR)
+            return shared
+
     def close(self):
         if self.closed:
             return

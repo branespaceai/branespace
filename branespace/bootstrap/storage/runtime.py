@@ -316,6 +316,12 @@ class WindowsStorageTransfer:
             raise CoreStorageUnavailable("Windows storage transfer is unavailable.")
         self._admission.require()
 
+    def require_reserved(self, home):
+        """Require the same live admission reservation before receiving resources."""
+        if home != self._home:
+            raise CoreStorageUnavailable("Windows storage transfer is unavailable.")
+        self._require("reserved")
+
     def claim(self):
         """One acquisition after confirmed settlement; failure retains admission."""
         from branespace.bootstrap.windows.custody import locked_directory

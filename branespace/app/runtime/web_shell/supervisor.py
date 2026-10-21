@@ -15,7 +15,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.runtime.custody.adoption import NativeRuntimeCustody, adopt_native_runtime
-from branespace.app.runtime.custody.handoff import prepare_update_handoff
+from branespace.app.runtime.custody.handoff import (
+    WINDOWS_LISTENER_SCHEMA,
+    WindowsUpdateHandoff,
+    prepare_update_handoff,
+)
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
     RuntimeControlListener,
@@ -411,9 +415,23 @@ class WebShellSession:
             with connection:
                 connection.settimeout(2.0)
                 try:
-                    request = decode_control_request(receive_control_payload(connection))
-                    result = self._handle_control(request)
-                    send_control_payload(connection, result.to_payload())
+                    payload = receive_control_payload(connection)
+                    if payload.get("schema") == WINDOWS_LISTENER_SCHEMA:
+                        with self._lifecycle_lock:
+                            if (
+                                self._closed
+                                or self._update_shutdown is None
+                                or type(self._native_handoff) is not WindowsUpdateHandoff
+                            ):
+                                raise WebShellControlError("Windows update custody is unavailable.")
+                            response = self._native_handoff.exchange(
+                                connection, payload, self._update_shutdown.result()
+                            )
+                        send_control_payload(connection, response)
+                    else:
+                        request = decode_control_request(payload)
+                        result = self._handle_control(request)
+                        send_control_payload(connection, result.to_payload())
                 except OSError, WebShellControlError:
                     continue
 
