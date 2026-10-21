@@ -187,9 +187,9 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\owner_preparation.c" "{0}\application_lease.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_launch.c" "{0}\owner_channel.c" "{0}\application_files.c" "{1}\..\windows_tasks\lifecycle_probe.c" advapi32.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskLifecycle.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_launch.c" "{0}\owner_channel.c" "{0}\application_files.c" "{1}\..\windows_tasks\lifecycle_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskLifecycle.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{0}\application_files.c" "{1}\..\windows_tasks\enumeration_probe.c" advapi32.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskEnumeration.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{0}\application_files.c" "{1}\..\windows_tasks\enumeration_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskEnumeration.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_inspection.c" "{0}\consumer_record.c" "{0}\application_files.c" "{1}\owner_inspection_contract.c" advapi32.lib bcrypt.lib /Fe:"{2}\OwnerInspectionContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'exit /b %errorlevel%'
@@ -413,7 +413,7 @@ try {
             # after its separate private-custody verification, retires it.
             $scheduler=New-Object -ComObject 'Schedule.Service'
             $scheduler.Connect(); $folder=$scheduler.GetFolder('\')
-            $path='\ai.branespace.package-update.'+$id
+            $path=UpdateTaskPath $account.Sid.Value $id
             $task=$folder.GetTask($path)
             if ($task.State -eq 4 -or @($scheduler.GetRunningTasks(1) | Where-Object {$_.Path -ceq $path}).Count -ne 0 -or
                 $task.Definition.Actions.Count -ne 1 -or

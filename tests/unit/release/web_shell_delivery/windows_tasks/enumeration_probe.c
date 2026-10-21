@@ -59,6 +59,19 @@ static void check(const char *name, int want, unsigned collections, unsigned tas
     printf("PASS %s\n", name);
 }
 int main(void) {
+    wchar_t first[160], second[160], same[160];
+    const wchar_t *id = L"b9e6149a-8324-4fab-aa59-037e3fe1a955";
+    if (!task_path(UPDATE, L"S-1-5-21-101-202-303-1001", id, first) ||
+        !task_path(UPDATE, L"S-1-5-21-101-202-303-1002", id, second) ||
+        !task_path(UPDATE, L"S-1-5-21-101-202-303-1001", id, same) ||
+        !wcscmp(first, second) || wcscmp(first, same) ||
+        wcscmp(first, L"\\ai.branespace.package-update.b9e6149a-8324-4fab-aa59-037e3fe1a955.c2c60aa10a5524a4f7e3a866af343b11d9f53951336871fe6c4c48b506ea6100") ||
+        !task_path(INSPECTION, L"S-1-5-21-101-202-303-1001", id, same) ||
+        wcscmp(same, L"\\ai.branespace.package-inspect.b9e6149a-8324-4fab-aa59-037e3fe1a955")) {
+        fputs("account-scoped-update-task-name-failed\n", stderr); return 1;
+    }
+    puts("account-scoped-update-task-names");
+
     fixture_collection.lpVtbl = &collection_methods;
     fixture_task.lpVtbl = &task_methods;
     service_result = item_result = path_result = S_OK;

@@ -5,6 +5,11 @@ function TaskOwnerSid([string]$value) {
     if ($value.StartsWith('S-1-')) { return ([Security.Principal.SecurityIdentifier]::new($value)).Value }
     return ([Security.Principal.NTAccount]::new($value)).Translate([Security.Principal.SecurityIdentifier]).Value
 }
+function UpdateTaskPath([string]$sid, [string]$id) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $digest = $hash.ComputeHash([Text.Encoding]::ASCII.GetBytes($sid)) } finally { $hash.Dispose() }
+    return '\ai.branespace.package-update.'+$id+'.'+([BitConverter]::ToString($digest)).Replace('-','').ToLowerInvariant()
+}
 function ProbeUpdateTaskDefinition {
     $taskApp = $shared + '-task-profile'
     $taskBin = Join-Path $taskApp 'bin'
@@ -16,7 +21,8 @@ function ProbeUpdateTaskDefinition {
     $scheduler = New-Object -ComObject 'Schedule.Service'
     $scheduler.Connect(); $folder = $scheduler.GetFolder('\')
     $id = [guid]::NewGuid().ToString()
-    $path = '\ai.branespace.package-update.'+$id
+    $path = UpdateTaskPath $account.Sid.Value $id
+    $otherUser = $null; $otherPath = $null
     try {
         $server = StartChild $nativeTaskProbe ('definition "{0}" {1} {2} abandon' -f $taskApp,$account.Sid.Value,$id) $false 'update-task-definition'
         Line $server 'task-registered'
@@ -36,6 +42,25 @@ function ProbeUpdateTaskDefinition {
             throw 'The native update task profile is not exact.'
         }
         $beforeXml = $task.Xml; $beforeSecurity = $task.GetSecurityDescriptor(5)
+        # Two ordinary accounts must coexist under one update ID. Neither has
+        # an interactive login here; this tests registration, not owner execution.
+        $otherName = 'brp'+[guid]::NewGuid().ToString('N').Substring(0,12)
+        $otherUser = New-LocalUser -Name $otherName -Password $account.Password -AccountNeverExpires -PasswordNeverExpires -Description 'Disposable Branespace update task peer'
+        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $otherUser
+        $otherPath = UpdateTaskPath $otherUser.SID.Value $id
+        if ($otherPath -ceq $path) { throw 'Update task names collided across accounts.' }
+        $other = StartChild $nativeTaskProbe ('definition "{0}" {1} {2} abandon' -f $taskApp,$otherUser.SID.Value,$id) $false 'second-update-task-definition'
+        Line $other 'task-registered'
+        $otherTask = $folder.GetTask($otherPath)
+        if ((TaskOwnerSid $otherTask.Definition.Principal.UserId) -cne $otherUser.SID.Value -or
+            $otherTask.Definition.Actions.Item(1).Arguments -cne ('--branespace-package-update '+$id) -or
+            $folder.GetTask($path).Xml -cne $beforeXml -or $folder.GetTask($path).GetSecurityDescriptor(5) -cne $beforeSecurity) {
+            throw 'Concurrent update task changed the first account or selected the wrong second account.'
+        }
+        $other.Process.StandardInput.WriteLine('release'); $other.Process.StandardInput.Flush()
+        Line $other 'unconfirmed-task-retained'; Finished $other
+        if ((TaskOwnerSid $folder.GetTask($otherPath).Definition.Principal.UserId) -cne $otherUser.SID.Value) { throw 'Second task was lost.' }
+        Record 'same-update-id-keeps-two-account-tasks-distinct'
         $server.Process.StandardInput.WriteLine('release'); $server.Process.StandardInput.Flush()
         Line $server 'unconfirmed-task-retained'; Finished $server
         $retained = $folder.GetTask($path)
@@ -48,6 +73,10 @@ function ProbeUpdateTaskDefinition {
     } finally {
         # This UUID runs only the inert fixture PE; fixture cleanup may retire it.
         try { $fixtureTask = $folder.GetTask($path); $fixtureTask.Stop(0); $folder.DeleteTask($path,0) } catch {}
+        if ($null -ne $otherPath) {
+            try { $fixtureTask = $folder.GetTask($otherPath); $fixtureTask.Stop(0); $folder.DeleteTask($otherPath,0) } catch {}
+        }
+        if ($null -ne $otherUser) { Remove-LocalUser -SID $otherUser.SID }
         if ([IO.Directory]::Exists($taskApp)) { Remove-Item -LiteralPath $taskApp -Recurse -Force }
     }
 }

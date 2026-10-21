@@ -43,6 +43,9 @@ function TaskOwnerSid([string]$value) {
     return ([Security.Principal.NTAccount]::new($value)).Translate([Security.Principal.SecurityIdentifier]).Value
 }
 $report = [ordered]@{qualified=$false;instance_changed=$false;database_opened=$false;password_supplied=$false;passed=$false;retained_diagnostics=$work;fixture_sha256=$ExpectedSha256;checks=@()}
+$hash = [Security.Cryptography.SHA256]::Create()
+try { $digest = $hash.ComputeHash([Text.Encoding]::ASCII.GetBytes($OwnerSid)) } finally { $hash.Dispose() }
+$ownerSuffix = ([BitConverter]::ToString($digest)).Replace('-','').ToLowerInvariant()
 $attempts = New-Object Collections.Generic.List[object]
 function Running([string]$path) {
     $count = 0
@@ -77,7 +80,7 @@ function Missing([string]$path) {
 try {
     foreach ($scenario in @('cancel','abandon','changed','security')) {
         $id = [guid]::NewGuid().ToString()
-        $path = '\ai.branespace.package-update.'+$id
+        $path = '\ai.branespace.package-update.'+$id+'.'+$ownerSuffix
         $operation = if ($scenario -ceq 'security') {'changed'} else {$scenario}
         $start = New-Object Diagnostics.ProcessStartInfo
         $start.FileName = $exe

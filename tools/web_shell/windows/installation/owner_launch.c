@@ -12,6 +12,7 @@
 #include "owner_launch.h"
 #include "application_files.h"
 #include <taskschd.h>
+#include <bcrypt.h>
 #include <sddl.h>
 #include <strsafe.h>
 
@@ -64,6 +65,34 @@ static int canonical_owner(const wchar_t *value) {
     if (text) LocalFree(text);
     if (sid) LocalFree(sid);
     return valid;
+}
+
+/* One update keeps multiple account participants alive simultaneously. The
+ * canonical SID scopes the task name; the unchanged principal/channel checks
+ * still establish identity. Names contain no private instance coordinates. */
+static int task_path(enum purpose purpose, const wchar_t *owner, const wchar_t *id,
+                     wchar_t path[160]) {
+    if (purpose != UPDATE)
+        return SUCCEEDED(StringCchPrintfW(path, 160, L"\\ai.branespace.package-inspect.%s", id));
+    char sid[184]; BYTE digest[32]; wchar_t suffix[65];
+    BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
+    int ok = 0;
+    int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, owner, -1,
+                                  sid, sizeof(sid), NULL, NULL);
+    if (size <= 1 || BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0 ||
+        BCryptCreateHash(algorithm, &hash, NULL, 0, NULL, 0, 0) < 0 ||
+        BCryptHashData(hash, (PUCHAR)sid, (ULONG)(size - 1), 0) < 0 ||
+        BCryptFinishHash(hash, digest, sizeof(digest), 0) < 0) goto done;
+    const wchar_t digits[] = L"0123456789abcdef";
+    for (unsigned i = 0; i < 32; ++i) {
+        suffix[i*2] = digits[digest[i] >> 4]; suffix[i*2+1] = digits[digest[i] & 15];
+    }
+    suffix[64] = L'\0';
+    ok = SUCCEEDED(StringCchPrintfW(path, 160, L"\\ai.branespace.package-update.%s.%s", id, suffix));
+done:
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    return ok;
 }
 
 static int authorized(BwOwnerLaunch *l) {
@@ -215,7 +244,7 @@ static BwOwnerLaunch *prepare(const wchar_t *application, const wchar_t *owner_s
     BwOwnerLaunch *l = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*l));
     if (!l) return NULL;
     l->thread = GetCurrentThreadId(); l->purpose = purpose; l->bin = l->image = INVALID_HANDLE_VALUE;
-    wchar_t bin[PATH_CAPACITY], image[PATH_CAPACITY], path[128];
+    wchar_t bin[PATH_CAPACITY], image[PATH_CAPACITY], path[160];
     BSTR root = NULL;
     VARIANT empty; VariantInit(&empty);
     int ok = 0;
@@ -223,7 +252,7 @@ static BwOwnerLaunch *prepare(const wchar_t *application, const wchar_t *owner_s
         bw_namespace_open(application, &l->principals, &l->space, 0) &&
         SUCCEEDED(StringCchPrintfW(bin, PATH_CAPACITY, L"%s\\bin", l->space.application)) &&
         SUCCEEDED(StringCchPrintfW(image, PATH_CAPACITY, L"%s\\Branespace.exe", bin)) &&
-        SUCCEEDED(StringCchPrintfW(path, 128, L"\\ai.branespace.package-%s.%s", purpose == UPDATE ? L"update" : L"inspect", id)));
+        task_path(purpose, owner_sid, id, path));
     l->bin = bw_open_path(bin, 1); l->image = bw_open_path(image, 0);
     REQUIRE(l->bin != INVALID_HANDLE_VALUE && l->image != INVALID_HANDLE_VALUE &&
         bw_access_profile(l->bin, &l->principals, 2, 1) == 2 &&
