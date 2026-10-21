@@ -18019,3 +18019,68 @@ repair remain required before the PowerShell/Chocolatey workflow is complete.
 The production owner entry still exposes preparation/cancellation only. No
 release qualification, exhaustive suite, final artifact, dependent repin or
 public publication ran.
+
+
+### Windows native participant reserved stop — R&D, 2026-10-21
+
+Implementation `b9af8ce12a4242bfe38b98dd0b61dc0540729805` connects the
+ordinary account's preparation entry to settled stop. The installer request
+binds the complete inventory and authenticated candidate into a common selection
+digest; each account's response additionally binds its own records. Stop requires
+the exact administrator-owned pending reservation. The participant retains each
+listener receipt before dispatch, observes the original supervisor's exit, and
+acquires private storage, runner and runtime locks. Exact Task Scheduler
+inspection must show no running instance. No Scheduler Stop or process kill can
+substitute for settlement. Unchanged private registrations, selected storage and
+reservation are checked before the stopped reply.
+
+Repeated stop and cancellation after stop dispatch are refused. Disconnect
+before stop cancels preparation; disconnect after stop retains the private
+journal and native pending hold. Participant exit releases its process resources
+without claiming completion or reopening intake. The native installer can claim
+image-write custody only after the stopped acknowledgement. This slice does not
+replace application bytes, admit selected storage, change startup definitions,
+restart an instance or clear the pending hold.
+
+Local focused checks passed: 36 tests (32 passed, four Windows-only skips) for
+package preparation and retirement, plus 12 Windows task-logic tests. Ruff,
+formatting and diff checks passed. The changed native sources compile with
+MinGW `-Wall -Wextra -Werror -Wconversion`. The architecture guard passed with
+7,356 source files, 1,357 Git-owned directories and 949 legacy Python packages.
+Its 479 warnings include the now 880-line updates module; the 1,000-line limit
+still holds. No exclusions or architecture decisions changed.
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation tests.unit.release.web_shell_delivery.windows_tasks.test_update_retirement
+python -B -m unittest -q tests.unit.app.desktop.test_windows.WindowsTaskLogicTests
+```
+
+The focused Windows run
+[`39665864089`](https://github.com/branespaceai/branespace/actions/runs/39665864089)
+used that exact source. All scenarios and explicit fixture cleanup completed,
+but GitHub marked job `119450615692` failed because the expanded native step
+finished in about 5 minutes 10 seconds against a five-minute step limit. The
+complete failed-run log is retained at
+`/private/tmp/brane-participant-stop-job-119450615692-failure.log`; this is not
+a passing CI run. The following change raises only that step to six minutes,
+retaining the nine-minute job limit and existing operation deadlines.
+
+The actual native guard plus ordinary participant verified reserved stop,
+repeated-command rejection, retained journal/hold after disconnect, and native
+image-write claim. Missing reservation was refused before stop. The running
+supervisor fixture also passed its new participant integration with actual
+process, pipe, listener and lock handling; its already-settled children are
+inert, and its task/storage-selection observations are explicitly substituted.
+It does not prove a full running Core update. All four retirement tests passed
+in 11.371 seconds, the three storage-transfer tests in 5.703 seconds and the
+12 listener/control tests in 9.839 seconds. The native candidate tests retain
+their existing portable release/runtime substitutions and use disposable data.
+
+The challenge review checked failure ordering, resource retention before
+retirement dispatch, exact idle-task readback and inventory currentness while
+the pending marker exists. No change to the stop boundary was needed. It found
+a prerequisite for the next integration: simultaneous account participants must
+have distinct temporary task names for one update ID. All-owner coordination,
+replacement, compatible selected-storage admission, registration/restart,
+completion/repair and complete PowerShell/Chocolatey rehearsal remain required.
+No release qualification, exhaustive suite, dependent repin or public release ran.

@@ -362,7 +362,8 @@ Branespace is currently a local-first, same-user, trusted-host system:
   idle with no hidden running instances before removal, never calling Stop.
   Running, queued, changed or unconfirmed tasks remain registered. This adapter
   alone does not authorize an update. The closed ordinary update entry now
-  supports pre-stop preparation and cancellation: its request binds the full
+  supports preparation, cancellation before stop, and reserved settled stop:
+  its request binds the full
   public inventory, authenticated candidate archive and compatibility digests,
   installed application and that account's active records. The account derives
   its own private paths, retains registration and selected-storage custody, and
@@ -403,10 +404,20 @@ Branespace is currently a local-first, same-user, trusted-host system:
   reply cannot replay retirement; the receiver's copies and storage admission
   remain owned until explicit reconciliation/closure. Retirement alone grants
   no selected-storage admission, image-write custody, replacement or restart.
-  A cancelled reply requires private contexts and the child
-  process to settle before the installer may remove the unchanged idle task.
-  Stop, storage admission, replacement, completion and repair remain separate
-  work; this preparation entry cannot authorize or execute those phases.
+  The ordinary participant now connects these steps under that exact native
+  reservation. It records stopping before dispatch, retains each listener receipt
+  before acknowledgement, confirms supervisor exit, and acquires private storage,
+  runner and runtime locks. Exact startup-task inspection must show no running
+  instance; no Scheduler Stop is used. A stopped reply also requires unchanged
+  registrations and storage selection, and keeps the received resources held.
+  Missing reservation refuses stop before dispatch. Repeated stop and cancellation
+  after dispatch are refused. Disconnect after stop retains the private journal
+  and native hold; private resources close with the exiting participant, without
+  reporting completion or reopening intake. A cancelled reply requires private
+  contexts and the child process to settle before the installer may remove the
+  unchanged idle task. All-owner coordination, selected-storage admission,
+  replacement, registration/restart, completion and repair remain integration
+  work; stopped readiness grants none of those authorities.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete

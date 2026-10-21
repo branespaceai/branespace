@@ -190,8 +190,8 @@ jobs:
 
       - name: Verify native inspection and update custody
         shell: powershell
-        # Includes reserved stop and unreserved-stop rejection after preparation.
-        timeout-minutes: 5
+        # Measured at 5m10s with native reserved-stop checks and fixture cleanup.
+        timeout-minutes: 6
         env:
           BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST: "1"
         run: >-
