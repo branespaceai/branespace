@@ -16863,3 +16863,22 @@ is also still to be integrated. Native manager offers/availability, shared Mac
 Update, the Homebrew compatibility gap, and Windows shared-installer/PowerShell/
 Chocolatey integration remain open. These are explicit remaining plan tasks,
 not a public-readiness or goal-completion claim.
+
+The focused hosted follow-up passed at Core commit
+`233654c7709c33e3d3ad218a710740307f98b10b`:
+[run 39588022011](https://github.com/branespaceai/branespace/actions/runs/39588022011).
+All 36 Windows checks passed in 22.513 seconds. The broader CI lanes were skipped
+by the explicit `application-updates` selector. Its log is retained at
+`/private/tmp/branespace-native-update-windows-39588022011.log`.
+
+A separate one-shot AppKit probe exercised actual `NSWorkspace.openApplication`
+with a fresh app process and the exact nine update arguments. The child received
+them unchanged, created only its disposable observation, and exited without an
+application window or instance. Result:
+`/private/tmp/brane-appkit-update-handoff-1zt1r_d3/result.json`.
+The first probe read the observation immediately after the asynchronous launch
+acknowledgement; its child wrote the expected result shortly afterward. That
+failure and late observation are retained under
+`/private/tmp/brane-appkit-update-handoff-00pdn2a2`. The corrected probe waits at
+most five seconds for child startup. This checks the OS handoff, not the still
+pending integrated signed GUI/install/restart rehearsal.
