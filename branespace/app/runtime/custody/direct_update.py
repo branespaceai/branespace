@@ -34,6 +34,7 @@ from branespace.app.runtime.desktop import (
     management,
     runner,
     systemd,
+    windows,
 )
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
@@ -129,7 +130,7 @@ def _target(anchor):
 
 
 def _resources(application):
-    return application if sys.platform == "linux" else application / "Contents/Resources"
+    return application if sys.platform in {"linux", "win32"} else application / "Contents/Resources"
 
 
 def _command(application):
@@ -175,7 +176,7 @@ def _candidate_for_target(anchor, spec, target):
     if type(spec) is not WebShellLaunchSpec:
         raise DesktopServiceError("invalid_app_bundle")
     resources = spec.compatibility_record_path.parent.parent
-    worker = resources if anchor.platform == "linux" else resources.parent.parent
+    worker = resources if anchor.platform in {"linux", "win32"} else resources.parent.parent
     if (
         resources != _resources(worker)
         or worker == target
@@ -213,8 +214,13 @@ def _inspect_consumer_plans(spec, snapshot, *, target, update_id, replace_unchan
     for consumer in snapshot.consumers:
         paths, selected = consumer.paths, consumer.selection
         require_no_registration_update(paths)
-        platform = systemd if paths.platform == "linux" else launchd
-        if platform._native_launcher(selected) != _command(target):
+        if paths.platform == "win32":
+            launcher = windows._task_executable(selected.interpreter)
+            expected = target / "bin/BranespaceService.exe"
+        else:
+            platform = systemd if paths.platform == "linux" else launchd
+            launcher, expected = platform._native_launcher(selected), _command(target)
+        if launcher != expected:
             raise DesktopServiceError("registration_changed")
         management.manager(paths).require_definition(selected)
         running = _running(paths)
@@ -286,22 +292,28 @@ def inspect_package_update(
 
     The native owner authenticates/stages the candidate, holds both application
     leases and the shared inventory, then starts this candidate outside replaced
-    files after dropping to the exact UID. Private observations stay in this
+    files as the exact ordinary OS account. Private observations stay in this
     context; leaving it is not a transferable preparation or readiness receipt.
     This function never calls the direct updater's staging/replacement workflow.
     """
     if (
         type(anchor) is not ServicePaths
-        or sys.platform not in {"linux", "darwin"}
+        or sys.platform not in {"linux", "darwin", "win32"}
         or anchor.platform != sys.platform
-        or os.getuid() == 0
-        or os.getuid() != os.geteuid()
-        or os.getgid() != os.getegid()
     ):
+        raise DesktopServiceError("desktop_user_required")
+    if sys.platform == "win32":
+        windows.user_sid()  # Reject elevation/impersonation before any private database access.
+    elif os.getuid() == 0 or os.getuid() != os.geteuid() or os.getgid() != os.getegid():
         raise DesktopServiceError("desktop_user_required")
     with registered_package_consumers(anchor, installed, records) as snapshot:
         worker = _candidate_for_target(anchor, candidate_spec, installed)
-        if worker.lstat().st_uid != 0:
+        if anchor.platform == "win32":
+            from branespace.app.runtime.desktop.inputs_windows import shared_directory
+
+            if not shared_directory(worker):
+                raise DesktopServiceError("invalid_app_bundle")
+        elif worker.lstat().st_uid != 0:
             raise DesktopServiceError("invalid_app_bundle")
         inspected = _inspect_consumer_plans(
             candidate_spec, snapshot, target=installed, update_id=update_id, replace_unchanged=True

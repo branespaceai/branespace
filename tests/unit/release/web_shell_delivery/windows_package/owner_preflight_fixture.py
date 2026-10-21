@@ -1,0 +1,143 @@
+"""Ordinary Windows account preflight against real private SQLite and a task.
+
+Only portable-runtime/release verification is substituted, as in the POSIX
+candidate-preflight fixture. Native account identity, protected application
+inputs, private records, Task Scheduler readback and selected storage are real.
+The elevated fixture retains the public inventory during this call. No Core,
+task start/stop, storage admission, package replacement or release claim follows.
+"""
+
+import hashlib
+from dataclasses import replace
+from unittest.mock import patch
+from uuid import uuid4
+
+
+def exercise(installed, candidate, paths, selected, shared):
+    from branespace.app.runtime.custody import direct_update, storage
+    from branespace.app.runtime.desktop import application, management, runner, windows
+    from branespace.app.runtime.desktop.files import (
+        DesktopServiceError,
+        directory,
+        json_bytes,
+        write_bytes,
+    )
+    from branespace.app.runtime.storage import selection
+    from branespace.bootstrap.storage.files import read_bindings
+    from branespace.bootstrap.storage.maintenance import read_maintenance
+    from branespace.data_layer.sqlite.database.manager import database_path
+
+    assert windows.user_sid() == shared._facts[1]
+    assert windows.user_paths() == (paths.user_home, paths.local_state_home)
+    # Synthetic old code digest; the old schema, database and admission receipt
+    # are real. No old release artifact or compatibility lock is manufactured.
+    with patch.object(selection, "_artifact_digest", return_value="0" * 64):
+        selection.initialize_selected_core(paths.home)
+    runner.record(paths, "stopped", attempts=[])
+    before = read_bindings(paths.home)
+    saved_selection, saved_state = paths.selection.read_bytes(), paths.state.read_bytes()
+    database = database_path(paths.home)
+    database_digest = hashlib.sha256(database.read_bytes()).hexdigest()
+    records = (shared._record("active"),)
+    public_before = records[0]
+    update_id = str(uuid4())
+
+    def spec(root, home):
+        assert home == paths.home
+        return replace(
+            selected.spec,
+            **{key: root / "release" / name for key, name in application.RELEASE_FILES.items()},
+            expected_compatibility_record_sha256="sha256:" + "b" * 64,
+            plugin_source_roots=(root / "plugins",),
+        )
+
+    def inspect(root):
+        return direct_update.inspect_package_update(
+            paths, installed, spec(root, paths.home), records, update_id=update_id
+        )
+
+    def unchanged():
+        assert read_bindings(paths.home) == before
+        assert read_maintenance(paths.home) is None
+        assert hashlib.sha256(database.read_bytes()).hexdigest() == database_digest
+        assert paths.selection.read_bytes() == saved_selection
+        assert shared._record("active") == public_before
+
+    checks = []
+    with (
+        patch.object(application, "app_spec", side_effect=spec),
+        patch.object(direct_update, "verify_web_shell_release") as release,
+        patch.object(
+            management, "_stop", side_effect=AssertionError("preflight stopped a runtime")
+        ),
+        patch.object(windows.WindowsUserTask, "start", side_effect=AssertionError("task started")),
+        patch.object(windows.WindowsUserTask, "stop", side_effect=AssertionError("task stopped")),
+        patch.object(
+            windows.WindowsUserTask, "publish", side_effect=AssertionError("task changed")
+        ),
+        patch.object(
+            storage, "admit_selected_core_update", side_effect=AssertionError("DB admitted")
+        ),
+    ):
+        with inspect(candidate) as (snapshot, prepared):
+            plans, scopes = prepared
+            assert len(plans) == len(scopes) == 1
+            plan, scope = plans[0], scopes[0]
+            assert plan.before == selected and not plan.was_running
+            assert plan.after.installation_id == selected.installation_id
+            assert plan.after.interpreter == selected.interpreter
+            assert plan.after.spec.app_home == selected.spec.app_home
+            assert plan.storage_before == before[1]
+            assert plan.storage_after.provider_id == plan.storage_before.provider_id
+            assert plan.storage_after.profile == plan.storage_before.profile
+            assert plan.storage_after.artifact_digest != "0" * 64
+            assert scope is not None and scope.storage.pending == ()
+            scope.storage.require_compatible_forward()
+            snapshot.require_current()
+        unchanged()
+        checks.append("ordinary-account-inspects-exact-selected-storage-without-mutation")
+
+        private_candidate = paths.home / "private-candidate"
+        directory(private_candidate, private=True, create=True)
+        try:
+            with inspect(private_candidate):
+                raise AssertionError("Private candidate entered shared preflight")
+        except DesktopServiceError as error:
+            assert str(error) == "invalid_app_bundle", str(error)
+        unchanged()
+        checks.append("private-candidate-refused")
+
+        release.side_effect = DesktopServiceError("invalid_app_bundle")
+        try:
+            with inspect(candidate):
+                raise AssertionError("Rejected release entered preflight")
+        except DesktopServiceError as error:
+            assert str(error) == "invalid_app_bundle", str(error)
+        release.side_effect = None
+        unchanged()
+        checks.append("rejected-release-preserves-storage-and-registration")
+
+        runner.record(paths, "starting", attempts=[])
+        try:
+            with inspect(candidate):
+                raise AssertionError("Unsettled runtime entered preflight")
+        except DesktopServiceError as error:
+            assert str(error) == "update_postponed", str(error)
+        finally:
+            write_bytes(paths.state, saved_state, replace=True)
+        unchanged()
+        checks.append("unsettled-runtime-postponed")
+
+        hold = paths.directory / "registration-update.json"
+        write_bytes(hold, json_bytes({**plan.evidence(), "phase": "pending"}))
+        try:
+            with inspect(candidate):
+                raise AssertionError("Existing update hold entered new preflight")
+        except DesktopServiceError as error:
+            assert str(error) == "update_incomplete", str(error)
+        finally:
+            windows.remove_file(hold)
+        unchanged()
+        checks.append("prior-update-hold-preserved")
+    assert paths.state.read_bytes() == saved_state
+    return checks

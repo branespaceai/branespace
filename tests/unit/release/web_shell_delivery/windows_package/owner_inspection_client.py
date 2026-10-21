@@ -9,6 +9,8 @@ from pathlib import Path
 from uuid import uuid4
 
 sys.path.insert(0, sys.argv[1])
+# Explicit pinned host dependency path for this isolated disposable fixture.
+sys.path.append(str(Path(sys.base_prefix) / "Lib/site-packages"))
 from branespace.app.runtime.custody.registrations import SharedPackageRegistration
 from branespace.app.runtime.desktop import windows
 from branespace.app.runtime.desktop.files import json_bytes, write_bytes
@@ -28,13 +30,14 @@ metadata = persist_installed_runtime_metadata(
 )
 selected = DesktopSelection(
     WebShellLaunchSpec(
-        compatibility_record_path=app / "release/record.json",
+        compatibility_record_path=app / "release/shell-compatibility.json",
         expected_compatibility_record_sha256="sha256:" + "a" * 64,
-        compatibility_lock_path=app / "release/lock.json",
+        compatibility_lock_path=app / "release/compatibility-lock.json",
         shell_archive_path=app / "release/shell.tar.gz",
         core_wheel_path=app / "release/core.whl",
-        integration_contract_path=app / "release/contract.md",
+        integration_contract_path=app / "release/integration-contract.md",
         app_home=home,
+        plugin_source_roots=(app / "plugins",),
     ),
     metadata.installation_id,
     app / "runtime/python.exe",
@@ -55,6 +58,15 @@ try:
         command = json.loads(input())
         if command["operation"] == "finish":
             break
+        if command["operation"] == "preflight":
+            from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import (
+                exercise,
+            )
+
+            for check in exercise(app, Path(command["candidate"]), paths, selected, client):
+                print(check, flush=True)
+            print("preflight-checked", flush=True)
+            continue
         scenario = command["scenario"]
         if scenario == "changed":
             changed = replace(

@@ -641,3 +641,107 @@ class DesktopAppUpdateTests(unittest.TestCase):
         self.assertIsNotNone(launch.call_args.kwargs["setup_launch_sink"])
         self.assertEqual(runner.read_state(paths)["reason"], runner.UPDATE_REVIEW_PENDING)
         storage.assert_not_called()
+
+
+class WindowsPackagePreflightTests(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from branespace.app.runtime.custody import direct_update
+        from branespace.app.runtime.desktop.selection import ServicePaths
+        from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+
+        self.update = direct_update
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.paths = ServicePaths(
+            self.root / "home", self.root / "user", "win32", self.root / "local"
+        )
+        self.installed, self.candidate = self.root / "installed", self.root / "candidate"
+        self.spec = WebShellLaunchSpec(
+            **{
+                field: self.candidate / "release" / name
+                for field, name in application.RELEASE_FILES.items()
+            },
+            expected_compatibility_record_sha256="sha256:" + "b" * 64,
+            app_home=self.paths.home,
+            plugin_source_roots=(self.candidate / "plugins",),
+        )
+        self.records = (b"closed public record fixture",)
+        self.enterContext(patch.object(direct_update.sys, "platform", "win32"))
+        self.enterContext(
+            patch.object(direct_update.os, "getuid", side_effect=AssertionError("POSIX identity"))
+        )
+        self.identity = self.enterContext(
+            patch.object(direct_update.windows, "user_sid", return_value="S-1-5-21-1-2-3-1001")
+        )
+        self.inventory = self.enterContext(
+            patch.object(direct_update, "registered_package_consumers")
+        )
+        self.snapshot = self.inventory.return_value.__enter__.return_value
+        self.shared = self.enterContext(
+            patch(
+                "branespace.app.runtime.desktop.inputs_windows.shared_directory", return_value=True
+            )
+        )
+        self.plans = self.enterContext(
+            patch.object(direct_update, "_inspect_consumer_plans", return_value=((), ()))
+        )
+        self.enterContext(patch.object(application, "app_spec", return_value=self.spec))
+        self.release = self.enterContext(patch.object(direct_update, "verify_web_shell_release"))
+
+    def inspect(self):
+        return self.update.inspect_package_update(
+            self.paths,
+            self.installed,
+            self.spec,
+            self.records,
+            update_id="12345678-1234-1234-1234-123456789abc",
+        )
+
+    def test_windows_uses_native_identity_flat_layout_and_exact_private_inventory(self):
+        with self.inspect() as (snapshot, plans):
+            self.assertIs(snapshot, self.snapshot)
+            self.assertEqual(plans, ((), ()))
+            self.snapshot.require_current.assert_called_once_with()
+        self.identity.assert_called_once_with()
+        self.inventory.assert_called_once_with(self.paths, self.installed, self.records)
+        self.shared.assert_called_once_with(self.candidate)
+        self.release.assert_called_once()
+        self.plans.assert_called_once_with(
+            self.spec,
+            self.snapshot,
+            target=self.installed,
+            update_id="12345678-1234-1234-1234-123456789abc",
+            replace_unchanged=True,
+        )
+
+    def test_nonordinary_identity_never_reads_private_inventory_or_storage(self):
+        self.identity.side_effect = DesktopServiceError("desktop_user_required")
+        with self.assertRaisesRegex(DesktopServiceError, "desktop_user_required"), self.inspect():
+            self.fail("An elevated or impersonated account entered preflight")
+        self.inventory.assert_not_called()
+        self.release.assert_not_called()
+        self.plans.assert_not_called()
+
+    def test_personal_candidate_or_failed_release_cannot_inspect_storage(self):
+        self.shared.return_value = False
+        with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"), self.inspect():
+            self.fail("A mutable private candidate entered shared update preflight")
+        self.plans.assert_not_called()
+        self.shared.reset_mock()
+        self.release.side_effect = DesktopServiceError("invalid_app_bundle")
+        with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"), self.inspect():
+            self.fail("A rejected release entered preflight")
+        self.shared.assert_not_called()
+        self.plans.assert_not_called()
+
+    def test_candidate_inside_installed_tree_and_changed_inventory_cannot_yield_plans(self):
+        self.installed = self.root
+        with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"), self.inspect():
+            self.fail("A candidate inside replaced files entered preflight")
+        self.plans.assert_not_called()
+        self.installed = self.root / "installed"
+        self.snapshot.require_current.side_effect = DesktopServiceError("registration_changed")
+        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"), self.inspect():
+            self.fail("Changed inventory yielded preparation plans")

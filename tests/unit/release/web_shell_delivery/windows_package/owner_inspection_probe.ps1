@@ -8,6 +8,7 @@ if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
 }
 $work = Join-Path $env:RUNNER_TEMP ('brane-owner-inspection-' + [Guid]::NewGuid().ToString('N'))
 $shared = Join-Path $env:ProgramFiles ('BranespaceInspectionRnD-' + [Guid]::NewGuid().ToString('N'))
+$candidate = $shared + '-candidate'
 $null = New-Item -ItemType Directory -Path $work
 $account = $null
 $children = New-Object Collections.Generic.List[object]
@@ -191,7 +192,7 @@ try {
     Record 'native-inspection-coordinator-contracts'
     $bin = Join-Path $shared 'bin'
     $runtime = Join-Path $shared 'runtime'
-    $null = New-Item -ItemType Directory -Path $bin,$runtime
+    $null = New-Item -ItemType Directory -Path $bin,$runtime, $candidate
     Copy-Item -LiteralPath (Join-Path $work 'Branespace.exe') -Destination (Join-Path $bin 'Branespace.exe')
     Copy-Item -LiteralPath (Join-Path $work 'OwnerInspectionProbe.exe') -Destination (Join-Path $bin 'BranespaceService.exe')
     Copy-Item -LiteralPath (Join-Path $fixtures 'owner_inspection_client.py') -Destination (Join-Path $bin 'client.py')
@@ -206,7 +207,7 @@ try {
     $pth = @((Join-Path $env:pythonLocation 'Lib'),(Join-Path $env:pythonLocation 'DLLs'),(Get-Location).Path) -join "`r`n"
     [IO.File]::WriteAllText((Join-Path $runtime 'python314._pth'),$pth+"`r`n",[Text.UTF8Encoding]::new($false))
     foreach ($file in Get-ChildItem -LiteralPath $shared -File -Recurse) { Seal $file.FullName $false }
-    Seal $bin $true; Seal $runtime $true; Seal $shared $true
+    Seal $bin $true; Seal $runtime $true; Seal $shared $true; Seal $candidate $true
     & $probe initialize $shared
     if ($LASTEXITCODE -ne 0) { throw 'Shared registration setup failed.' }
     ProbeCurrentInteractiveOwner
@@ -252,6 +253,23 @@ try {
         Finished $server
         Record ('actual-native-inspection-'+$scenario)
     }
+    # Restore the fixture runtime after the hostile-output case. The preflight
+    # API's portable runtime/release checks are explicitly substituted; native
+    # shared/private ACLs, account identity, task and database inspection are real.
+    Copy-Item -LiteralPath (Join-Path $work 'retained-python.exe') -Destination (Join-Path $runtime 'python.exe') -Force
+    Seal (Join-Path $runtime 'python.exe') $false
+    $held = StartChild $probe ('hold "{0}"' -f $shared) $false 'preflight-public-inventory'
+    Line $held 'ready'
+    Send $client @{operation='preflight';candidate=$candidate}
+    foreach ($check in @('ordinary-account-inspects-exact-selected-storage-without-mutation',
+                        'private-candidate-refused','rejected-release-preserves-storage-and-registration',
+                        'unsettled-runtime-postponed','prior-update-hold-preserved')) {
+        Line $client $check 90000
+        Record $check
+    }
+    Line $client 'preflight-checked'
+    $held.Process.StandardInput.WriteLine('release'); $held.Process.StandardInput.Flush()
+    Line $held 'public-inventory-unchanged'; Finished $held
     Send $client @{operation='finish'}
     Line $client 'ordinary-owner-cleanup-complete'
     Finished $client
@@ -276,6 +294,7 @@ try {
         $account.Password.Dispose()
     }
     if ([IO.Directory]::Exists($shared)) { Remove-Item -LiteralPath $shared -Recurse -Force }
+    if ([IO.Directory]::Exists($candidate)) { Remove-Item -LiteralPath $candidate -Recurse -Force }
     $report = $result | ConvertTo-Json -Depth 4
     $report | Set-Content -LiteralPath (Join-Path $work 'result.json')
     Write-Host $report

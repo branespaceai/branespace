@@ -171,6 +171,20 @@ jobs:
         with:
           python-version: "3.14.5"
 
+      - name: Install the pinned preflight cryptography dependency
+        shell: bash
+        run: |
+          python - <<'PYTHON'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          lock = tomllib.loads(Path("docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text())
+          constraints = Path(os.environ["RUNNER_TEMP"]) / "owner-preflight-constraints.txt"
+          constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
+          PYTHON
+          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-preflight-constraints.txt" cryptography
+
       - name: Verify read-only inspection through the real native entry
         shell: powershell
         timeout-minutes: 4

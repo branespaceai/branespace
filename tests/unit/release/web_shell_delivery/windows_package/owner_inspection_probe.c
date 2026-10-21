@@ -109,6 +109,20 @@ static int coordinated(const wchar_t *app, const wchar_t *owner, const wchar_t *
     return result == (!wcscmp(scenario,L"valid") ? BW_CONSUMERS_OK : BW_CONSUMERS_UNAVAILABLE) ? 0 : 4;
 }
 
+/* The elevated fixture retains only public inventory while the ordinary
+ * account exercises private selected-storage preflight. No update is admitted. */
+static int hold_inventory(const wchar_t *app) {
+    BwConsumerSnapshot *snapshot = NULL;
+    char command[32];
+    if (bw_consumers_freeze(app,0,&snapshot) != BW_CONSUMERS_OK) return 3;
+    puts("ready");fflush(stdout);
+    int ok = fgets(command,sizeof(command),stdin) && !strcmp(command,"release\n") &&
+        bw_consumers_current(snapshot);
+    bw_consumers_release(snapshot);
+    if (ok) puts("public-inventory-unchanged");
+    return ok ? 0 : 4;
+}
+
 int wmain(int argc,wchar_t **argv) {
     /* This PE also stands in for a child that refuses to read its request and
      * emits untrusted output. The parent must close its job/writer and redact it. */
@@ -120,6 +134,7 @@ int wmain(int argc,wchar_t **argv) {
     if (argc==6 && !wcscmp(argv[1],L"coordinate")) return coordinated(argv[2],argv[3],argv[4],argv[5]);
     if (argc==5 && !wcscmp(argv[1],L"launch-native")) return launch_native(argv[2],argv[3],argv[4]);
     if (argc==6 && !wcscmp(argv[1],L"launch-control")) return launch_control(argv[2],argv[3],argv[4],argv[5]);
+    if (argc==3 && !wcscmp(argv[1],L"hold")) return hold_inventory(argv[2]);
     if (argc==3 && !wcscmp(argv[1],L"initialize")) return bw_consumer_initialize(argv[2])==1?0:1;
     if (argc!=6 || (wcscmp(argv[1],L"serve") && wcscmp(argv[1],L"schedule"))) return 2;
     int schedule=!wcscmp(argv[1],L"schedule");
