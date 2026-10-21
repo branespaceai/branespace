@@ -17614,7 +17614,24 @@ starters now select that encoding during `Process.Start` and restore the Console
 setting immediately, matching the existing native owner/preflight harness.
 The second failure log is retained at
 `/private/tmp/brane-owner-task-job-119368217436-failure.log`.
-Hosted MSVC execution is recorded separately after the corrected focused run settles.
+The corrected focused Windows run
+[`39643149979`](https://github.com/branespaceai/branespace/actions/runs/39643149979)
+passed at `d2da2e0fbd933c89efd37692bbd6cee24531bb5e`; job `119371701302`
+ran for exactly five minutes on Windows 2025. It compiled the native targets with
+MSVC C11 `/W4 /WX` and executed all nine enumeration regressions, the no-termination
+update-task profile and unconfirmed-retention check, the delayed access-client
+case, and the existing authenticated-candidate/private-storage preflight cases
+(valid, busy and changed). The successful log is retained at
+`/private/tmp/brane-owner-task-job-119371701302-success.log`.
+
+```text
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-owner -f extended_regression=false
+```
+
+Only this focused hosted job ran. The full product suites, final release artifacts
+and canonical qualification were not run. Final source/diff inspection passed;
+the implementation is pushed on the private R&D branch. The compiler container
+was stopped after the checks.
 
 The four idle registrations retained by earlier VM fixture failures were retired
 after rechecking their exact task paths, inert executable hashes, idle state and
