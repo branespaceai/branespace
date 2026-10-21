@@ -273,6 +273,7 @@ try {
     Send $client @{operation='finish'}
     Line $client 'ordinary-owner-cleanup-complete'
     Finished $client
+    Write-Host $client.Errors.Result # Closed temporary-directory diagnostic only on success.
     Record 'private-task-and-public-registration-removed-without-runtime-or-database'
     $result.passed = $true
 } catch {

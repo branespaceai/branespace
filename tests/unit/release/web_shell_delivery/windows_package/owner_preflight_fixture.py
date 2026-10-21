@@ -8,9 +8,32 @@ task start/stop, storage admission, package replacement or release claim follows
 """
 
 import hashlib
+import json
+import os
+import sqlite3
+import sys
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
+
+
+def _temporary_database_probe():
+    # A real file-backed temporary database forces SQLite's Windows temp-path
+    # lookup. The fixture child deliberately has no inherited TMP/TEMP.
+    try:
+        connection = sqlite3.connect("")
+        try:
+            connection.execute("PRAGMA cache_size = 1")
+            connection.execute("CREATE TABLE probe (value BLOB)")
+            connection.execute("INSERT INTO probe VALUES (zeroblob(65536))")
+            connection.commit()
+        finally:
+            connection.close()
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode != sqlite3.SQLITE_CANTOPEN:
+            raise
+        return False
+    return True
 
 
 def exercise(installed, candidate, paths, selected, shared):
@@ -29,6 +52,21 @@ def exercise(installed, candidate, paths, selected, shared):
 
     assert windows.user_sid() == shared._facts[1]
     assert windows.user_paths() == (paths.user_home, paths.local_state_home)
+    prior_temporary = _temporary_database_probe()
+    temporary = paths.home / "fixture-temporary"
+    directory(temporary, private=True, create=True)
+    os.environ.update(TEMP=str(temporary), TMP=str(temporary))
+    assert _temporary_database_probe()
+    print(
+        json.dumps(
+            {
+                "cleared_environment_temporary_database": prior_temporary,
+                "private_temporary_database": True,
+            }
+        ),
+        file=sys.stderr,
+        flush=True,
+    )
     # Synthetic old code digest; the old schema, database and admission receipt
     # are real. No old release artifact or compatibility lock is manufactured.
     with patch.object(selection, "_artifact_digest", return_value="0" * 64):

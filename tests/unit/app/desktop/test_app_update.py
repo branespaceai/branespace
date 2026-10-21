@@ -670,7 +670,9 @@ class WindowsPackagePreflightTests(unittest.TestCase):
         self.records = (b"closed public record fixture",)
         self.enterContext(patch.object(direct_update.sys, "platform", "win32"))
         self.enterContext(
-            patch.object(direct_update.os, "getuid", side_effect=AssertionError("POSIX identity"))
+            patch.object(
+                direct_update.os, "getuid", side_effect=AssertionError("POSIX identity"), create=True
+            )
         )
         self.identity = self.enterContext(
             patch.object(direct_update.windows, "user_sid", return_value="S-1-5-21-1-2-3-1001")
