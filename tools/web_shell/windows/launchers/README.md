@@ -88,6 +88,21 @@ pipe bytes, pending-update refusal and retained partial records. It created no
 instance or database. This closes the registration component; a complete Windows
 package update remains unimplemented.
 
+Private inspection now checks saved selections against native Task Scheduler
+XML/security and includes hidden and disabled registrations when finding orphans.
+The same-user package matcher derives its SID directly from the Windows process
+token and matches exact public records without launching an application entry or
+reopening the shared registry. It retains the private registration/operator locks;
+this is inspection only, not an update or storage-admission endpoint.
+
+The [held-inventory rehearsal](https://github.com/branespaceai/branespace/actions/runs/39518633683)
+passed under both fresh ordinary accounts while the elevated fixture held the
+registry and both application entry images. Changed owner/selection/state and
+duplicate or missing records were refused; private drift, orphan and missing-task
+checks passed too. Explicit loading of the OS PowerShell utility module avoids a
+cold-account command-discovery stall seen before Task Scheduler was contacted.
+The full Windows update coordinator and replacement/repair remain unfinished.
+
 ## Personal-service entry
 
 This is an **unqualified R&D candidate**. The Windows task adapter derives

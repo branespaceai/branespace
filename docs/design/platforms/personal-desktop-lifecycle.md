@@ -16394,3 +16394,57 @@ Windows coordinator, private selected-storage reconciliation, authenticated file
 replacement, verified completion/repair, PowerShell/Chocolatey integration and
 complete application assembly/signing remain open. No release artifact,
 compatibility pin, production deployment or user instance changed.
+
+
+### Windows private startup inventory matching — R&D, 2026-10-21
+
+Private inspection now retains current-user registration/operator custody, checks
+selected native task XML/security and detects missing or hidden orphan tasks.
+Snapshot digests bind the private Windows profile/local-state coordinates; only
+the existing content-free selection/definition digests enter public inventory.
+A retained snapshot rejects selection drift and cannot be used after release.
+
+The first native attempt stalled before Task Scheduler. The retained trace
+(`/private/tmp/brane-windows-private-snapshot-decode-39517202540.log`) shows stdin
+EOF followed by a stall at `ConvertFrom-Json`. Loading Windows' own utility module
+by its exact `$PSHOME` path, with command autoload disabled, removed that stall.
+The unchanged 15-second request bound, task definition and uncertain-outcome
+behavior remain. The unmodified product script passed fresh-account
+[run 39517932747](https://github.com/branespaceai/branespace/actions/runs/39517932747)
+on `853181403`; temporary script overrides were removed. Its log is
+`/private/tmp/brane-windows-private-snapshot-pass-39517932747.log`.
+
+The package matcher now reconstructs each ordinary user's expected public records
+from private selections and the actual process SID. It shares the registration
+encoder but neither invokes a replaceable application image nor opens the native
+inventory. Exact owner, selection, definition and active-state matches remain
+required. Existing POSIX matching is unchanged. This adds no Windows update
+intent, storage admission, privileged endpoint or completion authority.
+
+Private [run 39518633683](https://github.com/branespaceai/branespace/actions/runs/39518633683),
+source `334dad2bc`, passed the real matcher under both fresh ordinary accounts
+while the elevated fixture held the exact shared inventory and both application
+entry files. The native inventory digest matched the private record; wrong SID,
+changed selection/state, duplicate records and missing inventory were refused.
+The retained inventory and pending file hold remained unchanged. The fixture,
+not product code, removed only its own pending marker after the check. It opened
+no database and started no Core, Shell or instance runtime. Its log is
+`/private/tmp/brane-windows-private-join-pass-39518633683.log`.
+
+That hosted run also passed 18 acquisition checks, six relocation checks and the
+existing native Python command (33 tests: 32 passed, one portable-only skip, in
+2.656 seconds). Local verification ran:
+
+```text
+python -B -m unittest -q tests.unit.app.desktop.test_windows tests.unit.app.desktop.test_selection tests.unit.app.desktop.test_systemd tests.unit.app.desktop.test_app_update
+python -B -m unittest -q tests.architecture.plugins.test_runtime_activation_boundaries.ArchitectureBoundaryTests.test_windows_artifact_staging_preserves_closed_native_custody
+```
+
+The first command ran 165 tests: 149 passed and 16 native/environment-specific
+checks skipped on macOS, in 1.236 seconds. The architecture check passed. Ruff,
+embedded fixture compilation, diff and scoped structure checks passed with no
+new exclusions. Review traced the same-user token, lock retention, malformed
+records, exact native task checks and the absence of installer-launched app code.
+These are component results, not release qualification. Native cross-account
+coordination, selected-storage reconciliation, authenticated file replacement,
+completion/repair and PowerShell/Chocolatey delivery remain open.
