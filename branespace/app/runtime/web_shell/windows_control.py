@@ -78,6 +78,14 @@ class WindowsControlChannel:
                 raise TimeoutError(_ERROR)
             return shared
 
+    @contextmanager
+    def observe_peer_exit(self):
+        """Client-only retained identity, held across a retirement exchange."""
+        if self.closed or self.listener is not None:
+            raise OSError(_ERROR)
+        with self.pipe.api.security.peer_exit(self.pipe.handle) as wait:
+            yield wait
+
     def close(self):
         if self.closed:
             return

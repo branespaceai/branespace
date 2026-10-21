@@ -10,7 +10,7 @@ import os
 import socket
 import stat
 import threading
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from .application import ApplicationCustodyError, application_child
@@ -124,10 +124,12 @@ class NativeUpdateHandoff:
                     os.close(descriptor)
 
 
-def prepare_update_handoff(*, directory: Path, runtime_gate, storage_gate, listeners):
+def prepare_update_handoff(
+    *, directory: Path, runtime_gate, storage_gate, listeners, application=None
+):
     """Prepare the platform holder before exposing a live session."""
     if os.name == "nt":
-        return WindowsUpdateHandoff(listeners[1:])
+        return WindowsUpdateHandoff(listeners[1:], application=application)
     try:
         source = application_child({})["pass_fds"]
         if not source:
@@ -198,6 +200,7 @@ def prepare_update_handoff(*, directory: Path, runtime_gate, storage_gate, liste
 
 
 WINDOWS_LISTENER_SCHEMA = "branespace.windows_update_listeners.v1"
+WINDOWS_RETIREMENT_SCHEMA = "branespace.windows_update_retirement.v1"
 _WINDOWS_LISTENER_FIELDS = frozenset(
     {"schema", "request_id", "generation_id", "update_id", "selection_digest"}
 )
@@ -246,7 +249,8 @@ class WindowsUpdateHandoff:
     The owning update must separately establish retirement and restart custody.
     """
 
-    def __init__(self, listeners):
+    def __init__(self, listeners, *, application=None):
+        self._application, self._retired = application, False
         if len(listeners) != 2:
             raise OSError("Windows update listener custody is unavailable.")
         self._listeners = tuple(listeners)
@@ -255,9 +259,8 @@ class WindowsUpdateHandoff:
         self._issued, self._closed = False, False
 
     def perform(self, result):
-        # Windows has no exec-style transfer. Keep the old supervisor alive until
-        # its separate retirement protocol confirms all replacement custody.
-        pass
+        # Only the joined reservation/listener exchange may request clean exit.
+        return self._retired and result.state == "stopped"
 
     def close(self):
         with self._lock:
@@ -295,6 +298,30 @@ class WindowsUpdateHandoff:
                 name: base64.b64encode(value).decode("ascii")
                 for name, value in zip(("core", "shell"), shared, strict=True)
             }
+
+    def retire(self, channel, payload, result):
+        from branespace.app.runtime.web_shell.control import (
+            WebShellControlError,
+            receive_control_payload,
+            send_control_payload,
+        )
+
+        from .application import windows_update_reservation
+
+        request = _windows_listener_request(payload | {"schema": WINDOWS_LISTENER_SCHEMA})
+        if payload.get("schema") != WINDOWS_RETIREMENT_SCHEMA or self._application is None:
+            raise WebShellControlError("Windows update retirement is unavailable.")
+        with windows_update_reservation(
+            self._application, request.update_id, request.selection_digest
+        ):
+            copied = self.exchange(channel, payload | {"schema": WINDOWS_LISTENER_SCHEMA}, result)
+            send_control_payload(channel, copied | {"schema": WINDOWS_RETIREMENT_SCHEMA})
+            if receive_control_payload(channel) != payload | {"phase": "received"}:
+                raise WebShellControlError("Windows listener receipt is unconfirmed.")
+        # The receiver has imported the listeners and retains admission. A lost
+        # final reply is uncertain; it cannot cancel or repeat this retirement.
+        self._retired = True
+        send_control_payload(channel, payload | {"phase": "retiring"})
 
 
 class WindowsListenerCustody:
@@ -395,4 +422,127 @@ def receive_windows_update_listeners(observation, transfer):
         raise WebShellControlError("Windows update listener receipt is unavailable.") from error
     finally:
         for listener in listeners:
+            listener.close()
+
+
+class WindowsUpdateRetirement:
+    """Retained ordinary-owner resources across a one-shot retirement request.
+
+    Store this object before calling retire. Failure after dispatch keeps its
+    copies and observation handles; the owning coordinator must retain them for
+    reconciliation. Closing is explicit and never completes an update or removes
+    its durable hold. There is deliberately no automatic context-manager cleanup.
+    """
+
+    def __init__(self, observation, transfer, listeners, channel, stack, wait, request):
+        self.observation, self.transfer, self.listeners = observation, transfer, listeners
+        self.channel, self.stack, self.wait, self.request = channel, stack, wait, request
+        self.state = "received"
+
+    def retire(self):
+        from branespace.app.runtime.web_shell.control import (
+            WebShellControlError,
+            receive_control_payload,
+            send_control_payload,
+        )
+        from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+
+        home = self.observation.home
+        self.listeners.require(home)
+        self.transfer.require_reserved(home)
+        if (
+            self.state != "received"
+            or load_installed_runtime_metadata(home) != self.listeners.metadata
+        ):
+            raise WebShellControlError("Windows update retirement is unavailable.")
+        self.state = "retirement_requested"
+        send_control_payload(self.channel, self.request | {"phase": "received"})
+        if receive_control_payload(self.channel) != self.request | {"phase": "retiring"}:
+            raise WebShellControlError("Windows update retirement is unconfirmed.")
+        self.channel.close()
+        if not self.wait(5):
+            raise WebShellControlError("Windows update supervisor has not exited.")
+        self.listeners.require(home)
+        self.transfer.require_reserved(home)
+        self.state = "retired"
+
+    def close(self):
+        self.state = "closed"
+        try:
+            self.stack.close()
+        finally:
+            self.listeners.close()
+
+
+def prepare_windows_update_retirement(observation, transfer):
+    """Receive exact listeners without yet authorizing the old supervisor exit."""
+    from uuid import uuid4
+
+    from branespace.app.runtime.web_shell.control import (
+        WebShellControlError,
+        _connect_control,
+        receive_control_payload,
+        send_control_payload,
+    )
+    from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+    from branespace.bootstrap.storage.runtime import WindowsStorageTransfer
+
+    from .updates import InstanceUpdateObservation
+
+    if (
+        os.name != "nt"
+        or type(observation) is not InstanceUpdateObservation
+        or observation.state != "stopped"
+        or type(transfer) is not WindowsStorageTransfer
+    ):
+        raise WebShellControlError("Windows retirement requires the exact stopped update.")
+    transfer.require_reserved(observation.home)
+    metadata = load_installed_runtime_metadata(observation.home)
+    if metadata is None or not metadata.initial_pairing_issued:
+        raise WebShellControlError("Windows retirement requires the installed origin.")
+    request = {
+        "schema": WINDOWS_RETIREMENT_SCHEMA,
+        "request_id": str(uuid4()),
+        "generation_id": observation.generation_id,
+        "update_id": observation.update_id,
+        "selection_digest": observation.selection_digest,
+    }
+    _windows_listener_request(request | {"schema": WINDOWS_LISTENER_SCHEMA})
+    stack, sockets = ExitStack(), []
+    try:
+        channel = stack.enter_context(_connect_control(observation.home, 2.0))
+        wait = stack.enter_context(channel.observe_peer_exit())
+        send_control_payload(channel, request)
+        value = receive_control_payload(channel)
+        if (
+            type(value) is not dict
+            or set(value) != set(request) | {"core", "shell"}
+            or any(value[name] != expected for name, expected in request.items())
+        ):
+            raise WebShellControlError("Windows update listener response is invalid.")
+        for name in ("core", "shell"):
+            encoded = value[name]
+            if type(encoded) is not str or not 0 < len(encoded) <= 2732:
+                raise WebShellControlError("Windows update listener response is invalid.")
+            raw = base64.b64decode(encoded, validate=True)
+            if not 0 < len(raw) <= 2048:
+                raise WebShellControlError("Windows update listener response is invalid.")
+            listener = socket.fromshare(raw)
+            sockets.append(listener)
+            listener.set_inheritable(False)
+        transfer.require_reserved(observation.home)
+        if load_installed_runtime_metadata(observation.home) != metadata:
+            raise WebShellControlError("Windows installed origin changed during transfer.")
+        listeners = WindowsListenerCustody(observation.home, sockets, metadata)
+        listeners.require(observation.home)
+        result = WindowsUpdateRetirement(
+            observation, transfer, listeners, channel, stack.pop_all(), wait, request
+        )
+        sockets = []
+        return result
+    except (OSError, ValueError) as error:
+        raise WebShellControlError("Windows update retirement receipt is unavailable.") from error
+    finally:
+        stack.close()
+        for listener in sockets:
             listener.close()

@@ -67,6 +67,14 @@ try:
             exercise_native_listeners()
             print("ordinary-process-listener-transfer-checks-passed", flush=True)
             continue
+        if command["operation"] == "retirement":
+            from tests.unit.release.web_shell_delivery.windows_tasks.test_update_retirement import (
+                exercise_native_retirement,
+            )
+
+            exercise_native_retirement(app)
+            print("ordinary-process-retirement-checks-passed", flush=True)
+            continue
         if command["operation"] == "storage-transfer":
             from tests.unit.release.web_shell_delivery.windows_tasks.test_storage_transfer import (
                 exercise_native_transfers,

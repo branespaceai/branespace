@@ -11,6 +11,7 @@ $shared = Join-Path $env:ProgramFiles ('BranespaceInspectionRnD-' + [Guid]::NewG
 $candidate = $shared + '-candidate'
 $null = New-Item -ItemType Directory -Path $work
 $account = $null
+$reservation = $null; $reservationWriter = $null
 $certificate = $null; $store = $null
 $payload = $shared + '-payload'
 $materializations = New-Object Collections.Generic.List[string]
@@ -308,6 +309,20 @@ try {
     Send $client @{operation='listener-transfer'}
     Line $client 'ordinary-process-listener-transfer-checks-passed' 90000
     Record 'ordinary-windows-supervisor-listener-transfer-between-processes'
+    # Administrator-owned pending record, with the same read/write ownership
+    # and FILE_SHARE_READ lifetime as the native reservation. No file replacement.
+    $reservation = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
+    $request = "branespace.windows_package_reservation.v1`nb9e6149a-8324-4fab-aa59-037e3fe1a955`n"+('a'*64)+"`n"
+    [IO.File]::WriteAllBytes($reservation,[Text.Encoding]::ASCII.GetBytes($request))
+    Seal $reservation $false
+    $reservationWriter = [IO.FileStream]::new($reservation,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
+    Send $client @{operation='retirement'}
+    Line $client 'ordinary-process-retirement-checks-passed' 90000
+    $reservationWriter.Dispose(); $reservationWriter = $null
+    if ([IO.File]::ReadAllText($reservation) -cne $request) { throw 'Retirement modified the protected pending record.' }
+    Remove-Item -LiteralPath $reservation -Force
+    $reservation = $null
+    Record 'ordinary-windows-supervisor-retires-after-exact-listener-receipt-with-reservation'
     # Construct one authenticated R&D package. Its explicit Python sitecustomize
     # substitutes only release-byte/runtime admission, as the internal fixture
     # above does. Native verification, extraction and private storage remain real.
@@ -415,6 +430,8 @@ try {
     Write-Host ('preflight-fixture-failure: '+$result.error)
     throw
 } finally {
+    if ($null -ne $reservationWriter) { $reservationWriter.Dispose() }
+    if ($null -ne $reservation -and [IO.File]::Exists($reservation)) { Remove-Item -LiteralPath $reservation -Force }
     foreach ($child in $children) {
         if (-not $child.Closed) {
             if (-not $child.Process.HasExited) { $child.Process.Kill(); $null=$child.Process.WaitForExit(5000) }

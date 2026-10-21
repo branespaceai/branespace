@@ -221,3 +221,75 @@ def application_child_process(environment: dict[str, str]):
             "startupinfo": subprocess.STARTUPINFO(lpAttributeList={"handle_list": handles}),
             "creationflags": subprocess.CREATE_NO_WINDOW,
         }
+
+
+@contextmanager
+def windows_update_reservation(application, update_id, selection_digest):
+    """Hold the exact administrator-owned pending request during retirement.
+
+    This proves a durable startup hold, not installer liveness or permission to
+    replace files. The application comes from the supervisor's own launch spec.
+    The shared marker is operational state; private instance readers are unchanged.
+    """
+    from pathlib import Path
+    from uuid import UUID
+
+    from branespace.app.runtime.desktop.files import DesktopServiceError
+    from branespace.app.runtime.desktop.inputs_windows import _ancestor, _inspect
+    from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
+    from branespace.app.runtime.plugins.artifact_windows import validate_windows_component
+    from branespace.app.runtime.plugins.artifact_windows_native import WindowsArtifactApi
+
+    try:
+        canonical = type(update_id) is str and str(UUID(update_id)) == update_id
+    except ValueError:
+        canonical = False
+    if (
+        sys.platform != "win32"
+        or not isinstance(application, Path)
+        or application == application.parent
+        or not canonical
+        or type(selection_digest) is not str
+        or re.fullmatch(r"[0-9a-f]{64}", selection_digest) is None
+    ):
+        raise ApplicationCustodyError("The native update reservation is unavailable.")
+    expected = (
+        "branespace.windows_package_reservation.v1\n" + update_id + "\n" + selection_digest + "\n"
+    ).encode("ascii")
+    try:
+        api, native = WindowsArtifactApi(), _WindowsLeaseApi()
+        with api.root_chain(application) as handles:
+            before = _inspect(api, handles[-1], profile="shared")
+            ancestors = tuple(_ancestor(api, handle) for handle in handles[:-1])
+            name = native.c.create_unicode_buffer(32768)
+            size = native.name(handles[-1], name, len(name), 0)
+            if not 0 < size < len(name) or not name.value.startswith("\\\\?\\"):
+                raise ApplicationCustodyError("The native update reservation is unavailable.")
+            marker = "." + Path(name.value).name + ".branespace-update-pending"
+            validate_windows_component(marker)
+            # Reopen the same metadata handle for bounded reading while the installer
+            # retains write custody. Sharing write does not grant this reader a write.
+            with api.opened(handles[-2], marker, directory=False, metadata_only=True) as selected:
+                owned = native.reopen(selected, 0x80000000, 3, 0x00200000)
+                if owned in (None, native.c.c_void_p(-1).value):
+                    raise ApplicationCustodyError("The native update reservation is unavailable.")
+                try:
+                    record = _inspect(api, owned, profile="shared")
+
+                    def require():
+                        if (
+                            record[0].size != len(expected)
+                            or api.read(owned, len(expected)) != expected
+                            or _inspect(api, owned, profile="shared") != record
+                            or _inspect(api, handles[-1], profile="shared") != before
+                            or tuple(_ancestor(api, handle) for handle in handles[:-1]) != ancestors
+                        ):
+                            raise ApplicationCustodyError("The native update reservation changed.")
+
+                    require()
+                    yield
+                    require()
+                finally:
+                    api.close(owned)
+    except (OSError, PluginRuntimeArtifactError, DesktopServiceError) as error:
+        raise ApplicationCustodyError("The native update reservation is unavailable.") from error

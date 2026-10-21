@@ -244,3 +244,50 @@ class WindowsControlSecurity:
                 raise OSError(_ERROR)
         finally:
             self.check(self.kernel.CloseHandle(process))
+
+    @contextmanager
+    def peer_exit(self, handle):
+        """Retain the verified server process for a later exit observation.
+
+        Unlike a liveness check, successful observation expects this same process
+        to exit. Retaining its OS object prevents PID reuse from becoming proof.
+        """
+        import math
+        import threading
+
+        self.require_process_principal()
+        pid, again = U32(), U32()
+        identify = self.kernel.GetNamedPipeServerProcessId
+        self.check(identify(handle, c.byref(pid)))
+        if not pid.value:
+            raise OSError(_ERROR)
+        process = self.check(self.kernel.OpenProcess(0x101000, False, pid.value))
+        owner, active = threading.get_ident(), True
+        try:
+            self.check(identify(handle, c.byref(again)))
+            if (
+                pid.value != again.value
+                or self.process_user(process) != self.user
+                or self.kernel.WaitForSingleObject(process, 0) != 258
+            ):
+                raise OSError(_ERROR)
+
+            def wait(seconds):
+                if (
+                    not active
+                    or threading.get_ident() != owner
+                    or type(seconds) not in {int, float}
+                    or not math.isfinite(seconds)
+                    or not 0 < seconds <= 30
+                ):
+                    raise OSError(_ERROR)
+                self.require_process_principal()
+                result = self.kernel.WaitForSingleObject(process, math.ceil(seconds * 1000))
+                if result not in {0, 258}:
+                    raise OSError(_ERROR)
+                return result == 0
+
+            yield wait
+        finally:
+            active = False
+            self.check(self.kernel.CloseHandle(process))

@@ -15,11 +15,14 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.runtime.custody.adoption import NativeRuntimeCustody, adopt_native_runtime
+from branespace.app.runtime.custody.application import ApplicationCustodyError
 from branespace.app.runtime.custody.handoff import (
     WINDOWS_LISTENER_SCHEMA,
+    WINDOWS_RETIREMENT_SCHEMA,
     WindowsUpdateHandoff,
     prepare_update_handoff,
 )
+from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
     RuntimeControlListener,
@@ -162,6 +165,7 @@ class WebShellSession:
         self._storage_runtime_gate = storage_runtime_gate
         self._native_handoff = prepare_update_handoff(
             directory=runtime_parent,
+            application=spec.compatibility_record_path.parent.parent,
             runtime_gate=runtime_lock,
             storage_gate=native_storage_custody,
             listeners=(control_listener.socket, core_listener, shell_listener),
@@ -205,7 +209,8 @@ class WebShellSession:
                     result = update.result()
                     if self._native_handoff is not None:
                         with self._lifecycle_lock:
-                            self._native_handoff.perform(result)
+                            if self._native_handoff.perform(result) is True:
+                                return 0
                     self._shutdown_requested.wait(WEB_SHELL_PROCESS_POLL_SECONDS)
                     continue
                 for child in children:
@@ -416,7 +421,10 @@ class WebShellSession:
                 connection.settimeout(2.0)
                 try:
                     payload = receive_control_payload(connection)
-                    if payload.get("schema") == WINDOWS_LISTENER_SCHEMA:
+                    if payload.get("schema") in {
+                        WINDOWS_LISTENER_SCHEMA,
+                        WINDOWS_RETIREMENT_SCHEMA,
+                    }:
                         with self._lifecycle_lock:
                             if (
                                 self._closed
@@ -424,15 +432,20 @@ class WebShellSession:
                                 or type(self._native_handoff) is not WindowsUpdateHandoff
                             ):
                                 raise WebShellControlError("Windows update custody is unavailable.")
-                            response = self._native_handoff.exchange(
-                                connection, payload, self._update_shutdown.result()
-                            )
-                        send_control_payload(connection, response)
+                            if payload["schema"] == WINDOWS_RETIREMENT_SCHEMA:
+                                self._native_handoff.retire(
+                                    connection, payload, self._update_shutdown.result()
+                                )
+                            else:
+                                response = self._native_handoff.exchange(
+                                    connection, payload, self._update_shutdown.result()
+                                )
+                                send_control_payload(connection, response)
                     else:
                         request = decode_control_request(payload)
                         result = self._handle_control(request)
                         send_control_payload(connection, result.to_payload())
-                except OSError, WebShellControlError:
+                except OSError, WebShellControlError, ApplicationCustodyError, DesktopServiceError:
                     continue
 
     def _handle_control(
