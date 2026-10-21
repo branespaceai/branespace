@@ -16738,3 +16738,37 @@ The final local focused invocation completed 44 checks with one native Windows
 skip; its strengthened optional-dependency CLI case passed separately. No broad
 suite, compatibility repin, application rebuild or release qualification was
 performed. The integration work listed above remains open.
+
+
+### Website update-index composition — R&D, 2026-10-21
+
+Private Web commit `3d2739f864a80f2a71633e81894fd377becaeb92` on
+`codex/linux-application-staging` adds the next update-discovery slice. The
+existing Site/R2 delivery path now admits direct macOS advisory indexes for
+arm64/x86_64 and stable/preview. Its preparer derives the release version,
+compatibility digest and support profile from exact records and requires the
+matching immutable image mapping. It does not supply native signing authority.
+Manager offers remain rejected pending real recipe/feed integration.
+
+The batch publisher checks new index contents before credential use or upload,
+then reads back all new and retained indexes against the complete verified map.
+The serving Worker independently checks bounded index contents and each image's
+R2 checksum/size for both GET and HEAD. Missing or changed images fail the check;
+application bytes remain streamed rather than buffered. The 64 KiB bound applies
+only to advisory JSON. No update metadata or image was published by this work.
+
+Focused evidence: 20 producer/publication/Worker cases passed across the initial
+18-case run and two added exact-case runs; all 23 existing Site route/download
+cases and 32 staging deployment checks passed. The local R2 rehearsal and Site
+typecheck passed. The actual compiled Site Worker served the index before its
+HTML presentation gate. Core's actual `select_candidate` accepted the Node CLI's
+produced bytes and exact compatibility digest; the inert composition record is
+`/private/tmp/brane-update-producer-core-k_ma6xi5/result.json`. The Web runbook
+records commands and scoped structure reports. No release artifact, compatibility
+pin or exhaustive gate was regenerated.
+
+Remaining: install protected distribution metadata for each installation owner;
+connect an accepted proposal to exact candidate acquisition and the native Update
+action; integrate native manager availability and Windows distribution. The
+Homebrew upgrade/uninstall compatibility gap remains. Qualification and public
+launch are separate; neither is claimed by these R&D checks.
