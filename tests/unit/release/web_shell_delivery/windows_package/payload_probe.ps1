@@ -158,9 +158,14 @@ try {
             if (-not $blocked) {throw 'Verified payload custody did not prevent modification.'}
         }
     }
-    $child.StandardInput.WriteLine('release'); $child.StandardInput.Flush()
-    if (-not $child.WaitForExit(10000) -or $child.ExitCode -ne 0 -or -not $errors.Wait(1000) -or
-        $child.StandardOutput.ReadToEnd().Trim() -cne 'verified-released-payload') {throw 'Native custody did not settle.'}
+    # Match the fixture's byte protocol without StreamWriter encoding/BOM state.
+    $release=[Text.Encoding]::ASCII.GetBytes("release`n")
+    $child.StandardInput.BaseStream.Write($release,0,$release.Length); $child.StandardInput.BaseStream.Flush()
+    if (-not $child.WaitForExit(10000) -or -not $errors.Wait(1000)) {throw 'Native custody settlement deadline.'}
+    $settled=$child.StandardOutput.ReadToEnd().Trim()
+    if ($child.ExitCode -ne 0 -or $settled -cne 'verified-released-payload') {
+        throw ('Native custody did not settle: exit='+$child.ExitCode+' output='+$settled+' diagnostics='+$errors.Result)
+    }
     $child.Dispose(); $child=$null
     $checks.Add('held-inputs-prevent-write-and-delete'); Write-Host 'native-payload-held-inputs-prevent-write-and-delete'
     ResetPayload

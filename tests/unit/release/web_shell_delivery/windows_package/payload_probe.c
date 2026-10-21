@@ -36,8 +36,11 @@ int wmain(int argc, wchar_t **argv) {
         char command[32];
         puts("verified-held-payload"); fflush(stdout);
         ok = fgets(command, sizeof(command), stdin) && !strcmp(command, "release\n");
+        if (!ok) fputs("fixture-release-command-refused\n", stderr);
     }
-    ok = ok && bw_payload_current(payload);
+    if (ok && !bw_payload_current(payload)) {
+        fputs("held-payload-no-longer-current\n", stderr); ok = 0;
+    }
     bw_payload_release(payload);
     if (ok) puts("verified-released-payload");
     return ok ? 0 : 75;
