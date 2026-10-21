@@ -18,7 +18,7 @@ They do not qualify a distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature and protected-payload checks | Complete Windows installation orchestration and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows update reaches protected file completion and public registration publication | Windows private completion, previous-running-instance restart and explicit interrupted repair; combined final rehearsals |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update reaches protected file completion, public/private registration completion and participant cleanup | Windows previous-running-instance restart and explicit interrupted repair; combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
 provider evidence. This does not substitute for the combined fresh-environment
@@ -18710,3 +18710,68 @@ separate integrated work. Private completion, previously-running instance restar
 terminal task settlement and interrupted repair remain unfinished. No exhaustive
 suite, release repin, final artifact, canonical qualification or public deployment
 was performed.
+
+
+### Windows stopped-instance update completion — R&D, 2026-10-22
+
+Implementation `af09182a53c1d1dfe00cd59940b41394b17d84a0` closes the stopped
+Windows participant through private journal completion and native task settlement.
+It consumes the same original inventory and native file-completion receipt as
+public publication. Before completing each journal it requires the exact new
+public record, selected storage binding, current private selection, unchanged
+stopped/attention status, idle exact startup task, and live runtime/storage locks.
+The final participant reply follows both private custody and snapshot cleanup;
+the native bridge observes successful child exit before acknowledging it, and the
+installer removes only its confirmed exact temporary task.
+
+A failed or lost completion reply cannot repeat the operation or reopen
+cancellation. The coordinator requires every account's public publication before
+any private completion. Previously running plans are explicitly refused by this
+stopped-only path; automatic listener-preserving restart and interrupted repair
+remain unfinished. No ordinary Start/Open or effect replay is used as a shortcut.
+
+The private Windows run
+[39694371428](https://github.com/branespaceai/branespace/actions/runs/39694371428)
+passed on that implementation revision. Job `119548049717` ran from 23:35:23 to
+23:38:39 UTC on 2026-10-21. It compiled with MSVC `/W4 /WX`, ran the native
+all-account ordering/uncertain-completion contract, authenticated and materialized
+a signed disposable package, admitted the ordinary account's real SQLite,
+replaced application files, published public/private selections, completed the
+private journal, and verified that the product removed its participant task.
+The ordinary observer reacquired the runtime/storage/runner locks and rejected
+foreign-home and closed runtime custody. It observed unchanged stopped runner
+state/startup definition and retained old/new application bytes. The log is
+`/private/tmp/brane-windows-private-completion-119548049717-success.log`.
+
+This remains R&D: the fixture substitutes release/runtime admission, uses an inert
+service entry and a credentialed hosted peer, and does not start Core/Shell. The
+existing stop-interruption scenario remains in the separate inspection scope;
+that scope was not rerun for this change. Real simultaneous account updates and
+the complete running-instance update remain separate integrated work.
+
+Focused commands used Python 3.14 with `-B`:
+
+```text
+-m unittest -q tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation tests.unit.release.web_shell_delivery.posix.test_native_custody_restart.NativeStoppedRegistrationTests tests.architecture.application.test_desktop_service_boundary
+# 63 passed in 42.850 seconds.
+-m unittest -q tests.unit.app.server.test_native_update_control
+# 33 passed in 1.846 seconds.
+```
+
+An initial local run exposed two cross-platform test-fixture mistakes: selecting
+Windows profile paths on macOS invoked real Windows identity discovery. The
+fixture now supplies explicit Windows path facts while retaining real SQLite
+and private journal I/O; the native rehearsal separately checks real Windows
+paths, identity and locks. No product admission was weakened for that correction.
+
+The running-instance coordination classes moved beside runtime resource handoff;
+AST comparison confirms both class bodies are unchanged. This keeps the private
+update participant cohesive and under the existing source-size limit. Direct
+consumers use the new location; no forwarding facade or structural exception was
+added. Strict MinGW compilation/linking passed, and scoped Ruff/formatting,
+whitespace, and all six affected implementation/test directory checks passed.
+The review challenged completion before public publication, treating a running
+plan as stopped, releasing locks before terminal acknowledgement, and repeating
+an uncertain completion; focused/native tests cover those transitions. No source
+repin, final release artifact, exhaustive qualification or public deployment was
+performed.
