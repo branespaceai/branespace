@@ -398,6 +398,17 @@ def user_paths() -> tuple[Path, Path]:
     return user, local
 
 
+def user_sid() -> str:
+    """Read the ordinary process owner without launching replaceable app code."""
+    from branespace.app.runtime.plugins.artifact_windows_native import WindowsArtifactApi
+
+    _native_paths()  # The same ordinary-account restriction as private startup.
+    try:
+        return WindowsArtifactApi().security.process_user
+    except OSError as error:
+        raise DesktopServiceError("desktop_user_required") from error
+
+
 def _task_executable(interpreter: Path) -> Path:
     from .selection import absolute
 

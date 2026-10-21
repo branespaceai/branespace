@@ -108,6 +108,12 @@ class WindowsArtifactSecurity:
         self._bind()
         self._user = self._process_user()
 
+    @property
+    def process_user(self) -> str:
+        """The native process SID; an impersonated thread cannot borrow it."""
+        self._require_process_principal()
+        return self._user
+
     def _bind(self) -> None:
         pointer_out = c.POINTER(_POINTER)
         dword_out = c.POINTER(_DWORD)

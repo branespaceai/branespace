@@ -54,6 +54,23 @@ def _startup_definition(paths: ServicePaths, selection: DesktopSelection):
     raise DesktopServiceError("registration_inventory_unavailable")
 
 
+def _registration_facts(paths: ServicePaths, selection: DesktopSelection, owner: str):
+    return (
+        "branespace.windows_package_consumer.v1"
+        if paths.platform == "win32"
+        else "branespace.package_consumer.v1",
+        owner,
+        paths.label,
+        selection.installation_id,
+        _digest(json_bytes(selection.payload())),
+        _digest(
+            windows.definition(paths, selection)
+            if paths.platform == "win32"
+            else _startup_definition(paths, selection)[1]
+        ),
+    )
+
+
 class SharedPackageRegistration:
     """Exact same-user facts; OS custody and cross-user enumeration stay native.
 
@@ -68,20 +85,7 @@ class SharedPackageRegistration:
         self._registration = paths.label
         self._platform = paths.platform
         self._system = windows._native_paths()[2] if paths.platform == "win32" else None
-        self._facts = (
-            "branespace.windows_package_consumer.v1"
-            if paths.platform == "win32"
-            else "branespace.package_consumer.v1",
-            self._process_owner(),
-            paths.label,
-            selection.installation_id,
-            _digest(json_bytes(selection.payload())),
-            _digest(
-                windows.definition(paths, selection)
-                if paths.platform == "win32"
-                else _startup_definition(paths, selection)[1]
-            ),
-        )
+        self._facts = _registration_facts(paths, selection, self._process_owner())
 
     def _process_owner(self) -> str:
         if self._platform != "win32":
@@ -684,17 +688,39 @@ def registered_package_consumers(
     matching records alone proves neither idle work nor replacement readiness.
     """
     if (
-        anchor.platform not in {"linux", "darwin"}
+        anchor.platform not in {"linux", "darwin", "win32"}
         or sys.platform != anchor.platform
         or type(records) is not tuple
         or not 1 <= len(records) <= 1024
         or any(type(raw) is not bytes or not 0 < len(raw) < 512 for raw in records)
-        or application.lstat().st_uid != 0
     ):
+        raise DesktopServiceError("registration_inventory_unavailable")
+    owner = None
+    if anchor.platform == "win32":
+        from branespace.app.runtime.desktop.inputs_windows import shared_directory
+
+        if not shared_directory(application):
+            raise DesktopServiceError("registration_inventory_unavailable")
+        owner = windows.user_sid()
+    elif application.lstat().st_uid != 0:
         raise DesktopServiceError("registration_inventory_unavailable")
     with registered_consumers(anchor, application) as snapshot:
         observed = []
         for consumer in snapshot.consumers:
+            if anchor.platform == "win32":
+                selected = consumer.selection
+                if (
+                    windows._task_executable(selected.interpreter)
+                    != application / "bin/BranespaceService.exe"
+                    or selected.spec.compatibility_record_path.parent.parent != application
+                ):
+                    raise DesktopServiceError("registration_changed")
+                # The native parent may hold the application images and public
+                # registry. Reconstruct only our private facts; do not launch an
+                # app entry or reopen that registry through the native client.
+                facts = _registration_facts(consumer.paths, selected, owner)
+                observed.append(("\n".join((*facts, "active")) + "\n").encode("ascii"))
+                continue
             shared = SharedPackageRegistration.for_selection(consumer.paths, consumer.selection)
             entry = (
                 "bin/branespace" if anchor.platform == "linux" else "Contents/MacOS/BranespaceCLI"

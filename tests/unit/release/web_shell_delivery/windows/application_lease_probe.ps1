@@ -661,13 +661,13 @@ assert client.phase() == "retiring"
 client.remove_retired()
 assert client.phase() is None
 assert not home.exists() and not paths.directory.exists()
-print("ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED")
+print("ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED", flush=True)
 
 # Private inventory uses real bootstrap identity, files, locks and native tasks.
 # No database, Core, Shell or selected runtime is opened by this fixture.
 from contextlib import contextmanager
 from dataclasses import replace
-from branespace.app.runtime.custody.registrations import registered_consumers
+from branespace.app.runtime.custody.registrations import registered_consumers, registered_package_consumers
 from branespace.app.runtime.desktop import windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError, json_bytes, registration_locked, write_bytes,
@@ -696,6 +696,30 @@ client.prepare()
 agent = windows.WindowsUserTask(paths)
 agent.publish(selection)
 client.activate()
+assert windows.user_sid() == client._facts[1]
+public = client._record("active")
+import hashlib
+digest = hashlib.sha256(b"branespace.windows_package_consumers.v1\n" + public).hexdigest()
+print("PRIVATE_INVENTORY_READY " + digest, flush=True)
+assert input() == "frozen"
+with registered_package_consumers(paths, application, (public,)) as snapshot:
+    assert len(snapshot.consumers) == 1 and snapshot.consumers[0].selection == selection
+    snapshot.require_current()
+# These inspections run while the elevated fixture retains both the shared
+# registry and the two native entry images. No app entry may be launched here.
+for index, changed in ((1, b"S-1-5-18"), (4, b"c" * 64), (6, b"retiring")):
+    fields = public.split(b"\n")
+    fields[index] = changed
+    with rejected("registration_changed"), registered_package_consumers(
+        paths, application, (b"\n".join(fields),)
+    ):
+        raise AssertionError("A mismatched public record was accepted")
+with rejected("registration_changed"), registered_package_consumers(paths, application, (public, public)):
+    raise AssertionError("A duplicate public record was accepted")
+with rejected("registration_inventory_unavailable"), registered_package_consumers(paths, application, ()):
+    raise AssertionError("A missing public inventory was accepted")
+print("PRIVATE_INVENTORY_MATCHED_UNDER_NATIVE_HOLDS", flush=True)
+assert input() == "released"
 assert paths.label in windows.task_names(paths)
 assert agent._request("inspect", selection)["instances"] == 0
 with registered_consumers(paths, application) as snapshot:
@@ -742,23 +766,65 @@ print("PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME")
         $start.Password = $consumerAccounts[$i].Credential.Password; $start.LoadUserProfile = $true
         $start.UseShellExecute = $false; $start.CreateNoWindow = $true
         $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
-        $client = [Diagnostics.Process]::Start($start)
-        $output = $client.StandardOutput.ReadToEndAsync(); $errors = $client.StandardError.ReadToEndAsync()
+        $start.RedirectStandardInput = $true
+        $inputEncoding = [Console]::InputEncoding
         try {
+            [Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true)
+            $client = [Diagnostics.Process]::Start($start)
+        } finally { [Console]::InputEncoding = $inputEncoding }
+        $errors = $client.StandardError.ReadToEndAsync()
+        try {
+            $line = $client.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(15000) -or $line.Result -cne 'ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED') { throw 'Private client did not finish its registration cycle.' }
+            $line = $client.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(15000) -or $line.Result -cnotmatch '^PRIVATE_INVENTORY_READY ([0-9a-f]{64})$') { throw 'Private client did not publish its exact readiness digest.' }
+            $digest = $Matches[1]
+            $null = $stopEvent.Reset()
+            $freeze = New-Object Diagnostics.ProcessStartInfo
+            $freeze.FileName = $consumerExe
+            $freeze.Arguments = 'freeze "{0}" "{1}"' -f $guardShared,$eventName
+            $freeze.UseShellExecute = $false; $freeze.CreateNoWindow = $true
+            $freeze.RedirectStandardOutput = $true; $freeze.RedirectStandardError = $true
+            $consumerHold = [Diagnostics.Process]::Start($freeze)
+            $line = $consumerHold.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(5000) -or $line.Result -cne ('1 1 ' + $digest)) { throw 'Native inventory disagrees with the private registration.' }
+            StartGuard $guardShared 'private-inspection-fixture'
+            GuardHeld
+            $bytes = [Text.Encoding]::ASCII.GetBytes("frozen`n")
+            $client.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+            $client.StandardInput.BaseStream.Flush()
+            $line = $client.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(25000) -or $line.Result -cne 'PRIVATE_INVENTORY_MATCHED_UNDER_NATIVE_HOLDS') { throw 'Private inspection did not finish under both native holds.' }
+            $null = $stopEvent.Set()
+            GuardExit 0
+            if (-not $consumerHold.WaitForExit(5000) -or $consumerHold.ExitCode -ne 0) { throw 'Private inspection changed the frozen native inventory.' }
+            $consumerHold.Dispose(); $consumerHold = $null
+            # This is fixture cleanup only, never a product completion path.
+            if ((ReadGuardRequest) -cne 'private-inspection-fixture') { throw 'Inspection changed the persistent file hold.' }
+            Remove-Item -LiteralPath $guardMarker
+            $bytes = [Text.Encoding]::ASCII.GetBytes("released`n")
+            $client.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+            $client.StandardInput.BaseStream.Close()
+            $output = $client.StandardOutput.ReadToEndAsync()
             if (-not $client.WaitForExit(30000)) { throw 'Native Python inventory client exceeded its wait.' }
             if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) { throw 'Python inventory client output did not settle.' }
             [IO.File]::WriteAllText((Join-Path $work ('python-client-'+$i+'.err')), $errors.Result)
-            if ($client.ExitCode -ne 0 -or ($output.Result -replace "`r",'').Trim() -cne "ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED`nPRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME") {
+            if ($client.ExitCode -ne 0 -or ($output.Result -replace "`r",'').Trim() -cne "PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME") {
                 throw ('Python inventory client {0}: exit={1}; diagnostics={2}' -f $i,$client.ExitCode,$errors.Result)
             }
         } finally {
             if (-not $client.HasExited) { $client.Kill(); $null = $client.WaitForExit(5000) }
+            if ($errors.Wait(2000)) {
+                [IO.File]::WriteAllText((Join-Path $work ('python-client-'+$i+'.err')), $errors.Result)
+                if ($client.ExitCode -ne 0) { Write-Host $errors.Result.Substring(0, [Math]::Min(3000, $errors.Result.Length)) }
+            }
             $client.Dispose()
         }
     }
     $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
     Record 'actual-python-registration-adapter-rehearsed-under-both-ordinary-accounts'
     Record 'private-windows-inventory-detects-drift-orphan-and-missing-native-tasks'
+    Record 'private-registration-matches-native-inventory-while-registry-and-images-are-held'
 
     $result.stage = 'actual-service-launcher'
     $files = [ordered]@{}
