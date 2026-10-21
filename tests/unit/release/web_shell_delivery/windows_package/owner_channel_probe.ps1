@@ -44,9 +44,18 @@ function StartProbe([string]$mode, [string]$sid, [string]$id, [string]$scenario,
         $start.Domain = '.'; $start.UserName = $accounts[$account].Name
         $start.Password = $accounts[$account].Password; $start.LoadUserProfile = $true
     }
-    $process = [Diagnostics.Process]::Start($start)
+    # .NET Framework takes redirected stdin's encoding from Console at Start,
+    # including its preamble. The native fixture protocol is plain UTF-8 bytes.
+    $priorEncoding = [Console]::InputEncoding
+    try {
+        [Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true)
+        $process = [Diagnostics.Process]::Start($start)
+    } finally { [Console]::InputEncoding = $priorEncoding }
     $child = [pscustomobject]@{Process=$process; Errors=$process.StandardError.ReadToEndAsync(); Closed=$false; Role=($mode+'-'+$scenario)}
     $children.Add($child)
+    if ($start.RedirectStandardInput -and $process.StandardInput.Encoding.GetPreamble().Length -ne 0) {
+        throw 'Inert fixture stdin unexpectedly contains an encoding preamble.'
+    }
     return $child
 }
 function Ready($child) {

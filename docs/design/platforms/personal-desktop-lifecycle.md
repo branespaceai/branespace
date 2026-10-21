@@ -17605,6 +17605,15 @@ releases it. A delayed-start case exceeds the old one-second window. Product
 access rights, channel deadlines and retry behavior are unchanged. The failure
 log is retained locally at
 `/private/tmp/brane-owner-task-job-119364786030-failure.log`.
+The subsequent run `39642161012` exposed the fixture's default redirected-input
+encoding: its native release parser rejected an encoding preamble. A bounded raw
+stdin probe on the VM confirmed that .NET Framework prefixes `EF-BB-BF` when the
+parent Console encoding requests a preamble; explicit UTF-8 without a preamble
+instead delivers the expected `72-65-6C` prefix of `release`. Both affected fixture
+starters now select that encoding during `Process.Start` and restore the Console
+setting immediately, matching the existing native owner/preflight harness.
+The second failure log is retained at
+`/private/tmp/brane-owner-task-job-119368217436-failure.log`.
 Hosted MSVC execution is recorded separately after the corrected focused run settles.
 
 The four idle registrations retained by earlier VM fixture failures were retired

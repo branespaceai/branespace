@@ -87,7 +87,11 @@ try {
         $start.WorkingDirectory = [Environment]::SystemDirectory
         $start.EnvironmentVariables.Clear()
         $start.EnvironmentVariables['SYSTEMROOT'] = [IO.Directory]::GetParent([Environment]::SystemDirectory).FullName
-        $process = [Diagnostics.Process]::Start($start)
+        $priorEncoding = [Console]::InputEncoding
+        try {
+            [Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true)
+            $process = [Diagnostics.Process]::Start($start)
+        } finally { [Console]::InputEncoding = $priorEncoding }
         $attempt = [pscustomobject]@{Id=$id;Path=$path;Process=$process;Errors=$process.StandardError.ReadToEndAsync();Scenario=$scenario;Finished=$false}
         $attempts.Add($attempt)
         Line $process 'task-registered'
