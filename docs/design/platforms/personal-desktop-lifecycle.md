@@ -18193,3 +18193,62 @@ registration/restart, completion/repair and the complete PowerShell/Chocolatey
 workflow remain required. No release qualification, exhaustive suite, final
 artifact, dependent repin or public publication ran. The main development checkout
 and its instances were not changed.
+
+
+### Windows directory custody and stopped release — R&D, 2026-10-21
+
+The first directory-release regression at source
+`f0e7154743dacee9a4fdd398c51b5a13f32f4d14` failed in run
+[`39673178211`](https://github.com/branespaceai/branespace/actions/runs/39673178211).
+The new assertion failed before stop dispatch; the fixture then cancelled its
+preparation. Its log is retained at
+`/private/tmp/brane-owner-directory-job-119476096631-failure.log`. Merely closing
+that directory handle after stop was insufficient: the shared native reader had
+requested metadata rights only, so its no-delete-sharing flag did not provide the
+expected exclusion in the first place.
+
+Correction `bd127ed548bd06821e48b41b91447da17cd06dc7` adds directory-read access
+to the native path reader. The existing application read/execute profile already
+includes that right; no ACL or private data authority changes. A real Windows
+negative control verifies that the old metadata-only open permits DELETE access.
+The product handle must exclude DELETE and an actual directory move, then permit
+the move after release while the parent stays held. The probe also confirms that
+an open child file prevents its directory's move despite FILE_SHARE_DELETE. This
+matches the [NTFS rename rule](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/87f86c9b-6c2a-4803-84b7-131a74a434fa)
+and must shape the upcoming file-publication sequence; acquiring DELETE access
+alone is not proof that an application tree can be moved.
+
+The focused run
+[`39675136851`](https://github.com/branespaceai/branespace/actions/runs/39675136851)
+passed at that exact correction. Job `119482918075` ran 21:00:15–21:05:44 UTC.
+Both directory observations, all-account coordinator contracts, authenticated
+preparation/cancellation, disconnect handling, unreserved-stop refusal and reserved
+stop passed. The stop probe requires directory DELETE access to be excluded before
+stop and available after the bridge and guard release their directory readers.
+Three storage-transfer tests, 12 listener/control tests and four retirement tests
+also passed. The complete log is
+`/private/tmp/brane-directory-access-job-119482918075-success.log`.
+
+Follow-up `18551518e560fc3d53437aaa4e92fde1e4f64a81` applies the same effective
+hold to the fresh extraction root while its fixed worker runs. Strict MinGW
+compilation passed for the native reader, directory probe, owner probe and extractor.
+The skill structural checker passed for custody, installation, Windows task tests
+and package fixtures, with no exclusions or new exceptions. The challenge review
+traced handle lifetimes and the effect of the added read right through candidate
+verification, extraction and the stopped acknowledgement; no claim of replacement
+readiness follows from directory access alone.
+
+The affected acquisition/startup run
+[`39675978882`](https://github.com/branespaceai/branespace/actions/runs/39675978882)
+passed at the extraction correction. Job `119485818083` ran 21:06:05–21:10:03 UTC.
+It covers signature/payload verification, native extraction and candidate admission,
+malformed/escaping archives, existing-output refusal, interrupted-worker retention,
+held candidate inputs, native image custody and actual launcher/registration checks.
+Its 33 Python regressions passed in 3.610 seconds. The complete log is
+`/private/tmp/brane-directory-startup-job-119485818083-success.log`.
+
+Application-file publication, selected-storage admission, registration/restart,
+completion/repair, simultaneous real multi-account execution and full
+PowerShell/Chocolatey update rehearsals remain unfinished. This is focused R&D;
+no release qualification, exhaustive suite, final artifact, repin or public
+publication ran, and the main development checkout and instances remain untouched.

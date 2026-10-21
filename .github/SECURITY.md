@@ -426,6 +426,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   bounded budget; synchronous native calls are not preemptible. Reservation or
   stop uncertainty prevents an in-place retry or cancellation and retains the
   pending hold. Releasing the coordinator does not report completion.
+  Native directory custody includes directory-read access: metadata-only handles
+  do not enforce the intended delete-sharing exclusion. After the exact private
+  stopped reply, the bridge releases the installed application directory handle
+  before acknowledging stop, retaining its protected parent namespace. The native
+  guard separately releases its application directory after the image-write claim.
+  Extraction retains the same effective directory hold while its worker runs.
+  These handles do not make a directory containing open files movable; publication
+  must account for the retained entry-image handles explicitly.
   Selected-storage admission, replacement, registration/restart, completion and
   repair remain integration work; stopped readiness grants none of those
   authorities. Full simultaneous multi-account private execution remains unproven.
