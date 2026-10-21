@@ -140,7 +140,9 @@ jobs:
 
       - name: Check native startup custody before Python
         shell: powershell
-        timeout-minutes: 2
+        # Includes two fresh ordinary-account profiles and their registration
+        # rehearsals before the separately bounded actual-launcher checks.
+        timeout-minutes: 4
         env:
           BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST: "1"
         run: |
