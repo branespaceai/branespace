@@ -17882,3 +17882,69 @@ added. Native retirement still needs a confirmed durable installer hold before
 old runtime/startup custody can be released. All-owner coordination, replacement,
 storage admission, restart/completion/repair and the complete PowerShell/Chocolatey
 workflow remain outstanding. No release qualification or public publication ran.
+
+
+### Windows installer reservation before supervisor retirement — R&D, 2026-10-21
+
+Implementation `b85c5407d004c85ca899a413cc687d37669088ab` adds an
+installer-only reservation phase to the existing native application guard.
+It creates, verifies and flushes the exact protected pending request while old
+entry images may remain mapped, retaining the unchanged application directory
+and trusted parent namespace. New native launches observe that durable hold.
+Reservation grants no image-write custody, supervisor shutdown or replacement.
+
+The same live reservation may claim both entry-image write gates once, after
+ordinary-account settlement and resource transfer. Claim revalidates its held
+record and protected application. A busy image, validation failure or repeat
+cannot become success or retry in place. Partial acquired gates remain held until
+close, while the pending record survives both normal and abrupt controller exit.
+Existing begin mode still refuses busy images before creating a pending record;
+initial installation and exact explicit resume retain their prior behavior.
+No API in this slice clears the record or reports a completed update.
+
+The changed guard and inert native caller compile with MinGW's `-Wall -Wextra
+-Werror -Wconversion`. Source structure and diff checks passed. The repository
+architecture guard reports 7,355 source files, 1,357 Git-owned directories,
+949 legacy Python packages and the existing 478 warnings. The changed PowerShell
+fixture remains below 1,000 lines, and no directory entries or exclusions changed.
+Native execution is checked separately in the focused Windows acquisition job;
+this implementation is not release qualification or the complete update flow.
+
+The first native run
+[`39659605925`](https://github.com/branespaceai/branespace/actions/runs/39659605925)
+compiled with MSVC `/W4 /WX` and passed the preceding acquisition, relocation and
+startup checks, but the new command-driven fixture returned invalid-command exit
+91 before producing a claim result. The helper had omitted the existing test
+harness's explicit no-BOM input-writer convention. Fixture-only correction
+`41461f4409c9a6928de834b527bdc9ebeea8f29a` applies that same convention and
+includes the expected command result in future failure diagnostics. The original
+log remains at `/private/tmp/brane-windows-reservation-job-119428869875-failure.log`;
+no failed operation was represented as successful.
+
+The corrected focused Windows run
+[`39660117050`](https://github.com/branespaceai/branespace/actions/runs/39660117050)
+passed at `41461f4409c9a6928de834b527bdc9ebeea8f29a`; job `119430609608`
+ran from 19:16:07 to 19:19:44 UTC. The real guard scenarios passed: a mapped old
+image refuses the claim without losing the reservation; duplicate claims are
+refused; clean old-process exit permits both image gates; new starts remain
+blocked before and after that exit; controller interruption retains the exact
+request; and absent or ordinary-owned applications cannot obtain this shared
+reservation. Existing direct-begin, initial-install and resume scenarios passed.
+
+The job also passed native signature/payload, extraction, relocation, inventory
+and launcher checks. Its Python portion ran 33 tests in 2.711 seconds: 32 passed,
+with one non-Windows encoder test skipped in favor of the native probe. The
+fixture recorded three bytes from the default empty input writer, consistent
+with the prior command-prefix failure; explicit no-BOM command input passed.
+The successful log is
+`/private/tmp/brane-windows-reservation-job-119430609608-success.log`.
+The actual changed scenario ran through
+`tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1`.
+The local compiler container was stopped after verification.
+
+This slice must still be connected to the authenticated all-owner coordinator,
+private startup/runtime custody and confirmed supervisor retirement. Replacement,
+selected-storage admission, registration/restart, completion/repair and the
+complete PowerShell/Chocolatey rehearsal remain outstanding. No production
+application or instance was changed, no public package was published, and no
+exhaustive suite, dependent repin, final artifact or canonical qualification ran.
