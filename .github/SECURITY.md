@@ -341,8 +341,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   update holds are refused. Candidate runtime/release admission remains required.
   The result is a live, private inspection context, not a transferable readiness
   receipt or permission to stop, admit storage or replace files. The native
-  inspection entry above still refuses candidate preflight; authenticated
-  candidate transport and the mutating Windows participant remain separate work.
+  preflight coordinator consumes a live authenticated candidate and the held
+  installed inventory, refuses overlapping application paths, and launches only
+  that candidate's closed preflight entry. The additional request field is the
+  installed application's canonical public path; no private home, command or
+  database coordinate is supplied. The ordinary entry retains the installed
+  namespace, checks its own identity and returns only the native-computed public
+  request digest after private inspection. A single-use Python child derives
+  private temporary storage from native account paths before selected-storage
+  inspection. Candidate
+  and inventory currentness plus exact task cleanup remain required. This
+  read-only task's termination rule must not be reused for a mutating participant;
+  long-lived Windows update preparation and replacement remain separate work.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete
@@ -369,8 +379,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   interpreter image and compatibility record through use. Editing caller selection
   buffers cannot replace the captured policy. A live candidate conveys no private
   instance, storage-admission or file-replacement authority, and does not qualify
-  the runtime or release. Protected acquisition and the ordinary-user update bridge
-  remain separate integration work; these components are not release qualification.
+  the runtime or release. Protected acquisition and the mutating ordinary-user
+  update bridge remain separate integration work; these components are not release
+  qualification.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.

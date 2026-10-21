@@ -17447,3 +17447,99 @@ readiness receipt nor permission to terminate a mutating participant. Native
 transport, private preflight integration, long-lived preparation, dormant-owner
 reconciliation, replacement and repair remain unfinished. Public release and
 qualification remain separate.
+
+### Windows authenticated candidate to owner preflight — R&D, 2026-10-21
+
+The native installer now connects its live authenticated candidate to read-only
+inspection of the registered account's selected storage. It derives the installed
+application from the held public inventory, rejects equal or nested candidate
+paths, and requests only that account's canonical active registration records.
+The additional preflight field is the installed application's canonical public
+path. The native owner entry validates and retains that namespace before invoking
+its own interpreter with the closed preflight operation. No private home,
+interpreter choice, database coordinate or arbitrary command arrives from the
+installer.
+
+The ordinary Python child resolves its own account and private registrations,
+validates the candidate runtime/release, and uses the existing selected-provider
+inspection interface. Before that operation, the single-use Windows child creates
+and retains private scratch under native account paths and initializes TEMP, TMP
+and Python's temporary-directory selection there. Normal exit restores the process
+settings and removes only its own empty scratch directory. Interrupted or nonempty
+scratch is retained; there is no recursive cleanup of uncertain output.
+
+The response remains the native-computed SHA-256 of the public request body. It
+contains no storage details or private diagnostics. Success also requires current
+candidate/payload custody, unchanged public inventory and settled cleanup of the
+exact temporary read-only task. It grants no update hold, stop, storage admission
+or replacement authority. The task's bounded termination policy is suitable only
+for this read-only operation, not the pending mutating update participant. This
+implements the already accepted ADR-162 Windows distribution and normal-update
+boundaries; no new architecture choice is introduced.
+
+The hosted rehearsal passed at
+`8599f8626c256a903347499a6ee97b2563616873`:
+[run 39633374443](https://github.com/branespaceai/branespace/actions/runs/39633374443),
+job `119337206473`. The full focused job took 5m7s; its native owner/preflight step
+took 2m14s. It authenticates a signed disposable package, extracts and admits a
+fresh candidate, then uses the real native owner channel and ordinary-account
+SQLite inspection. The positive case preserves the database hash, storage binding,
+maintenance state, private selection, runtime state and public registration.
+Separate cases refuse a busy runtime and a changed private registration. The
+fixture removes its task, public registration and temporary signing certificate.
+The passing log is retained at
+`/private/tmp/brane-owner-preflight-job-119337206473.log`.
+
+This remains focused R&D evidence. The hosted account has no usable interactive
+desktop token, so a separate credentialed fixture starts the same native ordinary
+peer; it does not claim password-free hosted launch. The earlier owner VM result
+covers the native interactive launch. The candidate uses an explicit synthetic
+Python layout with only runtime/release-admission checks substituted. Native
+signature verification, protected archive materialization, account identity,
+transport, Task Scheduler readback and private selected SQLite inspection are real.
+This does not qualify a portable release, other database deployments, or a complete
+PowerShell/Chocolatey update.
+
+Three fixture failures were preserved before the passing run:
+
+- `39630385342`: per-user Root certificate-store insertion stalled before candidate
+  execution. The fixture now uses the existing signing test's disposable-machine
+  trust-store setup; the timeout was not enlarged.
+- `39631552312`: .NET Framework's directory-to-ZIP helper emitted backslash entry
+  names, correctly rejected by the extractor. The fixture now writes canonical
+  forward-slash entries explicitly.
+- `39632486890`: the replacement writer needed an explicit compression-assembly
+  load. Its resource setup now closes the archive file even if construction fails,
+  and reports the original fixture exception before cleanup.
+
+Their logs are retained under `/private/tmp` as
+`brane-owner-preflight-job-119326747443.log`,
+`brane-owner-preflight-job-119330802235.log` and
+`brane-owner-preflight-job-119334145374.log`. Production admission rules were not
+weakened to accommodate these fixture errors.
+
+Focused local verification passed all 26 tests:
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection tests.unit.release.web_shell_delivery.windows.test_windows_launcher_build
+python -B -m unittest -q tests.unit.app.desktop.test_app_update.DesktopAppUpdateTests.test_package_candidate_preflight_uses_platform_resources_and_retains_exact_inventory tests.unit.app.desktop.test_app_update.WindowsPackagePreflightTests
+python -B tools/repository/architecture_guard.py --check
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-owner
+```
+
+The first Python group passed 21 checks; the second passed five. Ruff and diff
+checks passed. Native entry/coordinator/contract targets compiled with MinGW C11
+`-Wall -Wextra -Werror -Wconversion`; the hosted fixture compiled them with MSVC
+C11 `/W4 /WX`. The native contract regression covers exact candidate/installed-path
+binding, account filtering, absent or changed candidates, overlapping application
+paths, changed inventory, transport failures and uncertain task cleanup. Architecture
+policy passed with the existing 478 warnings. No unrelated product suites,
+dependent repins, final artifacts, compatibility locks or qualification receipts
+were generated.
+
+Next is the long-lived Windows owner participant, beginning with preparation and
+cancellation without file replacement. It must preserve durable holds and unknown
+outcomes without reusing the read-only task's termination behavior. Protected
+acquisition, dormant-owner reconciliation, replacement/completion/repair and the
+complete PowerShell/Chocolatey rehearsal remain unfinished. The high-level goal
+stays active; release qualification and public release remain separate.
