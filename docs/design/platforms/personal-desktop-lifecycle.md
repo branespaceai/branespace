@@ -16496,3 +16496,123 @@ transfer. These latest changes pass MinGW C11 compilation with
 `-Wall -Wextra -Werror -Wconversion`, scoped structure checks (no exclusions) and
 `git diff --check`; their native Windows execution is pending. No exhaustive
 suite, compatibility pin, application rebuild or release qualification ran.
+
+
+### Application update discovery — bounded proposal, 2026-10-21
+
+**Proposed; not architecture authority or an implemented feature.** The owner
+approved normal updates, but ADR-162 explicitly leaves authenticated channel
+selection separate. This proposal fills that boundary through a bounded in-place
+amendment to ADR-162; it needs no new ADR identity or normative companion.
+
+The current native application can review a changed installed release and repair
+an interrupted package update. It cannot discover a new application release.
+The Web Shell's plugin update check is a different operation. The website already
+serves exact application downloads from a separate R2 bucket, while native
+installation owners verify and coordinate their replacement. The missing user
+flow is **Check for updates → review the available version → Update**.
+
+#### Proposed experience and ownership
+
+The native application exposes a manual Check for updates action and its existing
+CLI exposes the same operation. Checking does not stop Core, create a backup,
+download an application, request elevation or change a database. Opening the app
+alone makes no update request. Scheduled checks and unattended installation are
+outside this slice.
+
+The application reports the installed version, the time of the successful check,
+and either an available compatible version, no newer compatible version listed,
+or a clear check failure. Offline, malformed or unavailable metadata never means
+"up to date." A running instance remains usable after a failed check. An update
+whose package-manager recipe is not available cannot be presented as installable.
+The implementation may retain the last observation in memory for the open window;
+it is neither durable release truth nor authority to install later.
+
+Selecting Update authorizes acquisition and the existing normal update operation.
+The native installer or owning package manager obtains normal OS elevation when
+needed. It authenticates the actual candidate before stopping any instance, then
+uses the approved settlement, backup/admission, replacement and restart workflow.
+Active work postpones the update with an explanation. Compatible success needs
+no second storage-maintain or Resume action. Uncertain results retain the existing
+repair state; the UI never retries replacement just because a response was lost.
+
+#### Distribution configuration and advisory metadata
+
+A protected distribution record, installed with the application, identifies its
+installation owner, platform/architecture, release track and fixed HTTPS update
+origin. These are operational application inputs, not instance-domain records
+or settings supplied by a plugin. The installation owner validates the record
+before network access or privileged work. An owner-authorized configuration
+change can select a different distribution; downloaded metadata cannot do so.
+
+Official production defaults to its stable track. Staging has its own origin and
+trust configuration and cannot fall back to production. Preview enrollment is
+explicit. Private distributions can configure their own HTTPS origin and trust
+through their installation owner; they never contact the official service by
+default. Local development/source launches report that this delivery path is not
+configured instead of inventing an update owner.
+
+The existing website serves a small, versioned JSON advisory index at a fixed
+path such as `/downloads/updates/v1/stable/windows/x86_64.json`. Its entries are
+produced from existing release/compatibility records and native package labels:
+version, package revision, compatibility digest, supported host bounds and the
+exact delivery coordinate for each installation owner. Direct downloads also
+carry their digest and length. The publisher verifies the referenced bytes and
+recipe/feed availability before making an entry visible, using the existing
+application release storage and deployment path. There is no new signer,
+registry, datastore or identity service.
+
+The consumer accepts only its configured environment, track, platform and
+architecture. Bounded parsing rejects ambiguous entries, invalid coordinates,
+unexpected fields, redirects and payload locations outside the fixed distribution
+origin/path. Data cannot supply commands, installer switches, package-manager
+binaries, arbitrary local paths, trust roots or a different installation owner.
+Version comparison includes the package revision so fixes to packaging can be
+offered without misidentifying a repeated version as a new application release.
+
+The index is an HTTPS-authenticated **availability hint**, not proof that a release
+is safe, newest, or authorized to run. It does not replace Developer ID/Gatekeeper,
+Authenticode with the pinned signer, native APT/DNF signatures, the approved
+Homebrew/Chocolatey source, or exact installed compatibility verification. A
+compromised website can omit releases or advertise stale signed releases. This
+proposal makes no cryptographic freshness or rollback-prevention claim; an older
+or equal release is not offered as an ordinary update. Explicit repair and
+reinstallation remain separate existing operations.
+
+Before execution, the acquired candidate must match the version, revision and
+compatibility selection the user accepted. Direct acquisition binds its exact
+bytes as well. Package installations use their native manager's authenticated
+candidate and fixed operation; a feed entry cannot override that selection.
+If a manager resolves a different candidate, the check is refreshed and the
+changed update is presented before service disruption. This requires an actual
+integration for each manager, not an assumed common version-selection flag.
+Installation through one owner never overwrites another owner's files.
+
+A check sends only the public platform/architecture and selected track in its
+fixed request path. It sends no braneID, instance identifier, database selection,
+local path, account identity, conversation or plugin inventory. The server still
+sees ordinary network metadata such as the source IP. Checking and installing
+remain native operations under the existing installed-application boundary;
+ordinary Web Shell requests gain no new installation authority.
+
+#### Alternatives, implementation and evidence
+
+Using each package manager's discovery UI alone avoids an application index but
+leaves direct downloads without a check and may require elevation just to refresh
+system package catalogs. A new separately signed application-update service could
+add stronger metadata guarantees, but would duplicate existing native trust and
+introduce another release authority. Deferral leaves the owner's requested
+normal update experience incomplete. The proposed advisory index plus existing
+native verification is the smallest common flow, with the freshness limits above.
+
+After approval, amend ADR-162 and its register/security assertions together. Start
+with an inert local index and a disposable direct-install application: check
+without stopping, present an exact candidate, then pass it into the existing
+native update verifier. Cover unavailable/malformed metadata, wrong channel/host,
+older and same-version revisions, changed candidate, busy work and uncertain
+completion. Exercise each manager's real selection semantics independently and
+then perform one disposable integrated rehearsal. The outstanding Homebrew
+upgrade/uninstall gap and Windows native owner-channel failure remain dependencies;
+this proposal does not declare them solved. No production deployment, public
+package publication, certificate purchase or release qualification is authorized
+by accepting this design.
