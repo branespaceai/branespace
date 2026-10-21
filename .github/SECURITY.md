@@ -450,9 +450,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   retry, reversal or a completion claim. The original candidate and public
   inventory stay held through this stage. Native file publication alone grants
   no database admission, registration change or restart.
-  Selected-storage admission, registration/restart, completion and repair remain
-  integration work. Full simultaneous multi-account private execution remains
-  unproven.
+  A separate post-publication request now delegates each inspected selected-storage
+  scope to its ordinary-account participant. It requires the exact startup
+  reservation, replacement release, unchanged private inventory and retained
+  maintenance custody. The existing storage adapter interface preserves provider,
+  destination, store and history; the administrator never opens the private database.
+  Exact non-secret intents and an admission-attempt phase precede effects. Unknown
+  or partial admission retains journals and startup holds without automatic replay
+  or cancellation. Current admission supports code-only compatible updates;
+  backup-dependent schema work remains closed at preflight. A successful admission
+  reply grants no registration change, restart or native completion. Those phases
+  and explicit repair remain integration work. Full simultaneous multi-account
+  private execution remains unproven.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete

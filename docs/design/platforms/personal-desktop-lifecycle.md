@@ -18357,3 +18357,79 @@ and explicit repair, real simultaneous multi-account execution and complete
 PowerShell/Chocolatey rehearsals remain required. This record is focused R&D,
 not release qualification, final artifact construction, a repin or public release.
 The main development checkout and its instances are unchanged.
+
+### Windows selected-storage admission — R&D, 2026-10-22
+
+The native Windows coordinator now follows successful file publication with one
+closed admission request per ordinary-account participant. The participant retains
+its runtime, storage and private-registration locks, checks the exact protected
+update reservation and the replacement's installed release, then uses the existing
+`admit_selected_core_update` interface for each inspected changed storage artifact.
+Provider, destination, store, history and initialization identity remain fixed.
+Unchanged adapters are verified without maintenance. The current interface admits
+code-only compatible updates; schema changes requiring backup remain closed at
+preflight pending their integrated recovery prerequisites.
+
+Exact non-secret storage intents are retained in the private operational journal.
+The participant records `admitting_storage` before the first admission and reports
+`admitted` only after all selected bindings and canonical provider receipts agree.
+An uncertain or partial result cannot repeat admission or cancel into an ordinary
+start. Neither an admission reply nor process exit publishes registrations, clears
+native startup reservations, restarts an instance or claims update completion.
+
+Focused verification on implementation commit `d5209a3d906e68d0a06bca14974c6dcff14f5392`:
+
+- 27 local preparation/admission checks passed in 17.460 seconds. These use real
+  private SQLite, runtime and storage exclusion with substituted Windows native
+  retirement/reservation and packaged-release verification. Cases include code-only
+  admission, changed release/binding, released custody, mismatched scope, premature
+  protocol requests and a canonical commit whose binding publication loses its
+  acknowledgement. The latter retains its intent without automatic replay.
+- The repository database-code boundary check passed in 6.361 seconds. Ruff and
+  the affected structural checks passed without exceptions. Changed native C
+  units and the coordinator contract compiled with MinGW `-std=c11 -Wall -Wextra
+  -Werror -Wconversion -Wshadow`; native execution is assessed separately.
+- The native coordinator contract now covers admission only after publication,
+  all-account ordering, a later participant's uncertain result, one-shot behavior
+  and preservation of startup holds.
+
+- The private Windows hosted run
+  [39683857011](https://github.com/branespaceai/branespace/actions/runs/39683857011)
+  succeeded on the same implementation commit (job `119512833160`,
+  22:05:12–22:11:08 UTC on 2026-10-21). MSVC compiled the changed native path with
+  `/W4 /WX`. The signed disposable archive passed authentication/materialization,
+  all-stopped replacement, and actual ordinary-account selected-SQLite admission.
+  The observer confirmed the incremented artifact admission, unchanged provider,
+  destination/store/history identity and unchanged private/public registration.
+  Every retained old/new application file was checked; both native startup holds
+  remained effective after coordinator exit. The 3 storage-transfer, 12 listener/
+  control and 4 retirement tests passed (4.191s, 7.992s and 6.546s respectively).
+  The full log is retained locally at
+  `/private/tmp/brane-windows-admission-119512833160-success.log`.
+  This uses one real ordinary account and a dormant instance, a synthetic prior
+  code digest and explicit portable-release/runtime fixture substitutions.
+  Multi-account ordering uses the coordinator contract fixture; simultaneous real
+  accounts, a complete running-Core update and other database engines were not
+  rehearsed by this run. Its result remains `qualified: false`.
+
+Exact local commands:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation
+python -B -m unittest -v tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-owner -f extended_regression=false
+```
+
+The local commands used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python`
+from the isolated `macos-package-coordinator` checkout. The focused test output is
+retained in `/private/tmp/brane-windows-admission-local-passed.log` and the boundary
+output in `/private/tmp/brane-admission-boundary.log`.
+
+The review challenged candidate/storage binding, partial account completion,
+private authority, duplicate commands, and process-local artifact caches. The
+local fixture's synthetic old-artifact cache was corrected to model the fresh
+candidate process; no production cache behavior was changed. An initial test
+invocation also used a malformed module name; the corrected exact invocation above
+ran both modules successfully. No qualification, production deployment or release
+artifact regeneration occurred. Registration publication, restart, final native
+completion and explicit repair remain unfinished Windows integration work.
