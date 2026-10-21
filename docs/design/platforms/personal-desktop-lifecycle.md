@@ -17713,3 +17713,73 @@ then prove cancellation before proceeding to stop/transfer, replacement,
 completion and repair. Running Windows Core/Shell update settlement is not proven
 by the stopped-instance fixture. No exhaustive suite, dependent repin, final
 artifact, compatibility lock, canonical qualification or public publication ran.
+
+
+### Authenticated Windows preparation and cancellation — R&D, 2026-10-21
+
+The production native launcher now dispatches the closed
+`--branespace-package-update` entry for pre-stop preparation and cancellation.
+The native installer coordinator retains the authenticated candidate and full
+public inventory. Its bounded request binds their digests, the installed public
+application path, the update ID and the ordinary account's active records. The
+ordinary child derives its own private paths, checks candidate compatibility,
+retains the inspected registrations and selected-storage custody, and records a
+private operational journal. An existing request ID is never replayed.
+
+The native bridge runs the Python participant without a kill-on-close job. Only
+exact status frames bound to the public request cross back to the installer;
+private paths and child diagnostics do not. Explicit cancellation is acknowledged
+only after private locks, the registration snapshot and the Python process have
+settled. Installer disconnect instead requests cooperative cancellation through
+EOF and retains the unconfirmed temporary task. Task exit alone is not confirmation.
+This implements the accepted preparation boundary without adding an ADR choice.
+
+Focused local verification passed 35 tests in 9.018 seconds:
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection tests.unit.release.web_shell_delivery.windows.test_windows_launcher_build
+```
+
+The protocol regressions cover fragmented frames, exact request binding, duplicate
+preparation, unsupported stop, prior request retention, disconnect, uncertain
+cancellation and snapshot cleanup failure. The local log is
+`/private/tmp/brane-native-preparation-focused-20261021.log`.
+Strict MinGW compilation passed, including an added `-Wshadow` check. The first
+Windows run (`39650743793`, job `119398099559`) stopped at MSVC C4456 because a
+nested frame-size variable shadowed another local. Renaming that variable fixed
+the demonstrated warning without relaxing `/W4 /WX`; its failure log is retained
+at `/private/tmp/brane-native-preparation-job-119398099559-failure.log`.
+
+The corrected focused Windows 2025 run
+[`39651305992`](https://github.com/branespaceai/branespace/actions/runs/39651305992)
+passed at `d5fecd67f22e84e4311cd9a0c93b6975694a7e49`. Job `119400042227`
+ran from 18:17:04 to 18:22:35 UTC. The actual authenticated native entry prepared
+and cancelled a stopped ordinary-account fixture, left its selected SQLite bytes,
+storage binding and registrations unchanged, released its private locks and
+confirmed task cleanup. A second real exchange disconnected the installer after
+readiness: the ordinary child cancelled and released custody, while product code
+retained the unconfirmed task. The fixture verified that retained task and retired
+only its own disposable registration. The successful log is
+`/private/tmp/brane-native-preparation-job-119400042227-success.log`.
+
+The hosted account has no usable interactive desktop token; this rehearsal
+separately launches the real ordinary native peer. It therefore proves the
+protocol, identity checks and private custody, not password-free interactive
+launch of this mutating Python participant. Portable release/runtime admission
+is explicitly substituted in the signed test payload; native verification,
+materialization, account ACLs, Task Scheduler and selected SQLite storage are real.
+The earlier live VM launch/task-lifetime checks remain distinct evidence.
+
+Ruff, formatting, final diff and source review passed. The architecture guard
+passed with 7,353 source files, 1,357 Git-owned directories, 949 legacy Python
+packages and the existing 478 warnings. Affected directories remain within 15
+entries and changed source files below 1,000 lines. The local compiler container
+was stopped after verification.
+
+This is a single-account pre-stop participant, not the complete Windows update.
+Running-instance custody transfer, all-owner coordination and dormant consumers,
+protected replacement, compatible storage admission, registration/restart,
+completion/repair and the complete PowerShell/Chocolatey rehearsal remain to be
+connected. This entry rejects those later phases. No exhaustive product suite,
+release repin, final artifact, compatibility lock, canonical qualification or
+public publication ran; the high-level goal remains active.
