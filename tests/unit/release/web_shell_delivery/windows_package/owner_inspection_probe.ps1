@@ -63,6 +63,32 @@ function Line($child, [string]$expected, [int]$timeout=30000) {
         throw ('Fixture {0} expected {1}, got {2}' -f $child.Role,$expected,$text)
     }
 }
+# The hosted fixture manually launches the ordinary account because it has no
+# interactive login. Candidate-ready precedes native listener creation; it is
+# not a signal that this manual peer may connect. Observe without connecting.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class BranespaceFixtureListener {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool WaitNamedPipeW(string name, uint timeout);
+}
+'@
+function AwaitOwnerListener($server, [string]$identity) {
+    $name = '\\.\pipe\Branespace.PackageOwner.'+$account.Sid.Value+'.'+$identity
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $missing = 0
+    while (-not [BranespaceFixtureListener]::WaitNamedPipeW($name,50)) {
+        $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        if ($code -eq 2) { ++$missing }
+        if ($code -notin @(2,121,231) -or $server.Process.HasExited -or $clock.ElapsedMilliseconds -ge 10000) {
+            throw ('Fixture listener unavailable: role={0}; native={1}; elapsed_ms={2}' -f $server.Role,$code,$clock.ElapsedMilliseconds)
+        }
+        Start-Sleep -Milliseconds 10
+    }
+    Write-Host ('fixture-listener-observed role={0} absent_observations={1} waited_ms={2}' -f $server.Role,$missing,$clock.ElapsedMilliseconds)
+}
 function Send($child, $command) {
     $text = ($command | ConvertTo-Json -Compress) + "`n"
     $bytes = [Text.Encoding]::ASCII.GetBytes($text)
@@ -181,7 +207,7 @@ try {
         '@echo off',
         ('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"{1}" "{1}\Branespace.c" "{0}\consumer_command.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\application_lease.c" "{0}\application_files.c" "{0}\owner_channel.c" "{0}\owner_command.c" advapi32.lib shell32.lib user32.lib bcrypt.lib /Fe:"{2}\Branespace.exe" /Fo:"{2}\\" /link /SUBSYSTEM:WINDOWS' -f $custody,$launchers,$work),
+        ('cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /DBRANESPACE_OWNER_CHANNEL_TRACE /I"{0}" /I"{1}" "{1}\Branespace.c" "{0}\consumer_command.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\application_lease.c" "{0}\application_files.c" "{0}\owner_channel.c" "{0}\owner_command.c" advapi32.lib shell32.lib user32.lib bcrypt.lib /Fe:"{2}\Branespace.exe" /Fo:"{2}\\" /link /SUBSYSTEM:WINDOWS' -f $custody,$launchers,$work),
         'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),
         'if errorlevel 1 exit /b %errorlevel%',
@@ -384,6 +410,7 @@ try {
         $arguments='preflight "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
         $server=StartChild $probe $arguments $false ('authenticated-preflight-'+$scenario)
         Line $server 'candidate-ready' 45000
+        AwaitOwnerListener $server $id
         Send $client @{operation='native-preflight';candidate=$destination;id=$id;scenario=$scenario}
         Line $client 'native-preflight-checked' 60000
         Line $server $(if ($scenario -ceq 'valid') {'preflight-result=1'} else {'preflight-result=-1'})
@@ -396,6 +423,7 @@ try {
         $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
         $server=StartChild $probe $arguments $false ('authenticated-preparation-'+$scenario)
         Line $server 'candidate-ready' 45000
+        AwaitOwnerListener $server $id
         Send $client @{operation='native-prepare';candidate=$destination;id=$id;scenario=$scenario}
         if ($scenario -ceq 'valid') {
             Line $client 'native-preparation-cancelled-with-private-data-unchanged' 60000

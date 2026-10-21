@@ -133,9 +133,19 @@ try:
                     capture_output=True,
                     timeout=45,
                 )
+                # Only the native channel's closed stage/error facts may enter
+                # diagnostics; never forward arbitrary child/private text.
+                import re
+
+                channel_diagnostics = tuple(
+                    line.decode("ascii")
+                    for line in result.stderr.splitlines()
+                    if re.fullmatch(rb"owner-channel [a-z-]+ native=[0-9]{1,10}", line)
+                )[:8]
                 assert result.returncode == (0 if scenario == "valid" else 75), (
                     scenario,
                     result.returncode,
+                    channel_diagnostics,
                 )
                 assert not result.stdout and not result.stderr
             finally:
