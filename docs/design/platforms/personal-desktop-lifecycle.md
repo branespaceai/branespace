@@ -18084,3 +18084,50 @@ have distinct temporary task names for one update ID. All-owner coordination,
 replacement, compatible selected-storage admission, registration/restart,
 completion/repair and complete PowerShell/Chocolatey rehearsal remain required.
 No release qualification, exhaustive suite, dependent repin or public release ran.
+
+
+### Windows account-scoped update tasks — R&D, 2026-10-21
+
+Source `fb4112f96bdc2146d9dc90fb1fd0058df34580fd` fixes the shared-ID
+collision identified above. Temporary update task names now include the SHA-256
+of the canonical account SID alongside the update ID. The native task principal,
+protected task definition and independently verified owner channel still establish
+identity; the name grants no authority. Native create-only registration continues
+to refuse overwriting a prior task. This is temporary installer bookkeeping, not
+a change to instance startup identity or a new architecture decision.
+
+The deterministic native probe checks a fixed synthetic SID vector, different
+accounts under one update ID, repeatability, and the existing inspection-name
+format. The real Scheduler fixture creates two disposable ordinary accounts'
+tasks concurrently under the same update ID, verifies both principals and checks
+that the first task's XML/security did not change. Both unconfirmed tasks remain
+until explicit fixture teardown. These hosted accounts have no interactive login;
+this tests concurrent registration, not simultaneous private update execution.
+
+MinGW strict compilation passed for the changed adapter and both native task
+probes with `-Wall -Wextra -Werror -Wconversion`. The disposable compiler container
+was stopped afterward. The architecture guard passed with 7,356 source files,
+1,357 Git-owned directories, 949 legacy Python packages and the existing 479
+warnings. No source file/directory limit or exception changed. Diff checks passed.
+
+The focused Windows run
+[`39667714006`](https://github.com/branespaceai/branespace/actions/runs/39667714006)
+passed at that exact source. Job `119457052879` ran from 20:08:36 to 20:15:15 UTC
+(6 minutes 39 seconds); the native inspection/update step took 4 minutes 25
+seconds, within the corrected six-minute step limit. The whole job remains capped
+at nine minutes. Both new account-name checks passed, together with native reserved
+stop, missing-reservation refusal, retained stop journal/hold and explicit fixture
+cleanup. The three storage-transfer tests passed in 5.627 seconds, 12
+listener/control tests in 9.674 seconds and four retirement tests in 8.674 seconds.
+The complete log is retained at
+`/private/tmp/brane-account-tasks-job-119457052879-success.log`.
+
+The challenge review traced task naming through creation, exact readback,
+retention and fixture cleanup. Account separation does not relax principal,
+channel, candidate or completion checks. No additional defect was found in this
+change. The previous failed CI run remains recorded above; this succeeding run
+also covers its reserved-stop implementation. All-owner orchestration, authenticated
+replacement, selected-storage admission, registration/restart, completion/repair
+and the complete PowerShell/Chocolatey update rehearsal remain unfinished.
+No exhaustive suite, release artifact, dependent repin, qualification or public
+publication ran. The main development checkout and instance were not changed.

@@ -355,7 +355,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   the separate preparation entry uses a non-terminating child lifetime.
   The separate native update-task profile has no execution deadline, restart or
   trigger, disables Scheduler hard termination, and cannot use the read-only
-  stop/cleanup entry. Releasing installer handles never stops or removes it.
+  stop/cleanup entry. Its temporary name binds the update ID and canonical account
+  SID digest so accounts can coexist in one transaction. Identity still requires
+  the exact task principal and verified channel; a name grants no authority.
+  Releasing installer handles never stops or removes it.
   Its cleanup entry requires the trusted coordinator to have received an exact
   authenticated terminal reply after private custody settles; task exit or a
   lost response is not confirmation. It waits for the unchanged task to become
