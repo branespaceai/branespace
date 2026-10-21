@@ -16958,3 +16958,70 @@ availability, the unresolved Homebrew lifecycle integration, or Windows shared
 installation/PowerShell/Chocolatey delivery. Acquisition workspaces still retain
 prior application and diagnostic files. Those remaining goal tasks and explicit
 release-qualification approval are unchanged.
+
+### Windows native owner inspection — composed R&D, 2026-10-21
+
+The ordinary-user `Branespace.exe --branespace-package-inspect <request-id>`
+entry now connects the verified temporary administrator channel to the existing
+private-registration matcher. It derives its application from the native image
+and its account/registry paths from Windows. The public request cannot select a
+home, executable, interpreter or command. Windows storage preflight and update
+phases remain unimplemented and refused by this endpoint.
+
+The native parent holds its application image, starts the fixed bundled-Python
+inspection command under the same ordinary account, and independently checks the
+reply against the digest of the public request. Only that digest or a constant
+failure reaches the installer. The child inherits explicit handles and a small
+native environment; its temporary job bounds cleanup, not Python's privileges.
+Concurrent input/output handling prevents an unread request from blocking output
+validation. Uncertain or excessive output closes the child operation without
+forwarding text, mutating a registration or replaying a request.
+
+Private [run 39594876062](https://github.com/branespaceai/branespace/actions/runs/39594876062)
+passed at `453098d182340d95be60ba9a679c27effadb7cfe` in 3m56s, including
+runtime setup. It compiled the actual launcher with MSVC, created one disposable
+ordinary account, published its real private selection and Task Scheduler entry,
+and exercised:
+
+- exact inspection while the administrator held the shared inventory;
+- refusal after a private selection changed, preserving the public inventory;
+- refusal of a malformed request;
+- a child that emitted excessive output without reading a maximum-size request,
+  with bounded cleanup and no forwarded child text;
+- ordinary-user removal of the temporary task and public registration.
+
+No database, Core or Shell was started. The fixture copied the hosted Python
+interpreter into a protected test application with explicit host-library/source
+paths; its service executable was inert and never started. It is not a complete,
+verified distribution runtime or an installer update rehearsal. The successful
+log is `/private/tmp/brane-windows-owner-inspection-39594876062.log`.
+The earlier [run 39594228654](https://github.com/branespaceai/branespace/actions/runs/39594228654)
+failed in the fixture's command-input decoding. Its log is retained at
+`/private/tmp/brane-windows-owner-inspection-39594228654.log`. The correction set
+the fixture's input encoding consistently with the existing native harness.
+
+Local verification:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection tests.unit.release.web_shell_delivery.windows.test_windows_launcher_build tests.unit.app.desktop.test_app_update
+python -B tools/repository/architecture_guard.py --check
+```
+
+All 41 focused tests passed. Architecture policy passed with its existing warning
+inventory; Ruff, scoped structural checks and diff checks passed. A disposable
+MinGW C11 build with `-Wall -Wextra -Werror -Wconversion` passed after separating
+two cleanup statements flagged for misleading indentation. The real delivery
+manifest/import verifier accepted the resulting x86-64 GUI image, `asInvoker`
+execution level, disabled UI access and exact six-library import set. Its
+unqualified image and import report are retained as
+`/private/tmp/branespace-owner-inspection-453098d1.exe` and
+`/private/tmp/branespace-owner-inspection-453098d1.imports.txt`. The compiler
+container was stopped after use.
+
+This closes the composed **read-only Windows registration inspection** slice.
+Automatic cross-account participant startup, selected-storage reconciliation,
+authenticated application replacement, completion/repair, and the complete
+PowerShell/Chocolatey install/update/remove flow remain open. The existing
+Windows acquisition suite and other platform suites were not repeated for this
+slice. No compatibility pin, release bundle, public publication or qualification
+was created.
