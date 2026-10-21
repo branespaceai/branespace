@@ -17025,3 +17025,72 @@ PowerShell/Chocolatey install/update/remove flow remain open. The existing
 Windows acquisition suite and other platform suites were not repeated for this
 slice. No compatibility pin, release bundle, public publication or qualification
 was created.
+
+
+### Windows interactive inspection launch — R&D, 2026-10-21
+
+The installer-only native Task Scheduler adapter now creates a fresh, fixed
+read-only inspection task for an existing account login. Its action is always
+the protected application's native `Branespace.exe` inspection entry with a
+canonical request UUID. The adapter has no password, user-selected executable,
+login trigger, retry or storage command. It retains the application handles,
+requests limited execution with an interactive token, and verifies the complete
+task definition, path and administrator-owned security descriptor before launch
+or cleanup. The existing account channel independently rejects elevated peers.
+
+OS acceptance of a launch is not registration readiness. A verified channel
+proves the native peer; the existing independently checked public-request digest
+is still needed to prove private registration inspection. The adapter may stop
+and remove only its exact temporary read-only task. Missing, altered, colliding
+or uncertain tasks are preserved or refused. It cannot stop an instance startup
+task or authorize application replacement. Task settlement has a bounded polling
+loop; the synchronous Windows COM calls themselves have no hard deadline.
+
+Focused private CI passed at
+`66caedb2bf5f277305d5779c9e8e3c5aba2efdd9`:
+[run 39600812969](https://github.com/branespaceai/branespace/actions/runs/39600812969).
+The lane compiles the real native sources with MSVC and exercises one-shot
+launch, task-name collision, changed definition, changed DACL, missing task,
+malformed request identity and non-administrator refusal. The existing private
+registration inspection cases also pass. Logs are retained at
+`/private/tmp/brane-native-owner-session-39600812969.log` and, for the preceding
+interference run, `/private/tmp/brane-native-owner-controls-39600264605.log`.
+
+Neither the fresh ordinary account nor the existing hosted runner session
+produced a verified ordinary native peer through the interactive-token launch.
+Both observations were retained as unavailable, with the exact temporary tasks
+removed. The successful CI result covers refusal/cleanup and the separate
+credentialed fixture inspection; it is not positive evidence of a password-free
+native launch. A missing usable login must continue to postpone participation.
+
+The owner's Windows Server 2025 VM supplied that missing OS condition. The
+separate `interactive_owner_vm.ps1` feasibility probe ran a fixed PowerShell child
+as the already signed-in ordinary CodexBuddy account, without a password or
+elevation. Its reported process account and session agreed with OS inspection,
+and the temporary task was removed. The owner supplied the successful JSON;
+its diagnostic directory remains on the VM under ProgramData. This verifies the
+OS launch mechanism only. It does not exercise the Branespace native peer or
+inspect a private registration.
+
+A small native-only VM probe is prepared in `native_owner_vm.ps1`. It verifies
+the payload and both executable hashes, writes a fresh protected test application
+under Program Files, and asks the real native entry to reject a deliberately
+malformed request over the verified account channel. It neither includes Python
+nor opens a database or instance. The prepared transfer, input coordinates and
+hashes are under `/private/tmp/branespace-native-owner-vm-20261021`; execution is
+pending. The binaries are disposable R&D outputs, not signed release artifacts.
+
+Local focused verification:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection tests.unit.release.web_shell_delivery.windows.test_windows_launcher_build
+python -B tools/repository/architecture_guard.py --check
+```
+
+All 18 tests passed. Architecture policy passed with the existing warning
+inventory; scoped structure and diff checks passed. MinGW C11 compilation/linking
+also passed with `-Wall -Wextra -Werror -Wconversion`. No dependent repository,
+compatibility lock or release artifact was regenerated. Automatic all-account
+coordination, dormant-owner reconciliation, selected-storage update preparation,
+authenticated replacement, completion/repair and complete PowerShell/Chocolatey
+lifecycle remain open. This checkpoint is not release qualification.

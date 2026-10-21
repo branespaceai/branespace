@@ -316,6 +316,17 @@ Branespace is currently a local-first, same-user, trusted-host system:
   temporary process job for cleanup. This is not a Python sandbox or permission
   to inspect another user's data. Inspection admits no storage preflight, update,
   startup or registration mutation; installation orchestration remains separate.
+  A separate installer-only native adapter can request that fixed inspection in
+  an existing interactive login through Task Scheduler. Its fresh task is owned
+  by Administrators, has only Administrators/SYSTEM access, requests limited
+  execution, has no triggers/retries/password and is read back exactly before
+  launch or cleanup. The owner channel independently refuses elevated peers.
+  Windows accepting Run is not evidence of execution or update readiness. Only
+  the verified account channel proves a peer; a verified public-request digest
+  is still required to prove registration inspection. Missing login, altered
+  task state or an uncertain OS result cannot authorize file replacement. The
+  adapter never targets instance startup tasks; it can stop/remove only its own
+  exact temporary read-only task. COM calls themselves have no hard deadline.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.
