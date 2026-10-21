@@ -31,11 +31,11 @@ static int server(const char *sid, const char *id, const char *scenario) {
     }
     ULONGLONG started = GetTickCount64();
     int accepted = bw_owner_accept(channel, silent ? 250 : 5000);
-    ULONGLONG elapsed = GetTickCount64() - started;
+    ULONGLONG handshake_elapsed = GetTickCount64() - started;
     if (!strcmp(scenario, "silent") || !strcmp(scenario, "impersonation") || !strcmp(scenario, "elevated")) {
         int again = bw_owner_accept(channel, 100);
         bw_owner_close(channel);
-        return !accepted && !again && (!silent || elapsed < 1500) ? 0 : 12;
+        return !accepted && !again && (!silent || handshake_elapsed < 1500) ? 0 : 12;
     }
     if (!accepted) { bw_owner_close(channel); return 13; }
     if (!strcmp(scenario, "partial") || !strcmp(scenario, "oversized") || !strcmp(scenario, "empty")) {
