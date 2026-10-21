@@ -334,6 +334,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   peer yields an unavailable result, not evidence of a dormant or idle instance.
   Uncertain task creation or cleanup remains unsettled even after a valid reply.
   This read-only result does not authorize storage preparation or replacement.
+  The separate internal candidate-preflight context supports the ordinary Windows
+  account and a protected shared candidate. It checks the exact native startup
+  definition and selected storage through the existing provider interfaces;
+  private candidate paths, changed registrations, unsettled runtimes and prior
+  update holds are refused. Candidate runtime/release admission remains required.
+  The result is a live, private inspection context, not a transferable readiness
+  receipt or permission to stop, admit storage or replace files. The native
+  inspection entry above still refuses candidate preflight; authenticated
+  candidate transport and the mutating Windows participant remain separate work.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.

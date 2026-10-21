@@ -17144,3 +17144,70 @@ This closes the scoped read-only installer/account inspection composition.
 Selected-storage preparation, long-lived update participants, dormant-owner
 reconciliation, authenticated replacement, completion/repair and complete
 PowerShell/Chocolatey lifecycle remain open. This is not release qualification.
+
+
+### Windows ordinary-account storage preflight — R&D, 2026-10-21
+
+The existing selected-database candidate inspector now supports Windows. It
+requires the ordinary native account before reading private registration state,
+uses the Windows application layout and fixed startup executable, and requires a
+protected shared candidate. The same release/runtime checks, exact private
+inventory, native task readback, selected-provider interfaces and update-plan
+constraints used by the existing workflow remain in force. It inspects the
+current database and compatible code change without publishing storage admission,
+changing a registration, starting/stopping a task or replacing application files.
+
+Focused Windows CI passed at `ea5d5cf6030ff889456726354b3ad697d6430769`:
+[run 39611108852](https://github.com/branespaceai/branespace/actions/runs/39611108852).
+The ordinary disposable account used a real private SQLite database and native
+startup task while the elevated fixture held the public inventory. It checked:
+
+- compatible candidate inspection with unchanged database bytes, selected
+  binding, private registration and public record;
+- refusal of a private candidate directory and rejected release;
+- postponement while runtime startup is unsettled; and
+- preservation of an existing update hold.
+
+Portable-runtime and release verification are substituted in this component
+fixture, as in the POSIX candidate-preflight fixture. Native identity, shared and
+private file access, task readback, private registration matching and database
+inspection are real. The synthetic prior artifact digest represents a code-only
+update; no signed candidate artifact, compatibility lock or qualification receipt
+was manufactured. This check exercises SQLite; it does not establish live Windows
+coverage for every remote database provider. Production composition remains
+provider-independent and uses the existing selected-storage interfaces.
+
+The first run, `39610177430`, stopped while initializing the disposable database
+at migration 0032, before candidate inspection. Its isolated child inherited no
+TMP/TEMP location. A separate file-backed SQLite temporary-database probe confirmed
+that the cleared environment could not create temporary database files, while an
+explicit private fixture directory could. The repeated initialization and all
+five preflight cases then passed. Only the test environment changed; no database
+migration, memory-only workaround or product fallback was added. The future
+native storage participant must supply a usable ordinary-account temporary-file
+environment rather than reuse the registration-only child's minimal environment.
+Failure and success logs are retained at
+`/private/tmp/brane-windows-preflight-ci-39610177430.log` and
+`/private/tmp/brane-windows-preflight-ci-39611108852.log`.
+
+Local focused verification:
+
+```text
+python -B -m unittest -v tests.unit.app.desktop.test_app_update tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection
+ruff check --no-cache branespace/app/runtime/custody/direct_update.py tests/unit/app/desktop/test_app_update.py tests/unit/release/web_shell_delivery/windows_package/owner_preflight_fixture.py tests/unit/release/web_shell_delivery/windows_package/owner_inspection_client.py
+ruff format --check --no-cache branespace/app/runtime/custody/direct_update.py tests/unit/app/desktop/test_app_update.py tests/unit/release/web_shell_delivery/windows_package/owner_preflight_fixture.py tests/unit/release/web_shell_delivery/windows_package/owner_inspection_client.py
+python -B tools/repository/architecture_guard.py --check
+```
+
+All 32 unit checks passed. The four new Windows cases were repeated after making
+their POSIX-call rejection fixture portable; they passed. Ruff and diff checks
+passed. Architecture policy passed with the existing 478 warnings. The new native
+fixture holder compiled with MSVC `/std:c11 /W4 /WX` in the passing Windows lane;
+all preceding native channel, inspection and interference cases also ran.
+
+The native Windows inspection entry still refuses candidate preflight. The new
+internal context is not a transferable readiness receipt. Authenticated candidate
+transport, long-lived update participants, dormant-owner reconciliation,
+replacement, completion/repair and complete PowerShell/Chocolatey lifecycle
+remain open. No dependent pins or release artifacts changed. This checkpoint is
+focused R&D conformance, not release qualification.

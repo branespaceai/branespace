@@ -671,7 +671,10 @@ class WindowsPackagePreflightTests(unittest.TestCase):
         self.enterContext(patch.object(direct_update.sys, "platform", "win32"))
         self.enterContext(
             patch.object(
-                direct_update.os, "getuid", side_effect=AssertionError("POSIX identity"), create=True
+                direct_update.os,
+                "getuid",
+                side_effect=AssertionError("POSIX identity"),
+                create=True,
             )
         )
         self.identity = self.enterContext(
