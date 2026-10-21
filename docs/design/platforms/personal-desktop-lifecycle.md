@@ -18433,3 +18433,73 @@ invocation also used a malformed module name; the corrected exact invocation abo
 ran both modules successfully. No qualification, production deployment or release
 artifact regeneration occurred. Registration publication, restart, final native
 completion and explicit repair remain unfinished Windows integration work.
+
+### Windows private release selection — R&D, 2026-10-22
+
+After every ordinary-account participant confirms selected-storage admission,
+Windows now requests private release selection publication through the existing
+`publish_registration_update` interface. It retains runtime/storage/inventory
+custody and the exact native reservation, journals `registering` before attempting
+publication and acknowledges `selected` only after private current-state checks.
+The generic private snapshot now compares Windows' native Task Scheduler definition
+instead of requiring a POSIX startup file. It does not change the task definition.
+Public installation records remain unchanged and both the private update journal
+and native pending reservation continue to block ordinary startup. Lost or partial
+publication cannot retry, cancel or claim completion.
+
+Implementation commit: `5e0738f2adb25c82763d9d9d51477ffcb46dd8dd`.
+
+- 51 focused checks passed in 23.037 seconds: the admission/preparation modules and
+  existing `NormalUpdateRegistrationTests`. They cover ordering, retained custody,
+  interrupted publication, inventory/definition drift, publication readback,
+  unchanged task definitions and preservation of earlier private selections.
+- Strict MinGW compilation/linking passed in a fresh disposable build directory
+  with `-std=c11 -Wall -Wextra -Werror -Wconversion -Wshadow`. Ruff and the affected
+  structural checks passed without exceptions. The closed native relay uses an
+  explicit transition table; a following command is never read before the exact
+  bound reply for its predecessor.
+- The all-account contract checks selection only after all admission replies,
+  one-shot publication, partial account failure and retained startup reservations.
+
+The private Windows hosted run
+[39685861049](https://github.com/branespaceai/branespace/actions/runs/39685861049)
+succeeded on the same implementation commit (job `119519616603`,
+22:21:17–22:28:18 UTC on 2026-10-21). MSVC compiled the native path with `/W4 /WX`.
+The signed disposable payload exercised replacement, actual ordinary-account
+selected-SQLite admission, then private selection publication. The observer read
+back the replacement selection and the unchanged Task Scheduler definition,
+confirmed the private journal still blocked startup, and checked that public
+installation records, runner state and both native startup holds remained intact.
+The all-account contract emitted
+`private-selection-follows-all-admissions-and-keeps-startup-hold`; the real native
+scenario emitted
+`authenticated-publication-storage-and-private-selection-retain-public-inventory-and-startup-holds`.
+The 3 storage-transfer, 12 listener/control and 4 retirement checks passed in
+5.661s, 9.656s and 8.548s respectively. The full log is retained locally at
+`/private/tmp/brane-windows-selection-119519616603-success.log`.
+
+This run uses one real ordinary account and a dormant instance, real SQLite,
+a synthetic prior code digest and explicit portable-release/runtime verification
+fixture substitutions. Native payload signing and authentication are exercised
+with a disposable certificate. Multi-account ordering uses the coordinator
+contract fixture; simultaneous real accounts, a complete running-Core update and
+other database engines were not rehearsed. Its result is `qualified: false`.
+
+Exact local and hosted commands:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation tests.unit.app.desktop.test_selection.NormalUpdateRegistrationTests
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-owner -f extended_regression=false
+```
+
+The local command used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python`
+from the isolated `macos-package-coordinator` checkout; its output is retained in
+`/private/tmp/brane-windows-selection-local.log`. No release artifacts, dependent
+repository pins or compatibility locks were regenerated.
+
+The substantive review checked partial multi-account publication, unchanged native
+task identity, private selection readback after a lost write acknowledgment, and
+all three protocol layers' refusal to replay or cancel after an uncertain effect.
+No new architecture decision, database routine or task re-registration was added.
+Final native completion, public record advancement, restart and explicit repair
+remain integration work. This is R&D, not release qualification.

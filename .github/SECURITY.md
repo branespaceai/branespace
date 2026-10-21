@@ -459,9 +459,17 @@ Branespace is currently a local-first, same-user, trusted-host system:
   or partial admission retains journals and startup holds without automatic replay
   or cancellation. Current admission supports code-only compatible updates;
   backup-dependent schema work remains closed at preflight. A successful admission
-  reply grants no registration change, restart or native completion. Those phases
-  and explicit repair remain integration work. Full simultaneous multi-account
-  private execution remains unproven.
+  reply grants no registration change, restart or native completion. Only after
+  every account confirms admission may the coordinator request private release
+  selection publication. The ordinary participant retains its exact reservation
+  and private locks, records the attempted phase, then uses the existing private
+  registration journal and publication interface. Windows checks the unchanged
+  native Task Scheduler definition; it never substitutes a POSIX startup file or
+  republishes the task. A selected reply leaves public records and both private
+  and native startup holds intact. Uncertain/partial selection cannot repeat,
+  cancel or become completion. Public record publication, restart, final native
+  completion and explicit repair remain integration work. Full simultaneous
+  multi-account private execution remains unproven.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete
