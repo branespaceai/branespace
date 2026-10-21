@@ -735,8 +735,25 @@ def registered_package_consumers(
 
 
 def _package_owner_records(body: bytes):
-    import pwd
+    if sys.platform == "win32":
+        owner = windows.user_sid().encode("ascii")
+        user, local = windows.user_paths()
+        registry = local / "branespace/desktop"
+        schema = b"branespace.windows_package_consumer.v1"
+    elif sys.platform in {"linux", "darwin"}:
+        import pwd
 
+        owner = str(os.getuid()).encode("ascii")
+        user, local = Path(pwd.getpwuid(os.getuid()).pw_dir), None
+        directory(user)
+        registry = user / (
+            ".local/state/branespace/desktop"
+            if sys.platform == "linux"
+            else "Library/Application Support/branespace/desktop"
+        )
+        schema = b"branespace.package_consumer.v1"
+    else:
+        raise DesktopServiceError("registration_inventory_unavailable")
     lines = body.split(b"\n")
     if lines[-1] or (len(lines) - 1) % 7 or not 1 <= (len(lines) - 1) // 7 <= 1024:
         raise DesktopServiceError("registration_inventory_unavailable")
@@ -746,26 +763,17 @@ def _package_owner_records(body: bytes):
     for record in records:
         fields = record.splitlines()
         if (
-            len(fields) != 7
-            or fields[0] != b"branespace.package_consumer.v1"
-            or fields[1] != str(os.getuid()).encode("ascii")
+            len(record) >= 512
+            or len(fields) != 7
+            or fields[0] != schema
+            or fields[1] != owner
             or fields[-1] != b"active"
             or _LABEL.fullmatch(fields[2].decode("ascii")) is None
         ):
             raise DesktopServiceError("registration_changed")
-    user = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    directory(user)
     label = records[0].splitlines()[2].decode("ascii")
-    if sys.platform not in {"linux", "darwin"}:
-        raise DesktopServiceError("registration_inventory_unavailable")
-    registry = (
-        ".local/state/branespace/desktop"
-        if sys.platform == "linux"
-        else "Library/Application Support/branespace/desktop"
-    )
-    selected = parse(read_json(user / registry / label / "selection.json"))
-    anchor = ServicePaths(selected.spec.app_home, user, sys.platform)
-    return anchor, records
+    selected = parse(read_json(registry / label / "selection.json"))
+    return ServicePaths(selected.spec.app_home, user, sys.platform, local), records
 
 
 def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = False) -> bytes:
@@ -777,12 +785,17 @@ def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = Fa
     runtime/release and selected storage are checked under this ordinary UID.
     Output contains only a digest of the already-public native request body.
     """
-    if (
+    if type(raw) is not bytes or len(raw) > 512 * 1024 + 8192:
+        raise DesktopServiceError("registration_inventory_unavailable")
+    if sys.platform == "win32":
+        windows.user_sid()  # Native process identity; elevated callers are refused.
+        if preflight:
+            raise DesktopServiceError("registration_inventory_unavailable")
+    elif (
         sys.platform not in {"linux", "darwin"}
         or os.getuid() == 0
         or os.getuid() != os.geteuid()
         or os.getgid() != os.getegid()
-        or len(raw) > 512 * 1024 + 8192
     ):
         raise DesktopServiceError("registration_inventory_unavailable")
     header, separator, body = raw.partition(b"\n")

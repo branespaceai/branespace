@@ -1,0 +1,74 @@
+/* Disposable elevated peer and hostile child for real owner-entry inspection. */
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <bcrypt.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "owner_channel.h"
+#include "consumer_registry.h"
+
+static int digest(const char *body, size_t length, char output[67]) {
+    BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
+    BYTE raw[32]; int ok = 0;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0 ||
+        BCryptCreateHash(algorithm, &hash, NULL, 0, NULL, 0, 0) < 0 ||
+        BCryptHashData(hash, (PUCHAR)body, (ULONG)length, 0) < 0 ||
+        BCryptFinishHash(hash, raw, sizeof(raw), 0) < 0) goto done;
+    memcpy(output,"1\n",2);
+    const char hex[]="0123456789abcdef";
+    for (unsigned i=0;i<32;++i) { output[2+i*2]=hex[raw[i]>>4]; output[3+i*2]=hex[raw[i]&15]; }
+    output[66]='\n';ok=1;
+done:
+    if (hash) BCryptDestroyHash(hash); if (algorithm) BCryptCloseAlgorithmProvider(algorithm,0);
+    return ok;
+}
+
+int wmain(int argc,wchar_t **argv) {
+    /* This PE also stands in for a child that refuses to read its request and
+     * emits untrusted output. The parent must close its job/writer and redact it. */
+    if (argc>=2 && !wcscmp(argv[1],L"-I")) {
+        DWORD count=0; char raw[4096]; memset(raw,'X',sizeof(raw));
+        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),raw,sizeof(raw),&count,NULL);
+        Sleep(10000); return 99;
+    }
+    if (argc==3 && !wcscmp(argv[1],L"initialize")) return bw_consumer_initialize(argv[2])==1?0:1;
+    if (argc!=6 || wcscmp(argv[1],L"serve")) return 2;
+    char sid[184],id[37],expected[67];
+    if (!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[3],-1,sid,sizeof(sid),NULL,NULL) ||
+        !WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[4],-1,id,sizeof(id),NULL,NULL)) return 3;
+    BwConsumerSnapshot *snapshot=NULL;
+    BwOwnerChannel *channel=NULL;
+    char *request=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,1024UL*512+8192);
+    size_t count=0,used=0,own=0;
+    int code=4;
+    if (!request || bw_consumers_freeze(argv[2],0,&snapshot)!=1) goto done;
+    const struct bw_consumer *records=bw_consumers_records(snapshot,&count);
+    const char header[]="branespace.package_owner_inspect.v1\n";
+    memcpy(request,header,sizeof(header)-1);used=sizeof(header)-1;
+    for (size_t i=0;i<count;++i) if (!strcmp(records[i].sid,sid)) {
+        char raw[BW_CONSUMER_RECORD_LIMIT]; int size=bw_consumer_encode(&records[i],raw);
+        if (size<=0 || used+(size_t)size>=1024UL*512+8192) goto done;
+        memcpy(request+used,raw,(size_t)size);used+=(size_t)size;++own;
+    }
+    if (own!=1 || !digest(request+sizeof(header)-1,used-(sizeof(header)-1),expected)) goto done;
+    if (!wcscmp(argv[5],L"malformed")) request[0]='x';
+    if (!wcscmp(argv[5],L"oversized-output")) {
+        size_t record=used-(sizeof(header)-1);
+        for (unsigned i=1;i<1024;++i) { memcpy(request+used,request+sizeof(header)-1,record);used+=record; }
+    }
+    channel=bw_owner_listen(sid,id);
+    if (!channel) goto done;
+    puts("ready");fflush(stdout);
+    char response[128];size_t length=0;
+    if (!bw_owner_accept(channel,10000) || !bw_owner_send(channel,request,used,10000) ||
+        !bw_owner_receive(channel,response,sizeof(response),&length,120000)) goto done;
+    int success=!wcscmp(argv[5],L"valid");
+    if ((success && (length!=67 || memcmp(response,expected,67))) ||
+        (!success && (length!=3 || memcmp(response,"-1\n",3))) || !bw_consumers_current(snapshot)) goto done;
+    puts(success?"verified-public-request-only":"closed-failure-no-private-output");code=0;
+done:
+    bw_owner_close(channel);bw_consumers_release(snapshot);
+    if (request) HeapFree(GetProcessHeap(),0,request);
+    return code;
+}

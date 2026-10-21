@@ -1,0 +1,94 @@
+"""Ordinary disposable user owns its private registration throughout the probe."""
+
+import json
+import subprocess
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+from uuid import uuid4
+
+sys.path.insert(0, sys.argv[1])
+from branespace.app.runtime.custody.registrations import SharedPackageRegistration
+from branespace.app.runtime.desktop import windows
+from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.bootstrap.home.installed_runtime import (
+    InstalledRuntimeMetadata,
+    persist_installed_runtime_metadata,
+)
+
+app = Path(sys.argv[2])
+user, local = windows.user_paths()
+home = user / ("branespace-owner-inspection-" + uuid4().hex)
+paths = ServicePaths(home, user, "win32", local)
+metadata = persist_installed_runtime_metadata(
+    home, InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued()
+)
+selected = DesktopSelection(
+    WebShellLaunchSpec(
+        compatibility_record_path=app / "release/record.json",
+        expected_compatibility_record_sha256="sha256:" + "a" * 64,
+        compatibility_lock_path=app / "release/lock.json",
+        shell_archive_path=app / "release/shell.tar.gz",
+        core_wheel_path=app / "release/core.whl",
+        integration_contract_path=app / "release/contract.md",
+        app_home=home,
+    ),
+    metadata.installation_id,
+    app / "runtime/python.exe",
+)
+paths.prepare()
+save(paths, selected)
+client = SharedPackageRegistration.for_selection(paths, selected)
+agent = windows.WindowsUserTask(paths)
+published = False
+try:
+    client.prepare()
+    agent.publish(selected)
+    published = True
+    client.activate()
+    original = paths.selection.read_bytes()
+    print("ready", flush=True)
+    while True:
+        command = json.loads(input())
+        if command["operation"] == "finish":
+            break
+        scenario = command["scenario"]
+        if scenario == "changed":
+            changed = replace(
+                selected,
+                spec=replace(
+                    selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64
+                ),
+            )
+            write_bytes(paths.selection, json_bytes(changed.payload()), replace=True)
+        started = time.monotonic()
+        try:
+            result = subprocess.run(
+                [str(app / "bin/Branespace.exe"), "--branespace-package-inspect", command["id"]],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=40,
+            )
+            assert result.returncode == (0 if scenario == "valid" else 75), (
+                scenario,
+                result.returncode,
+            )
+            assert not result.stdout and not result.stderr
+            if scenario == "oversized-output":
+                assert time.monotonic() - started < 10
+        finally:
+            if scenario == "changed":
+                write_bytes(paths.selection, original, replace=True)
+        assert paths.selection.read_bytes() == original
+        assert not (home / "branespace.sqlite3").exists()
+        print("checked", flush=True)
+finally:
+    if published:
+        agent.remove()
+    client.retire()
+    client.remove_retired()
+    windows.remove_file(paths.selection)
+print("ordinary-owner-cleanup-complete", flush=True)

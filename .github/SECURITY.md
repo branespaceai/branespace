@@ -306,6 +306,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   replaceable recipe directory, retaining normal-update settlement and recovery.
   This approved boundary requires native implementation evidence; it is not a
   claim of release readiness, SmartScreen reputation or hostile-host containment.
+  The read-only Windows owner inspection entry derives the application from its
+  own native image and the account from the current ordinary OS identity. Only
+  an administrator-owned, verified local channel supplies the bounded public
+  inventory. Private selections and native tasks are inspected under that user's
+  account; the installer receives only an independently computed public-request
+  digest or a fixed failure. A fixed bundled-Python command inherits only its
+  pipes, application lease and native environment, with bounded output and a
+  temporary process job for cleanup. This is not a Python sandbox or permission
+  to inspect another user's data. Inspection admits no storage preflight, update,
+  startup or registration mutation; installation orchestration remains separate.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.

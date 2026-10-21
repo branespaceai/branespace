@@ -16,6 +16,7 @@
 #include "desktop_arguments.h"
 #include "application_lease.h"
 #include "consumer_command.h"
+#include "owner_command.h"
 
 #define LAUNCH_FAILED 71
 
@@ -31,6 +32,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD result = LAUNCH_FAILED;
     int inventory = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-consumers");
+    int inspection = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-inspect");
     HANDLE null_io = INVALID_HANDLE_VALUE, job = NULL, lease = INVALID_HANDLE_VALUE;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     BOOL attributes_ready = FALSE;
@@ -44,6 +46,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     if (!size || size >= COMMAND_LIMIT) goto done;
     size = GetLongPathNameW(module, module, COMMAND_LIMIT);
     if (!size || size >= COMMAND_LIMIT) goto done;
+    if (inspection) {
+        if (!desktop_application(module, application)) goto done;
+        result = (DWORD)bw_owner_inspection_command(application, argc, argv);
+        goto done;
+    }
     if (inventory) {
         if (!desktop_application(module, application)) goto done;
         result = (DWORD)bw_consumer_command(application, argc, argv);
@@ -103,7 +110,7 @@ done:
     if (attributes) HeapFree(GetProcessHeap(), 0, attributes);
     if (null_io != INVALID_HANDLE_VALUE) CloseHandle(null_io);
     if (argv) LocalFree(argv);
-    if (inventory) return (int)result;
+    if (inventory || inspection) return (int)result;
     if (result == BRANESPACE_LEASE_PENDING) MessageBoxW(NULL,
         L"A Branespace update is unfinished. Complete or repair it with the installation owner before opening Branespace.",
         L"Branespace", MB_OK | MB_ICONINFORMATION);

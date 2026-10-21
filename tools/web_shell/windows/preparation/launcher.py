@@ -138,7 +138,9 @@ def inspect_image(
             "Windows launcher manifest or import report is invalid"
         ) from error
     libraries = re.findall(r"^\s*DLL Name:\s*(\S+)\s*$", report, re.MULTILINE)
-    expected_imports = _IMPORTS | ({"user32.dll"} if entrypoint == "desktop" else set())
+    expected_imports = _IMPORTS | (
+        {"user32.dll", "bcrypt.dll"} if entrypoint == "desktop" else set()
+    )
     if (
         len(libraries) != len(expected_imports)
         or {name.lower() for name in libraries} != expected_imports
@@ -184,6 +186,10 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
             "consumer_registry.c",
             "consumer_registry.h",
             "consumer_record.c",
+            "owner_channel.c",
+            "owner_channel.h",
+            "owner_command.c",
+            "owner_command.h",
             "Branespace.rc",
             "Branespace.manifest",
         )
@@ -203,7 +209,7 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
                 "preparation"
                 if name.endswith(".py")
                 else "custody"
-                if name.startswith(("application_", "consumer_"))
+                if name.startswith(("application_", "consumer_", "owner_"))
                 else "launchers"
             )
             / name,
@@ -250,14 +256,20 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
                 "application_lease.c",
                 "application_files.c",
                 *(
-                    ["consumer_command.c", "consumer_registry.c", "consumer_record.c"]
+                    [
+                        "consumer_command.c",
+                        "consumer_registry.c",
+                        "consumer_record.c",
+                        "owner_channel.c",
+                        "owner_command.c",
+                    ]
                     if entrypoint == "desktop"
                     else []
                 ),
                 "manifest.o",
                 "-lshell32",
                 "-ladvapi32",
-                *(["-luser32"] if entrypoint == "desktop" else []),
+                *(["-luser32", "-lbcrypt"] if entrypoint == "desktop" else []),
                 "-Wl,--dynamicbase,--nxcompat,--high-entropy-va,--no-insert-timestamp",
                 "-o",
                 image_name,

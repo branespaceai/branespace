@@ -53,7 +53,7 @@ class WindowsLauncherImageTests(unittest.TestCase):
 
     def test_desktop_image_requires_its_own_manifest_and_user32_dependency(self):
         manifest = (SOURCE / "Branespace.manifest").read_bytes()
-        report = IMPORTS + b"DLL Name: USER32.dll\n"
+        report = IMPORTS + b"DLL Name: USER32.dll\nDLL Name: BCRYPT.dll\n"
         result = launcher.inspect_image(
             fixture_image(manifest), manifest=manifest, imports_report=report, entrypoint="desktop"
         )
@@ -219,7 +219,9 @@ class WindowsLauncherPreparationTests(unittest.TestCase):
             if options["label"] == "compile-launcher":
                 (self.workspace / "Branespace.exe").write_bytes(fixture_image(manifest))
             return (
-                IMPORTS + b"DLL Name: USER32.dll\n" if options["label"] == "inspect-image" else b""
+                IMPORTS + b"DLL Name: USER32.dll\nDLL Name: BCRYPT.dll\n"
+                if options["label"] == "inspect-image"
+                else b""
             )
 
         with (
