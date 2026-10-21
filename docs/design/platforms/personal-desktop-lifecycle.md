@@ -17072,13 +17072,17 @@ its diagnostic directory remains on the VM under ProgramData. This verifies the
 OS launch mechanism only. It does not exercise the Branespace native peer or
 inspect a private registration.
 
-A small native-only VM probe is prepared in `native_owner_vm.ps1`. It verifies
-the payload and both executable hashes, writes a fresh protected test application
-under Program Files, and asks the real native entry to reject a deliberately
-malformed request over the verified account channel. It neither includes Python
-nor opens a database or instance. The prepared transfer, input coordinates and
-hashes are under `/private/tmp/branespace-native-owner-vm-20261021`; execution is
-pending. The binaries are disposable R&D outputs, not signed release artifacts.
+The owner also ran `native_owner_vm.ps1` successfully on that VM. The actual
+native entry connected through the verified account channel, rejected the fixed
+malformed request before Python/private-state access, and exited successfully;
+the exact temporary task was removed. No password was supplied, and no instance
+or database was opened. The owner-supplied JSON is retained locally at
+`/private/tmp/brane-native-owner-vm-result-20261021.json`; VM diagnostics remain
+under `C:\Program Files\BranespaceNativeOwnerRnD-c68811ab16a34cea9f8accc7839a0c3c`.
+The payload/input hashes are under `/private/tmp/branespace-native-owner-vm-20261021`.
+This closes positive native interactive-launch evidence, not private registration
+inspection or the update lifecycle. The binaries are disposable R&D outputs,
+not signed release artifacts.
 
 Local focused verification:
 
@@ -17094,3 +17098,49 @@ compatibility lock or release artifact was regenerated. Automatic all-account
 coordination, dormant-owner reconciliation, selected-storage update preparation,
 authenticated replacement, completion/repair and complete PowerShell/Chocolatey
 lifecycle remain open. This checkpoint is not release qualification.
+
+
+### Windows installer registration coordinator — R&D, 2026-10-21
+
+`installation/owner_inspection.c` now composes the held public inventory, fixed
+Task Scheduler launch and verified account channel. Its application comes from
+that exact snapshot. It sends only the requested account's canonical active
+records, with the same 1,024-record bound as the ordinary entry. Success requires
+an exact public-request digest, confirmed temporary-task cleanup and unchanged
+inventory afterward. A missing account peer cannot prove idle/dormant status;
+uncertain task creation or cleanup remains unsettled even after a valid reply.
+No private home, database credential, candidate path or command enters this API.
+Transport waits share a two-minute budget; cleanup has five additional seconds.
+Windows COM calls retain their documented lack of a hard deadline.
+
+Focused Windows CI passed at `5b2e1f50d47b346c012c2d800130f788c79e6a3e`:
+[run 39606371587](https://github.com/branespaceai/branespace/actions/runs/39606371587).
+MSVC compiles the product coordinator and its deterministic fault driver with
+`/std:c11 /W4 /WX`. The driver checks owner filtering and exact digest, unavailable
+and malformed responses, currentness before/after inspection, uncertain cleanup,
+record bounds and invalid calls. The integrated fixture then uses a real private
+selection/native task: the coordinator accepts the matching registration and
+refuses a changed selection. Existing channel, launch-interference and native
+entry rejection tests also pass. The hosted fixture explicitly starts its real
+ordinary native peer using disposable test credentials; it does not turn the
+host's unavailable interactive login into a password-free launch claim. The
+positive password-free native launch evidence is the separate VM result above.
+
+The first run, `39605501223`, expired at its two-minute channel-step allowance
+after cold compiler/account setup consumed most of that time. Its failure log is
+retained at `/private/tmp/brane-owner-coordinator-ci-39605501223.log`. The focused
+job now allows four minutes per native rehearsal and nine minutes overall;
+product connection/request deadlines are unchanged. The passing log is retained
+at `/private/tmp/brane-owner-coordinator-ci-39606371587.log`.
+
+The same 18 local unit checks listed above passed. Strict MinGW C11 compilation
+and linking of both the real coordinator probe and fault driver passed with
+`-Wall -Wextra -Werror -Wconversion`. The repository architecture guard and scoped
+structure/diff checks passed; its existing warning inventory is unchanged. The
+compiler container was stopped after use. Other platform/product suites were not
+repeated, and no release artifacts, dependent pins or compatibility lock changed.
+
+This closes the scoped read-only installer/account inspection composition.
+Selected-storage preparation, long-lived update participants, dormant-owner
+reconciliation, authenticated replacement, completion/repair and complete
+PowerShell/Chocolatey lifecycle remain open. This is not release qualification.

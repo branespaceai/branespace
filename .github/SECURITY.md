@@ -327,6 +327,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   task state or an uncertain OS result cannot authorize file replacement. The
   adapter never targets instance startup tasks; it can stop/remove only its own
   exact temporary read-only task. COM calls themselves have no hard deadline.
+  The installer inspection coordinator derives its application from the held
+  shared inventory, sends only the requested account's canonical active records,
+  and accepts only their exact digest over that verified channel. Success also
+  requires unchanged inventory and confirmed temporary-task cleanup. A missing
+  peer yields an unavailable result, not evidence of a dormant or idle instance.
+  Uncertain task creation or cleanup remains unsettled even after a valid reply.
+  This read-only result does not authorize storage preparation or replacement.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.
