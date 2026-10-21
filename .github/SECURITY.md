@@ -351,8 +351,19 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Hashing streams the archive with bounded memory. The borrowed archive handle
   conveys no extraction, candidate execution, replacement or private-data authority.
   Native certificate validation may use OS network retrieval and has no application
-  hard deadline. Protected acquisition, extraction and the update bridge remain
-  separate integration work; this component is not release qualification.
+  hard deadline. A separate installer-only materializer consumes that held archive
+  through a fixed embedded worker and the Windows framework ZIP reader. It creates
+  only a fresh administrator-owned directory, rejects ambiguous/escaping names and
+  special entries, streams file contents and checks the complete resulting tree.
+  Existing destinations are never merged or overwritten. Child access is prepared
+  with fresh protected descriptors; the native parent admits the root's shared
+  read-only profile only after worker settlement and unchanged payload custody.
+  A failed attempt retains its uncommitted root; it never retries into that root.
+  The worker inherits only explicit handles and a native environment. Its process
+  job may terminate only this new extraction worker, never a Core or update owner.
+  This is data materialization, not a sandbox or candidate execution authorization.
+  Protected acquisition, executable admission and the update bridge remain separate
+  integration work; these components are not release qualification.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.

@@ -17291,3 +17291,91 @@ Strict MinGW C11 compilation/linking passed with
 with the existing 478 warnings; scoped structure and diff checks passed. No
 unrelated product suites, dependent repins, compatibility locks or release
 artifacts were run or regenerated. This checkpoint remains R&D.
+
+
+### Windows authenticated package materialization — R&D, 2026-10-21
+
+The installer now has a separate native materialization operation for its held,
+authenticated archive. It creates a fresh administrator/SYSTEM-owned destination;
+existing output is refused. Its fixed ZIP worker is embedded in the native image
+as a resource, not loaded from a selected script path. The worker uses the installed
+.NET Framework ZIP library and an inherited read handle. It never executes archive
+content, starts Core or opens an instance database.
+
+The inventory rejects traversal, absolute/backslash/stream paths, reserved device
+names, short aliases, trailing dots/spaces, case collisions, duplicate entries,
+file/directory collisions, links and special files. Entry/metadata bounds apply to
+application packages only. File data streams through a 64 KiB buffer, with declared
+length, available-space and complete output-tree checks; there is no small-file
+size cap. Each output entry receives its own protected access descriptor. Only the
+native parent changes the destination root to shared read-only access after the
+worker exits, its process job settles and the original payload remains current.
+Failure leaves an uncommitted root, never a success receipt or automatic retry.
+A retained root does not promise that every child remains private after a failure
+during access preparation; authenticated application bytes are not secret data.
+
+The worker uses a fixed OS PowerShell image, no profile, no module autoloading and
+no execution-policy override. Only the archive and standard streams are inherited;
+the environment and current directory come from native trusted inputs. Its timeout
+covers worker execution/settlement, not every synchronous OS call. Killing that
+job affects only this new, uncommitted materialization worker; this cleanup model
+must not be reused for a mutating owner participant or an existing runtime.
+
+The first disposable check,
+[39621036900](https://github.com/branespaceai/branespace/actions/runs/39621036900),
+authenticated the package but exceeded the worker deadline. The diagnostic run
+[39621987316](https://github.com/branespaceai/branespace/actions/runs/39621987316)
+placed the stall before ZIP enumeration, with two active job processes and no
+error output. Direct loading of the strongly named framework ZIP assembly and
+.NET sorting removed PowerShell module discovery from this fixed worker. The
+30-second fixture deadline was not increased. The next run,
+[39622713783](https://github.com/branespaceai/branespace/actions/runs/39622713783),
+completed extraction and exposed a real access-descriptor reuse defect: .NET
+clears modified flags after persisting a security object. Fresh descriptors per
+entry correct it. Microsoft's
+[FileSystemSecurity implementation](https://github.com/microsoft/referencesource/blob/main/mscorlib/system/security/accesscontrol/filesecurity.cs)
+explains that behavior. The three failure logs remain under `/private/tmp`:
+`brane-windows-extract-ci-39621036900.log`,
+`brane-windows-extract-job-119297594180.log` and
+`brane-windows-extract-job-119300072331.log`.
+
+The focused fixture checks exact SHA-256 output for an 8 MiB streamed file, normal
+Unicode names, every output object's protected access, preservation of existing
+output, sixteen invalid signed inventories, malformed ZIP data, worker timeout,
+ordinary-writable ancestors and reparse ancestors. Failure checks require the
+retained root's explicit installer-only profile and refusal by normal application
+profile detection. The disposable certificate is removed by the enclosing fixture.
+The native sources compile with both MSVC C11 `/W4 /WX` and strict MinGW C11
+`-Wall -Wextra -Werror -Wconversion`.
+
+The complete focused Windows job passed in 4m9s at
+`2f351777d551d7a0e6701e72a3b14ac0793e108c`:
+[run 39624262855](https://github.com/branespaceai/branespace/actions/runs/39624262855).
+All 23 extraction checks and the existing 19 native payload cases passed, followed
+by image relocation and native startup/registration checks under two ordinary
+accounts. The final Python launcher/process group ran 33 checks: 32 passed and one
+POSIX encoder-build case was explicitly skipped, as Windows uses its prepared
+native probe. The signing certificate was removed. The passing job log is retained
+at `/private/tmp/brane-windows-extract-job-119305447441.log`.
+
+Exact focused verification entrypoints:
+
+```text
+& ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
+& ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
+& ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
+python -B tools/repository/architecture_guard.py --check
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-download
+```
+
+Architecture policy passed with the existing 478 warnings. Source structure and
+`git diff --check` passed; the embedded worker is 7,671 bytes within its resource
+bound. No unrelated product suites were run. CI now installs Python after the
+native payload checks, which need only Windows tooling; failures in those checks
+return without waiting for Python setup.
+
+Protected acquisition, candidate executable admission, transport into ordinary-user
+selected-storage preflight, long-lived update participants, dormant-owner
+reconciliation and replacement/completion/repair remain integration work. This
+component grants none of that authority. No dependent pins, final release artifacts,
+compatibility locks or qualification receipts were generated.
