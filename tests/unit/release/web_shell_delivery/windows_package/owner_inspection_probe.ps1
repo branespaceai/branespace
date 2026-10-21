@@ -306,21 +306,25 @@ try {
     [IO.File]::WriteAllText((Join-Path $candidateRuntime 'python314._pth'),$candidatePth+"`r`n",$utf8)
     [IO.File]::WriteAllText((Join-Path $candidateRuntime 'sitecustomize.py'),
         "from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import native_candidate_substitutions`nnative_candidate_substitutions()`n",$utf8)
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression
     $zip = Join-Path $payload 'application.zip'
     # .NET Framework CreateFromDirectory emits Windows separators. Use the
     # canonical package format also exercised by extract_probe.ps1.
     $output=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-    $archive=[IO.Compression.ZipArchive]::new($output,[IO.Compression.ZipArchiveMode]::Create,$true)
+    $archive=$null
     try {
+        $archive=[IO.Compression.ZipArchive]::new($output,[IO.Compression.ZipArchiveMode]::Create,$true)
         foreach ($file in Get-ChildItem -LiteralPath $content -File -Recurse) {
             $name=$file.FullName.Substring($content.Length+1).Replace('\','/')
             if ($name.Contains('\') -or $name.StartsWith('/')) { throw 'Noncanonical fixture archive name.' }
             $entry=$archive.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
-            $destination=$entry.Open(); $source=[IO.File]::OpenRead($file.FullName)
-            try { $source.CopyTo($destination,65536) } finally { $source.Dispose(); $destination.Dispose() }
+            $source=[IO.File]::OpenRead($file.FullName)
+            try {
+                $destination=$entry.Open()
+                try { $source.CopyTo($destination,65536) } finally { $destination.Dispose() }
+            } finally { $source.Dispose() }
         }
-    } finally { $archive.Dispose(); $output.Dispose() }
+    } finally { if ($null -ne $archive) { $archive.Dispose() }; $output.Dispose() }
     Write-Host 'preflight-fixture-canonical-archive-written'
     $installer = Join-Path $payload 'BranespaceInstaller.exe'
     Copy-Item -LiteralPath $probe -Destination $installer
@@ -357,6 +361,7 @@ try {
     $result.passed = $true
 } catch {
     $result.error = $_.Exception.ToString()
+    Write-Host ('preflight-fixture-failure: '+$result.error)
     throw
 } finally {
     foreach ($child in $children) {
