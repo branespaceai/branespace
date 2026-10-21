@@ -152,10 +152,18 @@ static int preflight(int argc, wchar_t **argv) {
     if (!wcscmp(argv[1], L"prepare")) {
         BwOwnerPreparation *owner = bw_owner_preparation_open(snapshot, candidate, sid, id);
         int ready = owner && bw_owner_preparation_prepare(owner);
-        int cancelled = ready && bw_owner_preparation_cancel(owner);
-        bw_owner_preparation_release(owner);
-        printf("preparation-result=%d\n", ready && cancelled);
-        code = ready && cancelled ? 0 : 4;
+        if (!wcscmp(argv[12], L"disconnect")) {
+            /* Deliberately lose the installer after readiness, without sending
+             * cancel or asserting that the ordinary participant has settled. */
+            bw_owner_preparation_release(owner);
+            printf("preparation-disconnected-after-ready=%d\n", ready);
+            code = ready ? 0 : 4;
+        } else {
+            int cancelled = ready && bw_owner_preparation_cancel(owner);
+            bw_owner_preparation_release(owner);
+            printf("preparation-result=%d\n", ready && cancelled);
+            code = ready && cancelled ? 0 : 4;
+        }
     } else {
         int result = bw_preflight_registered_owner(snapshot, candidate, sid, id);
         printf("preflight-result=%d\n", result);

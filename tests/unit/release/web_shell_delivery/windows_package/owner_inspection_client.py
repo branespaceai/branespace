@@ -142,7 +142,12 @@ try:
                     personal_storage_maintenance(home, require_existing=True),
                 ):
                     pass
-                print("native-preparation-cancelled-with-private-data-unchanged", flush=True)
+                print(
+                    "native-preparation-"
+                    + ("disconnect-" if scenario == "disconnect" else "")
+                    + "cancelled-with-private-data-unchanged",
+                    flush=True,
+                )
             else:
                 print("native-preflight-checked", flush=True)
             continue

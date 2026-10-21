@@ -364,16 +364,40 @@ try {
         Finished $server
         Record ('authenticated-native-candidate-private-storage-preflight-'+$scenario)
     }
-    $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation'
-    $materializations.Add($destination)
-    $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} valid' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin
-    $server=StartChild $probe $arguments $false 'authenticated-preparation'
-    Line $server 'candidate-ready' 45000
-    Send $client @{operation='native-prepare';candidate=$destination;id=$id;scenario='valid'}
-    Line $client 'native-preparation-cancelled-with-private-data-unchanged' 60000
-    Line $server 'preparation-result=1' 60000
-    Finished $server
-    Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
+    foreach ($scenario in @('valid','disconnect')) {
+        $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation-'+$scenario
+        $materializations.Add($destination)
+        $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
+        $server=StartChild $probe $arguments $false ('authenticated-preparation-'+$scenario)
+        Line $server 'candidate-ready' 45000
+        Send $client @{operation='native-prepare';candidate=$destination;id=$id;scenario=$scenario}
+        if ($scenario -ceq 'valid') {
+            Line $client 'native-preparation-cancelled-with-private-data-unchanged' 60000
+            Line $server 'preparation-result=1' 60000
+            Finished $server
+            Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
+        } else {
+            Line $client 'native-preparation-disconnect-cancelled-with-private-data-unchanged' 60000
+            Line $server 'preparation-disconnected-after-ready=1' 60000
+            Finished $server
+            # The product must retain this unconfirmed task. Only this fixture,
+            # after its separate private-custody verification, retires it.
+            $scheduler=New-Object -ComObject 'Schedule.Service'
+            $scheduler.Connect(); $folder=$scheduler.GetFolder('\')
+            $path='\ai.branespace.package-update.'+$id
+            $task=$folder.GetTask($path)
+            if ($task.State -eq 4 -or @($scheduler.GetRunningTasks(1) | Where-Object {$_.Path -ceq $path}).Count -ne 0 -or
+                $task.Definition.Actions.Count -ne 1 -or
+                $task.Definition.Actions.Item(1).Path -cne ($destination+'\bin\Branespace.exe') -or
+                $task.Definition.Actions.Item(1).Arguments -cne ('--branespace-package-update '+$id)) {
+                throw 'Unconfirmed disposable preparation task has unexpected live state or definition.'
+            }
+            [ordered]@{request_id=$id;state=$task.State;xml=$task.Xml;security=$task.GetSecurityDescriptor(5)} |
+                ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $work 'retained-preparation-task.json')
+            $folder.DeleteTask($path,0)
+            Record 'installer-disconnect-cancelled-private-custody-and-retained-unconfirmed-task'
+        }
+    }
     Send $client @{operation='finish'}
     Line $client 'ordinary-owner-cleanup-complete'
     Finished $client

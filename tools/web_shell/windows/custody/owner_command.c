@@ -331,10 +331,10 @@ static int preparation_read(HANDLE output, char out[96], size_t *length) {
         if (!ReadFile(output, packet + used, size, &count, NULL) || !count || count > size) return 0;
         used += count;
         if (used == 4 && wanted == 4) {
-            DWORD size = ((DWORD)packet[0] << 24) | ((DWORD)packet[1] << 16) |
+            DWORD payload_size = ((DWORD)packet[0] << 24) | ((DWORD)packet[1] << 16) |
                 ((DWORD)packet[2] << 8) | packet[3];
-            if (!size || size > 96) return 0;
-            wanted += size;
+            if (!payload_size || payload_size > 96) return 0;
+            wanted += payload_size;
         }
     }
     if (used != wanted) return 0;
