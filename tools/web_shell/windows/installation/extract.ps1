@@ -32,8 +32,7 @@ try {
             $part=$parts[$i]
             if ($part.Length -lt 1 -or $part.Length -gt 255 -or $part -match '[\x00-\x1f<>:"|?*~]' -or
                 $part.EndsWith('.') -or $part.EndsWith(' ') -or
-                $part -match '\A(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|\z)' -or
-                $part.IndexOfAny([char[]](0x00b9,0x00b2,0x00b3)) -ge 0) {throw 'name'}
+                $part -match '\A(?i:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\.|\z)') {throw 'name'}
             if ($prefix.Length) {$prefix+='/'}; $prefix+=$part
             $last=$i -eq $parts.Count-1
             $isDirectory=(-not $last) -or $directory
@@ -43,6 +42,7 @@ try {
                     ($last -and $known.explicit)) {throw 'collision'}
                 if ($last) {$known.explicit=$true}
             } else {
+                if ($entries.Count -ge 200000) {throw 'inventory'}
                 $entries.Add($prefix,@{name=$prefix;directory=$isDirectory;explicit=$last;entry=$null})
             }
         }
@@ -58,7 +58,7 @@ try {
             $entries[$name].entry=$entry
         }
     }
-    if ($files -eq 0 -or $entries.Count -gt 200000) {throw 'inventory'}
+    if ($files -eq 0) {throw 'inventory'}
     $drive=[IO.DriveInfo]::new($root.Substring(0,3))
     if ($total -gt $drive.AvailableFreeSpace) {throw 'space'}
     $phase='materialization'
@@ -67,10 +67,6 @@ try {
     $privateDirectory.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
     $privateFile=[Security.AccessControl.FileSecurity]::new()
     $privateFile.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
-    $sharedDirectory=[Security.AccessControl.DirectorySecurity]::new()
-    $sharedDirectory.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)')
-    $sharedFile=[Security.AccessControl.FileSecurity]::new()
-    $sharedFile.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)')
     # The native parent created and holds this empty private directory and its
     # protected ancestors. No ordinary user may insert a link or destination.
     $nativeRoot='\\?\'+$root
@@ -105,13 +101,32 @@ try {
             if ($null -ne $source) {$source.Dispose()}
         }
     }
+    # Confirm the complete tree before sharing any entry. Never descend a link.
+    $pending=[Collections.Generic.Stack[string]]::new();$pending.Push($nativeRoot)
+    $seen=0
+    while ($pending.Count) {
+        foreach ($path in [IO.Directory]::GetFileSystemEntries($pending.Pop())) {
+            $name=$path.Substring($nativeRoot.Length+1).Replace('\','/')
+            $attributes=[int][IO.File]::GetAttributes($path)
+            if (($attributes -band 0x440) -or -not $entries.ContainsKey($name)) {throw 'tree'}
+            $item=$entries[$name];$directory=($attributes -band 0x10) -ne 0
+            if ($item.name -cne $name -or $item.directory -ne $directory) {throw 'tree'}
+            if ($directory) {$pending.Push($path)}
+            elseif ([IO.FileInfo]::new($path).Length -ne $item.entry.Length) {throw 'length'}
+            $seen++
+        }
+    }
+    if ($seen -ne $entries.Count) {throw 'tree'}
     $phase='access'
     [Console]::Out.Write("extraction-access`n")
     foreach ($name in $ordered) {
         $item=$entries[$name]
         $path=$nativeRoot+'\'+$item.name.Replace('/','\')
-        if ($item.directory) {[IO.Directory]::SetAccessControl($path,$sharedDirectory)}
-        else {[IO.File]::SetAccessControl($path,$sharedFile)}
+        # Persist clears a security object's modified flags: use one per entry.
+        $acl=if ($item.directory) {[Security.AccessControl.DirectorySecurity]::new()} else {[Security.AccessControl.FileSecurity]::new()}
+        $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)')
+        if ($item.directory) {[IO.Directory]::SetAccessControl($path,$acl)}
+        else {[IO.File]::SetAccessControl($path,$acl)}
     }
     # The parent alone admits the root's shared read-only profile after this
     # process exits successfully and its original payload custody is current.
