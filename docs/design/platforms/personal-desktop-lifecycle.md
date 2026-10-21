@@ -16882,3 +16882,79 @@ failure and late observation are retained under
 `/private/tmp/brane-appkit-update-handoff-00pdn2a2`. The corrected probe waits at
 most five seconds for child startup. This checks the OS handoff, not the still
 pending integrated signed GUI/install/restart rehearsal.
+
+
+### Composed signed personal macOS Update — R&D, 2026-10-21
+
+The native GUI, HTTPS acquisition and existing normal-update lifecycle now passed
+one composed disposable rehearsal at Core commit
+`93ce5e462970ac72fa0047f5942a71a8e55be90c`. This is empirical implementation evidence,
+not release qualification or approval to publish an application.
+
+First, the actual GUI-to-CLI handoff, native file exchange and real Core/Shell
+restart passed without acquisition. That result is retained at
+`/private/tmp/brane-guard-ky2kd4wh/result.json`. The earlier fixture failures are
+retained under `/private/tmp/brane-guard-k4607h56` and
+`/private/tmp/brane-guard-idmpulvd`: the first attempted to overwrite a no-clobber
+fixture selection; the second sent a Shell subprocess through the fixture's
+desktop-command branch. Both corrections were confined to the temporary harness.
+No product source was changed to obtain this result.
+
+The subsequent signed rehearsal used one isolated instance, two small application
+versions and a loopback HTTPS server. Only the temporary GUI's instance/user
+paths, CA selection, observations and automatic button clicks were substituted.
+The fixture uses the existing synthetic release/runtime provenance around real
+native custody, SQLite, Core and Shell processes; it is not a complete distributable
+Python runtime. The production updater still accepts no custom CA or automatic
+update selection. No system trust, user preferences, development home, real OS
+startup registration or official staging catalog was changed.
+
+The fixture was signed with the existing owner-selected Developer ID. Apple job
+`3db48c7e-2c4c-44f7-b2be-eb64deba3b55` accepted the exact submitted image with zero
+reported issues. Its submitted SHA-256 was
+`67d083c0b859a1053a0f477b86369367bd9b5ae9792426bf2b91605efaa57069`;
+the separately stapled and verified image was
+`6d0808385d0a8e578893a7c8a10388935638346b9f4bdb88821f5f7a1815c97b`
+(546,606 bytes). The original submission and each observation were retained;
+there was no resubmission or publication.
+
+The full run observed:
+
+- the real native Check for updates and exact proposal selection made two HTTPS
+  index requests, followed by exactly one image request; no request carried
+  authorization or cookies;
+- native signature, owner pin, notarization, byte/coordinate verification,
+  read-only image capture and detach completed before candidate execution;
+- the installed GUI closed itself after launching the captured candidate with
+  the exact update arguments; the candidate planned and completed normal update,
+  then opened the newly installed GUI;
+- the existing supervisor remained alive with the same PID, and Core/Shell
+  resumed at the same instance origin with the new application distribution;
+- all fixture processes were stopped during cleanup, with state and previous
+  files retained for inspection.
+
+The complete result is `/private/tmp/brane-guard-vyc_whgz/result.json`; its
+`commands.jsonl`, `https-requests.json`, `notary/`, `stapled/`, window observations
+and service logs retain the underlying evidence. The harness is
+`/private/tmp/branespace-signed-update-chain.py`; its `prepare`, `inspect`,
+`finish` and `run` commands were executed with the development Python using `-B`.
+An earlier preparation under `/private/tmp/brane-guard-d0m345dk` failed before
+signing because the synthetic Git fixture required its normal file modes.
+The read-only native preflight also exposed the small fixture's missing bundled
+TLS inventory. Its external driver now retains the actual development interpreter
+prefix for discovery commands. Both failures remain recorded; neither required
+changing sealed app/image bytes or product verification.
+
+GitHub access was also rechecked after the owner supplied billing and budgets.
+The existing focused Windows run
+[39588022011](https://github.com/branespaceai/branespace/actions/runs/39588022011)
+and the four latest staging web deployments report success. No broad rerun was
+needed for these harness and documentation changes.
+
+This closes the composed **personal direct macOS** acquisition/handoff/update
+R&D check. It does not qualify a complete release runtime, a hosted production
+index, another CPU/OS envelope, shared macOS Update, native package-manager
+availability, the unresolved Homebrew lifecycle integration, or Windows shared
+installation/PowerShell/Chocolatey delivery. Acquisition workspaces still retain
+prior application and diagnostic files. Those remaining goal tasks and explicit
+release-qualification approval are unchanged.
