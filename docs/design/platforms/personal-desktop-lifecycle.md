@@ -17647,3 +17647,69 @@ replaces no application. Private preparation/cancellation, durable holds, dorman
 owner handling, replacement/completion/repair and the full PowerShell/Chocolatey
 rehearsal remain outstanding. No release qualification, dependent repin, final
 artifact, compatibility lock or public publication was performed.
+
+
+### Shared private package preparation — R&D, 2026-10-21
+
+`PackagePreparationCustody` in `app/runtime/custody/updates.py` now owns the
+ordinary-account acquisition sequence used by the existing POSIX package update
+participant. It checks the inspected consumer plans, retains the startup gate,
+runtime lock and selected-storage maintenance custody for stopped instances, and
+uses the existing `InstanceUpdateGroup` for running instances. Windows uses its
+native ordinary-user SID and existing Windows lock implementations. No Unix UID
+or permission-mode assumptions enter that Windows preparation path.
+
+The calling participant still owns its operational journal, cancellation, later
+stop/transfer and completion. A partially prepared group is retained even when
+preparation throws, allowing that same owner to reconcile cancellation. Unknown
+cancellation cannot publish a cancelled journal phase. This extraction implements
+the accepted normal-update boundary; it introduces no new architecture choice.
+
+Source: `bccdfb09fb30e6dd4759342aaaf035262a2882cc` on the private
+`codex/macos-package-coordinator-rnd` branch. Focused local verification passed
+15 tests, including seven new real-lock/failure regressions:
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection
+```
+
+The native ordinary-account Windows fixture directly exercised the same
+preparation owner with a real protected shared application, private registration,
+Task Scheduler definition and selected SQLite database. Competing startup,
+runtime and storage acquisition were rejected while custody was held. Leaving
+the pre-stop scope released those locks without changing database bytes, storage
+selection, private selection or public registration. A busy runtime retained the
+already-acquired startup gate until cleanup and refused preparation replay.
+The fixture still forbids task start/stop, storage admission and replacement;
+portable release/runtime admission is explicitly substituted. Native read-only
+preflight remains read-only.
+
+The focused Windows 2025 run
+[`39646306890`](https://github.com/branespaceai/branespace/actions/runs/39646306890)
+passed at that exact commit. Job `119382689481` ran from 17:43:25 to 17:48:10 UTC
+and includes both new preparation checks plus the existing native owner/task and
+authenticated candidate checks. Its log is retained at
+`/private/tmp/brane-preparation-windows-job-119382689481.log`.
+
+Three narrow Linux native-package regressions also passed in 7.322 seconds:
+cancelling a stopped instance's preparation, postponing a busy runtime, and
+coordinating a stopped instance through actual native replacement/completion.
+They used a fresh offline container from the existing APT R&D image, no host
+mounts, a tracked source snapshot and an ordinary disposable UID. Initial fixture
+attempts lacked the required `/core` source path and then used a no-exec private
+tmpfs; those setup failures are preserved in the earlier logs. Correcting only
+the disposable workspace/mount yielded the passing run, without product changes.
+The successful log is `/private/tmp/brane-package-preparation-linux-r2-20261021.log`.
+
+Ruff, formatting and diff checks passed. The architecture guard passed with 7,353
+source files, 1,357 Git-owned directories, 949 legacy Python packages and the
+existing 478 warnings. Test containers were stopped after verification.
+
+This is private preparation conformance, not a completed Windows update. The
+Windows production launcher still does not dispatch the mutating update entry.
+The next integration must connect authenticated native requests and the
+non-terminating task lifetime to this preparation owner and its private journal,
+then prove cancellation before proceeding to stop/transfer, replacement,
+completion and repair. Running Windows Core/Shell update settlement is not proven
+by the stopped-instance fixture. No exhaustive suite, dependent repin, final
+artifact, compatibility lock, canonical qualification or public publication ran.
