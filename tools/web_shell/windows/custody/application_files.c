@@ -53,8 +53,11 @@ static int trusted(PSID sid, const struct bw_principals *p, int ancestor) {
 }
 
 /* Match the separate private/shared application reader policies. OS ancestors
- * may permit creating siblings, never replacing existing protected components. */
+ * may permit creating siblings, never replacing existing protected components.
+ * Profile 4 is explicit installer-only private staging (Administrators/SYSTEM).
+ * Auto-detection and application readers never admit that staging profile. */
 int bw_access_profile(HANDLE handle, const struct bw_principals *p, int profile, int directory) {
+    if (profile < 0 || profile > 4) return 0;
     PSECURITY_DESCRIPTOR descriptor = NULL;
     PSID owner = NULL;
     PACL acl = NULL;
@@ -78,7 +81,7 @@ int bw_access_profile(HANDLE handle, const struct bw_principals *p, int profile,
         if (!trusted(owner, p, 1)) REJECT();
     } else if (!(control & SE_DACL_PROTECTED) ||
                (profile == 1 ? !EqualSid(owner, p->user) || acl->AceCount != 2
-                             : !trusted(owner, p, 0) || acl->AceCount != 3)) REJECT();
+                             : !trusted(owner, p, 0) || acl->AceCount != (profile == 4 ? 2 : 3))) REJECT();
     for (DWORD index = 0; index < acl->AceCount; ++index) {
         void *raw = NULL;
         if (!GetAce(acl, index, &raw) || !raw) REJECT();
@@ -105,7 +108,7 @@ int bw_access_profile(HANDLE handle, const struct bw_principals *p, int profile,
         } else {
             if (EqualSid(sid, p->administrators)) bit = 1;
             else if (EqualSid(sid, p->system)) bit = 2;
-            else if (EqualSid(sid, p->users)) bit = 4;
+            else if (profile != 4 && EqualSid(sid, p->users)) bit = 4;
             if (bit == 4) {
                 if (ace->Mask != FILE_EXECUTE_PROFILE && (directory || ace->Mask != FILE_READ_PROFILE)) REJECT();
             } else if (ace->Mask != FILE_FULL_PROFILE) REJECT();
@@ -113,7 +116,7 @@ int bw_access_profile(HANDLE handle, const struct bw_principals *p, int profile,
         if (!bit || seen & bit) REJECT();
         seen |= bit;
     }
-    if (profile != 3 && seen != (profile == 1 ? 3U : 7U)) REJECT();
+    if (profile != 3 && seen != (profile == 1 || profile == 4 ? 3U : 7U)) REJECT();
     result = profile;
 done:
     if (descriptor) LocalFree(descriptor);

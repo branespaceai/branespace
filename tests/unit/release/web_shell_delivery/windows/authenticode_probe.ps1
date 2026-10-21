@@ -168,6 +168,8 @@ try {
     Record 'successful-verification-after-rejected-inputs-and-released-custody'
     Stage 'native-installer-payload-custody'
     & (Join-Path $PSScriptRoot '../windows_package/payload_probe.ps1') -Directory $inputs -Selection $selected -Certificate $certificate
+    Stage 'native-verified-payload-extraction'
+    & (Join-Path $PSScriptRoot '../windows_package/extract_probe.ps1') -Directory $inputs -Selection $selected -Certificate $certificate
     $result.passed = $true
 } catch {
     $result.failure_stage = $result.stage
