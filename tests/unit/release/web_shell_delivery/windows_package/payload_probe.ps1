@@ -147,7 +147,15 @@ try {
     $start.Arguments='"{0}" {1} {2} {3} {4} {5} {6} hold' -f $stage,$Selection.ExpectedVersion,$Selection.ExpectedArchitecture,$Selection.ExpectedCompatibilitySha256,$Selection.ExpectedArchiveSha256,$Selection.ExpectedArchiveBytes,$Selection.AllowedSignerSha256[0]
     $start.UseShellExecute=$false; $start.CreateNoWindow=$true
     $start.RedirectStandardInput=$true; $start.RedirectStandardOutput=$true; $start.RedirectStandardError=$true
-    $child=[Diagnostics.Process]::Start($start); $errors=$child.StandardError.ReadToEndAsync()
+    # .NET Framework creates an AutoFlush StreamWriter from Console.InputEncoding
+    # at Process.Start, so a BOM may be emitted before BaseStream is accessed.
+    $priorInputEncoding=[Console]::InputEncoding
+    try {
+        [Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
+        $child=[Diagnostics.Process]::Start($start)
+    } finally {[Console]::InputEncoding=$priorInputEncoding}
+    if ($child.StandardInput.Encoding.GetPreamble().Length -ne 0) {throw 'Fixture pipe encoding contains a preamble.'}
+    $errors=$child.StandardError.ReadToEndAsync()
     $ready=$child.StandardOutput.ReadLineAsync()
     if (-not $ready.Wait(30000) -or $ready.Result -cne 'verified-held-payload') {throw 'Native held-payload verification failed.'}
     foreach ($name in $files) {
