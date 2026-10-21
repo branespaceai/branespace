@@ -27,5 +27,9 @@ BwCandidatePublication *bw_publication_prepare(BwVerifiedCandidate *worker,
     const wchar_t *installed, const void *intent, DWORD length, DWORD timeout_ms);
 int bw_publication_place(BwCandidatePublication *publication, BwVerifiedCandidate *worker,
     BranespaceWindowsUpdateGuard *installed, const void *intent, DWORD length);
+/* After all private selections are fenced, publish the native file receipt.
+ * This releases no private journal and does not complete/restart an instance. */
+int bw_publication_complete(BwCandidatePublication *publication, BwVerifiedCandidate *worker,
+    BranespaceWindowsUpdateGuard *installed);
 void bw_publication_release(BwCandidatePublication *publication);
 #endif

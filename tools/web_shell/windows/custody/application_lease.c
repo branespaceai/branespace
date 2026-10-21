@@ -132,7 +132,7 @@ struct branespace_windows_update_guard {
     struct bw_namespace space;
     HANDLE images[2], record, journal;
     BranespaceWindowsUpdateGuard *retained;
-    BY_HANDLE_FILE_INFORMATION root;
+    BY_HANDLE_FILE_INFORMATION root, entries[2];
     enum branespace_windows_guard_mode mode;
     int claimed, materialized, publishing;
     BYTE intent[4096];
@@ -214,7 +214,8 @@ static int guard_images(BranespaceWindowsUpdateGuard *guard,
             else if (resume && error == ERROR_FILE_NOT_FOUND) continue;
             goto done;
         }
-        if (!bw_facts(guard->images[index], 0) || bw_access_profile(guard->images[index], identities, 2, 0) != 2) goto done;
+        if (!bw_facts(guard->images[index], 0) || bw_access_profile(guard->images[index], identities, 2, 0) != 2 ||
+            !GetFileInformationByHandle(guard->images[index], &guard->entries[index])) goto done;
     }
     result = BRANESPACE_GUARD_OK;
 done:
@@ -540,6 +541,87 @@ done:
     if (next_body != INVALID_HANDLE_VALUE) CloseHandle(next_body);
     if (work != INVALID_HANDLE_VALUE) CloseHandle(work);
     if (descriptor) LocalFree(descriptor);
+    bw_free_principals(&p);
+    return result;
+}
+
+/* The pending record deliberately denies rename while an ordinary participant
+ * reads it. Only after all selected replies may the installer reopen the exact
+ * object with DELETE access. The protected parent remains held, the pending name
+ * remains in place, and an identity mismatch leaves completion unavailable. */
+static int completion_reopen(HANDLE *file, const wchar_t *path, const struct bw_principals *p, DWORD access) {
+    BY_HANDLE_FILE_INFORMATION before, after;
+    if (!file || !*file || *file == INVALID_HANDLE_VALUE ||
+        !GetFileInformationByHandle(*file, &before) || !FlushFileBuffers(*file)) return 0;
+    HANDLE prior = *file; *file = INVALID_HANDLE_VALUE;
+    if (!CloseHandle(prior)) return 0;
+    *file = guard_open(path, access, FILE_SHARE_READ, OPEN_EXISTING, NULL);
+    return *file != INVALID_HANDLE_VALUE && bw_facts(*file, 0) &&
+        bw_access_profile(*file, p, 2, 0) == 2 && GetFileInformationByHandle(*file, &after) &&
+        same_object(&before, &after) && before.nFileSizeHigh == after.nFileSizeHigh &&
+        before.nFileSizeLow == after.nFileSizeLow;
+}
+
+static int completion_entries(BranespaceWindowsUpdateGuard *old,
+    BranespaceWindowsUpdateGuard *next, const struct bw_principals *p) {
+    const wchar_t *names[] = {L"Branespace.exe", L"BranespaceService.exe"};
+    wchar_t path[PATH_CAPACITY], actual[PATH_CAPACITY];
+    for (unsigned i = 0; i < 2; ++i) {
+        BY_HANDLE_FILE_INFORMATION fact;
+        if (next->images[i] != INVALID_HANDLE_VALUE ||
+            FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s\\bin\\%s", old->space.application, names[i])) ||
+            (next->images[i] = bw_open_path(path, 0)) == INVALID_HANDLE_VALUE ||
+            !bw_facts(next->images[i], 0) || bw_access_profile(next->images[i], p, 2, 0) != 2 ||
+            !GetFileInformationByHandle(next->images[i], &fact) || !same_object(&fact, &next->entries[i]) ||
+            fact.nFileSizeHigh != next->entries[i].nFileSizeHigh || fact.nFileSizeLow != next->entries[i].nFileSizeLow ||
+            CompareFileTime(&fact.ftLastWriteTime, &next->entries[i].ftLastWriteTime) ||
+            !bw_canonical(next->images[i], actual) || wcscmp(actual, path) ||
+            FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s\\bin\\%s", old->retained->space.application, names[i])) ||
+            !bw_facts(old->images[i], 0) || bw_access_profile(old->images[i], p, 2, 0) != 2 ||
+            !GetFileInformationByHandle(old->images[i], &fact) || !same_object(&fact, &old->entries[i]) ||
+            !bw_canonical(old->images[i], actual) || wcscmp(actual, path)) return 0;
+    }
+    return 1;
+}
+
+int branespace_windows_update_guard_complete(BranespaceWindowsUpdateGuard *old,
+    BranespaceWindowsUpdateGuard *next) {
+    struct bw_principals p = {0}; BY_HANDLE_FILE_INFORMATION published;
+    wchar_t receipt[PATH_CAPACITY], journal[PATH_CAPACITY], archived[PATH_CAPACITY], actual[PATH_CAPACITY];
+    char id[37]; int result = BRANESPACE_GUARD_INVALID;
+    if (!old || !next || old == next || old->mode != BRANESPACE_GUARD_RESERVE || !old->claimed ||
+        old->publishing != 2 || !old->retained || next->mode != BRANESPACE_GUARD_INITIAL || next->materialized != 1 ||
+        old->length != next->length || memcmp(old->intent, next->intent, old->length) ||
+        !publication_identity(old->intent, old->length, id)) return result;
+    old->publishing = 3; /* A failed or uncertain completion is never repeated. */
+    result = BRANESPACE_GUARD_REVIEW;
+    if (!bw_principals(&p) || !bw_facts(old->space.app, 1) ||
+        bw_access_profile(old->space.app, &p, 2, 1) != 2 ||
+        !bw_canonical(old->space.app, actual) || wcscmp(actual, old->space.application) ||
+        !GetFileInformationByHandle(old->space.app, &published) || !same_object(&published, &next->root) ||
+        !guard_record(old->record, &p, old->intent, old->length) ||
+        !guard_record(next->record, &p, old->intent, old->length) ||
+        !guard_record(old->retained->record, &p, old->intent, old->length) ||
+        !completion_entries(old, next, &p) ||
+        !publication_path(old->space.application, id, L"completed", receipt) ||
+        FAILED(StringCchPrintfW(journal, PATH_CAPACITY, L"%s.files", old->space.marker)) ||
+        FAILED(StringCchPrintfW(archived, PATH_CAPACITY, L"%s.files", receipt))) goto done;
+    if (GetFileAttributesW(receipt) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND ||
+        GetFileAttributesW(archived) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
+    /* The journal entry records an attempted transition. Only the exact protected
+     * receipt, published last without overwrite, proves native file completion. */
+    if (!publication_step(old->journal, "complete-files\n") ||
+        !completion_reopen(&old->journal, journal, &p, GENERIC_READ | GENERIC_WRITE | DELETE) ||
+        !completion_reopen(&old->record, old->space.marker, &p, GENERIC_READ | GENERIC_WRITE | DELETE) ||
+        !guard_record(old->record, &p, old->intent, old->length) ||
+        !publication_rename(old->journal, archived) || !FlushFileBuffers(old->journal) ||
+        !publication_rename(old->record, receipt) || !FlushFileBuffers(old->record) ||
+        !completion_reopen(&old->journal, archived, &p, GENERIC_READ) ||
+        !completion_reopen(&old->record, receipt, &p, GENERIC_READ) ||
+        !guard_record(old->record, &p, old->intent, old->length)) goto done;
+    old->publishing = 4;
+    result = BRANESPACE_GUARD_OK;
+done:
     bw_free_principals(&p);
     return result;
 }

@@ -8,7 +8,7 @@
 #error All-account update coordination belongs only to the native installer.
 #endif
 
-enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, SELECTING, SELECTED, CANCELLING, CANCELLED };
+enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, SELECTING, SELECTED, COMPLETING_FILES, FILES_COMPLETED, CANCELLING, CANCELLED };
 struct bw_owner_group {
     const BwConsumerSnapshot *inventory;
     BwVerifiedCandidate *candidate;
@@ -168,5 +168,13 @@ int bw_owner_group_select(BwOwnerGroup *g) {
         if (!bw_owner_preparation_select(g->owners[i], remaining(until))) return 0;
     if (!current(g)) return 0;
     g->phase = SELECTED;
+    return 1;
+}
+
+int bw_owner_group_complete_files(BwOwnerGroup *g) {
+    if (!g || g->phase != SELECTED || !current(g)) return 0;
+    g->phase = COMPLETING_FILES;
+    if (!bw_publication_complete(g->publication, g->candidate, g->guard) || !current(g)) return 0;
+    g->phase = FILES_COMPLETED;
     return 1;
 }

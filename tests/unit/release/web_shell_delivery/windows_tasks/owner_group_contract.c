@@ -29,7 +29,8 @@ static int bad_open, bad_prepare, bad_binding, bad_stop, bad_cancel, bad_reserve
 static int stale, stale_on_stop, marker, guarded, bad_stage, bad_publish;
 static unsigned stages, publications, stage_releases, admissions;
 static int bad_admit, bad_select;
-static unsigned selections;
+static unsigned selections, completions;
+static int bad_completion;
 static DWORD prepare_delay, budgets[2];
 static const char *scenario;
 
@@ -42,7 +43,8 @@ static void reset(const char *name) {
     opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
     bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
     stale = stale_on_stop = marker = guarded = bad_stage = bad_publish = 0; prepare_delay = 5;
-    stages = publications = stage_releases = admissions = selections = 0; bad_admit = bad_select = 0;
+    stages = publications = stage_releases = admissions = selections = completions = 0;
+    bad_admit = bad_select = bad_completion = 0;
     snapshot.count = 3;
     for (unsigned i = 0; i < 3; ++i) {
         struct bw_consumer *r = &snapshot.records[i];
@@ -77,6 +79,16 @@ int bw_publication_place(BwCandidatePublication *p, BwVerifiedCandidate *c,
         length == sizeof(body)-1 && !memcmp(intent, body, length) && !publications, "publication before custody/replay");
     for (unsigned i = 0; i < opens; ++i) check(owners[i].state == 5, "publication before stopped owner");
     ++publications; return !bad_publish;
+}
+int bw_publication_complete(BwCandidatePublication *p, BwVerifiedCandidate *c,
+    BranespaceWindowsUpdateGuard *held) {
+    check(p == &publication && c == &candidate && held == &guard && marker && guarded &&
+        selections == opens && !bad_select && !completions, "completion before all selected or replay");
+    for (unsigned i = 0; i < opens; ++i) check(owners[i].state == 7, "completion before selected owner");
+    ++completions;
+    if (bad_completion) return 0;
+    marker = 0;
+    return 1;
 }
 void bw_publication_release(BwCandidatePublication *p) {
     if (!p) return;
@@ -222,6 +234,29 @@ int main(void) {
         retained(g);
     }
     puts("private-selection-follows-all-admissions-and-keeps-startup-hold");
+    reset("file-completion"); g = opened();
+    check(!bw_owner_group_complete_files(g) && bw_owner_group_prepare(g) && !bw_owner_group_complete_files(g) &&
+        bw_owner_group_stop(g) && !bw_owner_group_complete_files(g) && bw_owner_group_publish(g) &&
+        !bw_owner_group_complete_files(g) && bw_owner_group_admit(g) && !bw_owner_group_complete_files(g) &&
+        bw_owner_group_select(g) && bw_owner_group_complete_files(g) && completions == 1 && !marker,
+        "file completion lifecycle");
+    check(!bw_owner_group_complete_files(g) && !bw_owner_group_select(g) && !bw_owner_group_cancel(g),
+        "file completion reopened");
+    bw_owner_group_release(g); check(!marker && releases == 2, "file completion/release");
+    reset("file-completion-uncertain"); g = prepared();
+    check(bw_owner_group_stop(g) && bw_owner_group_publish(g) && bw_owner_group_admit(g) && bw_owner_group_select(g),
+        "selection failed");
+    bad_completion = 1;
+    check(!bw_owner_group_complete_files(g) && !bw_owner_group_complete_files(g) && completions == 1,
+        "unknown file completion repeated");
+    retained(g);
+    reset("file-completion-stale"); g = prepared();
+    check(bw_owner_group_stop(g) && bw_owner_group_publish(g) && bw_owner_group_admit(g) && bw_owner_group_select(g),
+        "selection failed");
+    stale = 1;
+    check(!bw_owner_group_complete_files(g) && !completions, "stale file completion dispatched");
+    retained(g);
+    puts("file-completion-follows-all-private-selections-and-does-not-replay");
     reset("publication-uncertain"); g = prepared(); check(bw_owner_group_stop(g), "stop failed");
     bad_publish = 1;
     check(!bw_owner_group_publish(g) && !bw_owner_group_publish(g) && publications == 1 &&

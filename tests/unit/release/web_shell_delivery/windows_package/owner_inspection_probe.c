@@ -187,12 +187,13 @@ static int preflight(int argc, wchar_t **argv) {
                     verified = verified && bw_owner_group_publish(group) && !bw_owner_group_publish(group) &&
                         !bw_owner_group_ready(group) && !bw_owner_group_cancel(group) && bw_candidate_current(candidate) &&
                         bw_owner_group_admit(group) && !bw_owner_group_admit(group) &&
-                        bw_owner_group_select(group) && !bw_owner_group_select(group) && !bw_owner_group_cancel(group);
+                        bw_owner_group_select(group) && !bw_owner_group_select(group) && !bw_owner_group_cancel(group) &&
+                        bw_owner_group_complete_files(group) && !bw_owner_group_complete_files(group);
                 }
-                /* Deliberate loss before public registration/completion. Real
-                 * storage and private selection are observed by the ordinary fixture. */
+                /* Deliberate loss after native file completion and before public
+                 * registration/private completion. Private journals must still fence starts. */
                 bw_owner_group_release(group);
-                printf("%s=%d\n", !wcscmp(argv[12], L"publish") ? "application-and-private-selection-published-with-reservation-retained" :
+                printf("%s=%d\n", !wcscmp(argv[12], L"publish") ? "application-files-completed-with-private-startup-held" :
                     "preparation-stopped-and-reservation-retained", verified);
                 code = verified ? 0 : 4;
             } else if (!wcscmp(argv[12], L"disconnect")) {

@@ -12,7 +12,7 @@
  * mapped; it grants no image-write custody. The coordinator must retain private
  * resources and confirm ordinary supervisor retirement before claim. A failed
  * claim is one-shot and keeps the record and any partial custody until close.
- * No mode clears a hold or proves owner settlement/replacement completion.
+ * No acquisition mode clears a hold or proves owner settlement/completion.
  * No instance, database or user process is opened by these operations. */
 typedef struct branespace_windows_update_guard BranespaceWindowsUpdateGuard;
 #define BRANESPACE_GUARD_OK 0
@@ -37,5 +37,13 @@ int branespace_windows_update_stage(const wchar_t *application, const void *inte
 const wchar_t *branespace_windows_update_stage_path(BranespaceWindowsUpdateGuard *guard);
 int branespace_windows_update_stage_materialized(BranespaceWindowsUpdateGuard *guard, HANDLE *directory);
 int branespace_windows_update_guard_publish(BranespaceWindowsUpdateGuard *installed,
+    BranespaceWindowsUpdateGuard *staged);
+/* File completion is separate from participant completion. Call only after all
+ * private selections are published under their own startup fences. Revalidate
+ * the exact installed/retained objects, then archive the publication journal and
+ * rename the installed pending record to an update-specific completion receipt.
+ * A failure is one-shot: retained evidence is for explicit repair, never replay.
+ * The retained old application stays blocked; no private record/task is changed. */
+int branespace_windows_update_guard_complete(BranespaceWindowsUpdateGuard *installed,
     BranespaceWindowsUpdateGuard *staged);
 #endif

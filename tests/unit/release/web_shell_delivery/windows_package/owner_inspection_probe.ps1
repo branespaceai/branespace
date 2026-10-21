@@ -15,6 +15,7 @@ $reservation = $null; $reservationWriter = $null
 $certificate = $null; $store = $null
 $payload = $shared + '-payload'
 $materializations = New-Object Collections.Generic.List[string]
+$completionFiles = New-Object Collections.Generic.List[string]
 $children = New-Object Collections.Generic.List[object]
 $result = [ordered]@{qualified=$false; passed=$false; stage='compile'; checks=@()}
 function Record([string]$name) {
@@ -429,6 +430,10 @@ try {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation-'+$scenario
         $materializations.Add($destination)
         $materializations.Add($shared+'.branespace-next.'+$id)
+        if ($scenario -ceq 'publish') {
+            $receipt=$shared+'.branespace-completed.'+$id
+            $completionFiles.Add($receipt); $completionFiles.Add($receipt+'.files')
+        }
         $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
         $server=StartChild $probe $arguments $false ('authenticated-preparation-'+$scenario)
         Line $server 'candidate-ready' 45000
@@ -441,8 +446,8 @@ try {
             Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
         } else {
             if ($scenario -in @('stop','publish')) {
-                Line $client $(if ($scenario -ceq 'publish') {'native-preparation-private-selection-published-with-startup-held'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
-                Line $server $(if ($scenario -ceq 'publish') {'application-and-private-selection-published-with-reservation-retained=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
+                Line $client $(if ($scenario -ceq 'publish') {'native-files-completed-with-private-startup-still-held'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
+                Line $server $(if ($scenario -ceq 'publish') {'application-files-completed-with-private-startup-held=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
             } elseif ($scenario -ceq 'unreserved') {
                 Line $client 'native-preparation-unreserved-cancelled-with-private-data-unchanged' 60000
                 Line $server 'preparation-unreserved-stop-refused=1' 60000
@@ -468,7 +473,7 @@ try {
             $folder.DeleteTask($path,0)
             if ($scenario -in @('stop','publish')) {
                 $marker = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
-                $retained = [IO.File]::ReadAllText($marker)
+                $retained = [IO.File]::ReadAllText($(if ($scenario -ceq 'publish') {$receipt} else {$marker}))
                 if ($retained -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) { throw 'Native stop hold changed.' }
                 [IO.File]::WriteAllText((Join-Path $work 'retained-stop-reservation.txt'),$retained)
                 if ($scenario -ceq 'publish') {
@@ -477,7 +482,8 @@ try {
                     $materializations.Add($previous); $materializations.Add($exchange)
                     if ([IO.Directory]::Exists($shared+'.branespace-next.'+$id) -or
                         -not [IO.Directory]::Exists($previous) -or @(Get-ChildItem -LiteralPath $exchange).Count -ne 0 -or
-                        -not [IO.File]::ReadAllText($marker+'.files').EndsWith("files-published`n")) { throw 'Publication layout/journal mismatch.' }
+                        [IO.File]::Exists($marker) -or [IO.File]::Exists($marker+'.files') -or
+                        -not [IO.File]::ReadAllText($receipt+'.files').EndsWith("complete-files`n")) { throw 'Completion layout/journal mismatch.' }
                     if (@(Get-ChildItem -LiteralPath $previous -File -Recurse).Count -ne $oldInventory.Count) { throw 'Retained tree file count changed.' }
                     foreach ($relative in $oldInventory.Keys) {
                         if ($oldInventory[$relative] -cne (Get-FileHash -LiteralPath (Join-Path $previous $relative)).Hash) { throw 'Retained application bytes changed.' }
@@ -490,17 +496,19 @@ try {
                     }
                     foreach ($tree in @($shared,$previous)) {
                         $hold=Join-Path ([IO.Path]::GetDirectoryName($tree)) ('.'+[IO.Path]::GetFileName($tree)+'.branespace-update-pending')
-                        if ([IO.File]::ReadAllText($hold) -cne $retained) { throw 'Published/retained startup reservation changed.' }
-                        $entry=StartChild (Join-Path $tree 'bin/BranespaceService.exe') ('lease "{0}"' -f $tree) $true 'publication-pending-start'
-                        if (-not $entry.Process.WaitForExit(10000) -or $entry.Process.ExitCode -ne 75) { throw 'Published/retained startup not blocked.' }
+                        if ($tree -ceq $previous -and [IO.File]::ReadAllText($hold) -cne $retained) { throw 'Retained startup reservation changed.' }
+                        $entry=StartChild (Join-Path $tree 'bin/BranespaceService.exe') ('lease "{0}"' -f $tree) $true 'file-completion-lease'
+                        $expected=$(if ($tree -ceq $shared) {0} else {75})
+                        if (-not $entry.Process.WaitForExit(10000) -or $entry.Process.ExitCode -ne $expected) { throw 'Native file completion lease mismatch.' }
                         $entry.Process.Dispose(); $entry.Closed=$true
                     }
-                    Copy-Item -LiteralPath ($marker+'.files') -Destination (Join-Path $work 'retained-publication-journal.txt')
-                    Record 'authenticated-publication-storage-and-private-selection-retain-public-inventory-and-startup-holds'
+                    Copy-Item -LiteralPath ($receipt+'.files') -Destination (Join-Path $work 'retained-publication-journal.txt')
+                    Record 'authenticated-file-completion-retains-private-startup-hold-and-public-inventory'
+                } else {
+                    # Explicit teardown of this data-free stopped fixture only.
+                    Remove-Item -LiteralPath $marker -Force
+                    Record 'authenticated-native-stop-retained-private-journal-and-reservation'
                 }
-                # Explicit teardown of this data-free application fixture only.
-                Remove-Item -LiteralPath $marker -Force
-                Record 'authenticated-native-stop-retained-private-journal-and-reservation'
             } elseif ($scenario -ceq 'unreserved') {
                 Record 'native-stop-without-exact-reservation-refused'
             } else {
@@ -539,6 +547,12 @@ try {
         if ($null -ne $store) { $store.Remove($certificate); $store.Close() }
         Remove-Item -LiteralPath ('Cert:\CurrentUser\My\'+$certificate.Thumbprint) -DeleteKey -Force -Confirm:$false
         $result['disposable_certificate_removed']=$true
+    }
+    foreach ($path in $completionFiles) {
+        if ([IO.File]::Exists($path)) {
+            Copy-Item -LiteralPath $path -Destination (Join-Path $work ([IO.Path]::GetFileName($path)))
+            Remove-Item -LiteralPath $path -Force
+        }
     }
     foreach ($path in $materializations) {
         if ([IO.Directory]::Exists($path)) { Remove-Item -LiteralPath $path -Recurse -Force }

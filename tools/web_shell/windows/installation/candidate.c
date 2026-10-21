@@ -131,12 +131,13 @@ int bw_candidate_selection_digests(BwVerifiedCandidate *c, char archive[65], cha
     return bw_candidate_current(c) && bw_payload_selection_digests(c->payload, archive, compatibility);
 }
 
+enum publication_phase { PREPARED, PLACING, PLACED, COMPLETING, COMPLETED };
 struct bw_candidate_publication {
     BwVerifiedCandidate *worker;
     BranespaceWindowsUpdateGuard *stage;
     BYTE intent[192];
     DWORD length, thread;
-    int attempted;
+    enum publication_phase phase;
 };
 
 void bw_publication_release(BwCandidatePublication *p) {
@@ -177,10 +178,23 @@ done:
 
 int bw_publication_place(BwCandidatePublication *p, BwVerifiedCandidate *worker,
     BranespaceWindowsUpdateGuard *installed, const void *intent, DWORD length) {
-    if (!p || p->thread != GetCurrentThreadId() || p->attempted || p->worker != worker ||
+    if (!p || p->thread != GetCurrentThreadId() || p->phase != PREPARED || p->worker != worker ||
         !intent || length != p->length || memcmp(intent, p->intent, length) ||
         !bw_candidate_current(worker)) return 0;
-    p->attempted = 1;
-    return branespace_windows_update_guard_publish(installed, p->stage) == BRANESPACE_GUARD_OK &&
-        bw_candidate_current(worker);
+    p->phase = PLACING;
+    if (branespace_windows_update_guard_publish(installed, p->stage) != BRANESPACE_GUARD_OK ||
+        !bw_candidate_current(worker)) return 0;
+    p->phase = PLACED;
+    return 1;
+}
+
+int bw_publication_complete(BwCandidatePublication *p, BwVerifiedCandidate *worker,
+    BranespaceWindowsUpdateGuard *installed) {
+    if (!p || p->thread != GetCurrentThreadId() || p->phase != PLACED || p->worker != worker ||
+        !bw_candidate_current(worker)) return 0;
+    p->phase = COMPLETING;
+    if (branespace_windows_update_guard_complete(installed, p->stage) != BRANESPACE_GUARD_OK ||
+        !bw_candidate_current(worker)) return 0;
+    p->phase = COMPLETED;
+    return 1;
 }

@@ -46,6 +46,9 @@ int bw_owner_group_stop(BwOwnerGroup *group);
 int bw_owner_group_publish(BwOwnerGroup *group);
 int bw_owner_group_admit(BwOwnerGroup *group);
 int bw_owner_group_select(BwOwnerGroup *group);
+/* Separate file completion after every selected reply. Private startup journals
+ * and the public inventory lease remain held; no instance is started/completed. */
+int bw_owner_group_complete_files(BwOwnerGroup *group);
 int bw_owner_group_cancel(BwOwnerGroup *group);
 int bw_owner_group_ready(BwOwnerGroup *group);
 void bw_owner_group_release(BwOwnerGroup *group);

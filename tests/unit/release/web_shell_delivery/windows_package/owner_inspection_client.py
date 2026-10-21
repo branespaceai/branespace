@@ -179,7 +179,9 @@ try:
             if scenario == "publish":
                 from branespace.app.runtime.custody.registration_update import (
                     registration_update_pending,
+                    require_no_registration_update,
                 )
+                from branespace.app.runtime.desktop.files import DesktopServiceError
                 from branespace.app.runtime.desktop.selection import load
 
                 replacement = replace(
@@ -194,6 +196,12 @@ try:
                 )
                 assert load(paths) == replacement and replacement != selected
                 assert registration_update_pending(paths)
+                try:
+                    require_no_registration_update(paths)
+                except DesktopServiceError as error:
+                    assert str(error) == "update_incomplete"
+                else:
+                    raise AssertionError("Native file completion released private startup.")
                 agent.require_definition(replacement)
             else:
                 assert paths.selection.read_bytes() == original
@@ -223,17 +231,22 @@ try:
                     pass
                 if scenario in {"stop", "publish"}:
                     intent = read_json(attempt / "intent.json")
-                    assert (
-                        app.parent / ("." + app.name + ".branespace-update-pending")
-                    ).read_text() == (
+                    marker = app.parent / ("." + app.name + ".branespace-update-pending")
+                    receipt = app.parent / (app.name + ".branespace-completed." + command["id"])
+                    assert (receipt if scenario == "publish" else marker).read_text() == (
                         "branespace.windows_package_reservation.v1\n"
                         + command["id"]
                         + "\n"
                         + intent["selection_sha256"]
                         + "\n"
                     )
+                    if scenario == "publish":
+                        assert not marker.exists() and not Path(str(marker) + ".files").exists()
+                        assert (
+                            Path(str(receipt) + ".files").read_text().endswith("complete-files\n")
+                        )
                     print(
-                        "native-preparation-private-selection-published-with-startup-held"
+                        "native-files-completed-with-private-startup-still-held"
                         if scenario == "publish"
                         else "native-preparation-stop-retained-with-private-data-unchanged",
                         flush=True,

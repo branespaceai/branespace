@@ -467,9 +467,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   native Task Scheduler definition; it never substitutes a POSIX startup file or
   republishes the task. A selected reply leaves public records and both private
   and native startup holds intact. Uncertain/partial selection cannot repeat,
-  cancel or become completion. Public record publication, restart, final native
-  completion and explicit repair remain integration work. Full simultaneous
-  multi-account private execution remains unproven.
+  cancel or become completion. After every private selection confirms, native
+  file completion rechecks the installed and retained entry objects, archives the
+  replacement journal under the update ID, then renames the exact pending record
+  to a protected completion receipt without overwrite. Readers that prevent
+  renaming, changed entries and receipt collisions leave completion unavailable;
+  uncertain completion never retries. The old application remains blocked, while
+  private journals still block affected instance startup. Native file completion
+  neither advances public records nor clears private journals or starts instances.
+  Public record publication, private completion, restart and explicit repair remain
+  integration work. Full simultaneous multi-account private execution remains unproven.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete

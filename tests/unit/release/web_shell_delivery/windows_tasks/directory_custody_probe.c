@@ -138,6 +138,79 @@ done:
     return ok;
 }
 
+
+/* Completion keeps the retained tree blocked and archives fixed operational
+ * names. Faults are real native collisions, entry replacement and read handles. */
+static int completion_case(const wchar_t *parent, int fault) {
+    wchar_t app[PATH_CAPACITY], stage[PATH_CAPACITY], marker[PATH_CAPACITY], receipt[PATH_CAPACITY];
+    wchar_t journal[PATH_CAPACITY], archived[PATH_CAPACITY], previous[PATH_CAPACITY], path[PATH_CAPACITY];
+    BranespaceWindowsUpdateGuard *old = NULL, *next = NULL;
+    HANDLE directory = INVALID_HANDLE_VALUE, reader = INVALID_HANDLE_VALUE;
+    int ok = 0;
+    if (FAILED(StringCchPrintfW(app, PATH_CAPACITY, L"%s\\completion-%d", parent, fault)) ||
+        FAILED(StringCchPrintfW(marker, PATH_CAPACITY, L"%s\\.completion-%d.branespace-update-pending", parent, fault)) ||
+        FAILED(StringCchPrintfW(receipt, PATH_CAPACITY, L"%s.branespace-completed.%s", app, identity)) ||
+        FAILED(StringCchPrintfW(journal, PATH_CAPACITY, L"%s.files", marker)) ||
+        FAILED(StringCchPrintfW(archived, PATH_CAPACITY, L"%s.files", receipt)) ||
+        FAILED(StringCchPrintfW(previous, PATH_CAPACITY, L"%s.branespace-previous.%s", app, identity)) ||
+        !tree(app, "old") || branespace_windows_update_stage(app, reservation, sizeof(reservation)-1, &next) ||
+        FAILED(StringCchCopyW(stage, PATH_CAPACITY, branespace_windows_update_stage_path(next))) || !tree(stage, "new")) goto done;
+    directory = bw_open_path(stage, 1);
+    if (branespace_windows_update_stage_materialized(next, &directory) ||
+        branespace_windows_update_guard(app, reservation, sizeof(reservation)-1, BRANESPACE_GUARD_RESERVE, &old) ||
+        !check(branespace_windows_update_guard_complete(old, next) == BRANESPACE_GUARD_INVALID, "completion-before-claim") ||
+        branespace_windows_update_guard_claim(old) ||
+        !check(branespace_windows_update_guard_complete(old, next) == BRANESPACE_GUARD_INVALID, "completion-before-publication") ||
+        branespace_windows_update_guard_publish(old, next)) goto done;
+    if (fault == 1 && !fixture_file(receipt, "collision")) goto done;
+    if (fault == 2 && !fixture_file(archived, "collision")) goto done;
+    if (fault == 3) {
+        if (FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s\\bin\\Branespace.exe", app)) ||
+            !DeleteFileW(path) || !fixture_file(path, "changed-entry")) goto done;
+    }
+    if (fault == 4 || fault == 5) {
+        reader = CreateFileW(fault == 4 ? marker : journal, GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (reader == INVALID_HANDLE_VALUE) goto done;
+    }
+    if (!check(branespace_windows_update_guard_complete(old, next) ==
+        (fault ? BRANESPACE_GUARD_REVIEW : BRANESPACE_GUARD_OK), "native-file-completion")) goto done;
+    if (reader != INVALID_HANDLE_VALUE) { CloseHandle(reader); reader = INVALID_HANDLE_VALUE; }
+    if (!fault) {
+        reader = CreateFileW(receipt, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (!check(reader != INVALID_HANDLE_VALUE, "completed-receipt-readable-under-live-custody")) goto done;
+        CloseHandle(reader); reader = INVALID_HANDLE_VALUE;
+    }
+    if (!check(branespace_windows_update_guard_complete(old, next) == BRANESPACE_GUARD_INVALID,
+        "completion-never-retries-after-releasing-reader")) goto done;
+    branespace_windows_update_guard_close(old); old = NULL;
+    branespace_windows_update_guard_close(next); next = NULL;
+    if (!check(marker_matches(previous) && marker_matches(stage), "completion-retains-other-holds")) goto done;
+    if (fault) {
+        if (!check(marker_matches(app), "failed-completion-keeps-startup-hold") ||
+            (fault == 1 && !read_matches(receipt, "collision", 0)) ||
+            (fault == 2 && !read_matches(archived, "collision", 0))) goto done;
+    } else {
+        if (!check(GetFileAttributesW(marker) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND &&
+            GetFileAttributesW(journal) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND &&
+            read_matches(receipt, reservation, 0) && read_matches(archived, "complete-files\n", 1),
+            "completion-receipt-and-archived-journal")) goto done;
+        /* The next installer can reserve its fixed names, while the immutable
+         * prior receipt and retained files remain. This is not another update. */
+        if (!check(branespace_windows_update_guard(app, "future-operation", 16,
+            BRANESPACE_GUARD_RESERVE, &old) == 0 && fixture_file(journal, "future-journal"),
+            "completion-allows-future-operational-files") || !read_matches(receipt, reservation, 0)) goto done;
+    }
+    printf("file-completion-guard fault=%d verified\n", fault); ok = 1;
+done:
+    if (reader != INVALID_HANDLE_VALUE) CloseHandle(reader);
+    if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
+    if (old) branespace_windows_update_guard_close(old);
+    if (next) branespace_windows_update_guard_close(next);
+    return ok;
+}
+
 int wmain(int argc, wchar_t **argv) {
     if (argc != 2) return 2;
     wchar_t leaf[PATH_CAPACITY], moved[PATH_CAPACITY], content[PATH_CAPACITY];
@@ -186,6 +259,8 @@ int wmain(int argc, wchar_t **argv) {
     if (!publication_case(argv[1], L"publication", 0) ||
         !publication_case(argv[1], L"collision", 1) ||
         !publication_case(argv[1], L"interrupted", 2)) goto done;
+    for (int fault = 0; fault <= 5; ++fault)
+        if (!completion_case(argv[1], fault)) goto done;
     result = 0;
 done:
     if (observed != INVALID_HANDLE_VALUE) CloseHandle(observed);
