@@ -1,5 +1,6 @@
 """Windows desktop adaptation: closed actions, private preferences and shutdown."""
 
+import importlib.util
 import json
 import queue
 import subprocess
@@ -12,8 +13,32 @@ from unittest.mock import Mock, patch
 
 from branespace.app.runtime.desktop import files
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.native import desktop_ui as ui
 from tools.web_shell.windows.preparation import desktop_entry as entry
+
+
+def _desktop_module():
+    if sys.platform != "win32":
+        from tools.web_shell.native import desktop_ui
+
+        return desktop_ui
+    # A checkout has inherited ACLs, not installed application custody. Prepare
+    # just these inert presentation inputs without changing checkout permissions.
+    temporary = tempfile.TemporaryDirectory(prefix="brane-desktop-test-")
+    unittest.addModuleCleanup(temporary.cleanup)
+    root = Path(temporary.name).resolve() / "desktop"
+    files.directory(root, private=True, create=True)
+    source = Path(__file__).resolve().parents[5] / "tools/web_shell/native"
+    for name in ("desktop_ui.py", "desktop_text.json"):
+        files.write_bytes(root / name, (source / name).read_bytes())
+    spec = importlib.util.spec_from_file_location(
+        "_windows_desktop_fixture", root / "desktop_ui.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ui = _desktop_module()
 
 
 class WindowsDesktopTests(unittest.TestCase):

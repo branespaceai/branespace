@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from branespace.app.cli.main import main
+from branespace.app.runtime.desktop import files as desktop_files
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.inspection import application_updates as updates
 from branespace.app.runtime.web_shell.runtime_support import FEATURES, RuntimeHost
@@ -81,8 +82,9 @@ def index(*releases, **fields):
 def configured(test, origin="https://releases.example.test"):
     directory = tempfile.TemporaryDirectory(prefix="brane-update-check-")
     test.addCleanup(directory.cleanup)
-    root = Path(directory.name).resolve()
-    (root / "release").mkdir()
+    root = Path(directory.name).resolve() / "application"
+    desktop_files.directory(root, private=True, create=True)
+    desktop_files.directory(root / "release", private=True, create=True)
     lock = encoded(
         {
             "schema_id": "branespace.release_compatibility_lock.v1",
@@ -100,10 +102,11 @@ def configured(test, origin="https://releases.example.test"):
             },
         }
     )
-    (root / "release/compatibility-lock.json").write_bytes(lock)
-    (root / "release/shell-compatibility.json").write_bytes(record)
-    (root / "desktop.json").write_bytes(
-        encoded({"schema": "branespace.desktop_app.v1", "compatibility_sha256": digest(record)})
+    desktop_files.write_bytes(root / "release/compatibility-lock.json", lock)
+    desktop_files.write_bytes(root / "release/shell-compatibility.json", record)
+    desktop_files.write_bytes(
+        root / "desktop.json",
+        encoded({"schema": "branespace.desktop_app.v1", "compatibility_sha256": digest(record)}),
     )
     config = {
         "schema": "branespace.application_distribution.v1",
@@ -117,7 +120,7 @@ def configured(test, origin="https://releases.example.test"):
         "revision": 1,
         "compatibility_sha256": digest(record),
     }
-    (root / "distribution.json").write_bytes(encoded(config))
+    desktop_files.write_bytes(root / "distribution.json", encoded(config))
     return root, config, updates.read_distribution(root)
 
 

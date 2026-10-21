@@ -142,7 +142,11 @@ def read_distribution(resources: Path) -> Distribution | None:
     """Read protected application metadata, without resolving or opening a home."""
     inputs.directory(resources)
     try:
-        raw = inputs.read_bytes(resources / "distribution.json")
+        metadata = resources / "distribution.json"
+        # Optional-file absence is observed without following a link. The normal
+        # protected reader still validates any existing bytes and their custody.
+        metadata.lstat()
+        raw = inputs.read_bytes(metadata)
     except FileNotFoundError:
         return None
     try:
