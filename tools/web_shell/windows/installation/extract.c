@@ -25,7 +25,7 @@
 
 static const wchar_t private_acl[] = L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
 static const wchar_t shared_acl[] = L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)";
-static const char completed[] = "extraction-inputs\nextraction-inventory\nextraction-materialization\nextraction-access\nbranespace-extracted-v1\n";
+static const char completed[] = "extraction-inputs\nextraction-library\nextraction-inventory\nextraction-materialization\nextraction-access\nbranespace-extracted-v1\n";
 
 static int worker_command(wchar_t *image, wchar_t *command) {
     HMODULE module = GetModuleHandleW(NULL);

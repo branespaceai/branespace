@@ -111,12 +111,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install the native launcher test Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: "3.14.5"
-          architecture: x64
-
       - name: Verify signatures and exact payloads
         shell: powershell
         timeout-minutes: 4
@@ -137,6 +131,12 @@ jobs:
         # gate without installing an application or claiming update readiness.
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
+
+      - name: Install the native launcher test Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+          architecture: x64
 
       - name: Check native startup custody before Python
         shell: powershell

@@ -2,10 +2,12 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+$PSModuleAutoLoadingPreference='None'
 $archive=$null; $stream=$null; $phase='inputs'
 try {
     [Console]::Out.Write("extraction-inputs`n")
-    Add-Type -AssemblyName System.IO.Compression
+    $null=[Reflection.Assembly]::Load('System.IO.Compression, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089')
+    [Console]::Out.Write("extraction-library`n")
     $root=$env:BRANESPACE_EXTRACT_ROOT
     if ($root -cnotmatch '\A[A-Za-z]:\\' -or $root.Contains('/') -or $root.EndsWith('\') -or
         $env:BRANESPACE_ARCHIVE_HANDLE -cnotmatch '\A[1-9][0-9]{0,19}\z') {throw 'inputs'}
@@ -73,14 +75,17 @@ try {
     # protected ancestors. No ordinary user may insert a link or destination.
     $nativeRoot='\\?\'+$root
     if ([IO.Directory]::GetFileSystemEntries($nativeRoot).Length -ne 0) {throw 'existing'}
-    $ordered=@($entries.Values | Sort-Object {$_.name.Length},{$_.name})
-    foreach ($item in $ordered) {
+    $ordered=[string[]]@($entries.Keys)
+    [Array]::Sort($ordered,[StringComparer]::Ordinal)
+    foreach ($name in $ordered) {
+        $item=$entries[$name]
         if ($item.directory) {
             $null=[IO.Directory]::CreateDirectory($nativeRoot+'\'+$item.name.Replace('/','\'),$privateDirectory)
         }
     }
     $buffer=[byte[]]::new(65536)
-    foreach ($item in $ordered) {
+    foreach ($name in $ordered) {
+        $item=$entries[$name]
         if ($item.directory) {continue}
         $source=$null; $target=$null
         try {
@@ -102,7 +107,8 @@ try {
     }
     $phase='access'
     [Console]::Out.Write("extraction-access`n")
-    foreach ($item in $ordered) {
+    foreach ($name in $ordered) {
+        $item=$entries[$name]
         $path=$nativeRoot+'\'+$item.name.Replace('/','\')
         if ($item.directory) {[IO.Directory]::SetAccessControl($path,$sharedDirectory)}
         else {[IO.File]::SetAccessControl($path,$sharedFile)}
