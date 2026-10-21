@@ -125,6 +125,17 @@ static int hold_inventory(const wchar_t *app) {
     return ok ? 0 : 4;
 }
 
+/* Read-only observation of rename access. Opening with DELETE does not delete
+ * or rename anything; a live directory reader must exclude it before stop. */
+static int directory_move_access(const wchar_t *application) {
+    HANDLE directory = CreateFileW(application, DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (directory == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_SHARING_VIOLATION ? 0 : -1;
+    return CloseHandle(directory) ? 1 : -1;
+}
+
 /* Entire native authentication/materialization/owner-preflight chain. Only the
  * fixture child's portable-release checks are substituted; its storage is real. */
 static int preflight(int argc, wchar_t **argv) {
@@ -162,9 +173,13 @@ static int preflight(int argc, wchar_t **argv) {
             BwOwnerGroup *group = bw_owner_group_open(snapshot, candidate, id);
             int ready = group && bw_owner_group_prepare(group);
             if (!wcscmp(argv[12], L"stop")) {
-                int stopped = ready && bw_owner_group_stop(group);
-                int verified = stopped && bw_owner_group_ready(group) &&
+                int excluded_before_stop = ready && directory_move_access(argv[2]) == 0;
+                int stopped = excluded_before_stop && bw_owner_group_stop(group);
+                int released_after_stop = stopped && directory_move_access(argv[2]) == 1;
+                int verified = released_after_stop && bw_owner_group_ready(group) &&
                     !bw_owner_group_stop(group) && !bw_owner_group_cancel(group);
+                fprintf(stderr, "stopped-directory-custody before_excluded=%d after_released=%d\n",
+                    excluded_before_stop, released_after_stop);
                 /* Deliberate loss after all-account stopped custody: no replacement
                  * or completion. The real guard and private journals must survive. */
                 bw_owner_group_release(group);

@@ -364,7 +364,8 @@ static int preparation_write(HANDLE input, const char *body, size_t length) {
 }
 
 static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE input,
-    HANDLE process, HANDLE initial_writer, const struct writer *initial, const char *digest) {
+    HANDLE process, HANDLE initial_writer, const struct writer *initial, const char *digest,
+    struct bw_namespace *installed) {
     char expected[96], response[96], command[96]; size_t size, received = 0;
     size = preparation_reply(expected, "inspected", digest);
     if (!preparation_read(output, response, &received) || received != size ||
@@ -394,7 +395,17 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
         size = preparation_reply(expected, cancel ? "cancelled" : stop ? "stopped" : "ready", digest);
         if (!preparation_read(output, response, &received) || received != size ||
             memcmp(response, expected, size)) return 0;
-        if (stop) state = 3;
+        if (stop) {
+            /* The exact private stopped reply proves settlement under the
+             * installer's reservation. Keep its protected parent namespace,
+             * but release this directory reader before acknowledging stop:
+             * retaining it would prohibit the installation owner's later move.
+             * No file is renamed and no private custody is released here. */
+            if (!installed || installed->app == INVALID_HANDLE_VALUE ||
+                !CloseHandle(installed->app)) return 0;
+            installed->app = INVALID_HANDLE_VALUE;
+            state = 3;
+        }
         if (cancel) {
             DWORD exit_code = 1;
             /* Child acknowledgement alone is insufficient: its private contexts
@@ -408,7 +419,8 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
 }
 
 static int preparation_child(const wchar_t *application, HANDLE lease,
-    const char *body, size_t length, BwOwnerChannel *channel, const wchar_t *id, const char *digest) {
+    const char *body, size_t length, BwOwnerChannel *channel, const wchar_t *id, const char *digest,
+    struct bw_namespace *installed) {
     wchar_t python[COMMAND_LIMIT], command[COMMAND_LIMIT] = {0};
     wchar_t env[PATH_CAPACITY * 2 + 256] = {0};
     struct bw_principals principals = {0};
@@ -472,7 +484,7 @@ static int preparation_child(const wchar_t *application, HANDLE lease,
     thread = CreateThread(NULL, 0, write_request, &writer, 0, NULL);
     if (!thread) goto done;
     writer_pipe = NULL; /* Writer owns this handle until its confirmed exit. */
-    ok = preparation_relay(channel, output, writer.pipe, child.hProcess, thread, &writer, digest);
+    ok = preparation_relay(channel, output, writer.pipe, child.hProcess, thread, &writer, digest, installed);
 done:
     if (thread) {
         CancelSynchronousIo(thread);
@@ -520,7 +532,7 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
     if (!body || !bw_owner_receive(channel, body, BW_OWNER_PREPARATION_LIMIT, &length, 10000) ||
         !preparation_hash(body, length, digest)) goto done;
     if (preparation_request(body, length, id, &principals, application, &installed) &&
-        preparation_child(application, lease, body, length, channel, argv[2], digest)) result = 0;
+        preparation_child(application, lease, body, length, channel, argv[2], digest, &installed)) result = 0;
     else {
         char reply[96]; size_t size = preparation_reply(reply, "unavailable", digest);
         bw_owner_send(channel, reply, size, 5000);
