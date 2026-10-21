@@ -60,6 +60,37 @@ done:
     return code;
 }
 
+/* Positive native-launch probe needs no private registration: a real native
+ * entry connects under the requested unelevated identity, then rejects the
+ * intentionally invalid public request before Python/private-state access. */
+static int launch_native(const wchar_t *app, const wchar_t *owner, const wchar_t *id) {
+    char sid[184],request_id[37],response[8];size_t length=0;
+    if (!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,owner,-1,sid,sizeof(sid),NULL,NULL) ||
+        !WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,id,-1,request_id,sizeof(request_id),NULL,NULL)) return 2;
+    BwOwnerLaunch *launch=bw_owner_launch_prepare(app,owner,id);
+    BwOwnerChannel *channel=bw_owner_listen(sid,request_id);
+    int code=5;
+    if (!launch || !channel) goto done;
+    puts("ready");fflush(stdout);
+    if (!bw_owner_launch_start(launch)) goto done;
+    code=4;
+    if (!bw_owner_accept(channel,10000)) goto done;
+    code=7;
+    if (!bw_owner_send(channel,"not-an-inspection-request",25,1000) ||
+        !bw_owner_receive(channel,response,sizeof(response),&length,10000) ||
+        length!=3 || memcmp(response,"-1\n",3)) goto done;
+    puts("native-owner-launched-and-rejected-malformed-request");code=0;
+done:
+    bw_owner_close(channel);
+    if (launch) {
+        int clean=bw_owner_launch_finish(launch,5000);
+        printf("temporary-task-cleanup=%d\n",clean);
+        if (!clean) code=6;
+    }
+    bw_owner_launch_release(launch);
+    return code;
+}
+
 int wmain(int argc,wchar_t **argv) {
     /* This PE also stands in for a child that refuses to read its request and
      * emits untrusted output. The parent must close its job/writer and redact it. */
@@ -68,6 +99,7 @@ int wmain(int argc,wchar_t **argv) {
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),raw,sizeof(raw),&count,NULL);
         Sleep(10000); return 99;
     }
+    if (argc==5 && !wcscmp(argv[1],L"launch-native")) return launch_native(argv[2],argv[3],argv[4]);
     if (argc==6 && !wcscmp(argv[1],L"launch-control")) return launch_control(argv[2],argv[3],argv[4],argv[5]);
     if (argc==3 && !wcscmp(argv[1],L"initialize")) return bw_consumer_initialize(argv[2])==1?0:1;
     if (argc!=6 || (wcscmp(argv[1],L"serve") && wcscmp(argv[1],L"schedule"))) return 2;

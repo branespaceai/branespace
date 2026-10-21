@@ -97,6 +97,24 @@ function ProbeInteractiveInspection {
     Record $(if ($observation.verified) {'scheduler-launched-native-owner-without-password'} else {'interactive-token-unavailable-no-inspection-or-file-change'})
 }
 
+function ProbeCurrentInteractiveOwner {
+    $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $id = [guid]::NewGuid().ToString()
+    $server = StartChild $probe ('launch-native "{0}" {1} {2}' -f $shared,$owner,$id) $false 'current-interactive-owner'
+    Line $server 'ready'
+    if (-not $server.Process.WaitForExit(30000)) { throw 'Current-owner native launch did not settle.' }
+    $response = $server.Process.StandardOutput.ReadToEnd().Trim()
+    if (-not $server.Errors.Wait(2000)) { throw 'Current-owner diagnostics did not settle.' }
+    $success = $server.Process.ExitCode -eq 0 -and $response -ceq "native-owner-launched-and-rejected-malformed-request`r`ntemporary-task-cleanup=1"
+    if (-not $success -and ($server.Process.ExitCode -ne 4 -or $response -cne 'temporary-task-cleanup=1')) {
+        throw ('Current-owner native check failed: '+$response+' '+$server.Errors.Result)
+    }
+    $result['native_current_session_probe'] = [ordered]@{process_session=$session;password_supplied=$false;verified_native_peer=$success;task_removed=$true;server_exit=$server.Process.ExitCode}
+    $server.Process.Dispose(); $server.Closed=$true
+    Record $(if ($success) {'native-scheduler-launched-verified-ordinary-peer-without-password'} else {'host-runner-has-no-usable-interactive-token'})
+}
+
 function ProbeLaunchControls {
     $scheduler = New-Object -ComObject 'Schedule.Service'
     $scheduler.Connect(); $folder = $scheduler.GetFolder('\')
@@ -186,6 +204,7 @@ try {
     Seal $bin $true; Seal $runtime $true; Seal $shared $true
     & $probe initialize $shared
     if ($LASTEXITCODE -ne 0) { throw 'Shared registration setup failed.' }
+    ProbeCurrentInteractiveOwner
     $name = 'brn' + [guid]::NewGuid().ToString('N').Substring(0,12)
     $random = New-Object byte[] 32
     $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
