@@ -17379,3 +17379,71 @@ selected-storage preflight, long-lived update participants, dormant-owner
 reconciliation and replacement/completion/repair remain integration work. This
 component grants none of that authority. No dependent pins, final release artifacts,
 compatibility locks or qualification receipts were generated.
+
+
+### Windows native candidate admission — R&D, 2026-10-21
+
+The native installer now binds its fresh extracted candidate to the original
+payload selection before an ordinary-account handoff may use it. The candidate
+owner accepts a live verified payload and an absent destination; it cannot admit
+an existing tree from an earlier verification observation. It checks Authenticode
+and the captured allowed signing policy for both Branespace entrypoints, x64 PE
+headers for those entries and the interpreter image, and the complete SHA-256 of
+`release/shell-compatibility.json` against the selected compatibility coordinate.
+The payload copies its selection and signer pins before native verification;
+later changes to caller buffers do not change this operation's authority.
+
+The candidate retains its protected namespace, `bin`, `runtime` and `release`
+directories, both native entrypoints, interpreter and compatibility record. A
+canonical application path is available only while that candidate and its original
+payload remain current. The caller retains the payload for the entire candidate
+lifetime and releases the candidate first. Failure retains any materialized output
+without returning an admitted candidate. This is the accepted ADR-162 publisher
+and shared-input policy, not an independent architecture decision.
+
+The actual native fixture uses inert signed x64 PE files; it executes none of the
+candidate's code and does not pretend to qualify a Python runtime. Its checks add:
+valid signatures/selection despite subsequent caller-buffer edits; refusal to
+readmit existing output; retained read handles that prevent writes/renames until
+explicit release; wrong compatibility bytes; unsigned desktop and service entries;
+a non-PE interpreter; missing service entry; an otherwise trusted but unpinned
+publisher; and a signed x86 entry under an x64 selection. The foreign test publisher
+is created, trusted and removed only within the disposable hosted Windows fixture.
+Both signer keys are non-exportable test identities, never production credentials.
+
+Native compilation passes with MinGW C11
+`-Wall -Wextra -Werror -Wconversion`; the hosted fixture compiles the same sources
+with MSVC C11 `/W4 /WX`. Architecture policy passes with the existing 478 warnings.
+The installation directory has 12 entries and the fixture directory 14; scoped
+source-size and diff checks pass. No unrelated product suite or release build was
+used to debug this operation.
+
+The complete focused Windows job passed in 3m51s at
+`8443dc4c02c46b18f15960cda49c78a21e902f5b`:
+[run 39627289998](https://github.com/branespaceai/branespace/actions/runs/39627289998).
+The ten candidate cases and preceding 23 extraction cases passed. The same job
+also passed the existing native payload verification, image-relocation and
+startup/registration rehearsals under two ordinary accounts. Its final Python
+group ran 33 checks: 32 passed and the POSIX encoder-build case was explicitly
+skipped because Windows uses its prepared native probe. The primary disposable
+certificate was removed. The passing log is retained at
+`/private/tmp/brane-windows-candidate-job-119315726795.log`.
+
+Verification used the existing focused entrypoints:
+
+```text
+& ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
+& ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
+& ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
+python -B tools/repository/architecture_guard.py --check
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-download
+```
+
+The remaining bridge must consume this live admitted candidate, derive the installed
+application from the held public registration inventory, and send only the exact
+account's public records over the verified native channel. The ordinary account
+owns the private selected-storage check. This candidate result is neither a storage
+readiness receipt nor permission to terminate a mutating participant. Native
+transport, private preflight integration, long-lived preparation, dormant-owner
+reconciliation, replacement and repair remain unfinished. Public release and
+qualification remain separate.

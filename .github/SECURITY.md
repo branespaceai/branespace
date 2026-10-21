@@ -362,8 +362,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   The worker inherits only explicit handles and a native environment. Its process
   job may terminate only this new extraction worker, never a Core or update owner.
   This is data materialization, not a sandbox or candidate execution authorization.
-  Protected acquisition, executable admission and the update bridge remain separate
-  integration work; these components are not release qualification.
+  The native candidate owner admits only its own fresh materialization, never an
+  existing caller-selected tree. It checks both Branespace entrypoint signatures
+  against the payload's captured publisher policy, the selected compatibility hash
+  and x64 executable headers. It retains the candidate namespace, entrypoints,
+  interpreter image and compatibility record through use. Editing caller selection
+  buffers cannot replace the captured policy. A live candidate conveys no private
+  instance, storage-admission or file-replacement authority, and does not qualify
+  the runtime or release. Protected acquisition and the ordinary-user update bridge
+  remain separate integration work; these components are not release qualification.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.
