@@ -42,7 +42,11 @@ function StartChild([string]$exe, [string]$arguments, [bool]$ordinary, [string]$
         $start.Domain = '.'; $start.UserName = $account.Name
         $start.Password = $account.Password; $start.LoadUserProfile = $true
     }
-    $process = [Diagnostics.Process]::Start($start)
+    $priorEncoding = [Console]::InputEncoding
+    try {
+        [Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true)
+        $process = [Diagnostics.Process]::Start($start)
+    } finally { [Console]::InputEncoding = $priorEncoding }
     $child = [pscustomobject]@{Process=$process; Errors=$process.StandardError.ReadToEndAsync(); Closed=$false; Role=$role}
     $children.Add($child)
     return $child

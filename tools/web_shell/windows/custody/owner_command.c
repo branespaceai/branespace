@@ -196,8 +196,10 @@ done:
     }
     if (child.hProcess) { WaitForSingleObject(child.hProcess, 5000); CloseHandle(child.hProcess); }
     if (child.hThread) CloseHandle(child.hThread);
-    if (input) CloseHandle(input); if (writer_pipe) CloseHandle(writer_pipe);
-    if (output) CloseHandle(output); if (child_output) CloseHandle(child_output);
+    if (input) CloseHandle(input);
+    if (writer_pipe) CloseHandle(writer_pipe);
+    if (output) CloseHandle(output);
+    if (child_output) CloseHandle(child_output);
     if (null_io != INVALID_HANDLE_VALUE) CloseHandle(null_io);
     if (attributes_ready) DeleteProcThreadAttributeList(attributes);
     if (attributes) HeapFree(GetProcessHeap(), 0, attributes);
