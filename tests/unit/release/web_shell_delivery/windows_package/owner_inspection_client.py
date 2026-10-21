@@ -1,5 +1,6 @@
 """Ordinary disposable user owns its private registration throughout the probe."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -66,6 +67,64 @@ try:
             for check in exercise(app, Path(command["candidate"]), paths, selected, client):
                 print(check, flush=True)
             print("preflight-checked", flush=True)
+            continue
+        if command["operation"] == "native-preflight":
+            from branespace.app.runtime.desktop import runner
+            from branespace.bootstrap.storage.files import read_bindings
+            from branespace.bootstrap.storage.maintenance import read_maintenance
+            from branespace.data_layer.sqlite.database.manager import database_path
+
+            database = database_path(home)
+            before_db = hashlib.sha256(database.read_bytes()).hexdigest()
+            before_bindings = read_bindings(home)
+            before_state = paths.state.read_bytes()
+            before_public = client._record("active")
+            scenario = command["scenario"]
+            if scenario == "busy":
+                runner.record(paths, "starting", attempts=[])
+            if scenario == "changed":
+                write_bytes(
+                    paths.selection,
+                    json_bytes(
+                        replace(
+                            selected,
+                            spec=replace(
+                                selected.spec,
+                                expected_compatibility_record_sha256="sha256:" + "b" * 64,
+                            ),
+                        ).payload()
+                    ),
+                    replace=True,
+                )
+            try:
+                result = subprocess.run(
+                    [
+                        str(Path(command["candidate"]) / "bin/Branespace.exe"),
+                        "--branespace-package-preflight",
+                        command["id"],
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=45,
+                )
+                assert result.returncode == (0 if scenario == "valid" else 75), (
+                    scenario,
+                    result.returncode,
+                )
+                assert not result.stdout and not result.stderr
+            finally:
+                if scenario == "busy":
+                    write_bytes(paths.state, before_state, replace=True)
+                if scenario == "changed":
+                    write_bytes(paths.selection, original, replace=True)
+            assert hashlib.sha256(database.read_bytes()).hexdigest() == before_db
+            assert read_bindings(home) == before_bindings and read_maintenance(home) is None
+            assert (
+                paths.selection.read_bytes() == original
+                and paths.state.read_bytes() == before_state
+            )
+            assert client._record("active") == before_public
+            print("native-preflight-checked", flush=True)
             continue
         scenario = command["scenario"]
         if scenario == "changed":

@@ -5,6 +5,7 @@
 #include "owner_launch.h"
 #include "owner_channel.h"
 #include "owner_command.h"
+#include "application_files.h"
 #include <bcrypt.h>
 #include <string.h>
 
@@ -12,11 +13,10 @@
 #error This coordinator belongs only to the native installation owner.
 #endif
 
-static const char header[] = BW_OWNER_INSPECTION_SCHEMA;
-
 static int request(const BwConsumerSnapshot *snapshot, const char *sid,
-                   char *body, size_t *length, char expected[67]) {
-    size_t count = 0, own = 0, used = sizeof(header) - 1;
+                   const wchar_t *installed, char *body, size_t *length, char expected[67]) {
+    const char *header = installed ? BW_OWNER_PREFLIGHT_SCHEMA : BW_OWNER_INSPECTION_SCHEMA;
+    size_t count = 0, own = 0, used = strlen(header);
     const struct bw_consumer *records = bw_consumers_records(snapshot, &count);
     BCRYPT_ALG_HANDLE algorithm = NULL;
     BCRYPT_HASH_HANDLE hash = NULL;
@@ -26,6 +26,17 @@ static int request(const BwConsumerSnapshot *snapshot, const char *sid,
         BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0 ||
         BCryptCreateHash(algorithm, &hash, NULL, 0, NULL, 0, 0) < 0) goto done;
     memcpy(body, header, used);
+    if (installed) {
+        char path[BW_OWNER_APPLICATION_LIMIT + 1];
+        int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, installed, -1,
+            path, sizeof(path), NULL, NULL);
+        if (bytes <= 1) goto done;
+        for (int i = 0; i < bytes - 1; ++i)
+            if ((unsigned char)path[i] < 32 || path[i] == 127) goto done;
+        path[bytes - 1] = '\n';
+        if (BCryptHashData(hash, (PUCHAR)path, (ULONG)bytes, 0) < 0) goto done;
+        memcpy(body + used, path, (size_t)bytes); used += (size_t)bytes;
+    }
     for (size_t i = 0; i < count; ++i) if (!strcmp(records[i].sid, sid)) {
         char raw[BW_CONSUMER_RECORD_LIMIT];
         int size = bw_consumer_encode(&records[i], raw);
@@ -54,24 +65,27 @@ static DWORD remaining(ULONGLONG until, DWORD limit) {
     return until - now < limit ? (DWORD)(until - now) : limit;
 }
 
-int bw_inspect_registered_owner(const BwConsumerSnapshot *snapshot,
-                              const char *owner_sid, const char *request_id) {
+static int inspect(const BwConsumerSnapshot *snapshot, BwVerifiedCandidate *candidate,
+                   const char *owner_sid, const char *request_id) {
     BwOwnerLaunch *launch = NULL;
     BwOwnerChannel *channel = NULL;
     char *body = NULL, expected[67], response[67];
     wchar_t owner[184], identity[37];
     size_t size = 0, received = 0;
     int result = BW_CONSUMERS_UNAVAILABLE;
-    const wchar_t *application = bw_consumers_application(snapshot);
-    if (!application || !owner_sid || !request_id ||
+    const wchar_t *installed = bw_consumers_application(snapshot);
+    const wchar_t *application = candidate ? bw_candidate_application(candidate) : installed;
+    if (!installed || !application || !owner_sid || !request_id ||
+        (candidate && !bw_disjoint_applications(installed, application)) ||
         !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, owner_sid, -1, owner, 184) ||
         !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, request_id, -1, identity, 37)) goto done;
     if (!bw_consumers_current(snapshot)) { result = BW_CONSUMERS_CHANGED; goto done; }
     body = HeapAlloc(GetProcessHeap(), 0, BW_OWNER_INSPECTION_LIMIT);
-    if (!body || !request(snapshot, owner_sid, body, &size, expected)) goto done;
+    if (!body || !request(snapshot, owner_sid, candidate ? installed : NULL, body, &size, expected)) goto done;
     /* Validate and prepare without creating a task. The listener must exist
      * before Run can start the ordinary entry, which immediately connects. */
-    launch = bw_owner_launch_prepare(application, owner, identity);
+    launch = candidate ? bw_owner_launch_preflight(application, owner, identity) :
+        bw_owner_launch_prepare(application, owner, identity);
     if (!launch || !(channel = bw_owner_listen(owner_sid, request_id))) goto done;
     ULONGLONG until = GetTickCount64() + 120000;
     if (!bw_owner_launch_start(launch)) goto done;
@@ -92,6 +106,16 @@ done:
         bw_owner_launch_release(launch);
     }
     if (body) HeapFree(GetProcessHeap(), 0, body);
-    if (result == BW_CONSUMERS_OK && !bw_consumers_current(snapshot)) result = BW_CONSUMERS_CHANGED;
+    if (result == BW_CONSUMERS_OK && (!bw_consumers_current(snapshot) ||
+        (candidate && !bw_candidate_current(candidate)))) result = BW_CONSUMERS_CHANGED;
     return result;
+}
+
+int bw_inspect_registered_owner(const BwConsumerSnapshot *snapshot,
+                               const char *owner_sid, const char *request_id) {
+    return inspect(snapshot, NULL, owner_sid, request_id);
+}
+int bw_preflight_registered_owner(const BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *owner_sid, const char *request_id) {
+    return candidate ? inspect(snapshot, candidate, owner_sid, request_id) : BW_CONSUMERS_UNAVAILABLE;
 }

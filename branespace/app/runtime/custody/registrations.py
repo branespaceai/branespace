@@ -14,7 +14,7 @@ import stat
 import subprocess
 import sys
 import threading
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -789,8 +789,6 @@ def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = Fa
         raise DesktopServiceError("registration_inventory_unavailable")
     if sys.platform == "win32":
         windows.user_sid()  # Native process identity; elevated callers are refused.
-        if preflight:
-            raise DesktopServiceError("registration_inventory_unavailable")
     elif (
         sys.platform not in {"linux", "darwin"}
         or os.getuid() == 0
@@ -835,6 +833,41 @@ def inspect_package_owner(application: Path, raw: bytes, *, preflight: bool = Fa
     return b"1\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
 
 
+@contextmanager
+def _owner_preflight_temporary():
+    """Private scratch for this single-use native Windows child only.
+
+    Neither inherited environment nor the shared application chooses SQLite's
+    temporary-file location. An interrupted child may leave its private scratch
+    directory; no uncertain output or arbitrary directory is recursively removed.
+    """
+    import tempfile
+    from uuid import uuid4
+
+    windows.user_sid()
+    _user, local = windows.user_paths()
+    scratch = local / "branespace/temporary" / ("package-preflight-" + uuid4().hex)
+    windows.private_directory(scratch, create=True)
+    previous = {name: os.environ.get(name) for name in ("TEMP", "TMP")}
+    prior_directory = tempfile.tempdir
+    try:
+        with windows.retained_directory(scratch):
+            os.environ.update(TEMP=str(scratch), TMP=str(scratch))
+            tempfile.tempdir = str(scratch)
+            try:
+                yield
+            finally:
+                tempfile.tempdir = prior_directory
+                for name, value in previous.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
+    finally:
+        with suppress(OSError):
+            scratch.rmdir()  # Only our empty fresh directory; never recurse.
+
+
 def _inspection_main() -> int:
     try:
         if len(sys.argv) != 3 or sys.argv[1] not in {
@@ -843,9 +876,11 @@ def _inspection_main() -> int:
         }:
             raise DesktopServiceError("registration_inventory_unavailable")
         raw = sys.stdin.buffer.read(512 * 1024 + 8193)
-        response = inspect_package_owner(
-            Path(sys.argv[2]), raw, preflight=sys.argv[1] == "--package-owner-preflight"
-        )
+        preflight = sys.argv[1] == "--package-owner-preflight"
+        with ExitStack() as stack:
+            if preflight and sys.platform == "win32":
+                stack.enter_context(_owner_preflight_temporary())
+            response = inspect_package_owner(Path(sys.argv[2]), raw, preflight=preflight)
     except Exception:
         response = b"-1\n"
     sys.stdout.buffer.write(response)

@@ -179,3 +179,47 @@ def exercise(installed, candidate, paths, selected, shared):
         checks.append("prior-update-hold-preserved")
     assert paths.state.read_bytes() == saved_state
     return checks
+
+
+def native_candidate_substitutions():
+    """Synthetic release-only substitutions in the signed R&D candidate.
+
+    Loaded by that candidate's explicit sitecustomize, never product code. Real
+    native owner transport, protected paths, ordinary identity, private task and
+    selected SQLite inspection still run. This is not release qualification.
+    """
+    from pathlib import Path
+
+    from branespace.app.runtime.custody import direct_update, storage
+    from branespace.app.runtime.desktop import application, management, windows
+    from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+
+    if "--package-owner-preflight" not in sys.argv:
+        return
+
+    def spec(root, home):
+        # The native child must supply its own private temp location before any
+        # SQLite connection. Exercise a real on-disk SQLite temporary database.
+        _user, local = windows.user_paths()
+        scratch = Path(os.environ["TEMP"])
+        assert scratch == Path(os.environ["TMP"])
+        assert scratch.parent == local / "branespace/temporary"
+        windows.private_directory(scratch)
+        assert _temporary_database_probe()
+        return WebShellLaunchSpec(
+            **{key: root / "release" / name for key, name in application.RELEASE_FILES.items()},
+            expected_compatibility_record_sha256="sha256:" + "b" * 64,
+            app_home=home,
+            plugin_source_roots=(root / "plugins",),
+        )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Read-only native preflight attempted mutation")
+
+    application.app_spec = spec
+    direct_update.verify_web_shell_release = lambda **_kwargs: None
+    management._stop = forbidden
+    windows.WindowsUserTask.start = forbidden
+    windows.WindowsUserTask.stop = forbidden
+    windows.WindowsUserTask.publish = forbidden
+    storage.admit_selected_core_update = forbidden

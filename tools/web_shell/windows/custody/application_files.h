@@ -23,6 +23,8 @@ HANDLE bw_open_path(const wchar_t *path, int directory);
 int bw_local_ntfs(HANDLE root, const wchar_t *drive);
 int bw_normal_path(const wchar_t *input, wchar_t *output);
 int bw_canonical(HANDLE handle, wchar_t *path);
+/* Only for already canonical absolute application paths. */
+int bw_disjoint_applications(const wchar_t *first, const wchar_t *second);
 struct bw_namespace {
     HANDLE ancestors[MAX_COMPONENTS], app;
     size_t count;

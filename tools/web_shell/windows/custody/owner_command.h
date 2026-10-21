@@ -3,6 +3,8 @@
 #include <windows.h>
 #include "consumer_registry.h"
 
+#define BW_OWNER_PREFLIGHT_SCHEMA "branespace.package_owner_preflight.v1\n"
+#define BW_OWNER_APPLICATION_LIMIT 4096U
 #define BW_OWNER_INSPECTION_SCHEMA "branespace.package_owner_inspect.v1\n"
 #define BW_OWNER_INSPECTION_RECORDS 1024U
 #define BW_OWNER_INSPECTION_LIMIT (BW_OWNER_INSPECTION_RECORDS * BW_CONSUMER_RECORD_LIMIT + 8192UL)

@@ -11,6 +11,9 @@ $shared = Join-Path $env:ProgramFiles ('BranespaceInspectionRnD-' + [Guid]::NewG
 $candidate = $shared + '-candidate'
 $null = New-Item -ItemType Directory -Path $work
 $account = $null
+$certificate = $null; $store = $null
+$payload = $shared + '-payload'
+$materializations = New-Object Collections.Generic.List[string]
 $children = New-Object Collections.Generic.List[object]
 $result = [ordered]@{qualified=$false; passed=$false; stage='compile'; checks=@()}
 function Record([string]$name) {
@@ -179,9 +182,11 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"{1}" "{1}\Branespace.c" "{0}\consumer_command.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\application_lease.c" "{0}\application_files.c" "{0}\owner_channel.c" "{0}\owner_command.c" advapi32.lib shell32.lib user32.lib bcrypt.lib /Fe:"{2}\Branespace.exe" /Fo:"{2}\\" /link /SUBSYSTEM:WINDOWS' -f $custody,$launchers,$work),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
+        ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_inspection.c" "{0}\consumer_record.c" "{1}\owner_inspection_contract.c" advapi32.lib bcrypt.lib /Fe:"{2}\OwnerInspectionContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
+        'if errorlevel 1 exit /b %errorlevel%',
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_inspection.c" "{0}\consumer_record.c" "{0}\application_files.c" "{1}\owner_inspection_contract.c" advapi32.lib bcrypt.lib /Fe:"{2}\OwnerInspectionContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'exit /b %errorlevel%'
     ) -join "`r`n"
     [IO.File]::WriteAllText($build,$commands,[Text.ASCIIEncoding]::new())
@@ -190,6 +195,16 @@ try {
     & (Join-Path $work 'OwnerInspectionContract.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Native coordinator contract regression failed.' }
     Record 'native-inspection-coordinator-contracts'
+    # The disposable certificate is local to this hosted runner and removed in
+    # finally. It authenticates actual native entries; no release trust is set.
+    $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=Branespace owner RnD '+[guid]::NewGuid()) `
+        -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -HashAlgorithm SHA256
+    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
+    $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite); $store.Add($certificate)
+    foreach ($name in @('Branespace.exe','OwnerInspectionProbe.exe')) {
+        $signed = Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath (Join-Path $work $name) -Certificate $certificate -HashAlgorithm SHA256
+        if ($signed.Status -ne 'Valid') { throw 'Disposable native signature failed.' }
+    }
     $bin = Join-Path $shared 'bin'
     $runtime = Join-Path $shared 'runtime'
     $null = New-Item -ItemType Directory -Path $bin,$runtime, $candidate
@@ -270,11 +285,56 @@ try {
     Line $client 'preflight-checked'
     $held.Process.StandardInput.WriteLine('release'); $held.Process.StandardInput.Flush()
     Line $held 'public-inventory-unchanged'; Finished $held
+    # Construct one authenticated R&D package. Its explicit Python sitecustomize
+    # substitutes only release-byte/runtime admission, as the internal fixture
+    # above does. Native verification, extraction and private storage remain real.
+    $content = Join-Path $work 'candidate-content'
+    $null = New-Item -ItemType Directory -Path $content,$payload
+    Copy-Item -LiteralPath $bin,$runtime -Destination $content -Recurse
+    $release = Join-Path $content 'release'; $null = New-Item -ItemType Directory -Path $release
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $compatibility = Join-Path $release 'shell-compatibility.json'
+    [IO.File]::WriteAllText($compatibility,"Disposable R&D compatibility bytes`n",$utf8)
+    $candidateRuntime = Join-Path $content 'runtime'
+    $candidatePth = @('.',(Join-Path $env:pythonLocation 'Lib'),(Join-Path $env:pythonLocation 'DLLs'),(Join-Path $env:pythonLocation 'Lib/site-packages'),(Get-Location).Path,'import site') -join "`r`n"
+    [IO.File]::WriteAllText((Join-Path $candidateRuntime 'python314._pth'),$candidatePth+"`r`n",$utf8)
+    [IO.File]::WriteAllText((Join-Path $candidateRuntime 'sitecustomize.py'),
+        "from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import native_candidate_substitutions`nnative_candidate_substitutions()`n",$utf8)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = Join-Path $payload 'application.zip'
+    [IO.Compression.ZipFile]::CreateFromDirectory($content,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
+    $installer = Join-Path $payload 'BranespaceInstaller.exe'
+    Copy-Item -LiteralPath $probe -Destination $installer
+    $doc = [ordered]@{schema='branespace.windows_download.v1';version='0.1.0';architecture='x86_64'
+        compatibility_sha256=(Get-FileHash $compatibility -Algorithm SHA256).Hash.ToLowerInvariant()
+        archive_sha256=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant();archive_bytes=(Get-Item $zip).Length
+        installer_sha256=(Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant();installer_bytes=(Get-Item $installer).Length}
+    $manifest=Join-Path $payload 'payload.json'; $catalog=Join-Path $payload 'payload.cat'
+    [IO.File]::WriteAllText($manifest,($doc|ConvertTo-Json -Compress)+"`n",$utf8)
+    $null=Microsoft.PowerShell.Security\New-FileCatalog -Path $manifest -CatalogFilePath $catalog -CatalogVersion 2
+    $null=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $catalog -Certificate $certificate -HashAlgorithm SHA256
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try { $pin=[BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-','').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    foreach ($file in Get-ChildItem -LiteralPath $payload -File) { Seal $file.FullName $false }
+    Seal $payload $true
+    foreach ($scenario in @('valid','busy','changed')) {
+        $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-'+$scenario
+        $materializations.Add($destination)
+        $arguments='preflight "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
+        $server=StartChild $probe $arguments $false ('authenticated-preflight-'+$scenario)
+        Line $server 'candidate-ready' 45000
+        Send $client @{operation='native-preflight';candidate=$destination;id=$id;scenario=$scenario}
+        Line $client 'native-preflight-checked' 60000
+        Line $server $(if ($scenario -ceq 'valid') {'preflight-result=1'} else {'preflight-result=-1'})
+        Finished $server
+        Record ('authenticated-native-candidate-private-storage-preflight-'+$scenario)
+    }
     Send $client @{operation='finish'}
     Line $client 'ordinary-owner-cleanup-complete'
     Finished $client
     Write-Host $client.Errors.Result # Closed temporary-directory diagnostic only on success.
-    Record 'private-task-and-public-registration-removed-without-runtime-or-database'
+    Record 'private-task-and-public-registration-removed-without-starting-runtime'
     $result.passed = $true
 } catch {
     $result.error = $_.Exception.ToString()
@@ -294,6 +354,15 @@ try {
         if ($null -ne $actual -and $actual.Name -ceq $account.Name) { Remove-LocalUser -SID $account.Sid }
         $account.Password.Dispose()
     }
+    if ($null -ne $certificate) {
+        if ($null -ne $store) { $store.Remove($certificate); $store.Close() }
+        Remove-Item -LiteralPath ('Cert:\CurrentUser\My\'+$certificate.Thumbprint) -DeleteKey -Force -Confirm:$false
+        $result['disposable_certificate_removed']=$true
+    }
+    foreach ($path in $materializations) {
+        if ([IO.Directory]::Exists($path)) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
+    if ([IO.Directory]::Exists($payload)) { Remove-Item -LiteralPath $payload -Recurse -Force }
     if ([IO.Directory]::Exists($shared)) { Remove-Item -LiteralPath $shared -Recurse -Force }
     if ([IO.Directory]::Exists($candidate)) { Remove-Item -LiteralPath $candidate -Recurse -Force }
     $report = $result | ConvertTo-Json -Depth 4

@@ -136,7 +136,7 @@ done:
     return task;
 }
 
-static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wchar_t *id) {
+static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wchar_t *id, int preflight) {
     IRegistrationInfo *info = NULL;
     IPrincipal *principal = NULL;
     ITaskSettings *settings = NULL;
@@ -145,7 +145,7 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     IAction *action = NULL;
     IExecAction *exec = NULL;
     BSTR author = SysAllocString(L"Branespace installation owner");
-    BSTR description = SysAllocString(L"Temporary read-only Branespace registration inspection");
+    BSTR description = SysAllocString(preflight ? L"Temporary read-only Branespace candidate preflight" : L"Temporary read-only Branespace registration inspection");
     BSTR context = SysAllocString(L"InspectionOwner");
     BSTR duration = SysAllocString(L"PT2M");
     BSTR image = SysAllocString(executable);
@@ -155,7 +155,7 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     int ok = 0;
     VARIANT sddl; VariantInit(&sddl); V_VT(&sddl) = VT_BSTR; V_BSTR(&sddl) = security;
     REQUIRE(author && description && context && duration && image && directory && security &&
-        SUCCEEDED(StringCchPrintfW(command, 128, L"--branespace-package-inspect %s", id)) &&
+        SUCCEEDED(StringCchPrintfW(command, 128, L"%s %s", preflight ? L"--branespace-package-preflight" : L"--branespace-package-inspect", id)) &&
         (arguments = SysAllocString(command)));
     CALL_OK(ITaskService_NewTask(l->service, 0, &l->definition));
     CALL_OK(ITaskDefinition_get_RegistrationInfo(l->definition, &info));
@@ -203,7 +203,7 @@ done:
     return ok;
 }
 
-BwOwnerLaunch *bw_owner_launch_prepare(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
+static BwOwnerLaunch *prepare(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id, int preflight) {
     if (!uuid(id) || !canonical_owner(owner_sid)) return NULL;
     BwOwnerLaunch *l = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*l));
     if (!l) return NULL;
@@ -227,12 +227,19 @@ BwOwnerLaunch *bw_owner_launch_prepare(const wchar_t *application, const wchar_t
     REQUIRE((root = SysAllocString(L"\\")) && (l->path = SysAllocString(path)) &&
         (l->owner = SysAllocString(owner_sid)));
     CALL_OK(ITaskService_GetFolder(l->service, root, &l->folder));
-    REQUIRE(definition_for(l, image, id));
+    REQUIRE(definition_for(l, image, id, preflight));
     ok = 1;
 done:
     SysFreeString(root);
     if (!ok) { bw_owner_launch_release(l); return NULL; }
     return l;
+}
+
+BwOwnerLaunch *bw_owner_launch_prepare(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
+    return prepare(application, owner_sid, id, 0);
+}
+BwOwnerLaunch *bw_owner_launch_preflight(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
+    return prepare(application, owner_sid, id, 1);
 }
 
 /* Hidden tasks are missing from GetInstances(0) on supported Windows hosts.

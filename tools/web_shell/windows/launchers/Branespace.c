@@ -32,7 +32,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD result = LAUNCH_FAILED;
     int inventory = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-consumers");
-    int inspection = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-inspect");
+    int inspection = argv && argc >= 2 && (!wcscmp(argv[1], L"--branespace-package-inspect") ||
+        !wcscmp(argv[1], L"--branespace-package-preflight"));
     HANDLE null_io = INVALID_HANDLE_VALUE, job = NULL, lease = INVALID_HANDLE_VALUE;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     BOOL attributes_ready = FALSE;

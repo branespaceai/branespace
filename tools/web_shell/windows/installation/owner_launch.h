@@ -9,6 +9,11 @@
 typedef struct bw_owner_launch BwOwnerLaunch;
 BwOwnerLaunch *bw_owner_launch_prepare(const wchar_t *application,
     const wchar_t *owner_sid, const wchar_t *request_id);
+/* Same bounded read-only task, executing the authenticated candidate
+ * entry with its closed preflight operation. The coordinator supplies the
+ * candidate path only from a retained BwVerifiedCandidate. */
+BwOwnerLaunch *bw_owner_launch_preflight(const wchar_t *application,
+    const wchar_t *owner_sid, const wchar_t *request_id);
 /* Exactly one create/run attempt. Success means only that Windows accepted the
  * request. Only the independently verified owner-channel response proves that
  * inspection occurred. Missing interactive login is never update readiness. */

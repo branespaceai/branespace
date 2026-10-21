@@ -1,5 +1,6 @@
 /* Ordinary-user inspection behind the verified temporary installer channel.
- * No update phase, database, registration mutation or elevation is admitted. */
+ * Preflight may inspect selected storage under this account; no update phase,
+ * storage admission, registration mutation or elevation is admitted. */
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -19,15 +20,31 @@
 
 #define INSPECT_LIMIT BW_OWNER_INSPECTION_LIMIT
 #define INSPECT_TIMEOUT 120000UL
-static const char header[] = BW_OWNER_INSPECTION_SCHEMA;
 
 /* Only canonical, active records for this exact process owner reach Python. */
-static int request_ok(const char *raw, size_t length, const struct bw_principals *p) {
+static int request_ok(const char *raw, size_t length, const struct bw_principals *p,
+                      const wchar_t *application, int preflight, struct bw_namespace *installed) {
+    const char *header = preflight ? BW_OWNER_PREFLIGHT_SCHEMA : BW_OWNER_INSPECTION_SCHEMA;
     LPSTR sid = NULL;
-    size_t offset = sizeof(header) - 1, count = 0;
+    size_t offset = strlen(header), count = 0;
     int ok = 0;
     if (length <= offset || memcmp(raw, header, offset) ||
         !ConvertSidToStringSidA(p->user, &sid)) goto done;
+    if (preflight) {
+        const char *end = memchr(raw + offset, '\n', length - offset);
+        wchar_t path[BW_OWNER_APPLICATION_LIMIT + 1];
+        if (!end || end == raw + offset || (size_t)(end - (raw + offset)) > BW_OWNER_APPLICATION_LIMIT) goto done;
+        int bytes = (int)(end - (raw + offset));
+        for (int i = 0; i < bytes; ++i)
+            if ((unsigned char)raw[offset + (size_t)i] < 32 || raw[offset + (size_t)i] == 127) goto done;
+        int characters = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+            raw + offset, bytes, path, BW_OWNER_APPLICATION_LIMIT);
+        if (!characters) goto done;
+        path[characters] = L'\0';
+        if (!bw_namespace_open(path, p, installed, 0) || wcscmp(path, installed->application) ||
+            !bw_disjoint_applications(application, installed->application)) goto done;
+        offset += (size_t)bytes + 1;
+    }
     while (offset < length) {
         size_t start = offset;
         for (unsigned line = 0; line < 7; ++line) {
@@ -46,12 +63,12 @@ done:
     return ok;
 }
 
-static int expected_reply(const char *raw, size_t length, char reply[67]) {
+static int expected_reply(const char *raw, size_t length, int preflight, char reply[67]) {
     BCRYPT_ALG_HANDLE algorithm = NULL;
     BCRYPT_HASH_HANDLE hash = NULL;
     BYTE digest[32];
     int ok = 0;
-    size_t prefix = sizeof(header) - 1;
+    size_t prefix = strlen(preflight ? BW_OWNER_PREFLIGHT_SCHEMA : BW_OWNER_INSPECTION_SCHEMA);
     if (length <= prefix || length > INSPECT_LIMIT ||
         BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0 ||
         BCryptCreateHash(algorithm, &hash, NULL, 0, NULL, 0, 0) < 0 ||
@@ -110,7 +127,7 @@ static int environment(wchar_t *out, size_t capacity, HANDLE lease) {
  * its own thread because CreatePipe's buffer size is only a suggestion. Output
  * is drained at a fixed bound; child exit and the writer must both settle. */
 static int inspect_child(const wchar_t *application, HANDLE lease,
-                         const char *body, size_t length, const char expected[67]) {
+                         const char *body, size_t length, int preflight, const char expected[67]) {
     wchar_t python[COMMAND_LIMIT], command[COMMAND_LIMIT] = {0};
     wchar_t env[PATH_CAPACITY * 2 + 256] = {0};
     struct bw_principals principals = {0};
@@ -126,7 +143,8 @@ static int inspect_child(const wchar_t *application, HANDLE lease,
         (image = bw_open_path(python, 0)) == INVALID_HANDLE_VALUE ||
         bw_access_profile(image, &principals, 2, 0) != 2 || !environment(env, sizeof(env)/sizeof(*env), lease)) goto done;
     const wchar_t *arguments[] = {python, L"-I", L"-B", L"-m",
-        L"branespace.app.runtime.custody.registrations", L"--package-owner-inspect", application};
+        L"branespace.app.runtime.custody.registrations",
+        preflight ? L"--package-owner-preflight" : L"--package-owner-inspect", application};
     size_t used = 0;
     for (unsigned i = 0; i < sizeof(arguments)/sizeof(*arguments); ++i)
         if (!append_argument(command, &used, arguments[i])) goto done;
@@ -211,11 +229,15 @@ done:
 int bw_owner_inspection_command(const wchar_t *application, int argc, wchar_t **argv) {
     char id[37] = {0}, expected[67];
     struct bw_principals principals = {0};
+    struct bw_namespace installed = {0};
     HANDLE directory = INVALID_HANDLE_VALUE, lease = INVALID_HANDLE_VALUE;
     BwOwnerChannel *channel = NULL;
     char *body = NULL; size_t length = 0;
     int result = 75;
-    if (argc != 3 || !argv || !argv[2] || wcslen(argv[2]) != 36) goto done;
+    if (argc != 3 || !argv || !argv[1] || !argv[2] || wcslen(argv[2]) != 36 ||
+        (wcscmp(argv[1], L"--branespace-package-inspect") &&
+         wcscmp(argv[1], L"--branespace-package-preflight"))) goto done;
+    int preflight = !wcscmp(argv[1], L"--branespace-package-preflight");
     for (unsigned i = 0; i < 36; ++i) { if (argv[2][i] > 127) goto done; id[i] = (char)argv[2][i]; }
     if (!bw_principals(&principals) ||
         (directory = bw_open_path(application, 1)) == INVALID_HANDLE_VALUE ||
@@ -224,14 +246,16 @@ int bw_owner_inspection_command(const wchar_t *application, int argc, wchar_t **
         !(channel = bw_owner_connect(id, 5000))) goto done;
     body = HeapAlloc(GetProcessHeap(), 0, INSPECT_LIMIT);
     if (!body || !bw_owner_receive(channel, body, INSPECT_LIMIT, &length, 10000)) goto done;
-    int verified = request_ok(body, length, &principals) && expected_reply(body, length, expected) &&
-        inspect_child(application, lease, body, length, expected);
+    int verified = request_ok(body, length, &principals, application, preflight, &installed) &&
+        expected_reply(body, length, preflight, expected) &&
+        inspect_child(application, lease, body, length, preflight, expected);
     /* Never forward child text, even on failure. Success can return only our
      * independently computed digest of the already-public request. */
     if (bw_owner_send(channel, verified ? expected : "-1\n", verified ? 67 : 3, 5000) && verified) result = 0;
 done:
     if (body) HeapFree(GetProcessHeap(), 0, body);
     bw_owner_close(channel);
+    bw_namespace_close(&installed);
     if (lease != INVALID_HANDLE_VALUE) CloseHandle(lease);
     if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
     bw_free_principals(&principals);

@@ -18,8 +18,16 @@ static const char expected_body[] = "branespace.package_owner_inspect.v1\n"
     ROW_PREFIX "ai.branespace.desktop.000000000000000000000001\n" ROW_SUFFIX
     ROW_PREFIX "ai.branespace.desktop.000000000000000000000002\n" ROW_SUFFIX;
 static const char expected_reply[] = "1\n2013005f2cd0b5f878697639f0d1eb4e1f8025b048c01aaf98824ca512b04c08\n";
+static const char preflight_body[] = "branespace.package_owner_preflight.v1\nC:\\Program Files\\ExactApplication\n"
+    ROW_PREFIX "ai.branespace.desktop.000000000000000000000001\n" ROW_SUFFIX
+    ROW_PREFIX "ai.branespace.desktop.000000000000000000000002\n" ROW_SUFFIX;
+static const char preflight_reply[] = "1\nbf2fe40306190c318b4bac5a97c7ed1581db54c914a8245a99e357681791bc94\n";
 static const char owner[] = "S-1-5-21-123-456-789-1001";
 static const char request_id[] = "12345678-1234-1234-1234-123456789abc";
+static const wchar_t *candidate_path = L"C:\\Program Files\\Candidate";
+static int preflight, candidate_checks;
+struct bw_verified_candidate { int unused; };
+static struct bw_verified_candidate candidate;
 static const wchar_t application[] = L"C:\\Program Files\\ExactApplication";
 
 struct bw_consumer_snapshot { struct bw_consumer records[BW_CONSUMER_LIMIT]; size_t count; };
@@ -33,7 +41,7 @@ static int prepares, listens, starts, accepts, sends, receives, finishes, releas
 enum fault {
     PREPARE = 1, LISTEN = 2, START = 4, ACCEPT = 8, SEND = 16, RECEIVE = 32,
     NEGATIVE = 64, WRONG_DIGEST = 128, OVERSIZED = 256, CLEANUP = 512,
-    CHANGED_BEFORE = 1024, CHANGED_AFTER = 2048
+    CHANGED_BEFORE = 1024, CHANGED_AFTER = 2048, CANDIDATE_BEFORE = 4096, CANDIDATE_AFTER = 8192
 };
 
 static void require(int condition, const char *message) {
@@ -41,7 +49,7 @@ static void require(int condition, const char *message) {
 }
 static void reset(unsigned failure) {
     memset(&snapshot, 0, sizeof(snapshot));
-    faults = failure;
+    faults = failure; preflight = candidate_checks = 0; candidate_path = L"C:\\Program Files\\Candidate";
     prepares = listens = starts = accepts = sends = receives = finishes = releases = currents = closed = 0;
     snapshot.count = 3;
     for (unsigned i = 0; i < 3; ++i) {
@@ -65,6 +73,18 @@ int bw_consumers_current(const BwConsumerSnapshot *s) {
     require(s == &snapshot, "different currentness scope"); ++currents;
     return !((faults & CHANGED_BEFORE) || ((faults & CHANGED_AFTER) && currents > 1));
 }
+const wchar_t *bw_candidate_application(BwVerifiedCandidate *c) {
+    require(c == &candidate, "foreign candidate");
+    ++candidate_checks; return faults & CANDIDATE_BEFORE ? NULL : candidate_path;
+}
+int bw_candidate_current(BwVerifiedCandidate *c) {
+    require(c == &candidate, "foreign candidate currentness"); ++candidate_checks;
+    return !(faults & CANDIDATE_AFTER);
+}
+BwOwnerLaunch *bw_owner_launch_preflight(const wchar_t *app, const wchar_t *sid, const wchar_t *id) {
+    require(preflight && !wcscmp(app, candidate_path), "preflight used installed code or raw path");
+    return bw_owner_launch_prepare(application, sid, id);
+}
 BwOwnerLaunch *bw_owner_launch_prepare(const wchar_t *app, const wchar_t *sid, const wchar_t *id) {
     require(!wcscmp(app, application) && !wcscmp(sid, L"S-1-5-21-123-456-789-1001") &&
         !wcscmp(id, L"12345678-1234-1234-1234-123456789abc"), "launch binding changed");
@@ -84,7 +104,8 @@ int bw_owner_accept(BwOwnerChannel *c, DWORD timeout) {
 }
 int bw_owner_send(BwOwnerChannel *c, const void *body, size_t length, DWORD timeout) {
     require(c == &channel && accepts == 1 && timeout && timeout <= 10000, "invalid send");
-    require(length == sizeof(expected_body) - 1 && !memcmp(body, expected_body, length),
+    const char *want = preflight ? preflight_body : expected_body;
+    require(length == strlen(want) && !memcmp(body, want, length),
         "owner filtering, canonical body or registration order changed");
     require(++sends == 1, "request replayed"); return !(faults & SEND);
 }
@@ -93,7 +114,7 @@ int bw_owner_receive(BwOwnerChannel *c, void *body, size_t capacity, size_t *len
     ++receives;
     if (faults & (RECEIVE | OVERSIZED)) return 0;
     if (faults & NEGATIVE) { memcpy(body, "-1\n", 3); *length = 3; return 1; }
-    memcpy(body, expected_reply, 67); *length = 67;
+    memcpy(body, preflight ? preflight_reply : expected_reply, 67); *length = 67;
     if (faults & WRONG_DIGEST) ((char *)body)[2] = 'a';
     return 1;
 }
@@ -107,7 +128,10 @@ int bw_owner_launch_finish(BwOwnerLaunch *l, DWORD timeout) {
 void bw_owner_launch_release(BwOwnerLaunch *l) {
     require(l == &task && finishes == 1, "launch released without settlement attempt"); ++releases;
 }
-static int inspect(void) { return bw_inspect_registered_owner(&snapshot, owner, request_id); }
+static int inspect(void) {
+    return preflight ? bw_preflight_registered_owner(&snapshot, &candidate, owner, request_id) :
+        bw_inspect_registered_owner(&snapshot, owner, request_id);
+}
 static void no_launch(void) {
     require(!prepares && !listens && !starts && !accepts && !sends && !receives && !finishes && !releases,
         "invalid inventory reached the OS launch boundary");
@@ -165,5 +189,29 @@ int main(void) {
         bw_inspect_registered_owner(&snapshot, owner, "12345678-1234-1234-1234-123456789abc-extra") == BW_CONSUMERS_UNAVAILABLE,
         "invalid call arguments admitted"); no_launch();
     puts("invalid-inputs-refused");
+    reset(0); preflight = 1;
+    require(inspect() == BW_CONSUMERS_OK && candidate_checks == 2 && currents == 2,
+        "authenticated candidate preflight binding failed");
+    for (size_t i = 0; i < sizeof(failures)/sizeof(*failures); ++i) {
+        reset(failures[i]); preflight = 1;
+        require(inspect() == BW_CONSUMERS_UNAVAILABLE && starts <= 1 && sends <= 1,
+            "failed preflight admitted or replayed");
+    }
+    reset(CANDIDATE_BEFORE); preflight = 1;
+    require(inspect() == BW_CONSUMERS_UNAVAILABLE, "stale candidate launched"); no_launch();
+    reset(CANDIDATE_AFTER); preflight = 1;
+    require(inspect() == BW_CONSUMERS_CHANGED && finishes == 1, "changed candidate admitted");
+    reset(CLEANUP); preflight = 1;
+    require(inspect() == BW_CONSUMERS_UNSETTLED, "preflight hid uncertain task cleanup");
+    const wchar_t *overlaps[] = {application, L"c:\\program files\\exactapplication", L"C:\\Program Files",
+        L"C:\\Program Files\\ExactApplication\\nested"};
+    for (size_t i = 0; i < sizeof(overlaps)/sizeof(*overlaps); ++i) {
+        reset(0); preflight = 1; candidate_path = overlaps[i];
+        require(inspect() == BW_CONSUMERS_UNAVAILABLE, "overlapping candidate admitted"); no_launch();
+    }
+    reset(0);
+    require(bw_preflight_registered_owner(&snapshot, NULL, owner, request_id) == BW_CONSUMERS_UNAVAILABLE,
+        "missing authenticated candidate admitted"); no_launch();
+    puts("preflight-binds-current-candidate-installed-path-owner-and-settlement");
     return 0;
 }

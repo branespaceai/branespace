@@ -1,4 +1,6 @@
 import hashlib
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -78,7 +80,7 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
         scope.__enter__.return_value.require_current.assert_called_once_with()
         self.assertEqual(result, b"1\n" + hashlib.sha256(self.body).hexdigest().encode() + b"\n")
 
-    def test_no_success_for_changed_currentness_or_windows_preflight(self):
+    def test_no_success_for_changed_currentness(self):
         scope = MagicMock()
         scope.__enter__.return_value.require_current.side_effect = DesktopServiceError(
             "registration_changed"
@@ -93,12 +95,79 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
             registrations.inspect_package_owner(
                 Path("/shared/application"), self.header + self.body
             )
-        with patch.object(registrations, "_package_owner_records") as parse:
-            with self.assertRaisesRegex(DesktopServiceError, "registration_inventory_unavailable"):
-                registrations.inspect_package_owner(
-                    Path("/shared/application"), self.header + self.body, preflight=True
-                )
-            parse.assert_not_called()
+
+    def test_preflight_binds_installed_path_candidate_and_owner_records(self):
+        anchor = SimpleNamespace(home=Path("/private/instance"))
+        candidate = Path("/shared/candidate")
+        spec, scope = object(), MagicMock()
+        scope.__enter__.return_value = (MagicMock(), ())
+        body = b"/shared/installed\n" + self.body
+        with (
+            patch.object(
+                registrations, "_package_owner_records", return_value=(anchor, (self.body,))
+            ) as records,
+            patch("branespace.app.runtime.desktop.application.app_spec", return_value=spec) as app,
+            patch(
+                "branespace.app.runtime.custody.direct_update.inspect_package_update",
+                return_value=scope,
+            ) as inspect,
+        ):
+            result = registrations.inspect_package_owner(
+                candidate, b"branespace.package_owner_preflight.v1\n" + body, preflight=True
+            )
+        records.assert_called_once_with(self.body)
+        app.assert_called_once_with(candidate, anchor.home)
+        self.assertEqual(
+            inspect.call_args.args, (anchor, Path("/shared/installed"), spec, (self.body,))
+        )
+        scope.__enter__.return_value[0].require_current.assert_called_once_with()
+        self.assertEqual(result, b"1\n" + hashlib.sha256(body).hexdigest().encode() + b"\n")
+
+    def test_preflight_has_no_success_when_private_storage_inspection_fails(self):
+        with (
+            patch.object(
+                registrations,
+                "_package_owner_records",
+                return_value=(SimpleNamespace(home=Path("/private")), (self.body,)),
+            ),
+            patch("branespace.app.runtime.desktop.application.app_spec"),
+            patch(
+                "branespace.app.runtime.custody.direct_update.inspect_package_update",
+                side_effect=DesktopServiceError("update_postponed"),
+            ),
+            self.assertRaisesRegex(DesktopServiceError, "update_postponed"),
+        ):
+            registrations.inspect_package_owner(
+                Path("/candidate"),
+                b"branespace.package_owner_preflight.v1\n/installed\n" + self.body,
+                preflight=True,
+            )
+
+    def test_private_scratch_uses_native_account_paths_and_restores_process_state(self):
+        prior_tempdir = tempfile.tempdir
+        with (
+            patch.dict(os.environ, {"TEMP": "/untrusted", "TMP": "/other"}),
+            patch.object(registrations.windows, "private_directory") as prepare,
+            patch.object(registrations.windows, "retained_directory") as retain,
+            patch.object(Path, "rmdir") as remove,
+        ):
+            with (
+                self.assertRaisesRegex(RuntimeError, "fixture"),
+                registrations._owner_preflight_temporary(),
+            ):
+                path = prepare.call_args.args[0]
+                self.assertEqual(path.parent, self.local / "branespace/temporary")
+                self.assertTrue(path.name.startswith("package-preflight-"))
+                self.assertEqual(os.environ["TEMP"], str(path))
+                self.assertEqual(os.environ["TMP"], str(path))
+                self.assertEqual(tempfile.tempdir, str(path))
+                raise RuntimeError("fixture")
+            self.assertEqual(os.environ["TEMP"], "/untrusted")
+            self.assertEqual(os.environ["TMP"], "/other")
+        self.assertEqual(tempfile.tempdir, prior_tempdir)
+        prepare.assert_called_once_with(path, create=True)
+        retain.assert_called_once_with(path)
+        remove.assert_called_once_with()
 
     def test_oversized_wrong_header_and_non_bytes_never_parse_private_inventory(self):
         for raw in (

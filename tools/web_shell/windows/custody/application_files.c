@@ -183,6 +183,13 @@ int bw_normal_path(const wchar_t *input, wchar_t *output) {
     return SUCCEEDED(StringCchCopyW(output, PATH_CAPACITY, input));
 }
 
+int bw_disjoint_applications(const wchar_t *first, const wchar_t *second) {
+    if (!first || !second || !first[0] || !second[0]) return 0;
+    size_t a = wcslen(first), b = wcslen(second), shorter = a < b ? a : b;
+    return _wcsnicmp(first, second, shorter) ||
+        (a != b && (a < b ? second[a] : first[b]) != L'\\');
+}
+
 int bw_canonical(HANDLE handle, wchar_t *path) {
     wchar_t native[PATH_CAPACITY];
     DWORD size = GetFinalPathNameByHandleW(handle, native, PATH_CAPACITY,

@@ -123,7 +123,41 @@ static int hold_inventory(const wchar_t *app) {
     return ok ? 0 : 4;
 }
 
+/* Entire native authentication/materialization/owner-preflight chain. Only the
+ * fixture child's portable-release checks are substituted; its storage is real. */
+static int preflight(int argc, wchar_t **argv) {
+    if (argc != 13) return 2;
+    char version[24], compatibility[65], archive[65], pin[65], sid[184], id[37];
+    ULONGLONG bytes = 0;
+    for (const wchar_t *p = argv[10]; *p; ++p) {
+        if (*p < L'0' || *p > L'9' || bytes > (0x7fffffffffffffffULL - (unsigned)(*p - L'0')) / 10) return 2;
+        bytes = bytes * 10 + (unsigned)(*p - L'0');
+    }
+    if (!bytes ||
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[7], -1, version, sizeof(version), NULL, NULL) ||
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[8], -1, compatibility, sizeof(compatibility), NULL, NULL) ||
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[9], -1, archive, sizeof(archive), NULL, NULL) ||
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[11], -1, pin, sizeof(pin), NULL, NULL) ||
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[3], -1, sid, sizeof(sid), NULL, NULL) ||
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[4], -1, id, sizeof(id), NULL, NULL)) return 2;
+    const char *pins[] = {pin};
+    struct bw_payload_selection selection = {version, "x86_64", compatibility, archive, bytes, pins, 1};
+    BwVerifiedPayload *payload = bw_payload_verify(argv[5], &selection);
+    BwVerifiedCandidate *candidate = payload ? bw_candidate_prepare(payload, argv[6], 30000) : NULL;
+    BwConsumerSnapshot *snapshot = NULL;
+    int code = 3;
+    if (!candidate || bw_consumers_freeze(argv[2], 0, &snapshot) != BW_CONSUMERS_OK) goto done;
+    puts("candidate-ready"); fflush(stdout);
+    int result = bw_preflight_registered_owner(snapshot, candidate, sid, id);
+    printf("preflight-result=%d\n", result);
+    code = result == (!wcscmp(argv[12], L"valid") ? BW_CONSUMERS_OK : BW_CONSUMERS_UNAVAILABLE) ? 0 : 4;
+done:
+    bw_consumers_release(snapshot); bw_candidate_release(candidate); bw_payload_release(payload);
+    return code;
+}
+
 int wmain(int argc,wchar_t **argv) {
+    if (argc > 1 && !wcscmp(argv[1], L"preflight")) return preflight(argc, argv);
     /* This PE also stands in for a child that refuses to read its request and
      * emits untrusted output. The parent must close its job/writer and redact it. */
     if (argc>=2 && !wcscmp(argv[1],L"-I")) {
