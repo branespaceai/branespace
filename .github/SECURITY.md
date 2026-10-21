@@ -393,6 +393,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   explicit repair.
   Closing or losing the controller never deletes that hold. Existing direct
   begin mode still refuses a busy image before publishing its pending request.
+  A separate stopped-supervisor retirement exchange joins those existing
+  boundaries. The supervisor derives its application from the launch spec and
+  holds the exact administrator-owned reservation through an acknowledgement of
+  both listener copies. It revalidates the reservation before permitting clean
+  exit. The receiver retains and waits on the named pipe's verified OS process
+  object; it never uses process killing or a new PID lookup as exit proof.
+  Missing or invalid receipt preserves the old supervisor. An uncertain final
+  reply cannot replay retirement; the receiver's copies and storage admission
+  remain owned until explicit reconciliation/closure. Retirement alone grants
+  no selected-storage admission, image-write custody, replacement or restart.
   A cancelled reply requires private contexts and the child
   process to settle before the installer may remove the unchanged idle task.
   Stop, storage admission, replacement, completion and repair remain separate

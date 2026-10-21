@@ -17948,3 +17948,74 @@ selected-storage admission, registration/restart, completion/repair and the
 complete PowerShell/Chocolatey rehearsal remain outstanding. No production
 application or instance was changed, no public package was published, and no
 exhaustive suite, dependent repin, final artifact or canonical qualification ran.
+
+
+### Windows stopped-supervisor retirement — R&D, 2026-10-21
+
+The stopped supervisor now joins its exact listener offer to the installer-owned
+pending reservation. It derives the installed application from its own launch
+spec, opens the protected marker through retained native handles, and verifies
+its update ID and common selection digest. The read-only marker handle permits
+the installer's existing write handle while retaining ordinary-user read-only
+access. Both marker bytes and native identity/access facts are rechecked after
+the receiver acknowledges importing the listeners.
+
+Only that acknowledgement permits cooperative supervisor exit. The receiver
+retains a handle to the named pipe's OS-identified process before dispatch and
+observes that exact process exit; it never substitutes a fresh PID lookup or a
+kill. The received listeners and storage admission remain held for the later
+private runtime/storage acquisition. Wrong or missing acknowledgements retain
+the original supervisor. An uncertain final reply cannot replay retirement or
+silently close the receiver's retained resources. This does not itself claim
+selected-storage admission, native image-write custody, replacement or restart.
+
+The record reader follows Microsoft's documented
+[ReOpenFile sharing rules](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-reopenfile);
+sharing an existing writer does not grant write access to the reader. Process
+exit uses [WaitForSingleObject](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject)
+on the retained verified process object with bounded waiting.
+
+Implementation source: `6dab3481fc57b06c4d5681231820ac266d5c8b05`.
+Local checks ran 87 tests in 2.145 seconds: 72 passed and 15 Windows-only tests
+were skipped on macOS. The first local invocation exposed an invalid test-only
+response fixture and the tool sandbox's refusal to bind a local socket. The
+corrected fixture and same focused tests with local socket permission passed.
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_tasks.test_update_retirement tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer.WindowsListenerTransferLogicTests tests.unit.app.runtime.test_web_shell_control tests.unit.app.server.test_native_update_control
+```
+
+Ruff and diff checks passed. The architecture guard passed with 7,356 source
+files, 1,357 Git-owned directories, 949 legacy Python packages and the existing
+478 warnings. Changed source files remain below 1,000 physical lines, with no
+new structure exceptions.
+
+The focused Windows run
+[`39663100278`](https://github.com/branespaceai/branespace/actions/runs/39663100278)
+passed at that exact source. Job `119440970319` ran from 19:36:26 to 19:42:05
+UTC. All three new ordinary-account native checks passed in 6.303 seconds with
+no skips. They use the actual supervisor wait/stop loop, native control pipe,
+process observation, storage/runtime locks and socket duplication. The fixture
+substitutes already-settled children and opens no Core or database. An
+administrator fixture retains the pending record with the same native sharing
+mode as the separately tested C reservation; this is not yet the full native
+installer coordinator.
+
+The success case preserves both usable ports after confirmed source exit and
+permits the updater's exclusive runtime/storage acquisition. Missing receipt
+leaves the original supervisor running; a mismatched reservation is refused
+without consuming its listener offer. The protected pending record is unchanged.
+The same run passed the three existing storage-transfer tests (5.480 seconds),
+12 listener/control tests (9.506 seconds), and native inspection, private
+preparation/cancellation and installer-disconnect checks. The complete log is
+retained at `/private/tmp/brane-retirement-job-119440970319-success.log`.
+
+The next integration remains the authenticated all-owner native coordinator:
+prepare every owner, bind and publish the common reservation, request settled
+stop, retain each receipt before retirement dispatch, and claim image-write
+custody only after all required owners confirm private runtime/storage custody.
+Replacement, compatible storage admission, registration/restart, completion and
+repair remain required before the PowerShell/Chocolatey workflow is complete.
+The production owner entry still exposes preparation/cancellation only. No
+release qualification, exhaustive suite, final artifact, dependent repin or
+public publication ran.
