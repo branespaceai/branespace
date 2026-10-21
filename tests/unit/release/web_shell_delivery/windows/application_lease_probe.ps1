@@ -144,13 +144,19 @@ function StartGuard([string]$application, [string]$intent, [string]$mode='begin'
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.RedirectStandardInput = $true
-    $script:guardProcess = [Diagnostics.Process]::Start($start)
+    # Match the existing framed callers: Framework Process uses the console
+    # encoding for its input writer, which must not prefix commands with a BOM.
+    $inputEncoding = [Console]::InputEncoding
+    try {
+        [Console]::InputEncoding = [Text.UTF8Encoding]::new($false, $true)
+        $script:guardProcess = [Diagnostics.Process]::Start($start)
+    } finally { [Console]::InputEncoding = $inputEncoding }
 }
 function GuardLine([string]$expected) {
     $line = $guardProcess.StandardOutput.ReadLineAsync()
     if (-not $line.Wait(10000) -or $line.Result -cne $expected) {
         if (-not $guardProcess.HasExited) { $guardProcess.Kill(); $null = $guardProcess.WaitForExit(5000) }
-        throw ('Guard did not respond: {0}; {1}' -f $guardProcess.ExitCode,$guardProcess.StandardError.ReadToEnd())
+        throw ('Guard expected {0}, exited {1}; {2}' -f $expected,$guardProcess.ExitCode,$guardProcess.StandardError.ReadToEnd())
     }
 }
 function GuardHeld { GuardLine 'held' }
