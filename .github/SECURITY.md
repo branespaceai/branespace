@@ -343,6 +343,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   receipt or permission to stop, admit storage or replace files. The native
   inspection entry above still refuses candidate preflight; authenticated
   candidate transport and the mutating Windows participant remain separate work.
+  The native installer payload verifier accepts inert inputs only from a protected
+  shared staging tree. It binds native Authenticode and owner-pinned certificates
+  to the exact signed catalog, closed manifest, release selection and complete
+  archive/installer hashes. Retained read handles protect those bytes through use;
+  an earlier verification observation does not authorize a reopened download path.
+  Hashing streams the archive with bounded memory. The borrowed archive handle
+  conveys no extraction, candidate execution, replacement or private-data authority.
+  Native certificate validation may use OS network retrieval and has no application
+  hard deadline. Protected acquisition, extraction and the update bridge remain
+  separate integration work; this component is not release qualification.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.

@@ -17211,3 +17211,83 @@ transport, long-lived update participants, dormant-owner reconciliation,
 replacement, completion/repair and complete PowerShell/Chocolatey lifecycle
 remain open. No dependent pins or release artifacts changed. This checkpoint is
 focused R&D conformance, not release qualification.
+
+
+### Windows verified payload custody — R&D, 2026-10-21
+
+The native installer payload component now verifies an inert download through
+Windows Authenticode, the owner-configured certificate pins and its signed catalog. A
+closed manifest binds the exact version, architecture, compatibility selection,
+archive and installer bytes. The complete installer hash also covers bytes that
+Authenticode excludes. Archive hashing streams through a 64 KiB buffer; it does
+not impose a small-file limit or load the archive into memory.
+
+`installation/payload.c` requires an existing protected administrator/SYSTEM-owned
+staging tree. It holds the ancestors, directory and four input files through
+verification and subsequent use. Only a current object can supply its borrowed
+archive handle. The API neither executes the downloaded installer nor extracts,
+installs or opens an instance. Protected acquisition/extraction and the candidate
+bridge into ordinary-account preparation remain integration work. Native
+certificate validation can use OS network retrieval and has no application hard
+deadline. This is an implementation of the accepted ADR-162 boundary, not a new
+trust source or a release-readiness claim.
+
+The disposable Windows check compiles the actual verifier with MSVC C11
+`/W4 /WX`. It checks exact valid inputs, wrong/duplicate pins, changed release
+selection, unsigned catalog/installer, malformed signed manifests, extra catalog
+membership, changed archive/manifest, an Authenticode-excluded byte change, named
+streams, hard links, a reparse ancestor and ordinary-user write access. It also
+tries writing/deleting all four held inputs, then releases custody and verifies
+the inputs again. The signing identity belongs only to the disposable runner;
+no production identity or application payload is executed.
+
+Runs [39614736591](https://github.com/branespaceai/branespace/actions/runs/39614736591)
+and [39615632380](https://github.com/branespaceai/branespace/actions/runs/39615632380)
+passed verification and the refusal cases, then stopped in the fixture's release
+command. The second log identifies `fixture-release-command-refused`. Writing
+bytes directly was insufficient: .NET Framework creates and autoflushes its input
+writer during `Process.Start`, so the inherited UTF-8 encoding can emit a BOM
+before access to `BaseStream`. The fixture now selects UTF-8 without a BOM before
+creating that one child, restores the previous encoding immediately and asserts
+the child writer has no preamble. Product verification was unchanged. The native
+[Process implementation](https://github.com/microsoft/referencesource/blob/main/System/services/monitoring/system/diagnosticts/Process.cs)
+and [StreamWriter implementation](https://github.com/microsoft/referencesource/blob/main/mscorlib/system/io/streamwriter.cs)
+explain that fixture behavior. Both failure logs remain under `/private/tmp` with
+the corresponding `brane-windows-payload-ci-<run>.log` names.
+
+Run [39616205379](https://github.com/branespaceai/branespace/actions/runs/39616205379)
+at `d6a182189` passed all 19 native payload checks, including release/currentness,
+and the existing PowerShell verifier and image-relocation check. The later native
+startup rehearsal exceeded its two-minute CI step allowance after the two fresh
+ordinary-account registration rehearsals completed and the final launcher tests
+began. Its preserved job log is
+`/private/tmp/brane-windows-payload-job-119277822056.log`. This was not a passing
+whole job. The startup rehearsal now has four minutes; the job remains bounded
+at eight minutes, and product/individual fixture deadlines are unchanged.
+
+The complete focused Windows job passed in 3m23s at
+`041af1e1e9c27a7e2ff110f8856c936ed3de76d4`:
+[run 39617419901](https://github.com/branespaceai/branespace/actions/runs/39617419901).
+All 19 native payload cases, the PowerShell verifier, image-relocation and native
+startup/registration rehearsals passed. The final Python launcher/process group
+ran 33 checks: 32 passed and one POSIX encoder-build case was explicitly skipped
+because Windows uses the prepared native argument probe. The disposable
+certificate was removed. The passing log is retained at
+`/private/tmp/brane-windows-payload-job-119281967855.log`.
+
+Focused verification commands:
+
+```text
+& ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
+& ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
+& ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
+python -B tools/repository/architecture_guard.py --check
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-download
+```
+
+Strict MinGW C11 compilation/linking passed with
+`-Wall -Wextra -Werror -Wconversion`, the same verifier/fixture sources and native
+`advapi32`, `bcrypt`, `crypt32` and `wintrust` imports. Architecture policy passed
+with the existing 478 warnings; scoped structure and diff checks passed. No
+unrelated product suites, dependent repins, compatibility locks or release
+artifacts were run or regenerated. This checkpoint remains R&D.
