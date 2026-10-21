@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <sddl.h>
 #include <strsafe.h>
 #include "owner_channel.h"
@@ -138,8 +139,40 @@ static int rogue_server(const char *sid, const char *id) {
     return !read || count == 0 ? 0 : 43; /* Client sends nothing to a forged owner. */
 }
 
+/* Bounded access-mask experiment: no application or update protocol payload. */
+static int access_server(const char *sid, const char *id, const char *mask) {
+    wchar_t name[384], sddl[1024];
+    DWORD access = strtoul(mask, NULL, 16);
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+    if (!name_for(sid, id, name) ||
+        FAILED(StringCchPrintfW(sddl, 1024,
+            L"O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x%x;;;%hs)S:(ML;;NW;;;ME)",
+            (unsigned)access, sid)) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, &descriptor, NULL)) return 45;
+    SECURITY_ATTRIBUTES attributes = {sizeof(attributes), descriptor, FALSE};
+    HANDLE pipe = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 5000, &attributes);
+    LocalFree(descriptor);
+    if (pipe == INVALID_HANDLE_VALUE) return 46;
+    ready(); Sleep(1000); CloseHandle(pipe); return 0;
+}
+
+static int access_client(const char *sid, const char *id, const char *mask) {
+    wchar_t name[384];
+    if (!name_for(sid, id, name)) return 47;
+    HANDLE pipe = CreateFileW(name, 0x120003, 0, NULL, OPEN_EXISTING,
+        FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION | SECURITY_EFFECTIVE_ONLY, NULL);
+    DWORD error = pipe == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
+    printf("access-mask=%s open-result=%lu\n", mask, error);
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 5) return 90;
+    if (!strcmp(argv[1], "access-server")) return access_server(argv[2], argv[3], argv[4]);
+    if (!strcmp(argv[1], "access-client")) return access_client(argv[2], argv[3], argv[4]);
     if (!strcmp(argv[1], "server")) return server(argv[2], argv[3], argv[4]);
     if (!strcmp(argv[1], "client")) return client(argv[3], argv[4]);
     if (!strcmp(argv[1], "raw")) return raw_client(argv[2], argv[3], argv[4]);

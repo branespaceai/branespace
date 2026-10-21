@@ -58,6 +58,7 @@ function Ready($child) {
 function Finished($child) {
     if (-not $child.Process.WaitForExit(10000)) { throw ('Native fixture deadline: ' + $child.Role) }
     $output = $child.Process.StandardOutput.ReadToEnd()
+    if ($child.Role.StartsWith('access-client-')) { Write-Host $output }
     if (-not $child.Errors.Wait(2000)) { throw 'Native fixture diagnostics did not settle.' }
     $code = $child.Process.ExitCode
     [IO.File]::WriteAllText((Join-Path $work ($child.Process.Id.ToString()+'.log')), $output+$child.Errors.Result)
@@ -103,6 +104,15 @@ try {
         Finished (StartProbe 'cannot-listen' $accounts[$i].Sid.Value ([guid]::NewGuid().ToString()) 'ordinary' $i)
     }
     Record 'ordinary-owner-profiles-ready-with-no-listener-authority'
+    # Compare inert pipes before the product path; no protocol or private state.
+    foreach ($mask in @('120003','120083','12000b','120103','120183','1f01ff')) {
+        $id = [guid]::NewGuid().ToString()
+        $sid = $accounts[0].Sid.Value
+        $server = StartProbe 'access-server' $sid $id $mask
+        Ready $server
+        Finished (StartProbe 'access-client' $sid $id $mask 0)
+        Finished $server
+    }
     for ($i=0; $i -lt 2; $i++) {
         $id = [guid]::NewGuid().ToString()
         $sid = $accounts[$i].Sid.Value
