@@ -97,6 +97,53 @@ function ProbeInteractiveInspection {
     Record $(if ($observation.verified) {'scheduler-launched-native-owner-without-password'} else {'interactive-token-unavailable-no-inspection-or-file-change'})
 }
 
+function ProbeLaunchControls {
+    $scheduler = New-Object -ComObject 'Schedule.Service'
+    $scheduler.Connect(); $folder = $scheduler.GetFolder('\')
+    foreach ($scenario in @('repeat','collision','changed','security','missing')) {
+        $id = [guid]::NewGuid().ToString()
+        $path = '\ai.branespace.package-inspect.'+$id
+        $operation = if ($scenario -ceq 'security') {'changed'} else {$scenario}
+        $server = StartChild $probe ('launch-control "{0}" {1} {2} {3}' -f $shared,$account.Sid.Value,$id,$operation) $false ('native-task-'+$scenario)
+        Line $server 'started'
+        if ($scenario -in @('changed','security','missing')) {
+            $task = $folder.GetTask($path)
+            if ($scenario -ceq 'changed') {
+                $definition = $task.Definition
+                $definition.RegistrationInfo.Description = 'Deliberately changed disposable task'
+                $null = $folder.RegisterTaskDefinition($path,$definition,20,$account.Sid.Value,$null,3,'O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)')
+            } elseif ($scenario -ceq 'security') {
+                $task.SetSecurityDescriptor(('O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;{0})' -f $account.Sid.Value),16)
+            } else { $task.Stop(0); $folder.DeleteTask($path,0) }
+            $beforeXml = if ($scenario -cne 'missing') { $folder.GetTask($path).Xml } else { $null }
+            $beforeSecurity = if ($scenario -cne 'missing') { $folder.GetTask($path).GetSecurityDescriptor(5) } else { $null }
+            $server.Process.StandardInput.WriteLine('finish'); $server.Process.StandardInput.Flush()
+            Line $server 'control-verified'; Finished $server
+            if ($scenario -cne 'missing') {
+                $retained = $folder.GetTask($path)
+                if ($retained.Xml -cne $beforeXml -or $retained.GetSecurityDescriptor(5) -cne $beforeSecurity) {
+                    throw 'Native cleanup changed a task after interference.'
+                }
+                # This fixture owns the deliberate change; product code must not
+                # clean it up. Retire only the UUID created in this iteration.
+                $retained.Stop(0); $folder.DeleteTask($path,0)
+            }
+        } else { Line $server 'control-verified'; Finished $server }
+        $missing = $false
+        try { $null=$folder.GetTask($path) } catch {
+            $cause=$_.Exception; while ($null -ne $cause.InnerException) { $cause=$cause.InnerException }
+            $missing=$cause.HResult -eq -2147024894
+        }
+        if (-not $missing) { throw 'Disposable task was not removed.' }
+        Record ('native-inspection-task-'+$scenario)
+    }
+    $rejected = StartChild $probe ('launch-control "{0}" {1} malformed reject' -f $shared,$account.Sid.Value) $false 'malformed-task-request'
+    Line $rejected 'control-verified'; Finished $rejected
+    $ordinary = StartChild (Join-Path $bin 'BranespaceService.exe') ('launch-control "{0}" {1} {2} reject' -f $shared,$account.Sid.Value,[guid]::NewGuid().ToString()) $true 'ordinary-task-owner-refused'
+    Line $ordinary 'control-verified'; Finished $ordinary
+    Record 'native-inspection-task-malformed-and-nonadmin-refused'
+}
+
 try {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -152,6 +199,7 @@ try {
     Line $client 'ready'
     Record 'ordinary-owner-published-real-private-selection-and-task'
     ProbeInteractiveInspection
+    ProbeLaunchControls
     foreach ($scenario in @('valid','changed','malformed','oversized-output')) {
         if ($scenario -ceq 'oversized-output') {
             Copy-Item -LiteralPath (Join-Path $runtime 'python.exe') -Destination (Join-Path $work 'retained-python.exe')

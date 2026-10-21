@@ -26,6 +26,40 @@ done:
     return ok;
 }
 
+/* Deliberate control-plane interference in a disposable task, never an instance
+ * service. Parent PowerShell changes only the freshly registered test task. */
+static int launch_control(const wchar_t *app, const wchar_t *sid,
+                          const wchar_t *id, const wchar_t *scenario) {
+    BwOwnerLaunch *launch=bw_owner_launch_prepare(app,sid,id), *collision=NULL;
+    int code=1, finished=0;
+    if (!wcscmp(scenario,L"reject")) {
+        if (!launch) { puts("control-verified");return 0; }
+        bw_owner_launch_release(launch);return 1;
+    }
+    if (!launch || !bw_owner_launch_start(launch)) goto done;
+    puts("started");fflush(stdout);
+    if (!wcscmp(scenario,L"repeat")) {
+        if (bw_owner_launch_start(launch)) goto done;
+    } else if (!wcscmp(scenario,L"collision")) {
+        collision=bw_owner_launch_prepare(app,sid,id);
+        if (!collision || bw_owner_launch_start(collision) || bw_owner_launch_finish(collision,1000)) goto done;
+    } else if (!wcscmp(scenario,L"changed") || !wcscmp(scenario,L"missing")) {
+        char instruction[32];
+        if (!fgets(instruction,sizeof(instruction),stdin) || strcmp(instruction,"finish\n")) goto done;
+        finished=1;
+        if (bw_owner_launch_finish(launch,1000)) goto done;
+    } else goto done;
+    if (!finished) {
+        finished=1;
+        if (!bw_owner_launch_finish(launch,5000)) goto done;
+    }
+    puts("control-verified");code=0;
+done:
+    if (launch && !finished) bw_owner_launch_finish(launch,5000);
+    bw_owner_launch_release(collision);bw_owner_launch_release(launch);
+    return code;
+}
+
 int wmain(int argc,wchar_t **argv) {
     /* This PE also stands in for a child that refuses to read its request and
      * emits untrusted output. The parent must close its job/writer and redact it. */
@@ -34,6 +68,7 @@ int wmain(int argc,wchar_t **argv) {
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),raw,sizeof(raw),&count,NULL);
         Sleep(10000); return 99;
     }
+    if (argc==6 && !wcscmp(argv[1],L"launch-control")) return launch_control(argv[2],argv[3],argv[4],argv[5]);
     if (argc==3 && !wcscmp(argv[1],L"initialize")) return bw_consumer_initialize(argv[2])==1?0:1;
     if (argc!=6 || (wcscmp(argv[1],L"serve") && wcscmp(argv[1],L"schedule"))) return 2;
     int schedule=!wcscmp(argv[1],L"schedule");
