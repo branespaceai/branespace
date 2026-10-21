@@ -197,6 +197,17 @@ int bw_owner_preparation_admit(BwOwnerPreparation *owner, DWORD timeout) {
     owner->state = 6; return 1;
 }
 
+int bw_owner_preparation_select(BwOwnerPreparation *owner, DWORD timeout) {
+    if (!timeout || timeout > 120000) return 0;
+    ULONGLONG until = GetTickCount64() + timeout;
+    if (!owner || owner->state != 6 || !current(owner)) return 0;
+    char body[96]; size_t length = frame(owner, "select", body);
+    owner->state = 2;
+    if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
+        !received(owner, "selected", until) || !current(owner)) return 0;
+    owner->state = 7; return 1;
+}
+
 int bw_owner_preparation_cancel(BwOwnerPreparation *owner, DWORD timeout) {
     if (!timeout || timeout > 120000) return 0;
     ULONGLONG until = GetTickCount64() + timeout;

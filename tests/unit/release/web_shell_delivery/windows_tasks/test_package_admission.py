@@ -102,6 +102,57 @@ class PackageAdmissionTests(unittest.TestCase):
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "storage_admitted")
 
+    def test_selection_requires_admission_and_retains_private_custody_after_reply(self):
+        owner = self.stopped()
+        with patch(
+            "branespace.app.runtime.custody.registration_update.publish_registration_update"
+        ) as publish:
+            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                owner.select()
+            publish.assert_not_called()
+            owner.admit()
+            self.assertEqual(owner.select(), "selected")
+            publish.assert_called_once_with(
+                self.snapshot, self.plan, custody=owner.preparation.storage[self.paths.home]
+            )
+            for command in (owner.select, owner.admit, owner.cancel):
+                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                    command()
+            self.assertEqual(publish.call_count, 1)
+        self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
+        self.assertEqual(capture_settled_binding(self.paths.home), self.after)
+        owner.close()
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "selected")
+
+    def test_unknown_selection_publication_never_repeats_or_cancels(self):
+        owner = self.stopped()
+        owner.admit()
+        with patch(
+            "branespace.app.runtime.custody.registration_update.publish_registration_update",
+            side_effect=OSError("fixture lost selection acknowledgement"),
+        ) as publish:
+            with self.assertRaisesRegex(OSError, "lost selection acknowledgement"):
+                owner.select()
+            for command in (owner.select, owner.admit, owner.cancel):
+                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                    command()
+            self.assertEqual(publish.call_count, 1)
+        owner.close()
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "registering")
+        self.assertEqual(capture_settled_binding(self.paths.home), self.after)
+
+    def test_selection_refuses_inventory_drift_before_publication(self):
+        owner = self.stopped()
+        owner.admit()
+        self.snapshot.require_current.side_effect = DesktopServiceError("registration_changed")
+        with patch(
+            "branespace.app.runtime.custody.registration_update.publish_registration_update"
+        ) as publish:
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                owner.select()
+            publish.assert_not_called()
+        self.assertEqual(owner.state, "storage_admitted")
+
     def test_unverified_installed_release_cannot_admit_a_database(self):
         owner = self.stopped()
         self.release.side_effect = RuntimeError("fixture changed release")

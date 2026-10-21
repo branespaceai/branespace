@@ -593,10 +593,14 @@ class RegistrationSnapshot:
         registration exclusion without accepting unrelated inventory drift.
         """
         self.require_current()
-        if consumer not in self._current_consumers or (
-            _digest(_startup_definition(consumer.paths, replacement)[1])
-            != consumer.definition_sha256
-        ):
+        if consumer not in self._current_consumers:
+            raise DesktopServiceError("registration_changed")
+        definition = (
+            windows.definition(consumer.paths, replacement)
+            if consumer.paths.platform == "win32"
+            else _startup_definition(consumer.paths, replacement)[1]
+        )
+        if _digest(definition) != consumer.definition_sha256:
             raise DesktopServiceError("registration_changed")
         expected = tuple(
             RegisteredConsumer(item.paths, replacement, item.definition_sha256)

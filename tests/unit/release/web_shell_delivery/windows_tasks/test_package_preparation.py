@@ -405,6 +405,29 @@ class PackagePreparationTests(unittest.TestCase):
             self.assertEqual(read_json(attempt / "state.json")["phase"], "storage_admitted")
             self.assert_released()
 
+    def test_protocol_selection_requires_admission_and_never_claims_completion(self):
+        for ending in ([], ["select"], ["cancel"]):
+            self.update = str(uuid4())
+            self.plan = replace(self.plan, update_id=self.update)
+            with (
+                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
+                patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+                patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
+                patch(
+                    "branespace.app.runtime.custody.registration_update.publish_registration_update"
+                ) as publish,
+            ):
+                result, responses, _observations, attempt = self.protocol(
+                    ["prepare", "stop", "admit", "select", *ending]
+                )
+            self.assertEqual(
+                (result, responses),
+                (1, ["inspected", "ready", "stopped", "admitted", "selected", "unavailable"]),
+            )
+            publish.assert_called_once()
+            self.assertEqual(read_json(attempt / "state.json")["phase"], "selected")
+            self.assert_released()
+
     def test_protocol_prior_request_is_retained_and_never_replayed(self):
         self.protocol(["cancel"])
         result, responses, _observations, attempt = self.protocol(["prepare", "cancel"])
@@ -464,3 +487,38 @@ class WindowsTaskRetirementReadinessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WindowsPrivateSelectionDefinitionTests(unittest.TestCase):
+    def test_windows_selection_uses_task_definition_and_refuses_changed_definition(self):
+        from branespace.app.runtime.desktop.selection import load
+
+        paths, selected = prepared(self, platform=sys.platform)
+        replacement = replace(
+            selected,
+            spec=replace(selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64),
+        )
+        native_paths = SimpleNamespace(platform="win32", selection=paths.selection)
+        consumer = registrations.RegisteredConsumer(
+            native_paths, selected, hashlib.sha256(b"native definition").hexdigest()
+        )
+        snapshot = registrations.RegistrationSnapshot.__new__(registrations.RegistrationSnapshot)
+        snapshot._current_consumers = (consumer,)
+        snapshot.require_current = MagicMock()
+        snapshot._capture_matches = MagicMock(return_value=True)
+        with (
+            patch.object(
+                registrations,
+                "_startup_definition",
+                side_effect=AssertionError("POSIX startup file"),
+            ),
+            patch.object(windows, "definition", return_value=b"changed") as definition,
+        ):
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                snapshot._publish_selection(consumer, replacement)
+            self.assertEqual(load(paths), selected)
+            self.assertEqual(snapshot._current_consumers, (consumer,))
+            definition.return_value = b"native definition"
+            snapshot._publish_selection(consumer, replacement)
+        self.assertEqual(load(paths), replacement)
+        self.assertEqual(snapshot._current_consumers[0].selection, replacement)

@@ -176,10 +176,28 @@ try:
             else:
                 assert hashlib.sha256(database.read_bytes()).hexdigest() == before_db
                 assert read_bindings(home) == before_bindings and read_maintenance(home) is None
-            assert (
-                paths.selection.read_bytes() == original
-                and paths.state.read_bytes() == before_state
-            )
+            if scenario == "publish":
+                from branespace.app.runtime.custody.registration_update import (
+                    registration_update_pending,
+                )
+                from branespace.app.runtime.desktop.selection import load
+
+                replacement = replace(
+                    selected,
+                    spec=replace(
+                        selected.spec,
+                        expected_compatibility_record_sha256="sha256:"
+                        + hashlib.sha256(
+                            (app / "release/shell-compatibility.json").read_bytes()
+                        ).hexdigest(),
+                    ),
+                )
+                assert load(paths) == replacement and replacement != selected
+                assert registration_update_pending(paths)
+                agent.require_definition(replacement)
+            else:
+                assert paths.selection.read_bytes() == original
+            assert paths.state.read_bytes() == before_state
             assert client._record("active") == before_public
             if command["operation"] == "native-prepare":
                 from branespace.app.runtime.desktop.files import locked, read_json
@@ -190,7 +208,7 @@ try:
 
                 attempt = paths.directory.parent.parent / "package-updates" / command["id"]
                 assert read_json(attempt / "state.json")["phase"] == (
-                    "storage_admitted"
+                    "selected"
                     if scenario == "publish"
                     else "stopped"
                     if scenario == "stop"
@@ -215,7 +233,7 @@ try:
                         + "\n"
                     )
                     print(
-                        "native-preparation-storage-admitted-with-identity-and-registration-unchanged"
+                        "native-preparation-private-selection-published-with-startup-held"
                         if scenario == "publish"
                         else "native-preparation-stop-retained-with-private-data-unchanged",
                         flush=True,

@@ -441,8 +441,8 @@ try {
             Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
         } else {
             if ($scenario -in @('stop','publish')) {
-                Line $client $(if ($scenario -ceq 'publish') {'native-preparation-storage-admitted-with-identity-and-registration-unchanged'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
-                Line $server $(if ($scenario -ceq 'publish') {'application-published-storage-admitted-and-reservation-retained=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
+                Line $client $(if ($scenario -ceq 'publish') {'native-preparation-private-selection-published-with-startup-held'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
+                Line $server $(if ($scenario -ceq 'publish') {'application-and-private-selection-published-with-reservation-retained=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
             } elseif ($scenario -ceq 'unreserved') {
                 Line $client 'native-preparation-unreserved-cancelled-with-private-data-unchanged' 60000
                 Line $server 'preparation-unreserved-stop-refused=1' 60000
@@ -496,7 +496,7 @@ try {
                         $entry.Process.Dispose(); $entry.Closed=$true
                     }
                     Copy-Item -LiteralPath ($marker+'.files') -Destination (Join-Path $work 'retained-publication-journal.txt')
-                    Record 'authenticated-publication-and-storage-admission-retain-old-bytes-registration-and-startup-holds'
+                    Record 'authenticated-publication-storage-and-private-selection-retain-public-inventory-and-startup-holds'
                 }
                 # Explicit teardown of this data-free application fixture only.
                 Remove-Item -LiteralPath $marker -Force

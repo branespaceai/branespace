@@ -572,6 +572,28 @@ class _WindowsPackagePreparation:
         self._phase("storage_admitted")
         return "admitted"
 
+    def select(self):
+        """Publish private selections; the native/public startup holds remain."""
+        from .application import windows_update_reservation
+        from .registration_update import publish_registration_update
+
+        self._require("storage_admitted")
+        preparation = self.preparation
+        with windows_update_reservation(
+            self.installed, preparation.update_id, preparation.selection_digest
+        ):
+            preparation.snapshot.require_current()
+            self._phase("registering")
+            for plan in preparation.plans:
+                publish_registration_update(
+                    preparation.snapshot,
+                    plan,
+                    custody=preparation.storage[plan.after.spec.app_home],
+                )
+            preparation.snapshot.require_current()
+        self._phase("selected")
+        return "selected"
+
     def cancel(self):
         self._require("inspected", "preparing", "prepared")
         self._phase("cancelling")
@@ -595,6 +617,8 @@ class _WindowsPackagePreparation:
             "stopped",
             "admitting_storage",
             "storage_admitted",
+            "registering",
+            "selected",
         )
         try:
             if self.state in {"inspected", "preparing", "prepared"}:
@@ -642,7 +666,7 @@ def _windows_preparation_session(source, destination, candidate, update_id):
     disconnect closes stdin. Pre-stop preparation cancels cooperatively; after
     stop dispatch, the journal and native hold require explicit reconciliation.
     Private handles close only as that participant exits, never as proof of
-    completion. File replacement, registration and restart remain unavailable here.
+    completion. File replacement, public registration and restart remain unavailable here.
     """
     import hashlib
 
@@ -700,6 +724,8 @@ def _windows_preparation_session(source, destination, candidate, update_id):
                         reply(participant.stop(), digest)
                     elif command == b"admit":
                         reply(participant.admit(), digest)
+                    elif command == b"select":
+                        reply(participant.select(), digest)
                     elif command == b"cancel":
                         participant.cancel()
                         break

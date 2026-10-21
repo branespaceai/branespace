@@ -371,35 +371,30 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
     if (!preparation_read(output, response, &received) || received != size ||
         memcmp(response, expected, size) || WaitForSingleObject(initial_writer, 5000) != WAIT_OBJECT_0 ||
         !initial->complete || !bw_owner_send(channel, expected, size, 5000)) return 0;
-    int state = 0; /* inspected, prepared, stop dispatched, stopped, admission dispatched */
+    int state = 0; /* inspected, prepared, stopping, stopped, admitted, selected, cancelled */
+    static const struct transition {
+        int before, after;
+        const char *command, *reply;
+    } transitions[] = {
+        {0, 1, "prepare", "ready"}, {1, 2, "stop", "stopped"},
+        {3, 4, "admit", "admitted"}, {4, 5, "select", "selected"},
+        {0, 6, "cancel", "cancelled"}, {1, 6, "cancel", "cancelled"}
+    };
     for (;;) {
         if (!bw_owner_receive(channel, command, sizeof(command), &received, 120000)) return 0;
-        size = preparation_reply(expected, "cancel", digest);
-        int cancel = received == size && !memcmp(command, expected, size);
-        int stop = 0, admit = 0;
-        if (cancel) {
-            if (state >= 2) return 0;
-        } else {
-            size = preparation_reply(expected, "stop", digest);
-            stop = received == size && !memcmp(command, expected, size);
-            if (stop) {
-                if (state != 1) return 0;
-                state = 2;
-            } else {
-                size = preparation_reply(expected, "admit", digest);
-                admit = received == size && !memcmp(command, expected, size);
-                if (admit) {
-                    if (state != 3) return 0;
-                    state = 4;
-                } else {
-                    size = preparation_reply(expected, "prepare", digest);
-                    if (state || received != size || memcmp(command, expected, size)) return 0;
-                    state = 1;
-                }
+        const struct transition *transition = NULL;
+        for (size_t i = 0; i < sizeof(transitions)/sizeof(transitions[0]); ++i) {
+            if (transitions[i].before != state) continue;
+            size = preparation_reply(expected, transitions[i].command, digest);
+            if (received == size && !memcmp(command, expected, size)) {
+                transition = &transitions[i]; break;
             }
         }
+        if (!transition) return 0;
+        state = transition->after; /* No next request is read before the exact reply. */
+        int stop = state == 2, cancel = state == 6;
         if (!preparation_write(input, command, received)) return 0;
-        size = preparation_reply(expected, cancel ? "cancelled" : stop ? "stopped" : admit ? "admitted" : "ready", digest);
+        size = preparation_reply(expected, transition->reply, digest);
         if (!preparation_read(output, response, &received) || received != size ||
             memcmp(response, expected, size)) return 0;
         if (stop) {

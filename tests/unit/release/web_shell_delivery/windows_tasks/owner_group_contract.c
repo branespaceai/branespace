@@ -28,7 +28,8 @@ static unsigned opens, prepares, stops, cancels, releases, reservations, claims,
 static int bad_open, bad_prepare, bad_binding, bad_stop, bad_cancel, bad_reserve, bad_claim;
 static int stale, stale_on_stop, marker, guarded, bad_stage, bad_publish;
 static unsigned stages, publications, stage_releases, admissions;
-static int bad_admit;
+static int bad_admit, bad_select;
+static unsigned selections;
 static DWORD prepare_delay, budgets[2];
 static const char *scenario;
 
@@ -41,7 +42,7 @@ static void reset(const char *name) {
     opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
     bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
     stale = stale_on_stop = marker = guarded = bad_stage = bad_publish = 0; prepare_delay = 5;
-    stages = publications = stage_releases = admissions = 0; bad_admit = 0;
+    stages = publications = stage_releases = admissions = selections = 0; bad_admit = bad_select = 0;
     snapshot.count = 3;
     for (unsigned i = 0; i < 3; ++i) {
         struct bw_consumer *r = &snapshot.records[i];
@@ -124,6 +125,13 @@ int bw_owner_preparation_admit(BwOwnerPreparation *o, DWORD timeout) {
     if (bad_admit == o->number) return 0;
     o->state = 6; return 1;
 }
+int bw_owner_preparation_select(BwOwnerPreparation *o, DWORD timeout) {
+    check(admissions == opens && !bad_admit && marker && guarded && o->state == 6 &&
+        timeout && timeout <= 120000, "selection before every admission or outside custody");
+    ++selections; o->state = 2;
+    if (bad_select == o->number) return 0;
+    o->state = 7; return 1;
+}
 int bw_owner_preparation_cancel(BwOwnerPreparation *o, DWORD timeout) {
     check(!marker && timeout && timeout <= 35000, "cancel after reservation or outside shared budget");
     ++cancels; clock_now += 5;
@@ -197,10 +205,27 @@ int main(void) {
         retained(g);
     }
     puts("storage-admission-follows-publication-and-uncertainty-retains-hold");
+    reset("private-selection"); g = opened();
+    check(!bw_owner_group_select(g) && bw_owner_group_prepare(g) && !bw_owner_group_select(g) &&
+        bw_owner_group_stop(g) && !bw_owner_group_select(g) && bw_owner_group_publish(g) &&
+        !bw_owner_group_select(g) && !selections && bw_owner_group_admit(g) &&
+        bw_owner_group_select(g) && selections == 2, "private selection lifecycle");
+    check(!bw_owner_group_select(g) && !bw_owner_group_admit(g) && !bw_owner_group_publish(g) &&
+        !bw_owner_group_cancel(g), "selected group reopened");
+    bw_owner_group_release(g); check(marker && releases == 2, "selection released startup hold");
+    for (int n = 1; n <= 2; ++n) {
+        reset("private-selection-uncertain"); g = prepared();
+        check(bw_owner_group_stop(g) && bw_owner_group_publish(g) && bw_owner_group_admit(g), "admission failed");
+        bad_select = n;
+        check(!bw_owner_group_select(g) && !bw_owner_group_select(g) && selections == (unsigned)n,
+            "unknown selection repeated or other owner continued");
+        retained(g);
+    }
+    puts("private-selection-follows-all-admissions-and-keeps-startup-hold");
     reset("publication-uncertain"); g = prepared(); check(bw_owner_group_stop(g), "stop failed");
     bad_publish = 1;
     check(!bw_owner_group_publish(g) && !bw_owner_group_publish(g) && publications == 1 &&
-        !bw_owner_group_admit(g) && !admissions, "publication failure retried/admitted");
+        !bw_owner_group_admit(g) && !admissions && !bw_owner_group_select(g) && !selections, "publication failure retried/admitted");
     retained(g);
     reset("staging-failed"); bad_stage = 1; g = opened();
     check(!bw_owner_group_prepare(g) && !prepares && !bw_owner_group_stop(g) && !reservations &&

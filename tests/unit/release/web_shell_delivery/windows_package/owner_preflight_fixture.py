@@ -270,7 +270,7 @@ def native_candidate_substitutions():
     """
     from pathlib import Path
 
-    from branespace.app.runtime.custody import direct_update, storage
+    from branespace.app.runtime.custody import direct_update, registration_update, storage
     from branespace.app.runtime.desktop import application, management, windows
     from branespace.app.runtime.web_shell import release_custody
     from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
@@ -320,3 +320,4 @@ def native_candidate_substitutions():
             )
 
         release_custody.verify_web_shell_release = installed_release
+        registration_update.verify_web_shell_release = installed_release
