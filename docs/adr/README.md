@@ -1308,6 +1308,21 @@ retired ADR, LEGACY-MAP change, kernel abstraction or companion. ADR-175 and the
 browser-binding companion remain unchanged. Approval permits implementation;
 qualification, certificate purchases and public publication remain separate.
 
+The owner-approved 2026-10-21 update discovery amendment admits explicit native
+checks against an installation-owner-configured HTTPS advisory index. Protected
+application inputs select origin, track, platform and owner; downloaded data cannot
+change trust or supply commands. Staging/production and private distributions stay
+separate. Checking sends no private instance data and grants no acquisition or
+installation authority. Explicit Update authenticates the actual candidate through
+its native owner and matches the accepted version/revision/compatibility before
+settlement. Changed manager selection requires a fresh proposal. The index grants
+no freshness or rollback guarantee. A common direct/package update experience is
+the concrete pressure; distribution selection is durable and independent of an
+endpoint. Manager-only discovery, a separate signer and deferral are alternatives.
+The existing acquisition owner admits this bounded extension: no new/retired ADR,
+LEGACY-MAP change or normative companion is needed. Scheduled checks, unattended
+installation, qualification and public release remain separate.
+
 ADR-162's 2026-10-14 packaging clarification makes the prepared personal runtime's
 pinned public TLS roots explicit at application entry and clean-exec child launch.
 Missing prepared trust fails closed, and connection-specific CA configuration

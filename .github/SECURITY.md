@@ -306,6 +306,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   replaceable recipe directory, retaining normal-update settlement and recovery.
   This approved boundary requires native implementation evidence; it is not a
   claim of release readiness, SmartScreen reputation or hostile-host containment.
+- ADR-162's accepted application update discovery boundary admits explicit native
+  checks of an installation-owner-configured HTTPS advisory index. The index
+  supplies no commands, alternate origin, signer policy or installation ownership.
+  Staging/production and private distributions remain separate; checking transmits
+  no private instance/account/database information and grants no installation
+  authority. Failed checks cannot report up-to-date status. Explicit Update binds
+  the accepted version/revision/compatibility to the native authenticated candidate
+  before service disruption, retaining normal-update custody and uncertainty.
+  A compromised index can omit releases or advertise stale signed releases; it
+  provides no cryptographic freshness or rollback guarantee. Opening the app does
+  not check automatically. Scheduled checks and unattended installation are outside
+  this boundary, and the browser receives no new installation authority.
 - Personal desktop login startup wraps the existing installed supervisor as the
   same OS user. Registration pins one prepared installation and exact release;
   automatic startup neither issues browser pairing nor initializes storage.

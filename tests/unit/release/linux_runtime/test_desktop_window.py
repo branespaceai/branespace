@@ -102,6 +102,44 @@ class DesktopWindowTests(unittest.TestCase):
         )
         self.assertEqual(self.window.state, "starting")
 
+    def test_update_check_is_explicit_and_does_not_change_running_controls(self):
+        self.deliver("running", start_at_login=False, background_registered=True)
+        self.assertNotIn("check-updates", [r[0] for r in self.requests])
+        self.window.buttons["check"].invoke()
+        self.assertEqual(self.requests[-1][0], "check-updates")
+        self.assertTrue(self.window.buttons["check"].instate(["disabled"]))
+        self.assertFalse(self.window.buttons["open"].instate(["disabled"]))
+        self.deliver(
+            "update_check",
+            kind="check-updates",
+            status="available",
+            installed_version="1.0.0",
+            installed_revision=1,
+            available_version="1.1.0",
+            available_revision=2,
+            checked_at=1792540000,
+        )
+        self.assertEqual(self.window.state, "running")
+        self.assertIn(
+            "1.1.0 (build 2) is available", self.window.dialogs.showinfo.call_args.args[1]
+        )
+        self.window.buttons["check"].invoke()
+        self.deliver("needs_attention", kind="check-updates", reason="operation_unverified")
+        self.assertIn("could not finish", self.window.dialogs.showinfo.call_args.args[1])
+        self.assertEqual(self.window.state, "running")
+        self.assertFalse(self.home.exists())
+        self.assertNotIn("stop", [r[0] for r in self.requests])
+        self.commands.spawn.assert_not_called()
+
+    def test_closing_waits_for_the_update_check_without_showing_a_late_dialog(self):
+        self.deliver("running", start_at_login=False, background_registered=True)
+        self.window.buttons["check"].invoke()
+        self.window.close()
+        self.assertTrue(self.window.closing)
+        self.deliver("update_check", kind="check-updates", status="not_configured")
+        self.window.dialogs.showinfo.assert_not_called()
+        self.assertNotIn("stop", [r[0] for r in self.requests])
+
     def test_first_registered_observation_opens_workspace_once(self):
         self.deliver("running", start_at_login=True)
         self.assertEqual([r[0] for r in self.requests].count("open"), 1)

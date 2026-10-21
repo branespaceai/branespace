@@ -123,7 +123,7 @@ class WindowsDesktopTests(unittest.TestCase):
 
     def window(self):
         window = ui.DesktopWindow.__new__(ui.DesktopWindow)
-        window.busy = window.closing = window.polling = False
+        window.busy = window.closing = window.polling = window.checking_updates = False
         window.epoch = 0
         window.foreground = Mock()
         window.foreground.poll.return_value = None

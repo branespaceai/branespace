@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-download, windows-owner, windows-storage, linux-dnf]
+        options: [all, windows-download, windows-owner, windows-storage, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -165,7 +165,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows_package/owner_channel_probe.ps1
 
   windows-storage:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'application-updates' }}
     name: Windows / native storage and lifecycle (unqualified)
     runs-on: windows-2025
     timeout-minutes: 10
@@ -209,7 +209,14 @@ jobs:
           python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server]'
           python -m pip check
 
+      - name: Check manual update discovery without an instance
+        run: >-
+          python -B -m unittest -v
+          tests.unit.app.inspection.test_application_updates
+          tests.unit.release.web_shell_delivery.windows.test_windows_desktop
+
       - name: Run disposable native file, recovery and update regressions
+        if: ${{ inputs.focused_check != 'application-updates' }}
         env:
           BRANESPACE_DISPOSABLE_SHARED_APPLICATION_TEST: "1"
         # Hosted Windows uses an administrator account. This does not qualify

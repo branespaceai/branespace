@@ -1,0 +1,415 @@
+"""Explicit read-only application update discovery; never installation authority."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx2
+
+from branespace.app.runtime.desktop import inputs
+from branespace.app.runtime.desktop.files import DesktopServiceError
+from branespace.app.runtime.managed.issuer_transport import BoundedHttpsTransport, ManagedHttpsError
+from branespace.app.runtime.web_shell import runtime_support
+
+MAX_INDEX_BYTES = 65_536
+MAX_RELEASES = 64
+CHECK_TIMEOUT_SECONDS = 10.0
+_VERSION = re.compile(
+    r"(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})"
+    r"(?:(a|b|rc)([1-9][0-9]{0,3}))?"
+)
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_OWNERS = {
+    "macos": {"direct", "homebrew"},
+    "linux": {"apt", "dnf"},
+    "windows": {"direct", "chocolatey"},
+}
+
+
+class UpdateCheckError(ValueError):
+    """Closed failure reason. Never include upstream bytes or local paths."""
+
+
+def _object(value: object, fields: set[str]) -> dict:
+    if type(value) is not dict or set(value) != fields:
+        raise UpdateCheckError("update_metadata_invalid")
+    return value
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise UpdateCheckError("update_metadata_invalid")
+        result[key] = value
+    return result
+
+
+def _document(raw: bytes) -> dict:
+    if not raw or len(raw) > MAX_INDEX_BYTES:
+        raise UpdateCheckError("update_metadata_invalid")
+    try:
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    except ValueError, UnicodeError, RecursionError:
+        raise UpdateCheckError("update_metadata_invalid") from None
+    if type(value) is not dict:
+        raise UpdateCheckError("update_metadata_invalid")
+    return value
+
+
+def _version(value: object) -> tuple[int, ...]:
+    match = _VERSION.fullmatch(value) if type(value) is str else None
+    if match is None:
+        raise UpdateCheckError("update_metadata_invalid")
+    return (
+        *map(int, match.group(1, 2, 3)),
+        {"a": 0, "b": 1, "rc": 2, None: 3}[match[4]],
+        int(match[5] or 0),
+    )
+
+
+def _revision(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= 9999:
+        raise UpdateCheckError("update_metadata_invalid")
+    return value
+
+
+def _digest(value: object) -> str:
+    if type(value) is not str or _DIGEST.fullmatch(value) is None:
+        raise UpdateCheckError("update_metadata_invalid")
+    return value
+
+
+def _origin(value: object) -> str:
+    if (
+        type(value) is not str
+        or len(value) > 512
+        or not value.isascii()
+        or any(c.isspace() for c in value)
+    ):
+        raise UpdateCheckError("update_configuration_invalid")
+    try:
+        url = urlsplit(value)
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or url.path
+            or url.query
+            or url.fragment
+            or url.geturl() != value
+            or url.netloc != url.netloc.lower()
+            or any(c in value for c in "%\\")
+            or url.port == 0
+        ):
+            raise ValueError
+        # Reject characters interpreted differently by HTTP and URL parsers.
+        if not re.fullmatch(r"[a-z0-9.:[\]-]+", url.netloc):
+            raise ValueError
+        if url.port is not None and not 1 <= url.port <= 65535:
+            raise ValueError
+    except ValueError:
+        raise UpdateCheckError("update_configuration_invalid") from None
+    return value
+
+
+@dataclass(frozen=True)
+class Distribution:
+    origin: str
+    channel: str
+    track: str
+    platform: str
+    architecture: str
+    installation_owner: str
+    version: str
+    revision: int
+    compatibility_sha256: str
+    configuration_sha256: str
+
+    @property
+    def index_url(self) -> str:
+        return f"{self.origin}/downloads/updates/v1/{self.track}/{self.platform}/{self.architecture}.json"
+
+
+def read_distribution(resources: Path) -> Distribution | None:
+    """Read protected application metadata, without resolving or opening a home."""
+    inputs.directory(resources)
+    try:
+        raw = inputs.read_bytes(resources / "distribution.json")
+    except FileNotFoundError:
+        return None
+    try:
+        value = _object(
+            _document(raw),
+            {
+                "schema",
+                "origin",
+                "channel",
+                "track",
+                "platform",
+                "architecture",
+                "installation_owner",
+                "version",
+                "revision",
+                "compatibility_sha256",
+            },
+        )
+        if (
+            value["schema"] != "branespace.application_distribution.v1"
+            or type(value["platform"]) is not str
+            or value["platform"] not in _OWNERS
+            or type(value["installation_owner"]) is not str
+            or value["installation_owner"] not in _OWNERS[value["platform"]]
+            or value["architecture"] not in ("arm64", "x86_64")
+            or value["channel"] not in ("staging", "production")
+            or value["track"] not in ("stable", "preview")
+        ):
+            raise UpdateCheckError("update_configuration_invalid")
+        _version(value["version"])
+        _revision(value["revision"])
+        _digest(value["compatibility_sha256"])
+        origin = _origin(value["origin"])
+        desktop = inputs.read_json(resources / "desktop.json")
+        record_raw = inputs.read_bytes(resources / "release/shell-compatibility.json")
+        lock_raw = inputs.read_bytes(resources / "release/compatibility-lock.json")
+        record, lock = _document(record_raw), _document(lock_raw)
+        if (
+            desktop
+            != {
+                "schema": "branespace.desktop_app.v1",
+                "compatibility_sha256": value["compatibility_sha256"],
+            }
+            or "sha256:" + hashlib.sha256(record_raw).hexdigest() != value["compatibility_sha256"]
+            or record["core"]["compatibility_lock_sha256"]
+            != "sha256:" + hashlib.sha256(lock_raw).hexdigest()
+            or (record.get("schema_id"), record.get("schema_version"))
+            != ("branespace.web_shell_compatibility.v2", 2)
+            or type(record.get("schema_version")) is not int
+            or lock.get("schema_id") != "branespace.release_compatibility_lock.v1"
+            or type(lock.get("schema_version")) is not int
+            or lock["schema_version"] != 1
+            or lock["release"]["version"] != value["version"]
+            or record["envelope"]["operating_system"]["name"] != value["platform"]
+            or record["envelope"]["operating_system"]["architecture"] != value["architecture"]
+        ):
+            raise UpdateCheckError("update_configuration_invalid")
+        return Distribution(
+            origin,
+            value["channel"],
+            value["track"],
+            value["platform"],
+            value["architecture"],
+            value["installation_owner"],
+            value["version"],
+            value["revision"],
+            value["compatibility_sha256"],
+            hashlib.sha256(raw).hexdigest(),
+        )
+    except KeyError, TypeError, ValueError:
+        raise UpdateCheckError("update_configuration_invalid") from None
+
+
+def fetch_index(distribution: Distribution) -> bytes:
+    """Reuse the owned HTTPS worker for bounded DNS/TLS/response lifetime."""
+    # HTTP canonicalizes an explicit default port; compare the same URL spelling.
+    expected = str(httpx2.URL(distribution.index_url))
+
+    def exact_endpoint(url: str) -> None:
+        if url != expected:
+            raise UpdateCheckError("update_check_failed")
+
+    try:
+        with httpx2.Client(
+            transport=BoundedHttpsTransport(
+                validate_endpoint=exact_endpoint,
+                ca_file=None,
+                timeout_seconds=CHECK_TIMEOUT_SECONDS,
+                profile="application_updates",
+            ),
+            follow_redirects=False,
+            trust_env=False,
+            timeout=CHECK_TIMEOUT_SECONDS,
+            headers={
+                "Accept": "application/json",
+                "Accept-Encoding": "identity",
+                "User-Agent": "Branespace-Update-Check/1",
+            },
+        ) as client:
+            response = client.get(expected)
+            if (
+                response.status_code != 200
+                or response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                != "application/json"
+                or response.headers.get("content-encoding", "identity") != "identity"
+                or not response.content
+                or len(response.content) > MAX_INDEX_BYTES
+            ):
+                raise UpdateCheckError("update_check_failed")
+            return response.content
+    except ManagedHttpsError, httpx2.HTTPError, OSError, ValueError:
+        raise UpdateCheckError("update_check_failed") from None
+
+
+def _candidate(value: object, distribution: Distribution) -> dict:
+    entry = _object(
+        value,
+        {
+            "version",
+            "revision",
+            "compatibility_sha256",
+            "support_profile",
+            "installation_owner",
+            "delivery",
+            "package_version",
+        },
+    )
+    version = _version(entry["version"])
+    _revision(entry["revision"])
+    _digest(entry["compatibility_sha256"])
+    if distribution.track == "stable" and version[3] != 3:
+        raise UpdateCheckError("update_metadata_invalid")
+    if (
+        type(entry["installation_owner"]) is not str
+        or entry["installation_owner"] not in _OWNERS[distribution.platform]
+    ):
+        raise UpdateCheckError("update_metadata_invalid")
+    support = runtime_support.validate_profile(entry["support_profile"])
+    if (
+        support["architecture"] != distribution.architecture
+        or support["operating_system"]["name"] != distribution.platform
+    ):
+        raise UpdateCheckError("update_metadata_invalid")
+    delivery = _object(entry["delivery"], {"path", "sha256", "bytes"})
+    path = delivery["path"]
+    if (
+        type(path) is not str
+        or not 1 <= len(path) <= 512
+        or not path.startswith("/downloads/")
+        or re.fullmatch(r"/[a-zA-Z0-9_./-]+", path) is None
+        or any(part in {"", ".", ".."} for part in path.split("/")[1:])
+        or type(delivery["bytes"]) is not int
+        or not 1 <= delivery["bytes"] <= 2 * 1024**3
+    ):
+        raise UpdateCheckError("update_metadata_invalid")
+    _digest(delivery["sha256"])
+    package = entry["package_version"]
+    if entry["installation_owner"] == "direct":
+        if package is not None:
+            raise UpdateCheckError("update_metadata_invalid")
+    elif (
+        type(package) is not str or re.fullmatch(r"[0-9][0-9A-Za-z.+_~,\-]{0,127}", package) is None
+    ):
+        raise UpdateCheckError("update_metadata_invalid")
+    return entry
+
+
+def select_candidate(
+    raw: bytes, distribution: Distribution, host: runtime_support.RuntimeHost
+) -> dict | None:
+    """Select an advisory offer only; the native installer must verify it afresh."""
+    try:
+        value = _object(
+            _document(raw), {"schema", "channel", "track", "platform", "architecture", "releases"}
+        )
+        if (
+            value["schema"] != "branespace.application_updates.v1"
+            or any(
+                value[key] != getattr(distribution, key)
+                for key in ("channel", "track", "platform", "architecture")
+            )
+            or type(value["releases"]) is not list
+            or len(value["releases"]) > MAX_RELEASES
+        ):
+            raise UpdateCheckError("update_metadata_invalid")
+        seen, choices = set(), []
+        current = (_version(distribution.version), distribution.revision)
+        for item in value["releases"]:
+            candidate = _candidate(item, distribution)
+            coordinate = (
+                candidate["installation_owner"],
+                candidate["version"],
+                candidate["revision"],
+                candidate["compatibility_sha256"],
+            )
+            if coordinate in seen:
+                raise UpdateCheckError("update_metadata_invalid")
+            seen.add(coordinate)
+            ordering = (_version(candidate["version"]), candidate["revision"])
+            if (
+                candidate["installation_owner"] != distribution.installation_owner
+                or ordering <= current
+            ):
+                continue
+            try:
+                # A replacement carries its own Python; admission compares this
+                # OS/ABI to that runtime, not to the old interpreter's patch level.
+                target_host = replace(
+                    host,
+                    python_implementation="CPython",
+                    python_version=candidate["support_profile"]["python"]["version"],
+                )
+                runtime_support.require_supported_host(candidate["support_profile"], target_host)
+            except runtime_support.SupportProfileError:
+                continue
+            choices.append((ordering, candidate))
+        if not choices:
+            return None
+        best = max(ordering for ordering, _ in choices)
+        matches = [entry for ordering, entry in choices if ordering == best]
+        if len(matches) != 1:
+            raise UpdateCheckError("update_metadata_invalid")
+        return matches[0]
+    except KeyError, TypeError, ValueError, RecursionError:
+        raise UpdateCheckError("update_metadata_invalid") from None
+
+
+def check(resources: Path) -> dict:
+    """Native public facts only; never start, stop, pair, install or open storage."""
+    try:
+        distribution = read_distribution(resources)
+        if distribution is None:
+            return {"state": "update_check", "status": "not_configured"}
+        host = runtime_support.current_host()
+        if (
+            host.operating_system != distribution.platform
+            or runtime_support.architecture(host.architecture) != distribution.architecture
+        ):
+            return {"state": "update_check", "status": "unsupported"}
+        candidate = select_candidate(fetch_index(distribution), distribution, host)
+        # Replacement of protected inputs during a request invalidates the offer.
+        if read_distribution(resources) != distribution:
+            raise UpdateCheckError("update_configuration_invalid")
+        result = {
+            "state": "update_check",
+            "status": "available" if candidate else "none",
+            "installed_version": distribution.version,
+            "installed_revision": distribution.revision,
+            "checked_at": int(time.time()),
+        }
+        if candidate:
+            selection = json.dumps(
+                {"configuration": distribution.configuration_sha256, "candidate": candidate},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+            result.update(
+                available_version=candidate["version"],
+                available_revision=candidate["revision"],
+                proposal_sha256=hashlib.sha256(selection).hexdigest(),
+            )
+        return result
+    except UpdateCheckError as error:
+        return {"state": "update_check", "status": "failed", "reason": str(error)}
+    except DesktopServiceError, OSError, ValueError, TypeError:
+        return {
+            "state": "update_check",
+            "status": "failed",
+            "reason": "update_configuration_invalid",
+        }

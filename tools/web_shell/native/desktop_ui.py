@@ -65,6 +65,7 @@ SESSION_ENV = frozenset(
 ACTIONS = frozenset(
     {
         "status",
+        "check-updates",
         "open",
         "enable",
         "disable",
@@ -88,6 +89,31 @@ def unique_object(pairs):
     return result
 
 
+def clean_update_reply(value: dict) -> dict:
+    failure = {"state": "update_check", "status": "failed"}
+    status = value.get("status")
+    if type(status) is not str or status not in _TEXT["update_checks"]:
+        return failure
+    result = {"state": "update_check", "status": status}
+    if status not in {"available", "none"}:
+        return result
+    fields = ["installed_version", "installed_revision", "checked_at"]
+    if status == "available":
+        fields += ["available_version", "available_revision"]
+    for field in fields:
+        item = value.get(field)
+        valid = (
+            type(item) is str
+            and re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:(?:a|b|rc)[0-9]{1,4})?", item)
+            if field.endswith("version")
+            else type(item) is int and 0 < item < (253402300800 if field == "checked_at" else 10000)
+        )
+        if not valid:
+            return failure
+        result[field] = item
+    return result
+
+
 def clean_reply(raw: bytes) -> dict:
     """Only the closed native UI protocol crosses into presentation."""
     failure = {"state": "needs_attention", "reason": "operation_unverified"}
@@ -97,6 +123,8 @@ def clean_reply(raw: bytes) -> dict:
         value = json.loads(raw, object_pairs_hook=unique_object)
     except ValueError, UnicodeError:
         return failure
+    if type(value) is dict and value.get("state") == "update_check":
+        return clean_update_reply(value)
     if (
         not isinstance(value, dict)
         or type(value.get("state")) is not str
@@ -224,7 +252,12 @@ class NativeCommands:
             raw = read_response(process, deadline)
             process.wait(timeout=max(0.01, deadline - time.monotonic()))
             reply = clean_reply(bytes(raw))
-            if process.returncode != 0 and reply["state"] != "needs_attention":
+            if reply["state"] == "update_check" and action != "check-updates":
+                raise ValueError("Unexpected update observation")
+            if process.returncode != 0 and not (
+                reply["state"] == "needs_attention"
+                or (reply["state"] == "update_check" and reply["status"] == "failed")
+            ):
                 raise ValueError("Unconfirmed native result")
             return reply
         except OSError, ValueError, TimeoutError, subprocess.TimeoutExpired:
@@ -341,7 +374,7 @@ class DesktopWindow:
         self.root, self.commands, self.home, self.preferences = root, commands, home, preferences
         self.dialogs, self.files = messagebox, filedialog
         self.results = queue.Queue()
-        self.busy = self.polling = self.closing = False
+        self.busy = self.polling = self.closing = self.checking_updates = False
         self.first_observation = True
         self.foreground = None
         self.stopping_foreground = False
@@ -375,7 +408,10 @@ class DesktopWindow:
                     ("pair", "Pair this browser…", self.pair),
                     ("stop", "Stop Branespace…", self.stop),
                 ),
-                (("disable", "Disable background startup…", self.disable),),
+                (
+                    ("disable", "Disable background startup…", self.disable),
+                    ("check", "Check for updates…", self.check_updates),
+                ),
                 (
                     ("choose", "Choose instance…", self.choose),
                     ("storage", "Review storage…", self.storage),
@@ -422,9 +458,13 @@ class DesktopWindow:
             "update": self.package_repair_available()
             or (self.state == "app_update_required" and self.expected_update is not None),
             "refresh": True,
+            "check": not self.checking_updates,
         }
         for key, button in self.buttons.items():
             button.state(["!disabled" if allowed[key] and not pending else "disabled"])
+        self.buttons["check"].configure(
+            text="Checking…" if self.checking_updates else "Check for updates…"
+        )
         self.buttons["open"].configure(
             text="Set up Branespace" if self.state == "setup_required" else "Open Branespace"
         )
@@ -530,6 +570,12 @@ class DesktopWindow:
         self.detail.configure(text=detail)
         self.location.configure(text="Instance: " + str(self.home))
 
+    def check_updates(self):
+        if not self.busy and not self.closing and not self.checking_updates:
+            self.checking_updates = True
+            self.render()
+            self._request("check-updates", "check-updates")
+
     def refresh(self):
         if self.polling or self.busy or self.closing:
             return
@@ -549,6 +595,18 @@ class DesktopWindow:
         self.timer = None
         while not self.results.empty():
             kind, epoch, reply = self.results.get_nowait()
+            if kind == "check-updates":
+                self.checking_updates = False
+                if self.closing:
+                    continue
+                reply = clean_update_reply(reply) if reply.get("state") == "update_check" else {}
+                message = _TEXT["update_checks"][reply.get("status", "failed")].format(**reply)
+                if "checked_at" in reply:
+                    message += "\nChecked: " + time.strftime(
+                        "%c", time.localtime(reply["checked_at"])
+                    )
+                self.dialogs.showinfo("Branespace updates", message, parent=self.root)
+                continue
             if kind == "status":
                 self.polling = False
             if epoch != self.epoch:
@@ -629,7 +687,13 @@ class DesktopWindow:
                 self.dialogs.showerror("Branespace could not open", GENERIC_ERROR, parent=self.root)
             self._continue_review()
             self.refresh()
-        if self.closing and self.foreground is None and not self.polling and not self.busy:
+        if (
+            self.closing
+            and self.foreground is None
+            and not self.polling
+            and not self.busy
+            and not self.checking_updates
+        ):
             self.destroy()
             return
         self.render()
@@ -858,7 +922,7 @@ class DesktopWindow:
             else:
                 self.foreground.terminate()
             self.render()
-        elif self.polling:
+        elif self.polling or self.checking_updates:
             self.closing = True  # Reap the in-flight read before closing the window.
             self.render()
         else:

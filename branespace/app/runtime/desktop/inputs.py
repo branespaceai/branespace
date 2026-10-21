@@ -121,13 +121,17 @@ def _read_posix(path: Path) -> bytes:
     return raw
 
 
-def read_json(path: Path) -> dict[str, object]:
+def read_bytes(path: Path) -> bytes:
+    """Capture bounded protected application metadata for exact-byte checks."""
     if os.name == "nt":
         from .inputs_windows import read_bytes
 
-        raw = read_bytes(path, MAX_METADATA_BYTES)
-    else:
-        raw = _read_posix(path)
+        return read_bytes(path, MAX_METADATA_BYTES)
+    return _read_posix(path)
+
+
+def read_json(path: Path) -> dict[str, object]:
+    raw = read_bytes(path)
 
     def unique(items):
         result = {}

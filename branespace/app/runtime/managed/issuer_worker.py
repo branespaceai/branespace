@@ -29,6 +29,7 @@ class HttpsLimits(NamedTuple):
 
 
 PROFILES = {
+    "application_updates": HttpsLimits(0, 16_384, 65_536, 131_072),
     "default": HttpsLimits(
         MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_DOCUMENT_BYTES, MAX_ENVELOPE_BYTES
     ),

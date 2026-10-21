@@ -16500,10 +16500,10 @@ suite, compatibility pin, application rebuild or release qualification ran.
 
 ### Application update discovery — bounded proposal, 2026-10-21
 
-**Proposed; not architecture authority or an implemented feature.** The owner
-approved normal updates, but ADR-162 explicitly leaves authenticated channel
-selection separate. This proposal fills that boundary through a bounded in-place
-amendment to ADR-162; it needs no new ADR identity or normative companion.
+**Owner approved on 2026-10-21; implementation is in progress.** ADR-162 now
+records the bounded in-place update-discovery amendment. This design remains
+non-authoritative supporting detail; it declares neither a completed feature nor
+release qualification. No new ADR identity or normative companion was added.
 
 The current native application can review a changed installed release and repair
 an interrupted package update. It cannot discover a new application release.
@@ -16616,3 +16616,95 @@ upgrade/uninstall gap and Windows native owner-channel failure remain dependenci
 this proposal does not declare them solved. No production deployment, public
 package publication, certificate purchase or release qualification is authorized
 by accepting this design.
+
+
+### Windows owner-channel correction and manual update checks — R&D, 2026-10-21
+
+The owner restored GitHub billing/budgets and supplied the ordinary CodexBuddy
+access-mask probe. `0x120003` was denied; adding `FILE_READ_ATTRIBUTES` produced
+`0x120083` and succeeded. The native owner channel now requests that additional
+read attribute without granting pipe-instance creation or security mutation.
+The strict MinGW C11 build and native Windows workflow passed at Core commit
+`8fc35988863a4b57b4c8a05f05f1ee1d41ab60b2`:
+[run 39571501205](https://github.com/branespaceai/branespace/actions/runs/39571501205).
+The native job exercised both ordinary accounts, maximum frames, rejected peer
+identities/low integrity/duplicate listeners, malformed/empty/oversized messages,
+deadlines and no replay. Its local log is retained at
+`/private/tmp/brane-windows-owner-read-attributes-39571501205.log`.
+This resolves the isolated transport defect, not Windows distribution integration.
+
+The approved update-discovery amendment is recorded in ADR-162, its register,
+security boundary and executable assertions. The first implementation exposes
+`shell desktop check-updates --resources ...` before instance-path resolution or
+storage access. A protected `distribution.json` binds the fixed HTTPS origin,
+staging/production channel, stable/preview track, platform, installation owner,
+version/build and exact local compatibility inputs. A source launch without that
+record performs no update request. Nothing contacts the official site by default.
+
+The existing bounded HTTPS worker now has a small update-index profile. The check
+rejects redirects, invalid certificates, excessive responses, unknown/duplicate
+metadata and ambiguous offers. Newer versions and higher packaging revisions
+must match the installation owner and current OS/ABI/service bounds. The new
+application's bundled Python is evaluated rather than the old runtime's patch
+level. An explicit default HTTPS port uses the HTTP client's canonical spelling.
+The response includes public version/build/time and a selection digest only;
+no instance, account, database, path or conversation is transmitted.
+
+Both native desktop presentations have a manual Check for updates control.
+They distinguish an available version, no newer compatible version listed,
+unconfigured/unsupported delivery and a failed check. Service controls retain
+their existing state. Checks do not download an application, stop Core, acquire
+installation authority or run on window open/status refresh. Closing waits for
+an outstanding check and suppresses its late result. The Linux GUI exercised
+that behavior on the prepared native Tk runtime; macOS's complete production
+window compiles and its result presentation executes in a native helper.
+
+Focused evidence (not release qualification):
+
+- `python -B -m unittest -q tests.unit.app.inspection.test_application_updates`:
+  **20 passed**, including the real CLI and local TLS server, untrusted TLS,
+  redirect/size/deadline failures, default-port canonicalization, Linux
+  libc/systemd gates and Windows Server/client separation.
+- The earlier focused invocation additionally including
+  `tests.unit.app.desktop.test_inputs`, `tests.unit.app.desktop.test_cli` and
+  `tests.architecture.application.test_desktop_service_boundary` completed
+  **75 checks, 10 platform-specific skips**. The later selector additions above
+  were run independently; no exhaustive suite was repeated.
+- `python -B -m unittest -q tests.unit.release.linux_runtime.test_desktop_protocol
+  tests.unit.release.web_shell_distribution.test_desktop_app.DesktopWindowLocationTests`:
+  **19 passed**, including compilation of the complete macOS window and native
+  execution of its update messages. The Windows presentation unit module also
+  passed its **11 portable checks**; its native-pipe test was skipped on macOS.
+- The isolated Linux desktop container ran the real Tk controls as `bs-test`
+  under Xvfb: **20 window checks passed**. Its shared protocol checks passed
+  after correcting a test-only return-value unpacking mistake and rerunning that
+  exact case. The two macOS presentation cases were skipped in Linux and passed
+  separately on macOS. No instance effects were performed by these command-double
+  GUI tests. Fixture: `/var/tmp/branespace-update-check-gui-20261021`.
+- Six ADR governance checks (statuses/sections, references, accepted spine,
+  reciprocal metadata and exact companions) passed. Scoped structure checks
+  passed in all ten affected source/test directories without new exclusions.
+  The structure report is at
+  `/private/tmp/branespace-update-discovery-structure-20261021.json`.
+
+Review corrected a protected-input error that would otherwise escape the closed
+CLI response, default-port URL spelling, and late-check handling during window
+close. The native UI never treats a check response as instance state. During update-discovery testing, the observed test failure was in new test
+harness code and is retained in this checkpoint; there was no failed live
+update or replay.
+
+**Remaining integration:** distribution-record preparation for each actual
+installation owner, the website's validated advisory index/publication checks,
+selection-bound acquisition and the native Update action. No index was published,
+no application was rebuilt/repinned, and these controls are not active in an
+already-installed release. Homebrew's upgrade/uninstall compatibility gap and
+Windows private-coordinator/shared-installer/PowerShell/Chocolatey integration
+remain open. Public release, source freeze and canonical qualification were not
+performed or implied by this checkpoint.
+
+The existing CI workflow also has an `application-updates` focused selector. It
+runs only the Windows job's dependency preparation and new discovery/native
+presentation checks; the broader storage/lifecycle lane is skipped for that
+selector. Push/ordinary Windows-storage checks retain their existing scope and
+include the discovery tests. The focused hosted execution is being checked
+separately from the local evidence above.

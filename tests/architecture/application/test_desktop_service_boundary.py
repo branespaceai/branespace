@@ -6,6 +6,35 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class DesktopServiceBoundaryTests(unittest.TestCase):
+    def test_update_discovery_cannot_supply_installation_or_signing_authority(self):
+        adr = " ".join(
+            (
+                ROOT
+                / "docs/adr/decisions/surfaces"
+                / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Owner-approved update discovery amendment, 2026-10-21",
+            "configured by the installation owner",
+            "A downloaded index cannot nominate commands",
+            "Checking neither downloads candidate code nor stops Core",
+            "Changed manager selection requires a fresh proposal",
+            "Ordinary browser requests gain no installation authority",
+            "neither cryptographic freshness nor rollback prevention",
+            "Scheduled checks and unattended installation remain separate decisions",
+        ):
+            self.assertIn(clause, adr)
+        self.assertIn(
+            "2026-10-21 update discovery amendment", (ROOT / "docs/adr/README.md").read_text()
+        )
+        self.assertIn(
+            "accepted application update discovery boundary",
+            (ROOT / ".github/SECURITY.md").read_text(),
+        )
+
     def test_linux_repository_trust_keeps_native_and_instance_authorities_separate(self):
         adr = " ".join(
             (

@@ -15,7 +15,7 @@ from tools.web_shell.native import desktop_ui as ui
 class DesktopProtocolTests(unittest.TestCase):
     def recovery_window(self, phase):
         window = ui.DesktopWindow.__new__(ui.DesktopWindow)
-        window.busy = window.closing = window.start_at_login = False
+        window.busy = window.closing = window.start_at_login = window.checking_updates = False
         window.background_registered = True
         window.foreground = window.expected_update = None
         window.home = Path("/disposable-instance")
@@ -33,6 +33,7 @@ class DesktopProtocolTests(unittest.TestCase):
                 "storage",
                 "update",
                 "refresh",
+                "check",
             )
         }
         window.heading, window.detail, window.location = Mock(), Mock(), Mock()
@@ -156,6 +157,30 @@ class DesktopProtocolTests(unittest.TestCase):
         self.assertEqual(options["stdout"], subprocess.DEVNULL)
         self.assertEqual(options["stderr"], subprocess.DEVNULL)
 
+    def test_update_check_output_is_bounded_and_cannot_become_instance_status(self):
+        reply = {
+            "state": "update_check",
+            "status": "available",
+            "installed_version": "1.0.0",
+            "installed_revision": 1,
+            "available_version": "1.0.1rc1",
+            "available_revision": 2,
+            "checked_at": 1792540000,
+        }
+        self.assertEqual(ui.clean_reply(json.dumps({**reply, "url": "private"}).encode()), reply)
+        for field, value in (
+            ("status", []),
+            ("checked_at", True),
+            ("available_version", "secret/path"),
+            ("installed_revision", 0),
+            ("available_version", "1.0.1\n"),
+        ):
+            with self.subTest(field=field):
+                actual = ui.clean_reply(json.dumps({**reply, field: value}).encode())
+                self.assertEqual(actual, {"state": "update_check", "status": "failed"})
+        result = self.run_child("print(" + repr(json.dumps(reply)) + ")")
+        self.assertEqual(result["state"], "needs_attention")
+
     def test_unknown_actions_and_mismatched_update_tokens_never_spawn(self):
         commands = ui.NativeCommands(Path("/app"), Path("/user"))
         with patch.object(ui.subprocess, "Popen") as spawn:
@@ -267,3 +292,87 @@ class DesktopPreferencesTests(unittest.TestCase):
         for value in ("", "relative", "/", "/home/bad\nname"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 ui.instance_path(value)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "native macOS presentation")
+class MacUpdateMessageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory(prefix="brane-update-message-")
+        cls.addClassCleanup(cls.directory.cleanup)
+        root = Path(cls.directory.name)
+        source = Path(ui.__file__).parent.parent / "distribution/DesktopApp.swift"
+        probe = root / "message.swift"
+        probe.write_text(
+            source.read_text().split("// Presentation only.", 1)[0]
+            + """
+let data = FileHandle.standardInput.readDataToEndOfFile()
+let value = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+print(desktopUpdateCheckMessage(value))
+"""
+        )
+        cls.binary = root / "message"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "swiftc",
+                "-swift-version",
+                "5",
+                "-framework",
+                "AppKit",
+                "-module-cache-path",
+                str(root / "cache"),
+                str(probe),
+                "-o",
+                str(cls.binary),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
+
+    def message(self, **changes):
+        value = {
+            "state": "update_check",
+            "status": "available",
+            "installed_version": "1.0.0",
+            "installed_revision": 1,
+            "available_version": "1.1.0",
+            "available_revision": 2,
+            "checked_at": 1792540000,
+            **changes,
+        }
+        result = subprocess.run(
+            [str(self.binary)],
+            input=json.dumps(value).encode(),
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
+        self.assertEqual(result.stderr, b"")
+        return result.stdout.decode()
+
+    def test_available_no_newer_and_unconfigured_results_are_distinct(self):
+        message = self.message()
+        self.assertIn("1.1.0 (build 2) is available", message)
+        self.assertIn("Installed: 1.0.0 (build 1)", message)
+        self.assertIn("Checked:", message)
+        self.assertIn("No newer compatible version is listed", self.message(status="none"))
+        self.assertIn("not configured", self.message(status="not_configured"))
+        self.assertIn("does not support", self.message(status="unsupported"))
+
+    def test_invalid_or_failed_checks_never_display_up_to_date_or_arbitrary_text(self):
+        for changes in (
+            {"status": "failed"},
+            {"status": []},
+            {"checked_at": True},
+            {"available_version": "private/path"},
+            {"available_version": "1.0.0\n"},
+            {"available_revision": 0},
+            {"installed_revision": 1.2},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(
+                    self.message(**changes).strip(),
+                    "The update check could not finish. Check your connection and try again.",
+                )

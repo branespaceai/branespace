@@ -10,6 +10,40 @@ func desktopApplicationIsInstalled(application: URL, userHome: URL) -> Bool {
     return current == personal || current == "/Applications/Branespace.app"
 }
 
+func desktopUpdateCheckMessage(_ reply: [String: Any]) -> String {
+    let failure = "The update check could not finish. Check your connection and try again."
+    guard reply["state"] as? String == "update_check", let status = reply["status"] as? String else { return failure }
+    switch status {
+    case "not_configured": return "Update checks are not configured for this installation."
+    case "unsupported": return "This installation does not support update checks on this computer."
+    case "available", "none":
+        func version(_ field: String) -> String? {
+            guard let value = reply[field] as? String, value.range(of: #"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:(?:a|b|rc)[0-9]{1,4})?$"#, options: .regularExpression) == value.startIndex..<value.endIndex else { return nil }
+            return value
+        }
+        func integer(_ field: String, maximum: Int) -> Int? {
+            guard let value = reply[field] as? NSNumber,
+                  CFGetTypeID(value) != CFBooleanGetTypeID(),
+                  value.doubleValue == Double(value.int64Value),
+                  value.int64Value > 0, value.int64Value < maximum else { return nil }
+            return value.intValue
+        }
+        guard let installed = version("installed_version"),
+              let build = integer("installed_revision", maximum: 10000),
+              let checked = integer("checked_at", maximum: 253402300800) else { return failure }
+        var message = "No newer compatible version is listed. "
+        if status == "available" {
+            guard let available = version("available_version"), let revision = integer("available_revision", maximum: 10000) else { return failure }
+            message = "Branespace \(available) (build \(revision)) is available. "
+        }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return message + "Installed: \(installed) (build \(build)).\nChecked: " + formatter.string(from: Date(timeIntervalSince1970: Double(checked)))
+    default: return failure
+    }
+}
+
 // Presentation only. Python owns release verification and the existing native
 // lifecycle; this process never sees a pairing URL or database credentials.
 final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -27,6 +61,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var updateButton: NSButton!
     private var installButton: NSButton!
     private var backupButton: NSButton!
+    private var checkUpdatesButton: NSButton!
+    private var checkingUpdates = false
     private var timer: Timer?
     private var polling = false
     private var busy = false
@@ -64,7 +100,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(item)
         NSApp.mainMenu = menu
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 480),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 530),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Branespace"
         window.delegate = self
@@ -86,6 +122,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         storageButton = button("Review storage…", #selector(reviewStorage))
         updateButton = button("Review app update…", #selector(reviewAppUpdate))
         installButton = button("Install in Applications", #selector(installApp))
+        checkUpdatesButton = button("Check for updates…", #selector(checkForUpdates))
         let actions = NSStackView(views: [openButton, enableButton])
         actions.orientation = .horizontal
         actions.spacing = 10
@@ -95,7 +132,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let instanceActions = NSStackView(views: [chooseButton, storageButton, updateButton])
         instanceActions.orientation = .horizontal
         instanceActions.spacing = 8
-        let stack = NSStackView(views: [heading, detail, actions, installButton, controls, disableButton, instanceActions, location])
+        let stack = NSStackView(views: [heading, detail, actions, installButton, controls, disableButton, instanceActions, checkUpdatesButton, location])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 22
@@ -122,6 +159,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func render(_ reason: String = "") {
         location.stringValue = "Instance: " + home.path
+        checkUpdatesButton.isHidden = !installed
+        checkUpdatesButton.isEnabled = !busy && !checkingUpdates
+        checkUpdatesButton.title = checkingUpdates ? "Checking for updates…" : "Check for updates…"
         installButton.isHidden = installed
         installButton.isEnabled = !busy
         installButton.title = FileManager.default.fileExists(atPath: destination.path)
@@ -287,6 +327,25 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try? pipe.fileHandleForReading.close()
             let result = reply
             DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        guard installed, !busy, !checkingUpdates, !quitting else { return }
+        checkingUpdates = true
+        render()
+        request("check-updates") { reply in
+            self.checkingUpdates = false
+            if self.quitting {
+                if self.foreground?.isRunning != true { NSApp.reply(toApplicationShouldTerminate: true) }
+                return
+            }
+            self.render()
+            let alert = NSAlert()
+            alert.messageText = "Branespace updates"
+            alert.informativeText = desktopUpdateCheckMessage(reply)
+            alert.addButton(withTitle: "OK")
+            alert.beginSheetModal(for: self.window)
         }
     }
 
@@ -549,7 +608,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if busy { return .terminateCancel }
-        guard let task = foreground, task.isRunning else { return .terminateNow }
+        guard let task = foreground, task.isRunning else {
+            if checkingUpdates {
+                quitting = true
+                return .terminateLater
+            }
+            return .terminateNow
+        }
         let closeMessage = reviewingStorage
             ? "Closing this app stops the storage review and its workspace. Your data and any pending maintenance are retained. Open Branespace again to continue; background startup has not resumed."
             : "Background startup is not enabled yet. Closing this app will stop this first-run workspace; its data will be kept."
@@ -558,7 +623,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         task.terminate()
         DispatchQueue.global().async {
             task.waitUntilExit()
-            DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+            DispatchQueue.main.async {
+                if !self.checkingUpdates { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
         }
         return .terminateLater
     }

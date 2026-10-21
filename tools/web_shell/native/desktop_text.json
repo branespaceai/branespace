@@ -36,5 +36,12 @@
     "interrupted_start": "Background startup was interrupted. Choose Open Branespace to start this instance again.",
     "plugin_preparation_failed": "Plugin setup could not finish. Check the plugin's activation status before trying again."
   },
-  "generic_error": "Branespace could not complete the operation. Check its app files and saved database. Use Review storage if a database update is needed. Your data has been retained."
+  "generic_error": "Branespace could not complete the operation. Check its app files and saved database. Use Review storage if a database update is needed. Your data has been retained.",
+  "update_checks": {
+    "available": "Branespace {available_version} (build {available_revision}) is available. Installed: {installed_version} (build {installed_revision}).",
+    "none": "No newer compatible version is listed. Installed: {installed_version} (build {installed_revision}).",
+    "failed": "The update check could not finish. Check your connection and try again.",
+    "not_configured": "Update checks are not configured for this installation.",
+    "unsupported": "This installation does not support update checks on this computer."
+  }
 }
