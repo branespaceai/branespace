@@ -1,6 +1,7 @@
 #ifndef BRANESPACE_WINDOWS_VERIFIED_CANDIDATE_H
 #define BRANESPACE_WINDOWS_VERIFIED_CANDIDATE_H
 #include "payload.h"
+#include "application_guard.h"
 
 /* Native owner of a freshly materialized, authenticated candidate. There is no
  * admission API for an existing directory. The caller retains payload custody
@@ -17,4 +18,14 @@ int bw_candidate_current(BwVerifiedCandidate *candidate);
 const wchar_t *bw_candidate_application(BwVerifiedCandidate *candidate);
 int bw_candidate_selection_digests(BwVerifiedCandidate *candidate, char archive[65], char compatibility[65]);
 void bw_candidate_release(BwVerifiedCandidate *candidate);
+/* Data-only second materialization leaves the original candidate available to
+ * ordinary update workers. Prepare it before stopping any installed instance.
+ * The original candidate/payload stay borrowed and current until release.
+ * Place requires claimed native custody and grants no storage/restart authority. */
+typedef struct bw_candidate_publication BwCandidatePublication;
+BwCandidatePublication *bw_publication_prepare(BwVerifiedCandidate *worker,
+    const wchar_t *installed, const void *intent, DWORD length, DWORD timeout_ms);
+int bw_publication_place(BwCandidatePublication *publication, BwVerifiedCandidate *worker,
+    BranespaceWindowsUpdateGuard *installed, const void *intent, DWORD length);
+void bw_publication_release(BwCandidatePublication *publication);
 #endif

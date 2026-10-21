@@ -130,3 +130,57 @@ void bw_candidate_release(BwVerifiedCandidate *candidate) {
 int bw_candidate_selection_digests(BwVerifiedCandidate *c, char archive[65], char compatibility[65]) {
     return bw_candidate_current(c) && bw_payload_selection_digests(c->payload, archive, compatibility);
 }
+
+struct bw_candidate_publication {
+    BwVerifiedCandidate *worker;
+    BranespaceWindowsUpdateGuard *stage;
+    BYTE intent[192];
+    DWORD length, thread;
+    int attempted;
+};
+
+void bw_publication_release(BwCandidatePublication *p) {
+    if (!p || p->thread != GetCurrentThreadId()) return;
+    if (p->stage) branespace_windows_update_guard_close(p->stage);
+    HeapFree(GetProcessHeap(), 0, p);
+}
+
+BwCandidatePublication *bw_publication_prepare(BwVerifiedCandidate *worker,
+    const wchar_t *installed, const void *intent, DWORD length, DWORD timeout_ms) {
+    if (!bw_candidate_current(worker) || !intent || !length || length > 192 || !timeout_ms) return NULL;
+    BwCandidatePublication *p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*p));
+    BwVerifiedCandidate *inert = NULL;
+    HANDLE directory = INVALID_HANDLE_VALUE;
+    int admitted = 0;
+    if (!p) return NULL;
+    p->worker = worker; p->thread = GetCurrentThreadId(); p->length = length;
+    memcpy(p->intent, intent, length);
+    REQUIRE(branespace_windows_update_stage(installed, intent, length, &p->stage) == BRANESPACE_GUARD_OK);
+    const wchar_t *path = branespace_windows_update_stage_path(p->stage);
+    REQUIRE(path && bw_disjoint_applications(path, worker->space.application));
+    inert = bw_candidate_prepare(worker->payload, path, timeout_ms);
+    REQUIRE(inert && bw_candidate_current(worker) && bw_candidate_current(inert));
+    /* Keep the exact root pinned as candidate readers close; acquire entry-image
+     * write gates before releasing the root. No staged candidate code executes. */
+    directory = inert->space.app; inert->space.app = INVALID_HANDLE_VALUE;
+    bw_candidate_release(inert); inert = NULL;
+    REQUIRE(branespace_windows_update_stage_materialized(p->stage, &directory) == BRANESPACE_GUARD_OK &&
+        bw_candidate_current(worker));
+    admitted = 1;
+done:
+    if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
+    bw_candidate_release(inert);
+    if (admitted) return p;
+    bw_publication_release(p);
+    return NULL;
+}
+
+int bw_publication_place(BwCandidatePublication *p, BwVerifiedCandidate *worker,
+    BranespaceWindowsUpdateGuard *installed, const void *intent, DWORD length) {
+    if (!p || p->thread != GetCurrentThreadId() || p->attempted || p->worker != worker ||
+        !intent || length != p->length || memcmp(intent, p->intent, length) ||
+        !bw_candidate_current(worker)) return 0;
+    p->attempted = 1;
+    return branespace_windows_update_guard_publish(installed, p->stage) == BRANESPACE_GUARD_OK &&
+        bw_candidate_current(worker);
+}

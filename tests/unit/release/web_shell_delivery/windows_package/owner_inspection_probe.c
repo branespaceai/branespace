@@ -11,6 +11,7 @@
 #include "owner_inspection.h"
 #include "owner_preparation.h"
 #include "application_guard.h"
+#include "application_lease.h"
 
 static int digest(const char *body, size_t length, char output[67]) {
     BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
@@ -172,7 +173,7 @@ static int preflight(int argc, wchar_t **argv) {
         } else {
             BwOwnerGroup *group = bw_owner_group_open(snapshot, candidate, id);
             int ready = group && bw_owner_group_prepare(group);
-            if (!wcscmp(argv[12], L"stop")) {
+            if (!wcscmp(argv[12], L"stop") || !wcscmp(argv[12], L"publish")) {
                 int before_access = ready ? directory_move_access(argv[2]) : -2;
                 int excluded_before_stop = before_access == 0;
                 int stopped = excluded_before_stop && bw_owner_group_stop(group);
@@ -182,10 +183,15 @@ static int preflight(int argc, wchar_t **argv) {
                     !bw_owner_group_stop(group) && !bw_owner_group_cancel(group);
                 fprintf(stderr, "stopped-directory-custody before_access=%d after_access=%d\n",
                     before_access, after_access);
-                /* Deliberate loss after all-account stopped custody: no replacement
-                 * or completion. The real guard and private journals must survive. */
+                if (!wcscmp(argv[12], L"publish")) {
+                    verified = verified && bw_owner_group_publish(group) && !bw_owner_group_publish(group) &&
+                        !bw_owner_group_ready(group) && !bw_owner_group_cancel(group) && bw_candidate_current(candidate);
+                }
+                /* Deliberate loss before private admission/completion. The real
+                 * guard and private journals survive both stopped/file-published. */
                 bw_owner_group_release(group);
-                printf("preparation-stopped-and-reservation-retained=%d\n", verified);
+                printf("%s=%d\n", !wcscmp(argv[12], L"publish") ? "application-published-and-reservation-retained" :
+                    "preparation-stopped-and-reservation-retained", verified);
                 code = verified ? 0 : 4;
             } else if (!wcscmp(argv[12], L"disconnect")) {
                 bw_owner_group_release(group);
@@ -209,6 +215,12 @@ done:
 }
 
 int wmain(int argc,wchar_t **argv) {
+    if (argc == 3 && !wcscmp(argv[1], L"lease")) {
+        HANDLE lease = INVALID_HANDLE_VALUE;
+        int result = branespace_windows_application_lease(argv[2], &lease);
+        if (lease != INVALID_HANDLE_VALUE) CloseHandle(lease);
+        return result;
+    }
     if (argc > 1 && (!wcscmp(argv[1], L"preflight") || !wcscmp(argv[1], L"prepare"))) return preflight(argc, argv);
     /* This PE also stands in for a child that refuses to read its request and
      * emits untrusted output. The parent must close its job/writer and redact it. */

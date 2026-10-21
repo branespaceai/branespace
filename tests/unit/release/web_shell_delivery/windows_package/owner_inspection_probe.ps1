@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Read-only installer/ordinary-owner integration; no application replacement.
+# Disposable installer/ordinary-owner integration, including retained application replacement.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
@@ -221,13 +221,14 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{0}\consumer_record.c" "{1}\..\windows_tasks\owner_group_contract.c" advapi32.lib /Fe:"{2}\OwnerGroupContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /I"{0}" "{0}\application_files.c" "{1}\..\windows_tasks\directory_custody_probe.c" advapi32.lib /Fe:"{2}\DirectoryCustodyProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" "{0}\application_lease.c" "{0}\application_files.c" "{1}\..\windows_tasks\directory_custody_probe.c" advapi32.lib /Fe:"{2}\DirectoryCustodyProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work),
         'exit /b %errorlevel%'
     ) -join "`r`n"
     [IO.File]::WriteAllText($build,$commands,[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) { throw 'Native inspection compilation failed.' }
-    & (Join-Path $work 'DirectoryCustodyProbe.exe') (Join-Path $work 'directory-custody')
+    $directoryFixture=$shared+'-directory-custody'; $materializations.Add($directoryFixture)
+    & (Join-Path $work 'DirectoryCustodyProbe.exe') $directoryFixture
     if ($LASTEXITCODE -ne 0) { throw 'Native directory custody regression failed.' }
     Record 'native-directory-custody-rename-and-release'
     & (Join-Path $work 'OwnerInspectionContract.exe')
@@ -422,9 +423,12 @@ try {
         Finished $server
         Record ('authenticated-native-candidate-private-storage-preflight-'+$scenario)
     }
-    foreach ($scenario in @('valid','disconnect','unreserved','stop')) {
+    $oldInventory=@{}
+    foreach ($file in Get-ChildItem -LiteralPath $shared -File -Recurse) { $oldInventory[$file.FullName.Substring($shared.Length+1)]=(Get-FileHash -LiteralPath $file.FullName).Hash }
+    foreach ($scenario in @('valid','disconnect','unreserved','stop','publish')) {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation-'+$scenario
         $materializations.Add($destination)
+        $materializations.Add($shared+'.branespace-next.'+$id)
         $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
         $server=StartChild $probe $arguments $false ('authenticated-preparation-'+$scenario)
         Line $server 'candidate-ready' 45000
@@ -436,9 +440,9 @@ try {
             Finished $server
             Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
         } else {
-            if ($scenario -ceq 'stop') {
+            if ($scenario -in @('stop','publish')) {
                 Line $client 'native-preparation-stop-retained-with-private-data-unchanged' 60000
-                Line $server 'preparation-stopped-and-reservation-retained=1' 60000
+                Line $server $(if ($scenario -ceq 'publish') {'application-published-and-reservation-retained=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
             } elseif ($scenario -ceq 'unreserved') {
                 Line $client 'native-preparation-unreserved-cancelled-with-private-data-unchanged' 60000
                 Line $server 'preparation-unreserved-stop-refused=1' 60000
@@ -462,11 +466,38 @@ try {
             [ordered]@{request_id=$id;state=$task.State;xml=$task.Xml;security=$task.GetSecurityDescriptor(5)} |
                 ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $work ('retained-preparation-task-'+$scenario+'.json'))
             $folder.DeleteTask($path,0)
-            if ($scenario -ceq 'stop') {
+            if ($scenario -in @('stop','publish')) {
                 $marker = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
                 $retained = [IO.File]::ReadAllText($marker)
                 if ($retained -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) { throw 'Native stop hold changed.' }
                 [IO.File]::WriteAllText((Join-Path $work 'retained-stop-reservation.txt'),$retained)
+                if ($scenario -ceq 'publish') {
+                    $previous=$shared+'.branespace-previous.'+$id
+                    $exchange=$shared+'.branespace-exchange.'+$id
+                    $materializations.Add($previous); $materializations.Add($exchange)
+                    if ([IO.Directory]::Exists($shared+'.branespace-next.'+$id) -or
+                        -not [IO.Directory]::Exists($previous) -or @(Get-ChildItem -LiteralPath $exchange).Count -ne 0 -or
+                        -not [IO.File]::ReadAllText($marker+'.files').EndsWith("files-published`n")) { throw 'Publication layout/journal mismatch.' }
+                    if (@(Get-ChildItem -LiteralPath $previous -File -Recurse).Count -ne $oldInventory.Count) { throw 'Retained tree file count changed.' }
+                    foreach ($relative in $oldInventory.Keys) {
+                        if ($oldInventory[$relative] -cne (Get-FileHash -LiteralPath (Join-Path $previous $relative)).Hash) { throw 'Retained application bytes changed.' }
+                    }
+                    $newFiles=@(Get-ChildItem -LiteralPath $content -File -Recurse)
+                    if (@(Get-ChildItem -LiteralPath $shared -File -Recurse).Count -ne $newFiles.Count) { throw 'Published tree file count changed.' }
+                    foreach ($file in $newFiles) {
+                        $relative=$file.FullName.Substring($content.Length+1)
+                        if ((Get-FileHash -LiteralPath $file.FullName).Hash -cne (Get-FileHash -LiteralPath (Join-Path $shared $relative)).Hash) { throw 'Published authenticated bytes changed.' }
+                    }
+                    foreach ($tree in @($shared,$previous)) {
+                        $hold=Join-Path ([IO.Path]::GetDirectoryName($tree)) ('.'+[IO.Path]::GetFileName($tree)+'.branespace-update-pending')
+                        if ([IO.File]::ReadAllText($hold) -cne $retained) { throw 'Published/retained startup reservation changed.' }
+                        $entry=StartChild (Join-Path $tree 'bin/BranespaceService.exe') ('lease "{0}"' -f $tree) $true 'publication-pending-start'
+                        if (-not $entry.Process.WaitForExit(10000) -or $entry.Process.ExitCode -ne 75) { throw 'Published/retained startup not blocked.' }
+                        $entry.Process.Dispose(); $entry.Closed=$true
+                    }
+                    Copy-Item -LiteralPath ($marker+'.files') -Destination (Join-Path $work 'retained-publication-journal.txt')
+                    Record 'authenticated-application-publication-retains-old-bytes-private-state-and-both-startup-holds'
+                }
                 # Explicit teardown of this data-free application fixture only.
                 Remove-Item -LiteralPath $marker -Force
                 Record 'authenticated-native-stop-retained-private-journal-and-reservation'
@@ -511,6 +542,8 @@ try {
     }
     foreach ($path in $materializations) {
         if ([IO.Directory]::Exists($path)) { Remove-Item -LiteralPath $path -Recurse -Force }
+        $hold=Join-Path ([IO.Path]::GetDirectoryName($path)) ('.'+[IO.Path]::GetFileName($path)+'.branespace-update-pending')
+        if ([IO.File]::Exists($hold)) { Remove-Item -LiteralPath $hold -Force }
     }
     if ([IO.Directory]::Exists($payload)) { Remove-Item -LiteralPath $payload -Recurse -Force }
     if ([IO.Directory]::Exists($shared)) { Remove-Item -LiteralPath $shared -Recurse -Force }

@@ -169,7 +169,7 @@ try:
 
                 attempt = paths.directory.parent.parent / "package-updates" / command["id"]
                 assert read_json(attempt / "state.json")["phase"] == (
-                    "stopped" if scenario == "stop" else "cancelled"
+                    "stopped" if scenario in {"stop", "publish"} else "cancelled"
                 )
                 assert read_json(attempt / "intent.json")["update_id"] == command["id"]
                 with (
@@ -178,7 +178,7 @@ try:
                     personal_storage_maintenance(home, require_existing=True),
                 ):
                     pass
-                if scenario == "stop":
+                if scenario in {"stop", "publish"}:
                     intent = read_json(attempt / "intent.json")
                     assert (
                         app.parent / ("." + app.name + ".branespace-update-pending")

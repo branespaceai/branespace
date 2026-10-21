@@ -13,10 +13,12 @@ static ULONGLONG fixture_clock(void) { return clock_now; }
 
 struct bw_consumer_snapshot { struct bw_consumer records[65]; size_t count; };
 struct bw_verified_candidate { int unused; };
+struct bw_candidate_publication { int unused; };
 struct bw_owner_preparation { int number, state; };
 struct branespace_windows_update_guard { int unused; };
 static struct bw_consumer_snapshot snapshot;
 static struct bw_verified_candidate candidate;
+static struct bw_candidate_publication publication;
 static struct bw_owner_preparation owners[2];
 static struct branespace_windows_update_guard guard;
 static const wchar_t app[] = L"C:\\Program Files\\BranespaceFixture";
@@ -24,7 +26,8 @@ static const char id[] = "b9e6149a-8324-4fab-aa59-037e3fe1a955";
 static const char body[] = "branespace.windows_package_reservation.v1\nb9e6149a-8324-4fab-aa59-037e3fe1a955\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
 static unsigned opens, prepares, stops, cancels, releases, reservations, claims, closes;
 static int bad_open, bad_prepare, bad_binding, bad_stop, bad_cancel, bad_reserve, bad_claim;
-static int stale, stale_on_stop, marker, guarded;
+static int stale, stale_on_stop, marker, guarded, bad_stage, bad_publish;
+static unsigned stages, publications, stage_releases;
 static DWORD prepare_delay, budgets[2];
 static const char *scenario;
 
@@ -36,7 +39,8 @@ static void reset(const char *name) {
     memset(&snapshot, 0, sizeof(snapshot)); memset(owners, 0, sizeof(owners));
     opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
     bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
-    stale = stale_on_stop = marker = guarded = 0; prepare_delay = 5;
+    stale = stale_on_stop = marker = guarded = bad_stage = bad_publish = 0; prepare_delay = 5;
+    stages = publications = stage_releases = 0;
     snapshot.count = 3;
     for (unsigned i = 0; i < 3; ++i) {
         struct bw_consumer *r = &snapshot.records[i];
@@ -59,6 +63,23 @@ int bw_consumers_current(const BwConsumerSnapshot *s) {
 int bw_candidate_current(BwVerifiedCandidate *c) {
     check(c == &candidate, "foreign candidate"); return !stale;
 }
+BwCandidatePublication *bw_publication_prepare(BwVerifiedCandidate *c, const wchar_t *application,
+    const void *intent, DWORD length, DWORD timeout) {
+    check(c == &candidate && !wcscmp(application, app) && length == sizeof(body)-1 &&
+        !memcmp(intent, body, length) && timeout && !prepares && !marker && !stages, "staging order/binding");
+    ++stages; return bad_stage ? NULL : &publication;
+}
+int bw_publication_place(BwCandidatePublication *p, BwVerifiedCandidate *c,
+    BranespaceWindowsUpdateGuard *held, const void *intent, DWORD length) {
+    check(p == &publication && c == &candidate && held == &guard && marker && guarded && claims == 1 &&
+        length == sizeof(body)-1 && !memcmp(intent, body, length) && !publications, "publication before custody/replay");
+    for (unsigned i = 0; i < opens; ++i) check(owners[i].state == 5, "publication before stopped owner");
+    ++publications; return !bad_publish;
+}
+void bw_publication_release(BwCandidatePublication *p) {
+    if (!p) return;
+    check(p == &publication && !stage_releases, "foreign/duplicate staged release"); ++stage_releases;
+}
 int bw_owner_preparation_intent(const BwConsumerSnapshot *s, BwVerifiedCandidate *c,
     const char *request_id, char output[192], DWORD *length) {
     check(s == &snapshot && c == &candidate && !strcmp(request_id, id), "wrong common binding");
@@ -75,7 +96,7 @@ BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *s,
     return bad_open == (int)n + 1 ? NULL : &owners[n];
 }
 int bw_owner_preparation_prepare(BwOwnerPreparation *o, DWORD timeout) {
-    check(opens == 2 && o->state == 1 && !marker && timeout && timeout <= 120000, "prepare before all inspections");
+    check(opens == 2 && stages == 1 && o->state == 1 && !marker && timeout && timeout <= 120000, "prepare before all inspections");
     budgets[prepares++] = timeout; o->state = 2;
     clock_now += prepare_delay < timeout ? prepare_delay : timeout;
     if (bad_prepare == o->number || prepare_delay >= timeout) return 0;
@@ -144,6 +165,22 @@ int main(void) {
     stale = 1; check(!bw_owner_group_ready(g), "stale custody stayed ready");
     bw_owner_group_release(g); check(marker && claims == 1 && closes == 1 && releases == 2, "close lost hold");
     puts("all-account-preparation-precedes-stop-and-image-claim");
+
+    reset("publication-order"); g = opened();
+    check(!bw_owner_group_publish(g) && !publications && bw_owner_group_prepare(g) &&
+        !bw_owner_group_publish(g) && bw_owner_group_stop(g) && bw_owner_group_publish(g), "publication lifecycle");
+    check(!bw_owner_group_publish(g) && !bw_owner_group_ready(g) && !bw_owner_group_stop(g) &&
+        !bw_owner_group_cancel(g), "published operation reopened");
+    bw_owner_group_release(g); check(marker && stage_releases == 1, "published release lost pending hold");
+    reset("publication-uncertain"); g = prepared(); check(bw_owner_group_stop(g), "stop failed");
+    bad_publish = 1;
+    check(!bw_owner_group_publish(g) && !bw_owner_group_publish(g) && publications == 1, "publication failure retried");
+    retained(g);
+    reset("staging-failed"); bad_stage = 1; g = opened();
+    check(!bw_owner_group_prepare(g) && !prepares && !bw_owner_group_stop(g) && !reservations &&
+        bw_owner_group_cancel(g), "staging failure disrupted private instances");
+    bw_owner_group_release(g);
+    puts("staging-before-stop-and-one-shot-publication-under-all-account-custody");
 
     reset("empty-inventory"); snapshot.count = 0; g = prepared();
     check(!opens && bw_owner_group_stop(g) && bw_owner_group_ready(g), "empty installation cannot acquire custody");

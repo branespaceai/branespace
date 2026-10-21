@@ -27,7 +27,10 @@ void bw_owner_preparation_release(BwOwnerPreparation *owner);
  * only after all accounts confirm and both native image gates are claimed.
  * Channel waits during open/prepare/stop share two minutes; synchronous native
  * calls, including COM, are not preemptible.
- * No API replaces bytes, admits storage, restarts or clears the pending record.
+ * Prepare materializes a second inert candidate before stopping instances;
+ * Publish moves the held new files into place and retains the old tree. Failure
+ * retains both pending holds and its rename journal for explicit repair.
+ * No API admits storage, restarts or clears the pending record.
  * Cancellation is possible only before the reservation attempt. Release never
  * reports completion or removes an unconfirmed participant task. */
 typedef struct bw_owner_group BwOwnerGroup;
@@ -35,6 +38,7 @@ BwOwnerGroup *bw_owner_group_open(const BwConsumerSnapshot *snapshot,
     BwVerifiedCandidate *candidate, const char *update_id);
 int bw_owner_group_prepare(BwOwnerGroup *group);
 int bw_owner_group_stop(BwOwnerGroup *group);
+int bw_owner_group_publish(BwOwnerGroup *group);
 int bw_owner_group_cancel(BwOwnerGroup *group);
 int bw_owner_group_ready(BwOwnerGroup *group);
 void bw_owner_group_release(BwOwnerGroup *group);

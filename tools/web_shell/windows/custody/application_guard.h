@@ -27,4 +27,15 @@ int branespace_windows_update_guard(const wchar_t *application,
     const void *intent, DWORD length, enum branespace_windows_guard_mode mode, BranespaceWindowsUpdateGuard **guard);
 int branespace_windows_update_guard_claim(BranespaceWindowsUpdateGuard *guard);
 int branespace_windows_update_guard_close(BranespaceWindowsUpdateGuard *guard);
+/* Fresh, inert publication staging uses a separate pending record. Materialized
+ * admission consumes the caller's root handle on success or partial acquisition;
+ * the caller closes a handle left valid on failure. Publish is one-shot, requires
+ * claimed stopped custody, journals exact-object renames without overwrite and
+ * retains both trees. It clears no hold and proves no private storage completion. */
+int branespace_windows_update_stage(const wchar_t *application, const void *intent,
+    DWORD length, BranespaceWindowsUpdateGuard **guard);
+const wchar_t *branespace_windows_update_stage_path(BranespaceWindowsUpdateGuard *guard);
+int branespace_windows_update_stage_materialized(BranespaceWindowsUpdateGuard *guard, HANDLE *directory);
+int branespace_windows_update_guard_publish(BranespaceWindowsUpdateGuard *installed,
+    BranespaceWindowsUpdateGuard *staged);
 #endif

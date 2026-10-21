@@ -8,10 +8,11 @@
 #error All-account update coordination belongs only to the native installer.
 #endif
 
-enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, CANCELLING, CANCELLED };
+enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, CANCELLING, CANCELLED };
 struct bw_owner_group {
     const BwConsumerSnapshot *inventory;
     BwVerifiedCandidate *candidate;
+    BwCandidatePublication *publication;
     BwOwnerPreparation **owners;
     BranespaceWindowsUpdateGuard *guard;
     size_t count;
@@ -39,6 +40,7 @@ void bw_owner_group_release(BwOwnerGroup *g) {
     for (size_t i = 0; i < g->count; ++i) bw_owner_preparation_release(g->owners[i]);
     if (g->owners) HeapFree(GetProcessHeap(), 0, g->owners);
     if (g->guard) branespace_windows_update_guard_close(g->guard);
+    bw_publication_release(g->publication);
     HeapFree(GetProcessHeap(), 0, g);
 }
 
@@ -82,6 +84,9 @@ failed:
 int bw_owner_group_prepare(BwOwnerGroup *g) {
     if (!g || g->phase != INSPECTED || !remaining(g->until) || !current(g)) return 0;
     g->phase = PREPARING; /* One attempt; uncertainty cannot repeat preparation. */
+    g->publication = bw_publication_prepare(g->candidate, bw_consumers_application(g->inventory),
+        g->intent, g->intent_size, remaining(g->until));
+    if (!g->publication || !current(g)) return 0;
     for (size_t i = 0; i < g->count; ++i) {
         char intent[192]; DWORD size = 0;
         if (!bw_owner_preparation_prepare(g->owners[i], remaining(g->until)) ||
@@ -131,4 +136,13 @@ int bw_owner_group_stop(BwOwnerGroup *g) {
 
 int bw_owner_group_ready(BwOwnerGroup *g) {
     return g && g->phase == HELD && current(g);
+}
+
+int bw_owner_group_publish(BwOwnerGroup *g) {
+    if (!g || g->phase != HELD || !current(g)) return 0;
+    g->phase = PUBLISHING;
+    if (!bw_publication_place(g->publication, g->candidate, g->guard, g->intent, g->intent_size) ||
+        !current(g)) return 0;
+    g->phase = PUBLISHED;
+    return 1;
 }

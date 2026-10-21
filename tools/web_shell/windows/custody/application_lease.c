@@ -130,7 +130,11 @@ int branespace_windows_application_environment(HANDLE lease) {
 
 struct branespace_windows_update_guard {
     struct bw_namespace space;
-    HANDLE images[2], record;
+    HANDLE images[2], record, journal;
+    BranespaceWindowsUpdateGuard *retained;
+    BY_HANDLE_FILE_INFORMATION root;
+    enum branespace_windows_guard_mode mode;
+    int claimed, materialized, publishing;
     BYTE intent[4096];
     DWORD length;
     LONG claimable;
@@ -138,6 +142,10 @@ struct branespace_windows_update_guard {
 
 static int guard_close_handles(BranespaceWindowsUpdateGuard *guard) {
     int result = 1;
+    if (guard->retained && branespace_windows_update_guard_close(guard->retained) != BRANESPACE_GUARD_OK) result = 0;
+    guard->retained = NULL;
+    if (guard->journal && guard->journal != INVALID_HANDLE_VALUE && !CloseHandle(guard->journal)) result = 0;
+    guard->journal = NULL;
     if (guard->record && guard->record != INVALID_HANDLE_VALUE && !CloseHandle(guard->record)) result = 0;
     guard->record = NULL;
     for (size_t i = 0; i < 2; ++i) {
@@ -233,6 +241,7 @@ int branespace_windows_update_guard_claim(BranespaceWindowsUpdateGuard *guard) {
     if (!guard_record(guard->record, &identities, guard->intent, guard->length) ||
         !FlushFileBuffers(guard->record) || !CloseHandle(guard->space.app)) goto done;
     guard->space.app = INVALID_HANDLE_VALUE;
+    guard->claimed = 1;
     result = BRANESPACE_GUARD_OK;
 done:
     bw_free_principals(&identities);
@@ -298,9 +307,12 @@ int branespace_windows_update_guard(const wchar_t *application,
     phase = 6;
     if (!guard_record(guard->record, &identities, captured, length) ||
         !FlushFileBuffers(guard->record)) goto done;
+    memcpy(guard->intent, captured, length);
+    guard->length = length;
+    guard->mode = mode;
+    if (guard->space.app != INVALID_HANDLE_VALUE &&
+        !GetFileInformationByHandle(guard->space.app, &guard->root)) goto done;
     if (reserve) {
-        memcpy(guard->intent, captured, length);
-        guard->length = length;
         guard->claimable = 1;
     } else if (guard->space.app != INVALID_HANDLE_VALUE) {
         if (!CloseHandle(guard->space.app)) goto done;
@@ -318,6 +330,217 @@ done:
     if (descriptor) LocalFree(descriptor);
     bw_free_principals(&identities);
     if (guard) branespace_windows_update_guard_close(guard);
+    return result;
+}
+
+/* Fresh publication trees have their own pending record before materialization,
+ * so ordinary launch never treats an inert staging tree as an installed app. */
+static int publication_identity(const void *raw, DWORD length, char id[37]) {
+    const char prefix[] = "branespace.windows_package_reservation.v1\n";
+    const char *body = raw;
+    size_t start = sizeof(prefix)-1;
+    if (!body || length != start + 36 + 1 + 64 + 1 || memcmp(body, prefix, start) ||
+        body[start+36] != '\n' || body[length-1] != '\n') return 0;
+    for (unsigned i = 0; i < 36; ++i) {
+        char c = body[start+i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) { if (c != '-') return 0; }
+        else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+    }
+    for (unsigned i = 0; i < 64; ++i) {
+        char c = body[start+37+i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+    }
+    memcpy(id, body+start, 36); id[36] = '\0';
+    return 1;
+}
+
+static int publication_path(const wchar_t *application, const char *id,
+    const wchar_t *role, wchar_t path[PATH_CAPACITY]) {
+    wchar_t wide_id[37];
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, id, -1, wide_id, 37) == 37 &&
+        SUCCEEDED(StringCchPrintfW(path, PATH_CAPACITY, L"%s.branespace-%s.%s", application, role, wide_id));
+}
+
+int branespace_windows_update_stage(const wchar_t *application, const void *intent,
+    DWORD length, BranespaceWindowsUpdateGuard **output) {
+    wchar_t path[PATH_CAPACITY], normal[PATH_CAPACITY]; char id[37];
+    if (!output) return BRANESPACE_GUARD_INVALID;
+    *output = NULL;
+    if (!publication_identity(intent, length, id) || !bw_normal_path(application, normal) ||
+        !publication_path(normal, id, L"next", path)) return BRANESPACE_GUARD_INVALID;
+    return branespace_windows_update_guard(path, intent, length, BRANESPACE_GUARD_INITIAL, output);
+}
+
+const wchar_t *branespace_windows_update_stage_path(BranespaceWindowsUpdateGuard *g) {
+    return g && g->mode == BRANESPACE_GUARD_INITIAL && !g->materialized ? g->space.application : NULL;
+}
+
+static int same_object(const BY_HANDLE_FILE_INFORMATION *a, const BY_HANDLE_FILE_INFORMATION *b) {
+    return a->dwVolumeSerialNumber == b->dwVolumeSerialNumber &&
+        a->nFileIndexHigh == b->nFileIndexHigh && a->nFileIndexLow == b->nFileIndexLow;
+}
+
+int branespace_windows_update_stage_materialized(BranespaceWindowsUpdateGuard *g, HANDLE *directory) {
+    struct bw_principals p = {0}; wchar_t actual[PATH_CAPACITY];
+    int result = BRANESPACE_GUARD_INVALID;
+    if (!g || g->mode != BRANESPACE_GUARD_INITIAL || g->materialized ||
+        !directory || *directory == INVALID_HANDLE_VALUE || g->space.app != INVALID_HANDLE_VALUE) return result;
+    g->materialized = -1; /* A failed admission is never retried into these bytes. */
+    if (!bw_principals(&p)) goto done;
+    if (!guard_record(g->record, &p, g->intent, g->length) || !bw_facts(*directory, 1) ||
+        bw_access_profile(*directory, &p, 2, 1) != 2 || !bw_canonical(*directory, actual) ||
+        wcscmp(actual, g->space.application) || !GetFileInformationByHandle(*directory, &g->root)) goto done;
+    g->space.app = *directory; *directory = INVALID_HANDLE_VALUE;
+    result = guard_images(g, &p, g->space.app, 0);
+    if (result == BRANESPACE_GUARD_OK) g->materialized = 1;
+done:
+    bw_free_principals(&p);
+    return result;
+}
+
+static int publication_write(HANDLE journal, const void *bytes, DWORD length) {
+    DWORD written = 0;
+    return WriteFile(journal, bytes, length, &written, NULL) && written == length && FlushFileBuffers(journal);
+}
+
+static int publication_step(HANDLE journal, const char *phase) {
+    return publication_write(journal, phase, (DWORD)strlen(phase));
+}
+
+static int publication_fact(HANDLE journal, HANDLE object, unsigned number) {
+    BY_HANDLE_FILE_INFORMATION fact; char raw[192];
+    if (!GetFileInformationByHandle(object, &fact) || FAILED(StringCchPrintfA(raw, sizeof(raw),
+        "%u %lu %lu %lu %lu %lu %lu %lu\n", number, (unsigned long)fact.dwVolumeSerialNumber,
+        (unsigned long)fact.nFileIndexHigh, (unsigned long)fact.nFileIndexLow,
+        (unsigned long)fact.nFileSizeHigh, (unsigned long)fact.nFileSizeLow,
+        (unsigned long)fact.ftLastWriteTime.dwHighDateTime, (unsigned long)fact.ftLastWriteTime.dwLowDateTime))) return 0;
+    return publication_step(journal, raw);
+}
+
+static HANDLE publication_directory(BranespaceWindowsUpdateGuard *g, const struct bw_principals *p) {
+    wchar_t native[PATH_CAPACITY];
+    if (FAILED(StringCchPrintfW(native, PATH_CAPACITY, L"\\\\?\\%s", g->space.application))) return INVALID_HANDLE_VALUE;
+    HANDLE handle = CreateFileW(native, DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    BY_HANDLE_FILE_INFORMATION fact;
+    if (handle != INVALID_HANDLE_VALUE && (!bw_facts(handle, 1) ||
+        bw_access_profile(handle, p, 2, 1) != 2 || !GetFileInformationByHandle(handle, &fact) ||
+        !same_object(&fact, &g->root))) {
+        CloseHandle(handle); handle = INVALID_HANDLE_VALUE;
+    }
+    return handle;
+}
+
+static int publication_rename(HANDLE object, const wchar_t *target) {
+    size_t bytes = wcslen(target) * sizeof(wchar_t), size = sizeof(FILE_RENAME_INFO) + bytes;
+    FILE_RENAME_INFO *rename = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+    if (!rename) return 0;
+    rename->ReplaceIfExists = FALSE;
+    rename->FileNameLength = (DWORD)bytes;
+    memcpy(rename->FileName, target, bytes);
+    int result = SetFileInformationByHandle(object, FileRenameInfo, rename, (DWORD)size) != 0;
+    HeapFree(GetProcessHeap(), 0, rename);
+    wchar_t actual[PATH_CAPACITY];
+    return result && bw_canonical(object, actual) && !wcscmp(actual, target);
+}
+
+static int publication_images(BranespaceWindowsUpdateGuard *g, HANDLE journal,
+    const wchar_t *directory, const wchar_t *prefix, const char *phase) {
+    const wchar_t *names[] = {L"Branespace.exe", L"BranespaceService.exe"};
+    wchar_t path[PATH_CAPACITY];
+    for (unsigned i = 0; i < 2; ++i) {
+        char step[96];
+        if (FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s\\%s%s", directory, prefix, names[i])) ||
+            FAILED(StringCchPrintfA(step, sizeof(step), "%s-%u\n", phase, i)) ||
+            !publication_step(journal, step) || !publication_rename(g->images[i], path)) return 0;
+    }
+    return 1;
+}
+
+/* Move exact held objects, never overwrite a destination, and never clear the
+ * startup reservation. The journal describes attempted phases, not automatic
+ * retry authority. Loss or partial failure requires explicit reconciliation. */
+int branespace_windows_update_guard_publish(BranespaceWindowsUpdateGuard *old,
+    BranespaceWindowsUpdateGuard *next) {
+    struct bw_principals p = {0}; PSECURITY_DESCRIPTOR descriptor = NULL;
+    HANDLE previous_body = INVALID_HANDLE_VALUE, next_body = INVALID_HANDLE_VALUE, work = INVALID_HANDLE_VALUE;
+    wchar_t retained[PATH_CAPACITY], workspace[PATH_CAPACITY], path[PATH_CAPACITY];
+    char id[37]; int result = BRANESPACE_GUARD_INVALID;
+    if (!old || !next || old == next || old->mode != BRANESPACE_GUARD_RESERVE || !old->claimed ||
+        old->publishing || next->mode != BRANESPACE_GUARD_INITIAL || next->materialized != 1 ||
+        old->length != next->length || memcmp(old->intent, next->intent, old->length) ||
+        !publication_identity(old->intent, old->length, id) ||
+        !publication_path(old->space.application, id, L"next", path) || wcscmp(path, next->space.application)) return result;
+    old->publishing = 1;
+    if (!bw_principals(&p)) goto done;
+    result = BRANESPACE_GUARD_REVIEW;
+    if (!guard_record(old->record, &p, old->intent, old->length) ||
+        !guard_record(next->record, &p, next->intent, next->length) ||
+        !publication_path(old->space.application, id, L"previous", retained) ||
+        !publication_path(old->space.application, id, L"exchange", workspace)) goto done;
+    if (GetFileAttributesW(retained) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND ||
+        GetFileAttributesW(workspace) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
+    /* Entry-image write gates continue to prevent directory relocation while
+     * this final reader is released and exact DELETE handles are acquired. */
+    if (!CloseHandle(next->space.app)) goto done;
+    next->space.app = INVALID_HANDLE_VALUE;
+    previous_body = publication_directory(old, &p); next_body = publication_directory(next, &p);
+    if (previous_body == INVALID_HANDLE_VALUE || next_body == INVALID_HANDLE_VALUE ||
+        old->root.dwVolumeSerialNumber != next->root.dwVolumeSerialNumber ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;BU)", SDDL_REVISION_1, &descriptor, NULL) ||
+        FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s.files", old->space.marker))) goto done;
+    SECURITY_ATTRIBUTES security = {sizeof(security), descriptor, FALSE};
+    old->journal = guard_open(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, CREATE_NEW, &security);
+    if (old->journal == INVALID_HANDLE_VALUE || !bw_facts(old->journal, 0) ||
+        bw_access_profile(old->journal, &p, 2, 0) != 2 ||
+        !publication_step(old->journal, "branespace.windows_application_publication.v1\n") ||
+        !publication_write(old->journal, old->intent, old->length) ||
+        !publication_fact(old->journal, previous_body, 0) || !publication_fact(old->journal, next_body, 1)) goto done;
+    for (unsigned i = 0; i < 2; ++i)
+        if (!publication_fact(old->journal, old->images[i], 2+i) ||
+            !publication_fact(old->journal, next->images[i], 4+i)) goto done;
+    /* The retained old tree must remain blocked after our image handles close. */
+    if (!publication_step(old->journal, "reserve-retained-tree\n") ||
+        branespace_windows_update_guard(retained, old->intent, old->length,
+            BRANESPACE_GUARD_INITIAL, &old->retained) != BRANESPACE_GUARD_OK) goto done;
+    LocalFree(descriptor); descriptor = NULL;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)", SDDL_REVISION_1, &descriptor, NULL)) goto done;
+    security.lpSecurityDescriptor = descriptor;
+    if (!publication_step(old->journal, "workspace\n") || !CreateDirectoryW(workspace, &security) ||
+        (work = bw_open_path(workspace, 1)) == INVALID_HANDLE_VALUE || bw_access_profile(work, &p, 4, 1) != 4) goto done;
+    if (!publication_images(old, old->journal, workspace, L"old-", "retain-old-entry") ||
+        !publication_images(next, old->journal, workspace, L"new-", "retain-new-entry") ||
+        !publication_step(old->journal, "retain-old-tree\n") || !publication_rename(previous_body, retained) ||
+        !publication_step(old->journal, "place-new-tree\n") || !publication_rename(next_body, old->space.application) ||
+        FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s\\bin", retained)) ||
+        !publication_images(old, old->journal, path, L"", "place-old-entry") ||
+        FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s\\bin", old->space.application)) ||
+        !publication_images(next, old->journal, path, L"", "place-new-entry")) goto done;
+    /* Release only the new image write gates so the ordinary account can verify
+     * its new selection. The installed pending marker still blocks startup. */
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!CloseHandle(next->images[i])) goto done;
+        next->images[i] = INVALID_HANDLE_VALUE;
+    }
+    if (!CloseHandle(next_body)) goto done;
+    next_body = INVALID_HANDLE_VALUE;
+    old->space.app = bw_open_path(old->space.application, 1);
+    BY_HANDLE_FILE_INFORMATION published;
+    if (old->space.app == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(old->space.app, &published) ||
+        !same_object(&published, &next->root) || bw_access_profile(old->space.app, &p, 2, 1) != 2 ||
+        !guard_record(old->record, &p, old->intent, old->length) ||
+        !publication_step(old->journal, "files-published\n")) goto done;
+    old->publishing = 2;
+    result = BRANESPACE_GUARD_OK;
+done:
+    if (previous_body != INVALID_HANDLE_VALUE) CloseHandle(previous_body);
+    if (next_body != INVALID_HANDLE_VALUE) CloseHandle(next_body);
+    if (work != INVALID_HANDLE_VALUE) CloseHandle(work);
+    if (descriptor) LocalFree(descriptor);
+    bw_free_principals(&p);
     return result;
 }
 #endif
