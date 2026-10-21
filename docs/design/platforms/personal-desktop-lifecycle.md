@@ -17783,3 +17783,45 @@ completion/repair and the complete PowerShell/Chocolatey rehearsal remain to be
 connected. This entry rejects those later phases. No exhaustive product suite,
 release repin, final artifact, compatibility lock, canonical qualification or
 public publication ran; the high-level goal remains active.
+
+
+### Windows storage admission during update handoff — R&D, 2026-10-21
+
+Source `e0356aff20ff42b47030ccc75af19463d99b090f` adds an admission gate
+before Windows runtime/maintenance lock acquisition. A prepared running-instance
+update reserves that gate, then acquires its own exclusive storage lock after
+the old process releases its lock. Windows locks remain process-owned; this is
+not an inherited-lock transfer. Cancellation releases the reservation before
+reopening Core intake. A failed claim cannot replay and retains admission until
+its owning scope closes. Storage selection and database routines stay behind
+the existing provider interfaces.
+
+The 48 focused local tests passed in 15.242 seconds:
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_tasks.test_storage_transfer.WindowsStorageTransferLogicTests tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation tests.unit.app.development.test_storage_runtime_admission.RuntimeStorageAdmissionTests
+```
+
+The focused Windows 2025 run
+[`39654048979`](https://github.com/branespaceai/branespace/actions/runs/39654048979)
+passed at that exact source. Job `119409521333` ran from 18:35:14 to 18:40:36 UTC.
+Three separate-process tests passed under the disposable ordinary account in
+5.675 seconds: no runtime/maintenance admission gap, failed-claim retention and
+cancellation, and missing-gate/wrong-home refusal. They open no database. The
+existing authenticated preparation/cancellation and installer-disconnect checks
+also passed. The successful log is
+`/private/tmp/brane-windows-admission-job-119409521333-success.log`.
+
+Ruff, formatting and diff checks passed. The architecture guard passed with
+7,354 source files, 1,357 Git-owned directories, 949 legacy Python packages and
+the existing 478 warnings. Review confirmed gate acquisition precedes every
+Windows runtime/maintenance entry, token lifetime remains tied to its retained
+lock, and cancellation releases reservations before resuming intake. No new
+architecture decision or structural exclusion was introduced.
+
+This proves storage-lock handoff mechanics, not an updated running application.
+The production update entry still supports only preparation/cancellation.
+Supervisor retirement, listener/startup custody, all-owner coordination,
+protected replacement, storage admission and restart/completion/repair remain
+to be connected and rehearsed. No exhaustive suite, dependent repin, release
+artifact, compatibility lock, canonical qualification or public publication ran.
