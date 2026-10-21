@@ -308,7 +308,20 @@ try {
         "from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import native_candidate_substitutions`nnative_candidate_substitutions()`n",$utf8)
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = Join-Path $payload 'application.zip'
-    [IO.Compression.ZipFile]::CreateFromDirectory($content,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
+    # .NET Framework CreateFromDirectory emits Windows separators. Use the
+    # canonical package format also exercised by extract_probe.ps1.
+    $output=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $archive=[IO.Compression.ZipArchive]::new($output,[IO.Compression.ZipArchiveMode]::Create,$true)
+    try {
+        foreach ($file in Get-ChildItem -LiteralPath $content -File -Recurse) {
+            $name=$file.FullName.Substring($content.Length+1).Replace('\','/')
+            if ($name.Contains('\') -or $name.StartsWith('/')) { throw 'Noncanonical fixture archive name.' }
+            $entry=$archive.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
+            $destination=$entry.Open(); $source=[IO.File]::OpenRead($file.FullName)
+            try { $source.CopyTo($destination,65536) } finally { $source.Dispose(); $destination.Dispose() }
+        }
+    } finally { $archive.Dispose(); $output.Dispose() }
+    Write-Host 'preflight-fixture-canonical-archive-written'
     $installer = Join-Path $payload 'BranespaceInstaller.exe'
     Copy-Item -LiteralPath $probe -Destination $installer
     $doc = [ordered]@{schema='branespace.windows_download.v1';version='0.1.0';architecture='x86_64'
