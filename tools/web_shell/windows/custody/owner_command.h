@@ -1,6 +1,12 @@
 #ifndef BRANESPACE_WINDOWS_OWNER_COMMAND_H
 #define BRANESPACE_WINDOWS_OWNER_COMMAND_H
 #include <windows.h>
+#include "consumer_registry.h"
+
+#define BW_OWNER_INSPECTION_SCHEMA "branespace.package_owner_inspect.v1\n"
+#define BW_OWNER_INSPECTION_RECORDS 1024U
+#define BW_OWNER_INSPECTION_LIMIT (BW_OWNER_INSPECTION_RECORDS * BW_CONSUMER_RECORD_LIMIT + 8192UL)
+
 /* Read-only private inventory inspection. Caller paths never select a command,
  * user home or interpreter; the native launcher supplies its own application. */
 int bw_owner_inspection_command(const wchar_t *application, int argc, wchar_t **argv);

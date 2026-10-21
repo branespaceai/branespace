@@ -33,6 +33,8 @@ int bw_consumer_initialize(const wchar_t *application);
 int bw_consumers_freeze(const wchar_t *application, int resume, BwConsumerSnapshot **snapshot);
 const struct bw_consumer *bw_consumers_records(const BwConsumerSnapshot *snapshot, size_t *count);
 const char *bw_consumers_digest(const BwConsumerSnapshot *snapshot);
+/* Borrowed canonical application from this exact held inventory. */
+const wchar_t *bw_consumers_application(const BwConsumerSnapshot *snapshot);
 int bw_consumers_current(const BwConsumerSnapshot *snapshot);
 #endif
 void bw_consumers_release(BwConsumerSnapshot *snapshot);

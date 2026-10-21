@@ -17,9 +17,9 @@
 #include <string.h>
 #include <strsafe.h>
 
-#define INSPECT_LIMIT (1024UL * BW_CONSUMER_RECORD_LIMIT + 8192UL)
+#define INSPECT_LIMIT BW_OWNER_INSPECTION_LIMIT
 #define INSPECT_TIMEOUT 120000UL
-static const char header[] = "branespace.package_owner_inspect.v1\n";
+static const char header[] = BW_OWNER_INSPECTION_SCHEMA;
 
 /* Only canonical, active records for this exact process owner reach Python. */
 static int request_ok(const char *raw, size_t length, const struct bw_principals *p) {
@@ -38,7 +38,7 @@ static int request_ok(const char *raw, size_t length, const struct bw_principals
         struct bw_consumer record = {0};
         if (offset - start >= BW_CONSUMER_RECORD_LIMIT ||
             !bw_consumer_decode(raw + start, offset - start, &record) ||
-            strcmp(record.sid, sid) || strcmp(record.state, "active") || ++count > 1024) goto done;
+            strcmp(record.sid, sid) || strcmp(record.state, "active") || ++count > BW_OWNER_INSPECTION_RECORDS) goto done;
     }
     ok = count != 0;
 done:

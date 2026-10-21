@@ -178,12 +178,17 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /wd4996 /DUNICODE /D_UNICODE /I"{0}" /I"{1}" "{1}\Branespace.c" "{0}\consumer_command.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\application_lease.c" "{0}\application_files.c" "{0}\owner_channel.c" "{0}\owner_command.c" advapi32.lib shell32.lib user32.lib bcrypt.lib /Fe:"{2}\Branespace.exe" /Fo:"{2}\\" /link /SUBSYSTEM:WINDOWS' -f $custody,$launchers,$work),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
+        'if errorlevel 1 exit /b %errorlevel%',
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_inspection.c" "{0}\consumer_record.c" "{1}\owner_inspection_contract.c" advapi32.lib bcrypt.lib /Fe:"{2}\OwnerInspectionContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'exit /b %errorlevel%'
     ) -join "`r`n"
     [IO.File]::WriteAllText($build,$commands,[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) { throw 'Native inspection compilation failed.' }
+    & (Join-Path $work 'OwnerInspectionContract.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Native coordinator contract regression failed.' }
+    Record 'native-inspection-coordinator-contracts'
     $bin = Join-Path $shared 'bin'
     $runtime = Join-Path $shared 'runtime'
     $null = New-Item -ItemType Directory -Path $bin,$runtime
@@ -219,6 +224,19 @@ try {
     Record 'ordinary-owner-published-real-private-selection-and-task'
     ProbeInteractiveInspection
     ProbeLaunchControls
+    foreach ($scenario in @('valid','changed')) {
+        $id = [guid]::NewGuid().ToString()
+        $server = StartChild $probe ('coordinate "{0}" {1} {2} {3}' -f $shared,$account.Sid.Value,$id,$scenario) $false ('coordinator-'+$scenario)
+        Line $server 'ready'
+        # This hosted account has no desktop login. The separate credentialed
+        # fixture launches the same real ordinary native peer; this tests full
+        # coordination, not password-free interactive-token launch evidence.
+        Send $client @{operation='inspect';scenario=$scenario;id=$id}
+        Line $client 'checked' 45000
+        Line $server $(if ($scenario -ceq 'valid') {'inspection-result=1'} else {'inspection-result=-1'})
+        Finished $server
+        Record ('native-installer-coordinator-'+$scenario)
+    }
     foreach ($scenario in @('valid','changed','malformed','oversized-output')) {
         if ($scenario -ceq 'oversized-output') {
             Copy-Item -LiteralPath (Join-Path $runtime 'python.exe') -Destination (Join-Path $work 'retained-python.exe')

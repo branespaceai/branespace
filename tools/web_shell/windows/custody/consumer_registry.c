@@ -445,6 +445,9 @@ const struct bw_consumer *bw_consumers_records(const BwConsumerSnapshot *s, size
     *count = s->count; return s->records;
 }
 const char *bw_consumers_digest(const BwConsumerSnapshot *s) { return s ? s->sha256 : NULL; }
+const wchar_t *bw_consumers_application(const BwConsumerSnapshot *s) {
+    return s && s->locked && s->records ? s->space.application : NULL;
+}
 int bw_consumers_current(const BwConsumerSnapshot *s) {
     if (!s || !s->locked || !s->records) return 0;
     BwConsumerSnapshot check = *s;

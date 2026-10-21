@@ -8,6 +8,7 @@
 #include "owner_channel.h"
 #include "consumer_registry.h"
 #include "owner_launch.h"
+#include "owner_inspection.h"
 
 static int digest(const char *body, size_t length, char output[67]) {
     BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
@@ -91,6 +92,23 @@ done:
     return code;
 }
 
+/* The real installer coordinator: the fixture controls only the peer's
+ * private registration and whether its requested reply should be accepted. */
+static int coordinated(const wchar_t *app, const wchar_t *owner, const wchar_t *id,
+                       const wchar_t *scenario) {
+    BwConsumerSnapshot *snapshot = NULL;
+    char sid[184], request_id[37];
+    if (wcscmp(scenario,L"valid") && wcscmp(scenario,L"changed")) return 2;
+    if (!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,owner,-1,sid,sizeof(sid),NULL,NULL) ||
+        !WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,id,-1,request_id,sizeof(request_id),NULL,NULL) ||
+        bw_consumers_freeze(app,0,&snapshot) != BW_CONSUMERS_OK) return 3;
+    puts("ready");fflush(stdout);
+    int result = bw_inspect_registered_owner(snapshot,sid,request_id);
+    printf("inspection-result=%d\n", result);
+    bw_consumers_release(snapshot);
+    return result == (!wcscmp(scenario,L"valid") ? BW_CONSUMERS_OK : BW_CONSUMERS_UNAVAILABLE) ? 0 : 4;
+}
+
 int wmain(int argc,wchar_t **argv) {
     /* This PE also stands in for a child that refuses to read its request and
      * emits untrusted output. The parent must close its job/writer and redact it. */
@@ -99,6 +117,7 @@ int wmain(int argc,wchar_t **argv) {
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),raw,sizeof(raw),&count,NULL);
         Sleep(10000); return 99;
     }
+    if (argc==6 && !wcscmp(argv[1],L"coordinate")) return coordinated(argv[2],argv[3],argv[4],argv[5]);
     if (argc==5 && !wcscmp(argv[1],L"launch-native")) return launch_native(argv[2],argv[3],argv[4]);
     if (argc==6 && !wcscmp(argv[1],L"launch-control")) return launch_control(argv[2],argv[3],argv[4],argv[5]);
     if (argc==3 && !wcscmp(argv[1],L"initialize")) return bw_consumer_initialize(argv[2])==1?0:1;
