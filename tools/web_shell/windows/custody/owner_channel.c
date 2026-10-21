@@ -13,7 +13,10 @@
 #include <string.h>
 #include <strsafe.h>
 
-#define OWNER_ACCESS (READ_CONTROL | SYNCHRONIZE | FILE_READ_DATA | FILE_WRITE_DATA)
+/* Win32 CreateFile also requires FILE_READ_ATTRIBUTES when opening this pipe.
+ * The native access-mask probe demonstrates that data/control rights alone fail.
+ * Attributes are read-only; never grant FILE_CREATE_PIPE_INSTANCE or WRITE_DAC. */
+#define OWNER_ACCESS (READ_CONTROL | SYNCHRONIZE | FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES)
 #define CHANNEL_CAPACITY 384
 
 #ifdef BRANESPACE_OWNER_CHANNEL_TRACE

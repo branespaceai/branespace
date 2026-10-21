@@ -167,7 +167,9 @@ static int access_client(const char *sid, const char *id, const char *mask) {
     if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
     printf("access-mask=%s open-result=%lu\n", mask, error);
     fflush(stdout);
-    return 0;
+    DWORD expected = !strcmp(mask, "120083") || !strcmp(mask, "120183") ||
+        !strcmp(mask, "1f01ff") ? ERROR_SUCCESS : ERROR_ACCESS_DENIED;
+    return error == expected ? 0 : 48;
 }
 
 int main(int argc, char **argv) {
