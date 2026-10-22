@@ -5,6 +5,14 @@ import re
 from collections.abc import Mapping
 from contextlib import closing
 
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+
+def identifier(value):
+    if type(value) is not str or re.fullmatch(r"[a-z][a-z0-9_]{0,127}", value) is None:
+        raise CoreStorageUnavailable("SQL Server recovery identifier is invalid.")
+    return "[" + value + "]"
+
 
 def _bind(statement, parameters):
     if parameters is None:

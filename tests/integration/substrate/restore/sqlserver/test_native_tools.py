@@ -659,3 +659,232 @@ class SQLServerDatabaseBackupFeasibilityTests(unittest.TestCase):
             ),
             flush=True,
         )
+
+    def test_native_media_crosses_only_the_explicit_shared_directory(self):
+        import hashlib
+        import stat
+        import subprocess
+        from contextlib import ExitStack, closing
+        from uuid import uuid4
+
+        from branespace.data_layer.sqlserver.database.catalog import identifier
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.locks import admit_core_write, session_lock
+        from branespace.data_layer.sqlserver.runtime.privileges import (
+            _require_operator,
+            recovery_database,
+        )
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+        from tests.support.substrate.sqlserver import initialize_fixture
+
+        stage = Path(os.environ["BRANESPACE_TEST_SQLSERVER_FIXTURE"])
+        ready = json.loads((stage / "ready.json").read_text())
+        if not {"client_media_root", "server_media_root"} <= ready.keys():
+            self.skipTest("requires explicitly shared disposable backup media")
+        native = initialize_fixture(self, initialize=False)
+        workspace = recovery_database(native.owner.database)
+        source_name, workspace_name = map(identifier, (native.owner.database, workspace))
+
+        def command(connection, statement, *parameters):
+            with closing(connection.cursor()) as cursor:
+                cursor.execute(statement, *parameters)
+                found = []
+                while True:
+                    if cursor.description is not None:
+                        found.extend(tuple(record) for record in cursor.fetchall())
+                    if not cursor.nextset():
+                        return found
+
+        def cleanup():
+            with closing(native.admin()) as admin:
+                command(admin, "DROP DATABASE " + workspace_name)
+
+        with closing(native.admin()) as admin:
+            command(admin, "CREATE DATABASE " + workspace_name)
+            self.addCleanup(cleanup)
+            command(
+                admin,
+                "ALTER AUTHORIZATION ON DATABASE::" + workspace_name + " TO " + native.owner.user,
+            )
+            command(admin, "ALTER DATABASE " + workspace_name + " SET RESTRICTED_USER")
+            files = command(
+                admin,
+                "SELECT type,physical_name FROM sys.master_files WHERE database_id=DB_ID(?) ORDER BY file_id",
+                workspace,
+            )
+        self.assertEqual([item[0] for item in files], [0, 1])
+        name = uuid4().hex + ".bak"
+        shared = Path(ready["client_media_root"])
+        server = ready["server_media_root"]
+        with open_connection(native.owner, namespace_required=False) as connection:
+            connection._native.timeout = 60
+            _require_operator(connection)
+            command(
+                connection,
+                "CREATE TABLE dbo.native_media (id INT PRIMARY KEY, embedding VECTOR(3))",
+            )
+            command(connection, "INSERT dbo.native_media VALUES(7,CAST('[1,2,3]' AS VECTOR(3)))")
+            command(
+                connection,
+                "CREATE VIEW dbo.native_media_view AS SELECT id,embedding FROM dbo.native_media",
+            )
+            logical = command(connection, "SELECT name FROM sys.database_files ORDER BY file_id")
+            command(
+                connection,
+                "DECLARE @path NVARCHAR(4000)=?; BACKUP DATABASE "
+                + source_name
+                + " TO DISK=@path WITH COPY_ONLY,CHECKSUM,INIT",
+                server + "/" + name,
+            )
+        original = shared / name
+        observed = original.stat()
+        self.assertEqual(observed.st_uid, 10001)
+        self.assertEqual(observed.st_gid, 10002)
+        self.assertEqual(observed.st_mode & 0o007, 0)
+        self.assertGreater(observed.st_size, 1024 * 1024)
+
+        # Core and SQL Server use different users. Only their explicit group can
+        # traverse the shared directory; the retained ZIP is private to Core.
+        private = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        os.chown(private, 10002, 10002)
+        packed = private / "native.zip"
+        returned = shared / (uuid4().hex + ".bak")
+        code = r"""
+import hashlib,json,os,stat,sys,zipfile
+from pathlib import Path
+source,packed,returned=map(Path,sys.argv[1:])
+digest=hashlib.sha256()
+with os.fdopen(os.open(source,os.O_RDONLY|os.O_NOFOLLOW),"rb") as stream:
+    facts=os.fstat(stream.fileno())
+    assert stat.S_ISREG(facts.st_mode) and facts.st_nlink==1 and facts.st_uid==10001
+    with os.fdopen(os.open(packed,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"w+b") as target:
+        with zipfile.ZipFile(target,"w",compression=zipfile.ZIP_STORED,allowZip64=True) as archive:
+            with archive.open("database.bak","w",force_zip64=True) as member:
+                while chunk:=stream.read(1024*1024):
+                    digest.update(chunk)
+                    assert member.write(chunk)==len(chunk)
+        target.flush();os.fsync(target.fileno())
+with zipfile.ZipFile(packed) as archive:
+    with archive.open("database.bak") as member:
+        with os.fdopen(os.open(returned,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o640),"wb") as target:
+            while chunk:=member.read(1024*1024):
+                assert target.write(chunk)==len(chunk)
+            target.flush();os.fsync(target.fileno())
+print(json.dumps({"uid":os.getuid(),"bytes":facts.st_size,"sha256":digest.hexdigest()}))
+"""
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", code, str(original), str(packed), str(returned)],
+            user=10002,
+            group=10002,
+            extra_groups=[],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        copied = json.loads(result.stdout)
+        self.assertEqual(copied["uid"], 10002)
+        self.assertEqual(copied["bytes"], observed.st_size)
+        self.assertEqual(packed.stat().st_uid, 10002)
+        self.assertEqual(stat.S_IMODE(packed.stat().st_mode), 0o600)
+        for path in (original, returned):
+            with path.open("rb") as stream:
+                self.assertEqual(
+                    hashlib.file_digest(stream, "sha256").hexdigest(), copied["sha256"]
+                )
+        denied = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", "import sys;open(sys.argv[1],'rb')", str(returned)],
+            user=10003,
+            group=10003,
+            extra_groups=[],
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn(b"PermissionError", denied.stderr)
+        with (
+            open_connection(native.owner, namespace_required=False) as connection,
+            ExitStack() as held,
+        ):
+            connection._native.timeout = 60
+            _require_operator(connection)
+            exclusion = held.enter_context(session_lock(connection, "dbo", "initialization"))
+            with open_connection(native.runtime, namespace_required=False) as writer:
+                command(writer, "BEGIN TRANSACTION")
+                try:
+                    with self.assertRaises(TransactionAdmissionBusy):
+                        admit_core_write(writer, "dbo", defer_unstarted=True)
+                finally:
+                    command(writer, "ROLLBACK TRANSACTION")
+            command(connection, "USE master")
+            command(
+                connection,
+                "DECLARE @path NVARCHAR(4000)=?,@data NVARCHAR(128)=?,@data_path NVARCHAR(4000)=?,"
+                "@log NVARCHAR(128)=?,@log_path NVARCHAR(4000)=?; RESTORE DATABASE "
+                + workspace_name
+                + " FROM DISK=@path WITH REPLACE,CHECKSUM,RESTRICTED_USER,"
+                "MOVE @data TO @data_path,MOVE @log TO @log_path",
+                server + "/" + returned.name,
+                logical[0][0],
+                files[0][1],
+                logical[1][0],
+                files[1][1],
+            )
+            command(connection, "USE " + workspace_name)
+            self.assertEqual(
+                command(
+                    connection,
+                    "SELECT id,VECTOR_DISTANCE('euclidean',embedding,CAST('[1,2,3]' AS VECTOR(3))) "
+                    "FROM dbo.native_media_view",
+                ),
+                [(7, 0.0)],
+            )
+            self.assertEqual(
+                command(
+                    connection,
+                    "DBCC CHECKDB(" + workspace_name + ") WITH NO_INFOMSGS,ALL_ERRORMSGS",
+                ),
+                [],
+            )
+            command(connection, "USE master")
+            command(
+                connection,
+                "DECLARE @path NVARCHAR(4000)=?; RESTORE DATABASE "
+                + source_name
+                + " FROM DISK=@path WITH REPLACE,CHECKSUM,RESTRICTED_USER",
+                server + "/" + returned.name,
+            )
+            exclusion.require_held()
+            with (
+                self.assertRaises(ConversationStorageError),
+                open_connection(native.runtime, namespace_required=False),
+            ):
+                self.fail("Runtime entered native replacement before publication")
+            command(connection, "USE " + source_name)
+            self.assertEqual(command(connection, "SELECT id FROM dbo.native_media_view"), [(7,)])
+            command(connection, "USE master")
+            command(connection, "ALTER DATABASE " + source_name + " SET MULTI_USER")
+        with open_connection(native.runtime, namespace_required=False) as writer:
+            command(writer, "BEGIN TRANSACTION")
+            try:
+                admit_core_write(writer, "dbo", defer_unstarted=True)
+            finally:
+                command(writer, "ROLLBACK TRANSACTION")
+        print(
+            json.dumps(
+                {
+                    "qualified": False,
+                    "native_media_roundtrip": True,
+                    "control_lock_survived_database_replacement": True,
+                    "server_uid": observed.st_uid,
+                    "core_uid": copied["uid"],
+                    "unrelated_user_denied": True,
+                    "private_archive": True,
+                    "bounded_stream_copy": True,
+                    "native_view_and_vector_restored": True,
+                    "server_wide_privilege_added": False,
+                }
+            ),
+            flush=True,
+        )

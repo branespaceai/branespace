@@ -20869,3 +20869,53 @@ database. The HTTP fixture now supplies the existing explicit TLS field. Earlier
 failed logs are retained; all owned containers were removed. Native `.bak` media
 transport and whole-database restoration are separate unfinished implementation
 work. These checks are not release qualification.
+
+
+### SQL Server native media and replacement exclusion — R&D checkpoint, 2026-10-22
+
+The next real-interface probe passed with a database-service OS user distinct
+from Core. SQL Server wrote a native `.bak` into an explicitly shared disposable
+backup directory. Core streamed it through a private ZIP in bounded chunks and
+returned an identical file; an unrelated OS user could not read the shared media.
+Native `RESTORE DATABASE ... WITH CHECKSUM` and `DBCC CHECKDB` then recovered the
+view and vector rows in the preprovisioned restricted workspace. The same archive
+also restored the original dedicated database. No server-wide create/restore
+permission or extra database credential was granted.
+
+The product's application lock remains scoped to the selected Core database.
+Native system calls now explicitly name that database, so the exact same lock
+can be inspected and released while the maintenance session temporarily selects
+`master` for `RESTORE`. The native probe proves that the original lock survives
+replacement. It creates no objects or Core data in `master` and needs no new role.
+The public-master-scope experiment was not retained: explicit original-database
+qualification preserves the existing isolation with less deployment work.
+Microsoft documents the database/principal/resource lock identity in its
+[`sp_getapplock` reference](https://learn.microsoft.com/en-us/sql/relational-databases/system-stored-procedures/sp-getapplock-transact-sql?view=sql-server-ver17).
+
+Verification on the final source:
+
+- `SQLServerDatabaseBackupFeasibilityTests.test_native_media_crosses_only_the_explicit_shared_directory`:
+  **1 passed in 2.324s**. Log:
+  `/private/tmp/brane-sqlserver-native-source-scoped-custody-fixed.log`.
+- Two database-isolation checks and the existing duplicate-service/drain and
+  cross-thread service-custody checks: **4 passed in 23.820s**. They verify
+  independent Core databases, refusal of an unrelated login, writer exclusion,
+  normal release and managed service lifecycle. Log:
+  `/private/tmp/brane-sqlserver-source-scoped-lock-regressions.log`.
+- Record-preparation units and backup/forward-recovery architecture checks:
+  **26 passed in 0.422s**. Log:
+  `/private/tmp/brane-sqlserver-native-media-focused.log`. Scoped Ruff and diff
+  checks passed. The temporary containers and shared volume were removed.
+
+This is a Linux container native feasibility check, not the product's completed
+backup path or release qualification. Configuring and validating the protected
+media mapping, integrating `.bak` archives with the existing backup/restoration
+ports, forward recovery and installer backup composition remain open. For a
+remote SQL Server, the DBA must provision a protected media directory visible to
+both SQL Server and Core; this probe does not qualify Windows/SMB ACL handling.
+Original failure logs remain, including the corrected import-cycle failure at
+`/private/tmp/brane-sqlserver-native-source-scoped-custody.log`.
+
+The repository structure check also passed: 7,382 source files and 1,363
+Git-owned directories, with 485 warning-level size reports and no policy failure.
+Log: `/private/tmp/brane-sqlserver-native-media-structure.log`.

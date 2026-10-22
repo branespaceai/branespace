@@ -200,3 +200,54 @@ class SQLServerDatabaseOwnershipTests(unittest.TestCase):
             created.remove(unrelated)
         with open_connection(self.native.owner, namespace_required=False) as connection:
             _require_operator(connection)
+
+    def test_native_locks_keep_different_core_databases_independent(self):
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.locks import admit_core_write, session_lock
+        from branespace.data_layer.sqlserver.database.statements import execute, row
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        second = initialize_fixture(self, initialize=False)
+        with (
+            open_connection(self.native.owner, namespace_required=False) as first,
+            open_connection(second.owner, namespace_required=False) as other,
+            session_lock(first, "dbo", "initialization") as first_lock,
+            session_lock(other, "dbo", "initialization") as other_lock,
+        ):
+            self.assertEqual(
+                row(first, "SELECT DB_NAME() AS name")["name"], self.native.owner.database
+            )
+            self.assertEqual(row(other, "SELECT DB_NAME() AS name")["name"], second.owner.database)
+            for destination in (self.native.runtime, second.runtime):
+                with open_connection(destination, namespace_required=False) as writer:
+                    execute(writer, "BEGIN TRANSACTION")
+                    try:
+                        with self.assertRaises(TransactionAdmissionBusy):
+                            admit_core_write(writer, "dbo", defer_unstarted=True)
+                    finally:
+                        execute(writer, "ROLLBACK TRANSACTION")
+            first_lock.require_held()
+            other_lock.require_held()
+        for destination in (self.native.runtime, second.runtime):
+            with open_connection(destination, namespace_required=False) as writer:
+                execute(writer, "BEGIN TRANSACTION")
+                try:
+                    admit_core_write(writer, "dbo", defer_unstarted=True)
+                finally:
+                    execute(writer, "ROLLBACK TRANSACTION")
+
+    def test_an_unrelated_login_cannot_enter_the_selected_database_lock_scope(self):
+        import pyodbc
+
+        from branespace.data_layer.sqlserver.database.connection import (
+            SQLServerConnection,
+            open_connection,
+        )
+        from branespace.data_layer.sqlserver.database.locks import session_lock
+
+        unrelated = initialize_fixture(self, initialize=False)
+        with open_connection(unrelated.owner, namespace_required=False) as other:
+            # Even knowing Core's exact lock coordinates confers no database access.
+            attempted = SQLServerConnection(other._native, self.native.owner)
+            with self.assertRaises(pyodbc.Error), session_lock(attempted, "dbo", "initialization"):
+                self.fail("An unrelated database owner entered Core's lock scope")

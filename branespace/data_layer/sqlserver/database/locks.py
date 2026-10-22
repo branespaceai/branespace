@@ -1,11 +1,15 @@
-"""Database-scoped SQL Server application locks held by exact session custody."""
+"""Database-scoped native locks retained by the exact maintenance session.
+
+Explicit database qualification preserves the original lock scope when native
+RESTORE temporarily requires the caller's current database to be master.
+"""
 
 import sys
 from contextlib import contextmanager
 from hashlib import sha256
 from threading import get_ident
 
-from branespace.data_layer.sqlserver.database.statements import row
+from branespace.data_layer.sqlserver.database.statements import identifier, row
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
@@ -17,14 +21,23 @@ def _lock_key(namespace, purpose):
     return sha256(("branespace:" + namespace + ":" + purpose).encode()).hexdigest()
 
 
+def _lock_state(connection, key):
+    # The selected database remains the authority scope, even while the same
+    # native session temporarily selects master for whole-database restoration.
+    return row(
+        connection,
+        "EXEC "
+        + identifier(connection.destination.database)
+        + ".sys.sp_executesql N'SELECT @@SPID AS session,@@TRANCOUNT AS depth,"
+        "APPLOCK_MODE(''public'',@key,''Session'') AS mode',N'@key nvarchar(255)',@key=%(key)s",
+        {"key": key},
+    )
+
+
 def admit_core_write(connection, namespace, *, defer_unstarted):
     """Retain maintenance exclusion until this ordinary writer commits or rolls back."""
     key = _lock_key(namespace, "initialization")
-    state = row(
-        connection,
-        "SELECT @@TRANCOUNT AS depth,APPLOCK_MODE('public',%(key)s,'Session') AS mode",
-        {"key": key},
-    )
+    state = _lock_state(connection, key)
     if state["depth"] < 1:
         raise TransactionError("SQLServer write admission requires its active transaction.")
     if state["mode"] == "Exclusive":
@@ -33,7 +46,9 @@ def admit_core_write(connection, namespace, *, defer_unstarted):
         return
     acquired = row(
         connection,
-        "DECLARE @result int; EXEC @result=sys.sp_getapplock @Resource=%(key)s,"
+        "DECLARE @result int; EXEC @result="
+        + identifier(connection.destination.database)
+        + ".sys.sp_getapplock @Resource=%(key)s,"
         "@LockMode='Shared',@LockOwner='Transaction',@LockTimeout=0,@DbPrincipal='public'; "
         "SELECT @result AS result",
         {"key": key},
@@ -55,12 +70,8 @@ class _SessionLock:
         if self.closed or self.failed or self.thread != get_ident():
             raise CoreStorageUnavailable("SQL Server exclusion custody is unavailable.")
         try:
-            observed = row(
-                self.connection,
-                "SELECT @@SPID AS session,APPLOCK_MODE('public',%(key)s,'Session') AS mode",
-                {"key": self.key},
-            )
-            if observed != {"session": self.session, "mode": self.mode}:
+            observed = _lock_state(self.connection, self.key)
+            if (observed["session"], observed["mode"]) != (self.session, self.mode):
                 raise CoreStorageUnavailable("SQL Server session exclusion was lost.")
         except BaseException:
             self.closed = self.failed = True
@@ -73,14 +84,14 @@ def session_lock(connection, namespace, purpose, *, shared=False):
         raise CoreStorageUnavailable("SQL Server exclusion mode is invalid.")
     key = _lock_key(namespace, purpose)
     mode = "Shared" if shared else "Exclusive"
-    before = row(
-        connection, "SELECT APPLOCK_MODE('public',%(key)s,'Session') AS mode", {"key": key}
-    )
+    before = _lock_state(connection, key)
     if before["mode"] != "NoLock":
         raise CoreStorageUnavailable("SQL Server exclusion already belongs to this session.")
     acquired = row(
         connection,
-        "DECLARE @result int; EXEC @result=sys.sp_getapplock @Resource=%(key)s,"
+        "DECLARE @result int; EXEC @result="
+        + identifier(connection.destination.database)
+        + ".sys.sp_getapplock @Resource=%(key)s,"
         "@LockMode=%(mode)s,@LockOwner='Session',@LockTimeout=0,@DbPrincipal='public'; "
         "SELECT @result AS result,@@SPID AS session",
         {"key": key, "mode": mode},
@@ -97,7 +108,9 @@ def session_lock(connection, namespace, purpose, *, shared=False):
                 lease.require_held()
                 released = row(
                     connection,
-                    "DECLARE @result int; EXEC @result=sys.sp_releaseapplock "
+                    "DECLARE @result int; EXEC @result="
+                    + identifier(connection.destination.database)
+                    + ".sys.sp_releaseapplock "
                     "@Resource=%(key)s,@LockOwner='Session',@DbPrincipal='public'; SELECT @result AS result",
                     {"key": key},
                 )

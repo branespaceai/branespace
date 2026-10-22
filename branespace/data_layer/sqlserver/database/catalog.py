@@ -9,17 +9,11 @@ from branespace.data_layer.sqlserver.database.migrations import (
     manifest_digest,
     require_migration_history,
 )
-from branespace.data_layer.sqlserver.database.statements import rows
+from branespace.data_layer.sqlserver.database.statements import identifier, rows
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
 )
-
-
-def identifier(value):
-    if type(value) is not str or re.fullmatch(r"[a-z][a-z0-9_]{0,127}", value) is None:
-        raise CoreStorageUnavailable("SQL Server recovery identifier is invalid.")
-    return "[" + value + "]"
 
 
 def sequence_states(connection):
