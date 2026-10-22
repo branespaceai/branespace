@@ -35,6 +35,13 @@ function SealTree($root) {
     }
     Seal $root $true
 }
+function FixtureCatalog($application) {
+    # Keep the package's source-root shape while plugin contents remain inert.
+    # A file retains that otherwise empty directory in the signed ZIP payload.
+    $plugins=Join-Path $application 'plugins'
+    $null=New-Item -ItemType Directory -Path $plugins
+    [IO.File]::WriteAllText((Join-Path $plugins '.fixture-catalog'),"No plugin implementations in this disposable fixture.`n",$utf8)
+}
 function CopyRuntime($source,$target,$relative='') {
     $null=New-Item -ItemType Directory -Path $target
     foreach($item in Get-ChildItem -LiteralPath $source -Force) {
@@ -79,6 +86,15 @@ function Package($content,$payload,$probe,$certificate) {
 }
 if($Mode -ceq 'Prepare') {
     if($Work){throw 'Prepare chooses a new disposable directory.'}
+    # Refuse old test tasks before copying a runtime or introducing test trust.
+    $scheduler=New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    foreach($task in $scheduler.GetFolder('\').GetTasks(1)) {
+        if($task.Name -cmatch '^ai\.branespace\.desktop\.[0-9a-f]{24}$') {
+            $taskOwner=[Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(1)).Owner.Value
+            if($taskOwner -ceq $owner.SID.Value){throw 'CodexBuddy has an existing Branespace test task; inspect it before a fresh rehearsal.'}
+        }
+    }
     $id=[guid]::NewGuid().ToString()
     $Work=Join-Path $env:ProgramFiles ('BranespaceUpdateRnD-'+$id)
     if(Test-Path -LiteralPath $Work){throw 'Fixture already exists.'}
@@ -110,6 +126,7 @@ if($Mode -ceq 'Prepare') {
     [IO.File]::WriteAllText((Join-Path $site 'branespace-running-rnd.pth'),"import branespace_running_fixture; branespace_running_fixture.install()`n",$utf8)
     $bin=Join-Path $app 'bin';$release=Join-Path $app 'release'
     $null=New-Item -ItemType Directory -Path $bin,$release
+    FixtureCatalog $app
     foreach($name in @('Branespace.exe','BranespaceService.exe')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $bin $name)}
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'OwnerInspection.exe') -Destination (Join-Path $Work 'OwnerInspection.exe')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'running_package_owner.py') -Destination (Join-Path $Work 'owner.py')

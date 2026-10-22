@@ -290,7 +290,7 @@ jobs:
             $path = (Resolve-Path './tests/unit/release/web_shell_delivery/windows_tasks/running_package_vm.ps1').Path
             $tokens = $null; $errors = $null
             $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
-            $names = @('JsonFile','Seal','SealTree','SignFixture','Package')
+            $names = @('JsonFile','Seal','SealTree','FixtureCatalog','SignFixture','Package')
             $functions = @($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $node.Name}, $false))
             if ($functions.Count -ne $names.Count) { throw 'Fixture packaging functions changed.' }
             . ([scriptblock]::Create(($functions | ForEach-Object { $_.Extent.Text }) -join "`n"))
@@ -315,7 +315,14 @@ jobs:
             $content = Join-Path $work 'content'; $payload = Join-Path $work 'payload'
             $null = New-Item -ItemType Directory -Path (Join-Path $content 'release')
             [IO.File]::WriteAllText((Join-Path $content 'release/shell-compatibility.json'), 'Synthetic fixture selection.', $utf8)
+            FixtureCatalog $content
             $document = Package $content $payload $installer $certificate
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $payload 'application.zip'))
+            try {
+              if ($null -eq $archive.GetEntry('plugins/.fixture-catalog')) { throw 'The packaged fixture lost its plugin directory.' }
+            } finally { $archive.Dispose() }
+            Write-Host 'FIXTURE_PLUGIN_DIRECTORY_RETAINED'
             $sha = [Security.Cryptography.SHA256]::Create()
             try { $pin = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
             $selected = @{Directory=$payload;ExpectedVersion=$document.version;ExpectedArchitecture=$document.architecture;ExpectedCompatibilitySha256=$document.compatibility_sha256;ExpectedArchiveSha256=$document.archive_sha256;ExpectedArchiveBytes=$document.archive_bytes;AllowedSignerSha256=@($pin)}

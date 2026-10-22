@@ -495,6 +495,103 @@ class RunningPackageFixtureTests(unittest.TestCase):
 
         self.windows = SimpleNamespace(_TASK_SCRIPT=windows._TASK_SCRIPT, _task_request=request)
 
+    def test_inert_catalog_keeps_normal_update_registration_coordinates(self):
+        from dataclasses import replace
+
+        from branespace.app.runtime.custody import direct_update
+        from branespace.app.runtime.desktop.application import RELEASE_FILES
+        from branespace.bootstrap.storage.binding import CoreStorageBinding
+
+        app, candidate = self.root / "application", self.root / "candidate"
+        for resources in (app, candidate):
+            (resources / "plugins").mkdir(parents=True)
+        spec = WebShellLaunchSpec(
+            **{key: app / "release" / name for key, name in RELEASE_FILES.items()},
+            expected_compatibility_record_sha256="sha256:" + "a" * 64,
+            app_home=self.home,
+            plugin_source_roots=self.support.catalog_roots(app),
+        )
+        selected = DesktopSelection(spec, str(uuid4()), app / "runtime/python.exe")
+        proposed = replace(
+            spec,
+            **{key: candidate / "release" / name for key, name in RELEASE_FILES.items()},
+            expected_compatibility_record_sha256="sha256:" + "b" * 64,
+            plugin_source_roots=self.support.catalog_roots(candidate),
+        )
+        binding = CoreStorageBinding(
+            provider_id="storage.sqlite",
+            profile="personal",
+            contract_id="core.storage.v1",
+            artifact_digest="a" * 64,
+            destination="instance.sqlite3",
+            store_id=str(uuid4()),
+            history_id=str(uuid4()),
+            initialization_id=str(uuid4()),
+            initial_artifact_digest="a" * 64,
+        )
+        with patch.object(direct_update, "sys", SimpleNamespace(platform="win32")):
+            after = direct_update._replacement(selected, proposed, app)
+        plan = registration_update.RegistrationUpdatePlan(
+            str(uuid4()), selected, after, binding, binding, True
+        )
+        self.assertEqual(plan.before.spec.plugin_source_roots, plan.after.spec.plugin_source_roots)
+        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+            registration_update.RegistrationUpdatePlan(
+                str(uuid4()),
+                replace(selected, spec=replace(spec, plugin_source_roots=())),
+                after,
+                binding,
+                binding,
+                True,
+            )
+
+    def test_owner_preflight_failure_retains_location_without_raw_error_or_retry(self):
+        from contextlib import contextmanager
+
+        error = DesktopServiceError("private diagnostic input")
+        calls = []
+
+        @contextmanager
+        def inspect():
+            calls.append("inspect")
+            raise error
+            yield  # pragma: no cover -- create the context-manager generator
+
+        owner = SimpleNamespace(inspect_package_update=inspect)
+        self.support._owner_preflight_diagnostics(self.home, owner)
+        with self.assertRaises(DesktopServiceError) as caught, owner.inspect_package_update():
+            self.fail("Failed preflight yielded")
+        self.assertIs(caught.exception, error)
+        self.assertEqual(calls, ["inspect"])
+        files = list((self.home / "logs").glob("fixture-update-*.json"))
+        self.assertEqual(len(files), 1)
+        record = json.loads(files[0].read_bytes())
+        self.assertEqual(record["stage"], "inspection")
+        self.assertEqual(record["exception"], "DesktopServiceError")
+        self.assertEqual(record["frames"][-1]["function"], "inspect")
+        self.assertNotIn("private diagnostic input", files[0].read_text())
+
+    def test_participant_failure_survives_unwritable_diagnostic(self):
+        from branespace.app.runtime.desktop import files
+
+        error = DesktopServiceError("retained participant failure")
+        inspect = Mock(side_effect=lambda: nullcontext("inspected"))
+        owner = SimpleNamespace(inspect_package_update=inspect)
+        with patch.object(files, "write_bytes", side_effect=OSError("unavailable")) as write:
+            self.support._owner_preflight_diagnostics(self.home, owner)
+            with (
+                self.assertRaises(DesktopServiceError) as caught,
+                owner.inspect_package_update() as value,
+            ):
+                self.assertEqual(value, "inspected")
+                raise error
+        self.assertIs(caught.exception, error)
+        inspect.assert_called_once_with()
+        write.assert_called_once()
+        record = json.loads(write.call_args.args[1])
+        self.assertEqual(record["stage"], "participant")
+        self.assertNotIn("retained participant failure", write.call_args.args[1].decode())
+
     def test_task_diagnostics_keep_only_closed_phases_and_preserve_result(self):
         expected = SimpleNamespace(
             stderr="fixture-task:script-entered:2\nprivate request content\nfixture-task:unknown:3\n"

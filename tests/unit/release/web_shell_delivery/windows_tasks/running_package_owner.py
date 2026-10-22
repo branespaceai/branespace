@@ -148,6 +148,9 @@ def main():
             "task_diagnostics": [
                 read_json(path) for path in (home / "logs").glob("fixture-task-*.json")
             ],
+            "update_diagnostics": [
+                read_json(path) for path in (home / "logs").glob("fixture-update-*.json")
+            ],
             "runtime_diagnostics": [
                 read_json(path) for path in (home / "logs").glob("fixture-runtime-*.json")
             ],

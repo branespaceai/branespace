@@ -19891,3 +19891,38 @@ Ordinary verification and explicit temporary-certificate removal remain pending.
 and owner-reported results are retained in
 `/private/tmp/brane-running-package-vm-20261022/observed-preparation.json`.
 This is not a result for the newer private repair implementation or qualification.
+
+
+## Windows running fixture correction and cleanup — R&D, 2026-10-22
+
+Native run [39766133809](https://github.com/branespaceai/branespace/actions/runs/39766133809),
+job `119781941116`, passed at `c30ac4b9e` in 4m15s. Native update completed
+in 53.078 seconds and the closed repair observations finished in 43.511 seconds.
+This confirms the bounded observer change; it does not identify the earlier
+aggregate timeout. The log remains at
+`/private/tmp/brane-windows-repair-phases-119781941116.log`.
+
+The original VM's corrected extraction helper reached `candidate-ready`, then
+returned exit 4 before owner preparation. The old runtime remained running,
+with no application hold or private attempt. Seven task requests took
+0.645–0.785 seconds. Read-only preflight identified an orphan stopped task from
+an earlier deleted temporary test application; its absent private registration
+correctly prevented inventory capture. Separately, the synthetic fixture used
+an empty source-root tuple while normal replacement preserves `application/plugins`.
+A local real registration-plan check reproduces that second refusal. Neither
+condition justifies relaxing product registration checks.
+
+The owner removed the exact orphan and cooperatively stopped/unregistered the
+failed fixture. Administrator Finish then reported removal of its temporary
+trusted certificate and private key. All old instance and fixture files remain.
+These are owner-reported VM results, retained in the original
+`observed-preparation.json`; the original rehearsal did not pass.
+
+The corrected fixture preserves the normal plugin-directory coordinate with an
+inert archive marker, refuses leftover CodexBuddy tasks before preparation, and
+records bounded failure locations before the owner protocol closes an error.
+It records no raw exception messages or values and cannot replay an update.
+All five `RunningPackageFixtureTests` passed in 1.014 seconds, including the
+real registration-plan comparison and failure-preserving diagnostics. Native
+packaging and a fresh full-size VM rehearsal remain to run. No product trust,
+permission, retry or deadline policy changed; this is not release qualification.

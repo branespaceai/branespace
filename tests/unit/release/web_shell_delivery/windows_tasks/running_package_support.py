@@ -17,6 +17,7 @@ import sys
 import tarfile
 import time
 import traceback
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -144,6 +145,55 @@ def _task_diagnostics(home, windows):
     windows._task_request = observed_request
 
 
+def catalog_roots(resources):
+    """Omit plugin contents, but preserve the real package's catalog coordinates."""
+    root = resources / "plugins"
+    if not root.is_dir():
+        raise AssertionError("Disposable packaged plugin directory is missing")
+    return (root,)
+
+
+def _owner_preflight_diagnostics(home, owner):
+    """Retain bounded failure locations before the native protocol closes them."""
+    from branespace.app.runtime.desktop.files import (
+        DesktopServiceError,
+        json_bytes,
+        write_bytes,
+    )
+
+    inspect = owner.inspect_package_update
+
+    @contextmanager
+    def observed(*args, **options):
+        stage = "inspection"
+        try:
+            with inspect(*args, **options) as value:
+                stage = "participant"
+                yield value
+        except Exception as error:
+            frames = traceback.extract_tb(error.__traceback__)[-16:]
+            record = {
+                "stage": stage,
+                "exception": type(error).__name__,
+                "frames": [
+                    {
+                        "file": Path(frame.filename).name,
+                        "function": frame.name,
+                        "line": frame.lineno,
+                    }
+                    for frame in frames
+                ],
+            }
+            # Losing diagnostics must not replace or replay the original failure.
+            with suppress(OSError, DesktopServiceError):
+                write_bytes(
+                    home / "logs" / ("fixture-update-" + uuid4().hex + ".json"), json_bytes(record)
+                )
+            raise
+
+    owner.inspect_package_update = observed
+
+
 def install():
     if os.name != "nt":
         raise AssertionError("This fixture requires its Windows runtime")
@@ -156,7 +206,7 @@ def install():
 
     # The archive and entrypoint signatures still undergo native authentication.
     # Only the synthetic release envelope and empty starter catalog are replaced.
-    desktop_application.catalog_roots = lambda _root: ()
+    desktop_application.catalog_roots = catalog_roots
     for owner in (
         desktop_application,
         direct_update,
@@ -167,6 +217,7 @@ def install():
     ):
         owner.verify_web_shell_release = release
     _task_diagnostics(home, windows)
+    _owner_preflight_diagnostics(home, direct_update)
     start = supervisor.start_web_shell
 
     def observed_start(spec, **options):
