@@ -300,8 +300,9 @@ def native_source(home, app, digest):
     print("source-released", flush=True)
 
 
-@unittest.skipUnless(os.name == "nt", "Native Windows retirement is required")
-class WindowsRetirementNativeTests(unittest.TestCase):
+class NativeRetirementFixture(unittest.TestCase):
+    """Reusable real supervisor fixture with inert, already-settled children."""
+
     application = None
 
     def setUp(self):
@@ -366,6 +367,9 @@ class WindowsRetirementNativeTests(unittest.TestCase):
                 stream.close()
             thread.join(1)
 
+
+@unittest.skipUnless(os.name == "nt", "Native Windows retirement is required")
+class WindowsRetirementNativeTests(NativeRetirementFixture):
     def test_confirmed_retirement_releases_runtime_and_storage_but_retains_ports(self):
         with (
             self.source() as (source, observation, ports),

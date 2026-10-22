@@ -83,6 +83,14 @@ try:
             exercise_native_retirement(app)
             print("ordinary-process-retirement-checks-passed", flush=True)
             continue
+        if command["operation"] == "removal-retirement":
+            from tests.unit.release.web_shell_delivery.windows_removal.test_native_running import (
+                exercise_native_running_removal,
+            )
+
+            exercise_native_running_removal(app)
+            print("ordinary-running-removal-checks-passed", flush=True)
+            continue
         if command["operation"] == "service-resume":
             from tests.unit.release.web_shell_delivery.windows_tasks.test_service_resume import (
                 exercise_native_resume,

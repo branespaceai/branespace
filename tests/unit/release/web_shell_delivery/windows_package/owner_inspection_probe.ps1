@@ -378,18 +378,30 @@ try {
         Record 'ordinary-windows-supervisor-listener-transfer-between-processes'
         # Administrator-owned pending record, with the same read/write ownership
         # and FILE_SHARE_READ lifetime as the native reservation. No file replacement.
-        $reservation = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
-        $request = "branespace.windows_package_reservation.v1`nb9e6149a-8324-4fab-aa59-037e3fe1a955`n"+('a'*64)+"`n"
-        [IO.File]::WriteAllBytes($reservation,[Text.Encoding]::ASCII.GetBytes($request))
-        Seal $reservation $false
-        $reservationWriter = [IO.FileStream]::new($reservation,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
-        Send $client @{operation='retirement'}
-        Line $client 'ordinary-process-retirement-checks-passed' 90000
-        $reservationWriter.Dispose(); $reservationWriter = $null
-        if ([IO.File]::ReadAllText($reservation) -cne $request) { throw 'Retirement modified the protected pending record.' }
-        Remove-Item -LiteralPath $reservation -Force
-        $reservation = $null
-        Record 'ordinary-windows-supervisor-retires-after-exact-listener-receipt-with-reservation'
+        foreach ($mode in @('retirement','removal-retirement')) {
+            $id = 'b9e6149a-8324-4fab-aa59-037e3fe1a955'
+            $digest = 'a'*64
+            if ($mode -ceq 'removal-retirement') {
+                $prefix = "branespace.windows_package_retirement.v1`n"+$id+"`n"+('a'*64)+"`n"+$shared+"`n"
+                $hash = [Security.Cryptography.SHA256]::Create()
+                try { $digest = -join ($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($prefix)) | ForEach-Object {$_.ToString('x2')}) }
+                finally { $hash.Dispose() }
+            }
+            $reservation = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
+            $request = "branespace.windows_package_reservation.v1`n"+$id+"`n"+$digest+"`n"
+            [IO.File]::WriteAllBytes($reservation,[Text.Encoding]::ASCII.GetBytes($request))
+            Seal $reservation $false
+            $reservationWriter = [IO.FileStream]::new($reservation,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
+            Send $client @{operation=$mode}
+            $expected = if ($mode -ceq 'retirement') {'ordinary-process-retirement-checks-passed'} else {'ordinary-running-removal-checks-passed'}
+            Line $client $expected 90000
+            $reservationWriter.Dispose(); $reservationWriter = $null
+            if ([IO.File]::ReadAllText($reservation) -cne $request) { throw 'Retirement modified the protected pending record.' }
+            Remove-Item -LiteralPath $reservation -Force
+            $reservation = $null
+            if ($mode -ceq 'retirement') { Record 'ordinary-windows-supervisor-retires-after-exact-listener-receipt-with-reservation' }
+            else { Record $expected }
+        }
     }
     if ($Scope -ceq 'completion') {
         Send $client @{operation='prepare-storage'}

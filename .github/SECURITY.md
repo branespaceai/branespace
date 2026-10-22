@@ -321,7 +321,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   private operational-record removal. Missing proof prevents mutation; an
   uncertain shared write retains recovery state and cannot be retried implicitly.
   The ordinary account neither clears the hold nor removes application/data
-  files. Running-owner retirement and final installer removal remain separate.
+  files. Running-owner retirement uses the existing settled supervisor exchange:
+  private storage admission stays closed before stop, the exact protected removal
+  reservation precedes dispatch, and each received listener pair is retained
+  before acknowledgement. Verified native process exit precedes acquisition of
+  private storage, runner and runtime locks and exact task cleanup. Cancellation
+  releases admission before reopening Core intake; an uncertain stop retains the
+  private journal and native hold without replay. Final cross-owner installer
+  orchestration and application-file removal remain separate.
   The read-only Windows owner inspection entry derives the application from its
   own native image and the account from the current ordinary OS identity. Only
   an administrator-owned, verified local channel supplies the bounded public

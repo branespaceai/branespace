@@ -580,6 +580,9 @@ class _PackageOwnerRetirement:
         self.owner = os.getpid(), threading.get_ident()
         self.custody = ExitStack()
         self.group, self.state = None, "inspected"
+        self.running = ()
+        self.transfers, self.received, self.storage = {}, {}, {}
+        self._transfer_gates = None
         self.active = True
         workspace = anchor.directory.parent.parent / "package-removals"
         directory(workspace, private=True, create=True)
@@ -659,62 +662,101 @@ class _PackageOwnerRetirement:
                 self.custody.enter_context(locked(paths.directory / "runner.lock"))
                 self.custody.enter_context(_acquire_installed_runtime_lock(paths.home))
                 agent.require_retirement_ready(consumer.selection)
+        self.running = tuple(running)
         if running:
             self.group = InstanceUpdateGroup(
-                tuple(running), update_id=self.operation, selection_digest=self.digest
+                self.running, update_id=self.operation, selection_digest=self.digest
             )
             if self.group.prepare(timeout_seconds=15) != "ready":
                 raise DesktopServiceError("removal_postponed")
+            if os.name == "nt":
+                from branespace.bootstrap.storage.runtime import windows_storage_transfer
+
+                self._transfer_gates = self.custody.enter_context(ExitStack())
+                for home in running:
+                    self.transfers[home] = self._transfer_gates.enter_context(
+                        windows_storage_transfer(home)
+                    )
         self.snapshot.require_current()
         self._phase("prepared")
         return "ready"
 
     def retire(self, *, retirement_prefix=None):
-        from branespace.app.runtime.custody.direct_update import _receive
         from branespace.app.runtime.desktop import management
         from branespace.app.runtime.desktop.files import is_locked, locked
 
         self._require("prepared")
+        if (
+            os.name == "nt"
+            and self.group is not None
+            and (retirement_prefix is None or set(self.transfers) != set(self.running))
+        ):
+            raise DesktopServiceError("removal_incomplete")
         if retirement_prefix is not None:
             from .application import windows_update_reservation
             from .application_guard import windows_retirement_prefix
 
             application = self.snapshot._application
             operation, digest = windows_retirement_prefix(retirement_prefix, application)
-            if (
-                os.name != "nt"
-                or self.group is not None
-                or (operation, digest) != (self.operation, self.digest)
-            ):
+            if os.name != "nt" or (operation, digest) != (self.operation, self.digest):
                 raise DesktopServiceError("removal_incomplete")
-            # The stopped-owner path holds the exact native reservation through
-            # task/private retirement. Running Windows owners still need their
-            # native listener/storage transfer; never use the POSIX path here.
+            # Bind stopped and running retirement to the same native intent.
+            # The hold remains live through private task/registration cleanup.
             self.custody.enter_context(windows_update_reservation(application, operation, digest))
         self._phase("stopping")
         if self.group is not None:
             if self.group.stop(timeout_seconds=30) != "stopped":
                 raise DesktopServiceError("removal_incomplete")
-            for observation in self.group.observations:
-                received = self.custody.enter_context(_receive(observation))
-                # Settlement is already proven. Keep the received private locks
-                # while the old native holder exits; no signal substitutes for it.
-                received.take_over(observation)
-            deadline = time.monotonic() + 30
-            for consumer in self.snapshot.consumers:
-                if consumer.paths.home not in {item.home for item in self.group.observations}:
-                    continue
-                while is_locked(consumer.paths.directory / "runner.lock"):
-                    if time.monotonic() >= deadline:
-                        raise DesktopServiceError("service_stop_unverified")
-                    time.sleep(0.05)
-                self.custody.enter_context(locked(consumer.paths.directory / "runner.lock"))
+            observations = self.group.observations
+            if (
+                len(observations) != len(self.running)
+                or {item.home for item in observations} != set(self.running)
+                or any(
+                    (item.update_id, item.selection_digest, item.state)
+                    != (self.operation, self.digest, "stopped")
+                    for item in observations
+                )
+            ):
+                raise DesktopServiceError("removal_incomplete")
+            if os.name == "nt":
+                self._receive_windows(observations)
+            else:
+                from .direct_update import _receive
+
+                for observation in observations:
+                    received = self.custody.enter_context(_receive(observation))
+                    received.take_over(observation)
+                deadline = time.monotonic() + 30
+                for consumer in self.snapshot.consumers:
+                    if consumer.paths.home not in self.running:
+                        continue
+                    while is_locked(consumer.paths.directory / "runner.lock"):
+                        if time.monotonic() >= deadline:
+                            raise DesktopServiceError("service_stop_unverified")
+                        time.sleep(0.05)
+                    self.custody.enter_context(locked(consumer.paths.directory / "runner.lock"))
         # Work and runtime custody are settled before native service cleanup.
         # launchd may still retain a dormant job that must be unloaded; systemd
         # verifies stopped state and leaves disable/reload to registration removal.
         # Settle every native manager before removing the first registration.
         for consumer in self.snapshot.consumers:
-            management.manager(consumer.paths).settle_retirement(consumer.selection)
+            agent = management.manager(consumer.paths)
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    agent.settle_retirement(consumer.selection)
+                    break
+                except DesktopServiceError as error:
+                    if (
+                        os.name != "nt"
+                        or consumer.paths.home not in self.running
+                        or str(error) != "service_stop_unverified"
+                        or time.monotonic() >= deadline
+                    ):
+                        raise
+                    # The verified supervisor has exited; Task Scheduler can
+                    # briefly retain running state for its finishing wrapper.
+                    time.sleep(0.1)
         self._phase("retiring")
         for consumer in self.snapshot.consumers:
             if retirement_prefix is None:
@@ -724,6 +766,25 @@ class _PackageOwnerRetirement:
         self.snapshot.require_current()
         self._phase("completed")
 
+    def _receive_windows(self, observations):
+        from branespace.app.runtime.desktop.files import locked
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+
+        from .handoff import prepare_windows_update_retirement
+
+        consumers = {item.paths.home: item for item in self.snapshot.consumers}
+        for observation in observations:
+            home = observation.home
+            receipt = prepare_windows_update_retirement(observation, self.transfers[home])
+            self.received[home] = receipt
+            self.custody.callback(receipt.close)  # Retain before acknowledgement dispatch.
+            receipt.retire()  # Waits for the verified native peer process to exit.
+            self.storage[home] = self.transfers[home].claim()
+            self.custody.enter_context(locked(consumers[home].paths.directory / "runner.lock"))
+            self.custody.enter_context(_acquire_installed_runtime_lock(home))
+
     def close(self):
         if not self.active:
             return
@@ -731,6 +792,8 @@ class _PackageOwnerRetirement:
             raise DesktopServiceError("removal_incomplete")
         try:
             if self.state in {"inspected", "preparing", "prepared"}:
+                if self._transfer_gates is not None:
+                    self._transfer_gates.close()  # Reopen storage admission before Core intake.
                 if self.group is not None and self.group.cancel(timeout_seconds=15) != "postponed":
                     raise DesktopServiceError("removal_incomplete")
                 self._phase("cancelled")
