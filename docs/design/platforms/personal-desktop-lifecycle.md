@@ -19857,9 +19857,19 @@ This does not establish whether the later repair was slow or blocked. Bounded
 stack diagnostics and closed repair phase markers now cover that gap; no product
 or fixture deadline, retry, custody or cleanup policy changed. The focused owner
 inspection and repair command passed 26 tests in 8.299 seconds, including failure
-diagnostic cleanup without retry. Native diagnosis is pending. Earlier owner/file
-phases, running-instance recovery, whole-workflow integration and qualification
-remain open.
+diagnostic cleanup without retry. Run
+[39764562165](https://github.com/branespaceai/branespace/actions/runs/39764562165),
+job `119776689039`, source `7b9c25871`, passed in 3m21s with the new observations.
+Native update took 23.184 seconds; all five repair inspection/apply calls completed
+in a combined 26.904 seconds, with no 20-second phase stack dump. Actual selected
+storage, unchanged runtime state, protected receipt, public registration and
+fixture task/certificate cleanup passed. The log is retained at
+`/private/tmp/brane-windows-repair-diagnostic-119776689039.log`.
+The successful run confirms the final anchor correction on the native fixture,
+but it does not locate the earlier aggregate timeout; that timing uncertainty
+remains recorded. Discovery-only inventory is 22,208 IDs/1,808 modules. Earlier
+owner/file phases, running-instance recovery, whole-workflow integration and
+qualification remain open.
 
 The owner separately completed the frozen running-update VM fixture's
 Administrator preparation and ordinary CodexBuddy startup. The new task runs real
