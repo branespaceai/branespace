@@ -84,6 +84,20 @@ class PackageAdmissionTests(unittest.TestCase):
         self.assertEqual(owner.backup(), "backed_up")
         return owner
 
+    def test_keepalive_is_not_fresh_inventory_or_backup_authority(self):
+        owner = self.owner()
+        owner.prepare()
+        owner.stop()
+        self.snapshot.require_current.side_effect = DesktopServiceError("registration_changed")
+        self.assertEqual(owner.hold(), "held")
+        with patch(
+            "branespace.app.runtime.custody.personal_backup.capture_update_backups"
+        ) as capture:
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                owner.backup()
+            capture.assert_not_called()
+        self.assertEqual(owner.state, "stopped")
+
     def test_real_admission_preserves_identity_and_registration_until_completion(self):
         owner = self.stopped()
         selected = self.paths.selection.read_bytes()

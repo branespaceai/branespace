@@ -308,8 +308,9 @@ class _WindowsPackagePreparation:
         return "stopped"
 
     def hold(self):
+        # Liveness grants no readiness. Backup/admission revalidate inventory;
+        # do not repeat expensive task inspection for every keepalive frame.
         self._require("stopped", "backed_up")
-        self.preparation.snapshot.require_current()
         return "held"
 
     def backup(self):

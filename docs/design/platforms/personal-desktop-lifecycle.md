@@ -12,13 +12,19 @@ branches; the main development checkout has not received the completed integrati
 The dated checkpoints below record their source, scope and fixture substitutions.
 A focused pass is not a qualified distributable release.
 
+The owner has purchased SSL.com IV code signing and completed identity submission;
+SSL.com's manual review is pending. Chocolatey remains optional for this launch.
+The standalone Windows PowerShell route still requires the approved Authenticode
+signer before public delivery; this scheduling change authorizes no unsigned fallback.
+No signing secrets or identity documents are needed in the repository or chat.
+
 | Area | Verified progress | Work still required |
 | --- | --- | --- |
 | Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and retained-repair checks pass | Required-backup composition for Windows and direct updates; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and retained-repair checks pass | Required-backup composition for direct updates; native Windows schema-changing backup rehearsal; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -21223,3 +21229,76 @@ remain empty until a real reviewed release transition is supplied. No user data,
 main checkout, runtime permission, production signing trust, release artifact or
 compatibility pin changed. Native SQL Server-on-Windows recovery, combined
 installation/update workflows and release qualification were not run here.
+
+
+### Windows required-backup coordination — R&D, 2026-10-23
+
+The ordinary Windows update participant now records the inspected backup requirement
+before stopping. After every affected account settles and native application custody
+is held, each account captures and verifies its required database/files recovery point
+through the existing selected-adapter interface. Only all-account backup success lets
+the installer replace application files. Compatible admission consumes that exact
+manifest receipt and source migration digest. Code-only updates record that no database
+backup is required. Missing, changed, failed or uncertain capture cannot authorize
+replacement, admission, cancellation or automatic replay.
+
+The native bridge recognizes only request-bound backup liveness frames. While one
+account captures, the installer keeps the other stopped accounts responsive through
+bound, read-only hold exchanges. A liveness frame is not backup completion. These waits
+retain their idle deadlines; the PowerShell observer no longer imposes a ten-minute
+total duration on potentially large native backups. Cancelling observation still does
+not terminate or retry an uncertain native installer.
+
+Local checks on implementation commit `160154f7c`:
+
+- The two Windows participant modules exercised 47 distinct passing cases after the
+  existing post-stop expectation was updated to the new `backed_up` phase. Two existing
+  PowerShell archive tests were skipped on this Mac. The exact commands were
+  `python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission`
+  and the focused rerun of
+  `tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission.PackageAdmissionTests.test_unverified_installed_release_cannot_admit_a_database`.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_backup.SQLiteUpdateBackupAdmissionTests.test_windows_participant_captures_before_schema_admission`
+  passed in 9.518 seconds. It uses a real required SQLite backup and forward migration;
+  Windows reservation and installed-release verification are substituted on this Mac.
+- The eight `tests.architecture.application.test_backup_storage_boundary` checks and
+  four `tests.unit.release.web_shell_delivery.windows_bootstrap.test_render` checks
+  passed. Changed Python sources pass Ruff. `tools/repository/architecture_guard.py
+  --check` passed with its existing warning thresholds; affected sources remain within
+  the 1,000-line limit and directories within 15 entries.
+
+[Native completion run 39868838612](https://github.com/branespaceai/branespace/actions/runs/39868838612)
+passed in 3 minutes 59 seconds on `160154f7c`. It compiled the real C coordinators,
+exercised bound backup liveness through the ordinary-account native bridge, and
+completed the disposable private admission/selection/publication workflow. The C
+contract scenarios cover two accounts, long backup waits, a lost peer, failed backup
+and refusal to replace or repeat after uncertainty. Native completion uses a code-only
+storage change; the required-schema backup itself has the separate local SQLite
+participant evidence above.
+
+[Delivery run 39868841782](https://github.com/branespaceai/branespace/actions/runs/39868841782)
+passed the signed HTTPS first installation, local-payload update, HTTPS uninstall,
+redirect/truncated-download refusal and native image-relocation checks. Its later
+startup-inventory fixture failed at a bundled 30-second observation, without reporting
+a product exception. The original log is retained as
+`/private/tmp/brane-windows-delivery-39868841782-failure.log`. Fixture commit `bf4147b8c`
+flushes protocol milestones immediately, observes current-snapshot and changed-selection
+checks separately and captures a stack if a phase stalls. Only the failed startup
+check was redispatched as
+[run 39869728328](https://github.com/branespaceai/branespace/actions/runs/39869728328),
+which passed in 5 minutes 22 seconds on `bf4147b8c`. Both ordinary accounts completed
+inventory and removal, followed by the native startup checks. Its log is retained at
+`/private/tmp/brane-windows-startup-39869728328.log`. Product code did not need a
+startup change; the correction was confined to test observations.
+
+The final review removed full private task inspection from each keepalive. Liveness
+only confirms the retained participant; backup and admission still revalidate the
+inventory at their action boundaries. The focused tests
+`PackageAdmissionTests.test_keepalive_is_not_fresh_inventory_or_backup_authority`
+and `PackagePreparationTests.test_backup_gate_cannot_be_skipped_or_replayed` passed
+in 1.808 seconds. They prove that keepalive cannot grant backup authority after
+registration drift, nor skip/repeat backup. This small Python refinement followed the
+native runs above; no full release verifier was rerun or qualification claimed.
+
+This is not qualification or proof of the complete real-Core schema-changing update
+workflow. Direct-update backup composition, pre-replacement interruption recovery and
+the final integrated install/update/recovery/remove rehearsal remain open.
