@@ -457,3 +457,201 @@ class NativeSQLServerProcessTests(unittest.TestCase):
             self.assertRaises(CoreStorageUnavailable),
         ):
             tools.version(deadline=time.monotonic() + 5)
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, "requires an owned disposable SQL Server fixture")
+class SQLServerDatabaseBackupFeasibilityTests(unittest.TestCase):
+    """Native whole-database operations with preprovisioned, limited ownership."""
+
+    def test_native_backup_and_restore_need_no_server_wide_restore_role(self):
+        import secrets
+        from contextlib import closing
+
+        import pyodbc
+
+        stage = Path(os.environ["BRANESPACE_TEST_SQLSERVER_FIXTURE"])
+        port = json.loads((stage / "ready.json").read_text())["port"]
+        suffix = secrets.token_hex(6)
+        source, workspace, unrelated = (f"brane_{kind}_{suffix}" for kind in ("src", "ws", "other"))
+        owner, runtime = (f"brane_{kind}_{suffix}" for kind in ("owner", "runtime"))
+        passwords = {
+            "sa": (stage / "admin-password").read_text(),
+            owner: "Aa1!" + secrets.token_urlsafe(28),
+            runtime: "Aa1!" + secrets.token_urlsafe(28),
+        }
+        created_databases, created_logins = [], []
+
+        def connect(user, database="master"):
+            connection = pyodbc.connect(
+                "DRIVER={ODBC Driver 18 for SQL Server};SERVER=tcp:127.0.0.1,"
+                + str(port)
+                + ";UID="
+                + user
+                + ";PWD={"
+                + passwords[user].replace("}", "}}")
+                + "};DATABASE="
+                + database
+                + ";HostnameInCertificate=localhost;Encrypt=strict;"
+                "TrustServerCertificate=no;ConnectRetryCount=0",
+                autocommit=True,
+                timeout=5,
+            )
+            connection.timeout = 60
+            return connection
+
+        def command(connection, statement):
+            with closing(connection.cursor()) as cursor:
+                cursor.execute(statement)
+                results = []
+                while True:
+                    if cursor.description is not None:
+                        results.extend(tuple(row) for row in cursor.fetchall())
+                    if not cursor.nextset():
+                        return results
+
+        def cleanup():
+            with closing(connect("sa")) as connection:
+                for name in reversed(created_databases):
+                    command(
+                        connection,
+                        f"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE",
+                    )
+                    command(connection, f"DROP DATABASE [{name}]")
+                for name in reversed(created_logins):
+                    command(connection, f"DROP LOGIN [{name}]")
+
+        self.addCleanup(cleanup)
+        with closing(connect("sa")) as connection:
+            for name in (source, workspace, unrelated):
+                command(connection, f"CREATE DATABASE [{name}]")
+                created_databases.append(name)
+            for name in (owner, runtime):
+                command(
+                    connection,
+                    f"CREATE LOGIN [{name}] WITH PASSWORD='{passwords[name]}',CHECK_POLICY=ON",
+                )
+                created_logins.append(name)
+            for name in (source, workspace):
+                command(connection, f"ALTER AUTHORIZATION ON DATABASE::[{name}] TO [{owner}]")
+            command(
+                connection,
+                f"USE [{unrelated}]; CREATE TABLE dbo.sentinel (id INT PRIMARY KEY); INSERT dbo.sentinel VALUES(7)",
+            )
+
+        with closing(connect(owner, source)) as connection:
+            command(
+                connection,
+                "CREATE TABLE dbo.native_rows (id INT PRIMARY KEY, body NVARCHAR(100), embedding VECTOR(3))",
+            )
+            command(
+                connection,
+                "CREATE TABLE dbo.native_children (id INT PRIMARY KEY, "
+                "parent_id INT NOT NULL REFERENCES dbo.native_rows(id))",
+            )
+            command(connection, "CREATE TABLE dbo.native_audit (id INT)")
+            command(
+                connection,
+                "CREATE TRIGGER native_changed ON dbo.native_rows AFTER UPDATE "
+                "AS INSERT dbo.native_audit SELECT id FROM inserted",
+            )
+            command(
+                connection,
+                "CREATE VIEW dbo.native_view AS SELECT id,body,embedding FROM dbo.native_rows",
+            )
+            command(
+                connection,
+                "INSERT dbo.native_rows VALUES(1,N'Synthetic native backup',CAST('[1,2,3]' AS VECTOR(3))); "
+                "INSERT dbo.native_children VALUES(2,1)",
+            )
+            command(
+                connection,
+                f"CREATE USER [{runtime}] FOR LOGIN [{runtime}]; GRANT SELECT ON dbo.native_view TO [{runtime}]",
+            )
+            with closing(connection.cursor()) as cursor:
+                permissions = cursor.execute(
+                    "SELECT IS_SRVROLEMEMBER('sysadmin'),IS_SRVROLEMEMBER('dbcreator'),"
+                    "HAS_PERMS_BY_NAME(NULL,NULL,'CREATE ANY DATABASE'),USER_NAME()"
+                ).fetchone()
+                self.assertEqual(tuple(permissions), (0, 0, 0, "dbo"))
+            media = f"/var/opt/mssql/data/brane_native_{suffix}.bak"
+            command(
+                connection,
+                f"BACKUP DATABASE [{source}] TO DISK=N'{media}' WITH COPY_ONLY,CHECKSUM,INIT",
+            )
+        print("SQLSERVER_NATIVE_DATABASE_BACKUP_CREATED", flush=True)
+
+        with closing(connect(runtime, source)) as connection, self.assertRaises(pyodbc.Error):
+            command(
+                connection,
+                f"BACKUP DATABASE [{source}] TO DISK=N'{media}.denied' WITH COPY_ONLY,CHECKSUM",
+            )
+        with closing(connect(owner)) as connection:
+            with self.assertRaises(pyodbc.Error):
+                command(connection, f"CREATE DATABASE [brane_ungranted_{suffix}]")
+            with self.assertRaises(pyodbc.Error):
+                command(
+                    connection,
+                    f"RESTORE DATABASE [{unrelated}] FROM DISK=N'{media}' WITH REPLACE,CHECKSUM",
+                )
+            try:
+                command(connection, f"RESTORE VERIFYONLY FROM DISK=N'{media}' WITH CHECKSUM")
+                verify_only_allowed = True
+            except pyodbc.Error:
+                verify_only_allowed = False
+            command(
+                connection,
+                f"RESTORE DATABASE [{workspace}] FROM DISK=N'{media}' WITH REPLACE,CHECKSUM,RESTRICTED_USER,"
+                f"MOVE N'{source}' TO N'/var/opt/mssql/data/{workspace}.mdf',"
+                f"MOVE N'{source}_log' TO N'/var/opt/mssql/data/{workspace}_log.ldf'",
+            )
+            self.assertEqual(
+                command(connection, f"DBCC CHECKDB([{workspace}]) WITH NO_INFOMSGS,ALL_ERRORMSGS"),
+                [],
+            )
+        print("SQLSERVER_NATIVE_WORKSPACE_RESTORED_WITH_CHECKSUM", flush=True)
+        with self.assertRaises(pyodbc.Error), closing(connect(runtime, workspace)):
+            self.fail("Runtime entered the restricted recovery workspace")
+        with (
+            closing(connect(owner, workspace)) as connection,
+            closing(connection.cursor()) as cursor,
+        ):
+            recovered = cursor.execute(
+                "SELECT id,body,VECTOR_DISTANCE('euclidean',embedding,CAST('[1,2,3]' AS VECTOR(3))) "
+                "FROM dbo.native_view"
+            ).fetchone()
+            self.assertEqual(tuple(recovered), (1, "Synthetic native backup", 0.0))
+            self.assertEqual(
+                cursor.execute("SELECT parent_id FROM dbo.native_children").fetchone()[0], 1
+            )
+            with self.assertRaises(pyodbc.Error):
+                command(connection, "INSERT dbo.native_children VALUES(3,999)")
+            command(
+                connection, "UPDATE dbo.native_rows SET body=N'Native trigger active' WHERE id=1"
+            )
+            self.assertEqual(cursor.execute("SELECT id FROM dbo.native_audit").fetchone()[0], 1)
+            access = cursor.execute(
+                "SELECT user_access_desc FROM sys.databases WHERE database_id=DB_ID()"
+            ).fetchone()[0]
+            self.assertEqual(access, "RESTRICTED_USER")
+        with (
+            closing(connect("sa", unrelated)) as connection,
+            closing(connection.cursor()) as cursor,
+        ):
+            self.assertEqual(cursor.execute("SELECT id FROM dbo.sentinel").fetchone()[0], 7)
+        print(
+            json.dumps(
+                {
+                    "qualified": False,
+                    "passed": True,
+                    "native_backup_restore": True,
+                    "view_vector_foreign_key_trigger_preserved": True,
+                    "restricted_workspace": True,
+                    "runtime_backup_denied": True,
+                    "server_wide_create_or_restore_role": False,
+                    "unrelated_database_unchanged": True,
+                    "verify_only_allowed": verify_only_allowed,
+                    "media_transport": "server-local disposable fixture only",
+                }
+            ),
+            flush=True,
+        )

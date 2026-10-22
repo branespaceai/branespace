@@ -20452,9 +20452,9 @@ its register now carry that decision; native implementation and qualification re
 
 The current SQL Server operator owns one schema. The backup adapter uses Microsoft's
 BCP native row format and adapter-owned catalog reconstruction so that restoration
-can preserve other schemas in the same database. ADR-175 permits independently owned
-Core and ID namespaces to cohost in one database and forbids rewinding ID during Core
-recovery. This explains the existing implementation, but it creates a concrete
+can preserve other schemas in the same database. ADR-175 previously permitted independently owned
+Core and ID namespaces to cohost in one database before the 2026-10-22 amendment.
+Recovery must still never rewind ID. This explains the existing implementation and its
 trade-off with the owner's preference for complete native database backup/restore.
 
 SQL Server's native `BACKUP DATABASE` captures a database, not a single schema.
@@ -20470,7 +20470,7 @@ and [import](https://learn.microsoft.com/en-us/sql/tools/sqlpackage/sqlpackage-i
 provide a logical alternative; import needs a new or empty database. They do not
 provide an established drop-in single-schema restore for our existing contract.
 
-The recommended boundary is one dedicated SQL Server database per Core instance,
+The approved boundary is one dedicated SQL Server database per Core instance,
 with ID and unrelated applications in separate databases on the same server if
 desired. Ordinary runtime credentials would still have no DDL or backup authority.
 The separately provisioned maintenance identity would be limited to the instance's
@@ -20486,9 +20486,9 @@ transport, tool dependency or broad privilege is assumed authorized by this note
 The alternative is to retain shared-database support and the current schema-scoped
 bulk-copy route. That preserves the existing provisioning boundary but retains more
 adapter-owned reconstruction. Deferring the decision also leaves SQL Server's
-schema-changing update recovery incomplete. If the dedicated-database boundary is
-approved, amend ADR-175 and its register/invariant checks before implementation;
-other database adapters and public release remain outside this decision.
+schema-changing update recovery incomplete. The owner selected the dedicated-database
+boundary; ADR-175, its register and invariant checks now record that choice.
+Other database adapters and public release remain outside this decision.
 
 
 ### Candidate-owned pre-update backup capture — R&D checkpoint, 2026-10-22
@@ -20626,3 +20626,38 @@ is retained; no product verification was relaxed.
 This is R&D evidence. The installed update coordinator's schema-change gate stays
 closed until its backup progress phase and integrated workflow are finished.
 No release identity, compatibility lock, production artifact or dev-home data changed.
+
+
+### SQL Server native dedicated-database feasibility — R&D checkpoint, 2026-10-22
+
+The approved ownership boundary passed a disposable SQL Server 2025 native test.
+The DBA fixture provisioned a source database and a separate recovery database,
+both owned by one maintenance login. That login had no sysadmin/dbcreator role
+or CREATE ANY DATABASE permission. An unrelated database had a separate owner.
+
+BACKUP DATABASE WITH COPY_ONLY,CHECKSUM succeeded. RESTORE DATABASE into the
+preprovisioned workspace WITH CHECKSUM,RESTRICTED_USER succeeded, and DBCC CHECKDB
+returned no errors. Native views, a VECTOR(3) column and its distance query, a
+foreign key, rows and an executable trigger survived. Runtime backup was denied;
+the runtime could not enter the restricted workspace. The maintenance login
+could not create another database or restore the unrelated database, whose
+sentinel remained unchanged.
+
+RESTORE VERIFYONLY was unavailable to that limited login, as expected from its
+separate permission requirement. The test used actual checksum-verified restoration
+and DBCC instead; it did not broaden authority or treat missing verification as
+success. Media remained on the disposable SQL Server host. A production transport
+between the application and that media location is not demonstrated by this test.
+
+Exact check: python -B /private/tmp/brane-run-sqlserver-forward-recovery.py
+tests.integration.substrate.restore.sqlserver.test_native_tools.SQLServerDatabaseBackupFeasibilityTests.
+**1 passed in 1.857s**, using SQL Server 17.0.5005.3 with strict TLS inside isolated
+containers; both containers were removed. The retained log is
+/private/tmp/brane-sqlserver-native-database-feasibility-permissions.log.
+An earlier fixture permission query used the wrong securable class and returned
+NULL; the corrected query follows Microsoft's HAS_PERMS_BY_NAME example. No
+product privilege check was weakened.
+
+This establishes the native mechanism and limited database ownership, not product
+completion. Dedicated-database admission/provisioning, backup media transport,
+native recovery workspace integration and package-update recovery remain open.
