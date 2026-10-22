@@ -672,6 +672,31 @@ class SQLiteUpdateBackupAdmissionTests(unittest.TestCase):
         self.prepare_candidate()
         return self.candidate(_UPDATE_BACKUP_JOURNAL + body)
 
+    def test_package_participant_captures_before_admission_and_never_repeats_backup(self):
+        self.exercise("""
+import os, threading
+from branespace.app.runtime.custody.direct_update import _PackageOwnerUpdate
+with personal_storage_maintenance(home) as custody:
+    participant = _PackageOwnerUpdate.__new__(_PackageOwnerUpdate)
+    participant._owner, participant._active = (os.getpid(), threading.get_ident()), True
+    participant.state, participant.attempt = 'stopped', attempt
+    participant.snapshot = SimpleNamespace(consumers=(consumer,), require_current=lambda: None)
+    participant.inspected = SimpleNamespace(plans=(plan,), scopes=(expected,))
+    participant._storage = {home: custody}
+    # This fixture exercises real storage and journals. Separate native package
+    # tests establish application fingerprint, UID and registration custody.
+    participant._unchanged = lambda **kw: None
+    refuse(participant.publish, 'Admitted before backup')
+    assert participant.backup() == 'backed_up'
+    assert read_json(attempt/'state.json')['phase'] == 'backed_up'
+    assert capture_settled_binding(home) == before
+    assert read_json(record_path)['manifest_digest']
+    refuse(participant.backup, 'Repeated backup')
+    with patch('branespace.app.runtime.custody.direct_update.publish_registration_update'):
+        assert participant.publish() == 'selected'
+    assert capture_settled_binding(home) == after
+""")
+
     def test_recorded_native_backup_admits_schema_and_restores_forward(self):
         self.exercise("""
 with personal_storage_maintenance(home) as custody:

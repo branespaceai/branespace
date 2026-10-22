@@ -146,14 +146,27 @@ static int exchange(struct brane_owner_update *session, const char *request, siz
     unsigned char prefix[4] = {(unsigned char)(length >> 24), (unsigned char)(length >> 16),
         (unsigned char)(length >> 8), (unsigned char)length};
     if (!transfer(session->socket, prefix, 4, 1, deadline) ||
-        !transfer(session->socket, (void *)request, length, 1, deadline) ||
-        !transfer(session->socket, prefix, 4, 0, deadline)) return 0;
-    size_t received = ((size_t)prefix[0] << 24) | ((size_t)prefix[1] << 16) |
-        ((size_t)prefix[2] << 8) | prefix[3];
-    char response[96], expected[96];
+        !transfer(session->socket, (void *)request, length, 1, deadline)) return 0;
+    char response[96], expected[96], pulse[96];
     int size = snprintf(expected, sizeof(expected), "%s\n%s\n", expected_state, session->digest);
-    return size > 0 && (size_t)size < sizeof(expected) && received == (size_t)size &&
-        transfer(session->socket, response, received, 0, deadline) && !memcmp(response, expected, received);
+    int pulse_size = snprintf(pulse, sizeof(pulse), "backing_up\n%s\n", session->digest);
+    if (size <= 0 || (size_t)size >= sizeof(expected) || pulse_size <= 0 ||
+        (size_t)pulse_size >= sizeof(pulse)) return 0;
+    for (;;) {
+        if (!transfer(session->socket, prefix, 4, 0, deadline)) return 0;
+        size_t received = ((size_t)prefix[0] << 24) | ((size_t)prefix[1] << 16) |
+            ((size_t)prefix[2] << 8) | prefix[3];
+        if (!received || received > sizeof(response) ||
+            !transfer(session->socket, response, received, 0, deadline)) return 0;
+        if (received == (size_t)size && !memcmp(response, expected, received)) return 1;
+        // Only this exact backup may extend its idle wait. Never resend a command.
+        if (strcmp(expected_state, "backed_up") || received != (size_t)pulse_size ||
+            memcmp(response, pulse, received) ||
+            (session->backup_liveness && !session->backup_liveness())) return 0;
+        now = milliseconds();
+        if (now < 0) return 0;
+        deadline = now + timeout_ms;
+    }
 }
 
 static int reap(struct brane_owner_update *session, int timeout_ms, int *status) {
@@ -277,7 +290,7 @@ static int owner_start(const struct brane_package_update *update,
         !branespace_consumer_registry_current(inventory) ||
         (repair && !branespace_application_update_guard_current(update->application, intent, strlen(intent), guard)) ||
         !branespace_linux_fingerprint(update->candidate, digest) || strcmp(digest, update->candidate_sha256)) goto done;
-    session->phase = repair ? BRANE_OWNER_STOPPED : BRANE_OWNER_INSPECTED;
+    session->phase = repair ? BRANE_OWNER_BACKED_UP : BRANE_OWNER_INSPECTED;
     success = 1;
 done:
     free(request);
@@ -364,9 +377,11 @@ int branespace_owner_update_step(struct brane_owner_update *session, const char 
         next = BRANE_OWNER_COMPLETED, expected = "completed";
     else if (!session->retirement && !strcmp(operation, "stop") && session->phase == BRANE_OWNER_PREPARED)
         next = BRANE_OWNER_STOPPED, expected = "stopped";
-    else if (!session->retirement && !strcmp(operation, "hold") && session->phase == BRANE_OWNER_STOPPED)
-        next = BRANE_OWNER_STOPPED, expected = "stopped";
-    else if (!session->retirement && !strcmp(operation, "publish") && session->phase == BRANE_OWNER_STOPPED)
+    else if (!session->retirement && !strcmp(operation, "backup") && session->phase == BRANE_OWNER_STOPPED)
+        next = BRANE_OWNER_BACKED_UP, expected = "backed_up";
+    else if (!session->retirement && !strcmp(operation, "hold") && session->phase == BRANE_OWNER_BACKED_UP)
+        next = BRANE_OWNER_BACKED_UP, expected = "stopped";
+    else if (!session->retirement && !strcmp(operation, "publish") && session->phase == BRANE_OWNER_BACKED_UP)
         next = BRANE_OWNER_SELECTED, expected = "selected";
     else if (!session->retirement && !strcmp(operation, "finish") && session->phase == BRANE_OWNER_SELECTED)
         next = BRANE_OWNER_COMPLETED, expected = "completed";

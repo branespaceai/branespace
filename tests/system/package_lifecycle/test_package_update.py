@@ -204,6 +204,9 @@ def coordinated_owner(application_root, scenario):
             assert participant.stop() == "stopped"
             reject(participant.stop, "update_incomplete")
             reject(participant.cancel, "update_incomplete")
+            reject(participant.publish, "update_incomplete")
+            assert participant.backup() == "backed_up"
+            reject(participant.backup, "update_incomplete")
             print("locked", flush=True)
             assert sys.stdin.readline() == "publish\n"
             assert participant.publish() == "selected"

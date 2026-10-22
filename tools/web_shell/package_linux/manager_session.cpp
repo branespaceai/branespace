@@ -208,14 +208,20 @@ void ManagerSession::bytes(char *data, std::size_t size, bool writing, long long
     }
 }
 
-void ManagerSession::reply(const char *expected) {
-    const auto now = milliseconds();
+void ManagerSession::reply(const char *expected, bool backup) {
+    auto now = milliseconds();
     require(now >= 0, "Branespace update clock is unavailable");
     std::string line;
     while (line.size() < 32) {
         char value;
         bytes(&value, 1, false, now + 130000);
         if (value == '\n') {
+            if (backup && line == "backing_up") {
+                now = milliseconds();
+                require(now >= 0, "Branespace update clock is unavailable");
+                line.clear();
+                continue;
+            }
             require(line == expected,
                 "Branespace could not complete this update phase; inspect the retained update state");
             return;
@@ -230,7 +236,7 @@ void ManagerSession::step(const char *operation, const char *expected) {
     const auto now = milliseconds();
     require(now >= 0, "Branespace update clock is unavailable");
     bytes(command.data(), command.size(), true, now + 10000);
-    reply(expected);
+    reply(expected, std::string(operation) == "stop");
 }
 
 void ManagerSession::begin(

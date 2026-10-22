@@ -50,7 +50,7 @@ private:
         const std::string &, const std::string &, const std::string &,
         const PendingPackageUpdate * = nullptr);
     void bytes(char *, std::size_t, bool, long long);
-    void reply(const char *);
+    void reply(const char *, bool backup = false);
     void step(const char *, const char *);
     bool close() noexcept;
 };

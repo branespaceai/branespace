@@ -7,31 +7,57 @@ an implementation plan, not additional architecture authority.
 
 ## Current goal status — 2026-10-22
 
-The five-part goal remains active in R&D. The working implementation is on private
+The five-part goal remains active in R&D. The implementation is on private
 branches; the main development checkout has not received the completed integration.
-The dated checkpoints below describe their exact scope and test substitutions.
-They do not qualify a distributable release.
+The dated checkpoints below record their source, scope and fixture substitutions.
+A focused pass is not a qualified distributable release.
 
-| Area | Verified implementation progress | Remaining goal work |
+| Area | Verified progress | Work still required |
 | --- | --- | --- |
-| Onboarding and browser continuity | Focused installed macOS/Linux setup, storage selection, pairing, conversations and reconnection | Consolidated fresh-install/browser workflow after branch integration, including Windows |
-| Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
-| Package managers | Disposable native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration and Chocolatey composition with running Core |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two-account stopped registration retirement and native removal preserve instance data; inert signed-package install/remove/reinstall and explicit file-phase repair pass; native running-supervisor resource handoff passes separately | Windows running update through its original Task Scheduler entry, running-Core removal composition, recovery before owner settlement, backup-dependent schema updates, and combined final rehearsals |
+| Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
+| Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
+| Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration and complete Chocolatey workflow with running Core |
+| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; SQLite/PostgreSQL/MySQL/Oracle candidate backup and forward-recovery checks pass; native Linux backup coordination and retained-repair checks pass | SQL Server native backup product integration and forward recovery; required-backup composition for Windows and direct updates; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
 
-The database-ownership correction has selected-adapter implementations and focused
-provider evidence. This does not substitute for the combined fresh-environment
-check. No benchmark is required here; the owner will assess performance during
-that testing. The four web apps have successful credentialed GitHub staging
-deployments. Final signed application-release orchestration remains separate.
+The relational-data ownership correction has selected-adapter implementations and
+focused evidence across the five database providers. SQL Server's native `.bak`
+transport and restore were demonstrated with separate Core/database OS users,
+but the product still uses its earlier BCP archive path. The approved native path
+must replace that path before this backup work is complete. The owner will assess
+performance during fresh-environment testing; no benchmark is required here.
 
-Finish Windows update/recovery and package integration, resolve Homebrew, finish
-release automation, then integrate and rehearse the combined source. Release
-qualification requires its explicit entry approval. The owner retains fresh-env
-acceptance, final public documentation and public launch for the planned new-thread
-handoff. No production deployment or public repository/package publication is
-implied by this tracker.
+The four web apps have successful credentialed GitHub staging deployments. This
+is separate from signed desktop/application release automation. All work remains
+private/staging; no production or package-manager publication is authorized here.
+
+The remaining completion checklist, in dependency order, is:
+
+1. Finish SQL Server native backup/archive/restore through the existing storage
+   ports, including forward recovery and the approved shared-media access checks.
+2. Finish required-backup update composition on every supported installation
+   owner. The POSIX package participant now captures before replacement; Windows
+   and standalone direct paths still refuse updates that need a schema backup.
+   Complete explicit recovery for interruptions before owner/file settlement.
+3. Resolve supported Homebrew upgrade/removal behavior and complete the Windows
+   desktop/Chocolatey workflow with real Core, including removal and repair.
+   The private Homebrew prototype is not an adopted upstream capability.
+4. Finish signed application-release CI/CD and integrate the private source
+   branches. Production signing credentials and trust are separate from disposable
+   test identities; passing web deployment CI does not close this item.
+5. Run the complete disposable user workflow on the integrated source: install,
+   setup, browser continuity, background startup, update with backup where needed,
+   explicit recovery, uninstall preserving data and reinstall. Reuse valid focused
+   evidence; do not rerun exhaustive suites as an incremental debugging loop.
+6. Present the exact qualification scope and expected duration for owner approval,
+   then freeze once, run final verification and prepare the comprehensive handoff.
+
+The owner has reserved fresh-environment acceptance, final public documentation
+and production/public launch for a new chat. Those steps follow this handoff and
+are not silently included in R&D publication authority. No user command is currently
+pending for this checkpoint. Docker with the agreed memory and the Windows VM
+remain useful for the remaining disposable checks; ask for manual sign-in or
+administrator actions only when an actual native check requires them.
 
 ## Goal and completion checkpoints — 2026-10-15
 
@@ -20961,3 +20987,55 @@ streamed private ZIP transfer, unrelated-user refusal, native view/vector recove
 and original-database lock survival. Windows access validation and integrated
 product capture/restore still require focused tests. Public release and
 qualification remain separate.
+
+
+### Native package updates capture required backups — R&D, 2026-10-22
+
+The Linux/macOS package participant now records each required backup before stop,
+captures through the selected adapter under its retained storage custody, and
+requires the verified archive receipt before schema admission. Native file
+replacement follows successful capture for every owner. Publish before backup and
+repeat capture are refused. An explicit repair reads the original receipt; it does
+not recapture or replay uncertain database work.
+
+A framed liveness message keeps only the exact native backup wait active. It does
+not report progress or authorize completion. Storage operations remain on their
+owning thread. Other stopped participants keep their existing parent connection
+while another owner's backup runs; partial frames and writes remain bounded. The
+native package-manager client consumes those liveness messages without reissuing
+the command. There is no whole-file memory load or arbitrary backup-size cap.
+
+Focused checks passed:
+
+- One real SQLite package-participant check captured the prior schema, refused
+  early admission/repeated capture and admitted the selected new schema:
+  `tests.integration.substrate.restore.sqlite.test_personal_backup.SQLiteUpdateBackupAdmissionTests.test_package_participant_captures_before_admission_and_never_repeats_backup`
+  — **1 passed in 8.652s**. Application fingerprint/registration operations are
+  substituted here; the storage, archive and private journals are real.
+- Six native Linux owner/transaction/repair cases passed in **63.835s**: ordinary
+  completion, exact backup liveness, foreign-pulse refusal, selected-database
+  admission, partial private-publication repair and lost-admission acknowledgement.
+  Log: `/private/tmp/brane-package-backup-native-corrected.log`.
+- `tests.system.package_lifecycle.test_transaction_repair.PackageBackupBoundaryTests`
+  — **2 passed in 25.039s**. A failed second-owner backup leaves the old application
+  and pending hold intact; the actual C++ manager consumes backup liveness and
+  completes a two-owner update once. Log:
+  `/private/tmp/brane-package-backup-boundary-checks.log`.
+- The existing Windows preparation/admission unit groups and SQLite update-backup
+  admission group reported **54 checks in 97.753s: 52 passed, 2 skipped**.
+- Backup-boundary and forward-recovery ADR checks: **11 passed in 0.371s**.
+  Scoped Ruff/format/diff checks and native C/C++ syntax checks passed. The
+  repository structure guard passed with its 485 existing warning-level reports.
+
+Native checks used `python -B /private/tmp/brane-run-package-backup-native.py` with
+only the named focused groups, a source snapshot and an existing offline Linux
+image. Both containers were removed. Initial runner path/mount errors and obsolete
+fixture assertions remain in their failed logs; the corrected checks passed.
+
+This is POSIX package integration evidence, not a complete schema-changing native
+installation or release qualification. The real SQLite schema transition and the
+native multi-owner protocol were exercised separately. Windows and standalone
+direct schema-changing updates still fail closed. A failed/uncertain backup keeps
+its pre-replacement hold and old application; the user-facing explicit recovery
+for that interruption remains unfinished. SQL Server native archive integration
+and the combined supported-platform workflow remain separate work.

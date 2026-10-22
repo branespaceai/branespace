@@ -137,7 +137,9 @@ def _candidate_fixture(bundle, operation):
                 try:
                     shared.require_active()
                 except DesktopServiceError as error:
-                    assert expected == "stopped" and str(error) == "update_incomplete"
+                    assert (
+                        expected in {"stopped", "backed_up"} and str(error) == "update_incomplete"
+                    )
                 else:
                     raise AssertionError("Global pending hold unexpectedly allowed inspection")
             else:
@@ -233,19 +235,53 @@ def _candidate_fixture(bundle, operation):
             with storage_fault(home, operation, mode):
                 return direct_update._package_owner_update_main()
         if operation == "--package-owner-update":
+            if mode in {"slow-backup", "foreign-backup-pulse"}:
+                from functools import partial
+
+                from branespace.app.runtime.custody.personal_backup import backup_liveness
+
+                original_backup, original_reply = (
+                    direct_update._PackageOwnerUpdate.backup,
+                    direct_update._owner_reply,
+                )
+
+                def delayed(participant):
+                    time.sleep(0.35)
+                    return original_backup(participant)
+
+                def reply(stream, state, digest):
+                    if mode == "foreign-backup-pulse" and state == "backing_up":
+                        digest = b"0" * 64
+                    return original_reply(stream, state, digest)
+
+                with (
+                    patch.object(direct_update._PackageOwnerUpdate, "backup", delayed),
+                    patch.object(
+                        direct_update, "backup_liveness", partial(backup_liveness, interval=0.02)
+                    ),
+                    patch.object(direct_update, "_owner_reply", reply),
+                ):
+                    return direct_update._package_owner_update_main()
             if mode == "storage-publication-error":
                 from .test_transaction_repair import storage_fault
 
                 with storage_fault(home, operation, mode):
                     return direct_update._package_owner_update_main()
             if (
-                mode in {"second-prepare-error", "second-publish-error", "second-finish-error"}
+                mode
+                in {
+                    "second-prepare-error",
+                    "second-backup-error",
+                    "second-publish-error",
+                    "second-finish-error",
+                }
                 and os.getuid() == 65534
             ):
                 with patch.object(
                     direct_update._PackageOwnerUpdate,
                     {
                         "second-prepare-error": "prepare",
+                        "second-backup-error": "backup",
                         "second-publish-error": "publish",
                         "second-finish-error": "finish",
                     }[mode],
@@ -537,7 +573,9 @@ int main(int argc, char **argv) {
                 session.digest[0] = session.digest[0] == 'a' ? 'b' : 'a';
                 strcpy(command, "prepare");
             }
-            result = branespace_owner_update_step(&session, command, 5000);
+            int timeout = 5000;
+            if (!strcmp(command, "short-backup")) { strcpy(command, "backup"); timeout = 100; }
+            result = branespace_owner_update_step(&session, command, timeout);
         }
         printf("%d %d\n", result, session.phase); fflush(stdout);
     }
@@ -677,6 +715,9 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
         self.assertEqual(self.phase(process, "cancel"), "0 3")
         guard = Guard.start(self)
         self.assertEqual(Guard.reply(self, guard), "held")
+        self.assertEqual(self.phase(process, "publish"), "0 3")
+        self.assertEqual(self.phase(process, "backup"), "1 7")
+        self.assertEqual(self.phase(process, "backup"), "0 7")
         self.application.rename(self.root / "previous")
         shutil.copytree(self.candidate, self.application)
         self.assertEqual(self.phase(process, "publish"), "1 4")
@@ -698,6 +739,28 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
         from .test_package_guard import NativeSharedPackageGuardTests as Guard
 
         return Guard.reply(self, process)
+
+    def test_backup_liveness_extends_only_its_exact_native_idle_deadline(self):
+        process = self.begin(mode="slow-backup")
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "prepare"), "1 2")
+        self.assertEqual(self.phase(process, "stop"), "1 3")
+        self.assertEqual(self.phase(process, "short-backup"), "1 7")
+        self.assertEqual(self.phase(process, "short-backup"), "0 7")
+        self.end(process)
+        self.probe("verify:" + self.intent.update_id + ":backed_up")
+
+    def test_foreign_backup_pulse_cannot_extend_wait_or_authorize_replacement(self):
+        process = self.begin(mode="foreign-backup-pulse")
+        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.phase(process, "prepare"), "1 2")
+        self.assertEqual(self.phase(process, "stop"), "1 3")
+        self.assertEqual(self.phase(process, "short-backup"), "0 -1")
+        self.assertEqual(self.phase(process, "backup"), "0 -1")
+        self.end(process)
+        from branespace.app.runtime.desktop.bundles import fingerprint
+
+        self.assertEqual(fingerprint(self.application), self.intent.previous_sha256)
 
     def test_native_cancel_releases_the_private_participant_without_file_changes(self):
         process = self.begin()

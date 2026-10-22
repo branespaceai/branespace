@@ -127,7 +127,7 @@ class HeldPackageRepairTests(transaction.PackageTransactionFixture):
         self.assertEqual(self.phase(process, "publish"), "0 -1")
         self.end(process, successful=False)
         self.probe("verify:" + self.intent.update_id + ":selected", uid=10001)
-        self.probe("verify:" + self.intent.update_id + ":stopped", uid=65534)
+        self.probe("verify:" + self.intent.update_id + ":backed_up", uid=65534)
         self.complete()
 
     def test_repair_waits_for_original_coordinator_and_exact_completed_files(self):
@@ -222,3 +222,50 @@ class HeldPackageStorageRepairTests(transaction.PackageTransactionFixture):
         marker.unlink()
         self.complete()
         self.probe("storage:completed")
+
+
+class PackageBackupBoundaryTests(transaction.PackageTransactionFixture):
+    def test_failed_backup_retains_hold_before_shared_files_are_replaced(self):
+        process = self.ready(mode="second-backup-error")
+        self.assertEqual(self.phase(process, "stop"), "0 -1")
+        self.assertTrue(self.pending.exists())
+        self.assertEqual((self.journal / "state").read_text(), "backing_up\n")
+        from branespace.app.runtime.desktop.bundles import fingerprint
+
+        self.assertEqual(fingerprint(self.application), self.intent.previous_sha256)
+        self.assertEqual(self.phase(process, "publish"), "0 -1")
+        self.end(process, successful=False)
+        self.probe("verify:" + self.intent.update_id + ":backed_up", uid=10001)
+        self.probe("verify:" + self.intent.update_id + ":stopped", uid=65534)
+
+    def test_native_manager_consumes_backup_liveness_then_completes_once(self):
+        from .fixtures import compile_manager_client
+
+        executable = compile_manager_client(self.root)
+        self.intent_for(mode="slow-backup")
+        process = subprocess.Popen(
+            [
+                str(executable),
+                "prepare",
+                str(self.application),
+                str(self.candidate),
+                self.intent.owner,
+                self.intent.update_id,
+                self.intent.candidate_sha256,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+        self.addCleanup(self.close, process)
+        self.assertEqual(self.line(process), "held")
+        self.assertTrue(self.pending.exists())
+        self.application.rename(self.root / "previous")
+        shutil.copytree(self.candidate, self.application)
+        self.assertEqual(self.phase(process, "complete"), "completed")
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual((process.returncode, stdout, stderr), (0, b"", b""))
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":completed", uid=uid)

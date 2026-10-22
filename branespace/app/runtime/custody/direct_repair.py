@@ -154,6 +154,7 @@ def _plans(
     completed_application,
     exchanged,
     private_registrations_sha256=None,
+    backup_attempt=None,
 ):
     if type(entries) is not list or not 1 <= len(entries) == len(snapshot.consumers) <= 64:
         raise DesktopServiceError("invalid_update_registration")
@@ -233,10 +234,19 @@ def _plans(
                     consumer.paths.home, before=prior, after=admitted
                 )
                 scope.storage.require_compatible_forward()
-                if scope.storage.database_backup_required:
+                if scope.storage.database_backup_required and backup_attempt is None:
                     raise DesktopServiceError("update_storage_recovery_required")
                 if scope.intent.migration_digest != entry["migration_digest"]:
                     raise DesktopServiceError("storage_selection_changed")
+            if backup_attempt is not None:
+                update.update_backup_arguments(
+                    backup_attempt,
+                    plan,
+                    scope=scope,
+                    publication=None
+                    if prior == admitted
+                    else CoreStorageMaintenance(prior, admitted, entry["migration_digest"]),
+                )
             current.append(
                 {
                     "selection": selected.payload(),
@@ -559,7 +569,7 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
         not in (
             {"selected", "completing", "restarting", "repairing", "completed"}
             if completed
-            else {"stopped", "admitting_storage", "registering", "selected"}
+            else {"backed_up", "admitting_storage", "registering", "selected"}
         )
         or not isinstance(value["private_registrations_sha256"], str)
         or re.fullmatch(r"[0-9a-f]{64}", value["private_registrations_sha256"]) is None
@@ -617,6 +627,7 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
             completed_application=completed,
             exchanged=True,
             private_registrations_sha256=value["private_registrations_sha256"],
+            backup_attempt=attempt,
         )
         snapshot.require_package_intent(intent, records)
         # Package completion follows every successful private storage/selection
@@ -664,7 +675,7 @@ class _PackageOwnerRepair(update._PackageOwnerUpdate):
         self.pending, self.attempt = pending, pending.attempt
         self.helper = self.attempt / "BranespacePackageGuard"
         self._owner = os.getpid(), threading.get_ident()
-        self._active, self.state = True, "stopped"
+        self._active, self.state = True, "backed_up"
         self._custody = ExitStack()
         self._storage, self._runtimes, self._received, self._runner_gates = {}, {}, {}, {}
         self._observations, self._group = {}, None
@@ -705,7 +716,7 @@ class _PackageOwnerRepair(update._PackageOwnerUpdate):
             raise
 
     def publish(self):
-        self._require("stopped")
+        self._require("backed_up")
         self._unchanged(replaced=True)
         scopes = list(self.inspected.scopes)
         for index, (plan, expected, publication) in enumerate(
@@ -725,10 +736,7 @@ class _PackageOwnerRepair(update._PackageOwnerUpdate):
                     custody=self._storage[home],
                 )
                 scope.storage.require_compatible_forward()
-                if (
-                    scope.storage.database_backup_required
-                    or scope.intent.migration_digest != self.pending.migrations[index]
-                ):
+                if scope.intent.migration_digest != self.pending.migrations[index]:
                     raise DesktopServiceError("update_storage_recovery_required")
                 scopes[index] = scope
         self._phase("admitting_storage")
@@ -737,15 +745,19 @@ class _PackageOwnerRepair(update._PackageOwnerUpdate):
         ):
             home = plan.after.spec.app_home
             if publication is not None:
-                # This coordinator still admits only code-only update plans.
                 resume_selected_core_update(
                     home,
                     custody=self._storage[home],
                     expected=publication,
-                    source_migration_digest=publication.migration_digest,
+                    **update.update_backup_arguments(self.attempt, plan, publication=publication),
                 )
             elif scope is not None:
-                admit_selected_core_update(home, custody=self._storage[home], expected=scope)
+                admit_selected_core_update(
+                    home,
+                    custody=self._storage[home],
+                    expected=scope,
+                    **update.update_backup_arguments(self.attempt, plan, scope=scope),
+                )
         self._phase("registering")
         for plan in self.inspected.plans:
             publish_registration_update(

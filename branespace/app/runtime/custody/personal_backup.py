@@ -2,6 +2,8 @@
 
 import hashlib
 import re
+import threading
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -303,3 +305,32 @@ def update_backup_arguments(attempt, plan, *, scope=None, publication=None):
         "backup_directory": destination,
         "backup_manifest_digest": value["manifest_digest"],
     }
+
+
+@contextmanager
+def backup_liveness(reply, *, interval=5.0):
+    """Keep only the native backup wait alive; all storage work stays on its owner.
+
+    This is a liveness signal, never a progress or completion receipt. A broken
+    channel does not interrupt an uncertain database command or authorize retry.
+    The final reply follows the joined writer, so framed responses cannot mix.
+    """
+    stopped, failed = threading.Event(), []
+
+    def pulse():
+        while not stopped.wait(interval):
+            try:
+                reply()
+            except Exception as error:
+                failed.append(error)
+                return
+
+    thread = threading.Thread(target=pulse, name="package-backup-liveness", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        thread.join()  # reply's transport has its own bounded write deadline.
+    if failed:
+        raise DesktopServiceError("update_incomplete") from failed[0]

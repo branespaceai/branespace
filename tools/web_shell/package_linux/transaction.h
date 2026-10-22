@@ -20,6 +20,7 @@ enum brane_package_phase {
 struct brane_package_transaction {
     pid_t process;
     int phase, journal, installed_lease, candidate_lease, guard[4];
+    int (*backup_liveness)(void);
     struct brane_consumer_snapshot inventory;
     struct brane_owner_update *participants;
     size_t participants_count, intent_size;
@@ -39,7 +40,8 @@ int branespace_package_transaction_resume(const struct brane_package_update *upd
  * Private owners join only on publish, after the installed candidate verifies. */
 int branespace_package_transaction_restore(const struct brane_package_update *update,
     struct brane_package_transaction *transaction, int timeout_ms);
-/* prepare all accounts before stop; publish only under a verified replacement
+/* Prepare all accounts before stop; capture required backups before HELD.
+ * Backup liveness extends only its bounded idle wait. Publish only under a verified replacement
  * hold; finish publishes native completion, releases the public inventory, then
  * confirms all private completions. An accepted phase with uncertain completion
  * is never dispatched again. */

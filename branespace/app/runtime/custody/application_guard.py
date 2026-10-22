@@ -399,3 +399,34 @@ def windows_retirement_request(raw, operation, application):
     if not 1 <= len(records) <= 64:
         raise DesktopServiceError("invalid_application_retirement")
     return anchor, records, prefix, selection
+
+
+def _owner_request(raw, *, repair=False):
+    from .registrations import _package_owner_records
+
+    header, separator, body = raw.partition(b"\n")
+    expected = (
+        b"branespace.package_owner_repair.v1" if repair else b"branespace.package_owner_update.v1"
+    )
+    if not separator or header != expected:
+        raise DesktopServiceError("invalid_application_update")
+    encoded, separator, body = body.partition(b"\n")
+    if not separator or len(encoded) > 4096:
+        raise DesktopServiceError("invalid_application_update")
+    value = json.loads(encoded)
+    if type(value) is not dict or value.pop("schema") != "branespace.application_update_intent.v1":
+        raise DesktopServiceError("invalid_application_update")
+    value["application"] = Path(value["application"])
+    intent = ApplicationUpdateIntent(**value)
+    if not intent.package_owned or _canonical(intent.payload()) != encoded:
+        raise DesktopServiceError("invalid_application_update")
+    lines = body.split(b"\n")
+    if lines[-1] or (len(lines) - 1) % 7 or not 1 <= (len(lines) - 1) // 7 <= 4096:
+        raise DesktopServiceError("invalid_update_registration")
+    records = tuple(
+        b"\n".join(lines[index : index + 7]) + b"\n" for index in range(0, len(lines) - 1, 7)
+    )
+    uid = str(os.getuid()).encode("ascii")
+    own = b"".join(record for record in records if record.split(b"\n", 2)[1:2] == [uid])
+    anchor, _ = _package_owner_records(own)
+    return anchor, intent, records

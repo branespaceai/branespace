@@ -341,7 +341,12 @@ int branespace_package_transaction_step(struct brane_package_transaction *transa
         if (!branespace_consumer_registry_current(&transaction->inventory) ||
             branespace_application_update_guard(transaction->application, transaction->intent,
                 transaction->intent_size, 0, transaction->guard) != 1 ||
-            !guarded(transaction, transaction->previous_sha256)) return 0;
+            !guarded(transaction, transaction->previous_sha256) || !phase(transaction, "backing_up")) return 0;
+        for (size_t i = 0; i < transaction->participants_count; i++) {
+            transaction->participants[i].backup_liveness = transaction->backup_liveness;
+            if (!branespace_owner_update_step(&transaction->participants[i], "backup", timeout_ms)) return 0;
+        }
+        if (!guarded(transaction, transaction->previous_sha256)) return 0;
     }
     if (!same_bytes(transaction->candidate, transaction->candidate_sha256) || !phase(transaction, completed)) return 0;
     transaction->phase = next;
@@ -371,6 +376,12 @@ static int response(int result, int phase) {
     long long now = milliseconds();
     return now >= 0 && length > 0 && (size_t)length < sizeof(raw) &&
         stream_bytes(STDOUT_FILENO, raw, (size_t)length, 1, now + 10000);
+}
+
+static int backup_liveness(void) {
+    char message[] = "backing_up\n";
+    long long now = milliseconds();
+    return now >= 0 && stream_bytes(STDOUT_FILENO, message, sizeof(message)-1, 1, now+10000);
 }
 
 _Noreturn void branespace_package_transaction_command(int argc, char **argv) {
@@ -409,6 +420,7 @@ _Noreturn void branespace_package_transaction_command(int argc, char **argv) {
         !strcmp(argv[1], "--branespace-package-repair") ? REJOIN : FRESH;
     int started = transaction_start(&update, &transaction, 120000, mode);
     if (!response(started, transaction.phase) || !started) goto done;
+    transaction.backup_liveness = backup_liveness;
     while (1) {
         char command[16];
         size_t used = 0;

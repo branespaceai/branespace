@@ -12,7 +12,6 @@ custody; its native installation owner alone replaces and completes package file
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -56,8 +55,14 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
 )
 
-from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard, _canonical
+from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard, _owner_request
 from .handoff import InstanceUpdateGroup
+from .personal_backup import (
+    backup_liveness,
+    capture_update_backups,
+    stage_update_backups,
+    update_backup_arguments,
+)
 from .receiver import inspect_native_update_custody, receive_native_update_custody
 from .registration_update import (
     RegistrationUpdatePlan,
@@ -67,7 +72,6 @@ from .registration_update import (
     require_no_registration_update,
 )
 from .registrations import (
-    _package_owner_records,
     registered_consumers,
     registered_package_consumers,
     retain_package_records,
@@ -76,6 +80,7 @@ from .storage import (
     SelectedStorageUpdateScope,
     admit_selected_core_update,
     inspect_selected_core_update,
+    inspect_selected_core_update_backup,
 )
 from .updates import PackagePreparationCustody
 
@@ -195,7 +200,9 @@ def _candidate_for_target(anchor, spec, target):
     return worker
 
 
-def _inspect_consumer_plans(spec, snapshot, *, target, update_id, replace_unchanged=False):
+def _inspect_consumer_plans(
+    spec, snapshot, *, target, update_id, replace_unchanged=False, package_backups=False
+):
     """Same-user preflight shared by direct and native package update owners.
 
     The caller has already admitted the candidate's exact release/runtime. These
@@ -241,10 +248,12 @@ def _inspect_consumer_plans(spec, snapshot, *, target, update_id, replace_unchan
                     paths.home, before=before_storage, after=after_storage
                 )
                 scope.storage.require_compatible_forward()
-                if scope.storage.database_backup_required:
+                if scope.storage.database_backup_required and not package_backups:
                     raise DesktopServiceError("update_storage_recovery_required")
             elif select_core_storage(paths.home).binding != before_storage:
                 raise DesktopServiceError("storage_selection_changed")
+        if scope is not None and scope.storage.database_backup_required:
+            inspect_selected_core_update_backup(paths.home, expected=scope)
         plans.append(
             RegistrationUpdatePlan(
                 update_id, selected, after, before_storage, after_storage, running
@@ -317,7 +326,12 @@ def inspect_package_update(
         elif worker.lstat().st_uid != 0:
             raise DesktopServiceError("invalid_app_bundle")
         inspected = _inspect_consumer_plans(
-            candidate_spec, snapshot, target=installed, update_id=update_id, replace_unchanged=True
+            candidate_spec,
+            snapshot,
+            target=installed,
+            update_id=update_id,
+            replace_unchanged=True,
+            package_backups=anchor.platform in {"linux", "darwin"},
         )
         snapshot.require_current()
         yield snapshot, inspected
@@ -363,6 +377,7 @@ class _PackageOwnerUpdate:
                 }
             ),
         )
+        stage_update_backups(self.attempt, inspected.plans, inspected.scopes)
         self._phase("inspected")
         bundles.sync_directory(workspace)
 
@@ -446,9 +461,24 @@ class _PackageOwnerUpdate:
         self._phase("stopped")
         return "stopped"
 
+    def backup(self):
+        self._require("stopped")
+        self._unchanged()
+        self._phase("backing_up")
+        capture_update_backups(
+            self.attempt,
+            self.snapshot.consumers,
+            self.inspected.plans,
+            self.inspected.scopes,
+            self._storage,
+        )
+        self._unchanged()
+        self._phase("backed_up")
+        return "backed_up"
+
     def hold(self):
         """Observe retained custody while the installer may be replacing its files."""
-        self._require("stopped")
+        self._require("backed_up")
         self.snapshot.require_package_intent(self.inspected.intent, self.records)
         if (
             bundles.shared_fingerprint(self.inspected.worker)
@@ -459,7 +489,7 @@ class _PackageOwnerUpdate:
 
     def publish(self):
         """Called after the native parent verifies replacement under its hold."""
-        self._require("stopped")
+        self._require("backed_up")
         self._unchanged(replaced=True)
         self._phase("admitting_storage")
         for plan, scope in zip(self.inspected.plans, self.inspected.scopes, strict=True):
@@ -468,6 +498,7 @@ class _PackageOwnerUpdate:
                     plan.after.spec.app_home,
                     custody=self._storage[plan.after.spec.app_home],
                     expected=scope,
+                    **update_backup_arguments(self.attempt, plan, scope=scope),
                 )
         self._phase("registering")
         for plan in self.inspected.plans:
@@ -572,7 +603,13 @@ def package_owner_update(anchor, candidate_spec, intent, records):
             participant.close()
 
 
-def _owner_frame(stream, limit):
+def _owner_frame(stream, limit, *, retained=False):
+    # Stopped peers retain custody while another owner captures a large backup.
+    # EOF still ends the exact parent session; partial frames remain bounded.
+    stream.settimeout(None if retained else 120)
+    first = stream.recv(1)
+    if not first:
+        raise DesktopServiceError("update_incomplete")
     deadline = time.monotonic() + 120
 
     def receive(size):
@@ -588,7 +625,7 @@ def _owner_frame(stream, limit):
             value.extend(chunk)
         return bytes(value)
 
-    size = int.from_bytes(receive(4), "big")
+    size = int.from_bytes(first + receive(3), "big")
     if not 0 < size <= limit:
         raise DesktopServiceError("invalid_application_update")
     return receive(size)
@@ -598,35 +635,6 @@ def _owner_reply(stream, state, digest):
     value = state.encode("ascii") + b"\n" + digest + b"\n"
     stream.settimeout(120)
     stream.sendall(len(value).to_bytes(4, "big") + value)
-
-
-def _owner_request(raw, *, repair=False):
-    header, separator, body = raw.partition(b"\n")
-    expected = (
-        b"branespace.package_owner_repair.v1" if repair else b"branespace.package_owner_update.v1"
-    )
-    if not separator or header != expected:
-        raise DesktopServiceError("invalid_application_update")
-    encoded, separator, body = body.partition(b"\n")
-    if not separator or len(encoded) > 4096:
-        raise DesktopServiceError("invalid_application_update")
-    value = json.loads(encoded)
-    if type(value) is not dict or value.pop("schema") != "branespace.application_update_intent.v1":
-        raise DesktopServiceError("invalid_application_update")
-    value["application"] = Path(value["application"])
-    intent = ApplicationUpdateIntent(**value)
-    if not intent.package_owned or _canonical(intent.payload()) != encoded:
-        raise DesktopServiceError("invalid_application_update")
-    lines = body.split(b"\n")
-    if lines[-1] or (len(lines) - 1) % 7 or not 1 <= (len(lines) - 1) // 7 <= 4096:
-        raise DesktopServiceError("invalid_update_registration")
-    records = tuple(
-        b"\n".join(lines[index : index + 7]) + b"\n" for index in range(0, len(lines) - 1, 7)
-    )
-    uid = str(os.getuid()).encode("ascii")
-    own = b"".join(record for record in records if record.split(b"\n", 2)[1:2] == [uid])
-    anchor, _ = _package_owner_records(own)
-    return anchor, intent, records
 
 
 def _owner_update_session(stream, candidate, *, repair=False):
@@ -645,13 +653,18 @@ def _owner_update_session(stream, candidate, *, repair=False):
         ) as participant:
             _owner_reply(stream, "stopped" if repair else "inspected", digest)
             while True:
-                command, separator, binding = _owner_frame(stream, 96).partition(b"\n")
+                command, separator, binding = _owner_frame(
+                    stream, 96, retained=participant.state in {"stopped", "backed_up"}
+                ).partition(b"\n")
                 if not separator or binding != digest + b"\n":
                     raise DesktopServiceError("invalid_application_update")
                 if command == b"prepare":
                     state = participant.prepare()
                 elif command == b"stop":
                     state = participant.stop()
+                elif command == b"backup":
+                    with backup_liveness(lambda: _owner_reply(stream, "backing_up", digest)):
+                        state = participant.backup()
                 elif command == b"hold":
                     state = participant.hold()
                 elif command == b"publish":

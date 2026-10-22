@@ -23,12 +23,14 @@ enum brane_owner_phase {
     BRANE_OWNER_STOPPED,
     BRANE_OWNER_SELECTED,
     BRANE_OWNER_COMPLETED,
-    BRANE_OWNER_CANCELLED
+    BRANE_OWNER_CANCELLED,
+    BRANE_OWNER_BACKED_UP
 };
 
 struct brane_owner_update {
     pid_t parent, process;
     int socket, installed_lease, candidate_lease, phase, retirement;
+    int (*backup_liveness)(void); /* Optional native-manager relay, no private data. */
     char candidate[PATH_MAX], candidate_sha256[65], digest[65];
 };
 
@@ -47,7 +49,7 @@ int branespace_owner_update_resume(const struct brane_package_update *update,
 int branespace_owner_retirement_start(const char *application, const char *operation,
     const struct brane_consumer_snapshot *inventory, uid_t uid,
     struct brane_owner_update *session, int timeout_ms);
-/* Closed update operations: prepare, stop, publish, finish, cancel. Retirement
+/* Closed update operations: prepare, stop, backup, publish, finish, cancel. Retirement
  * accepts prepare then retire. An uncertain reply
  * invalidates the session. No operation retries a mutation. Stop releases this
  * participant's installed-image lease only after actual private settlement. */
