@@ -18,7 +18,7 @@ They do not qualify a distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two ordinary Windows accounts cancel or retire stopped startup registrations while preserving existing database/file bytes; retirement also passes under the protected native startup hold; native running-supervisor resource handoff passes for removal | Running-instance Windows package update through its original Task Scheduler entry, complete native uninstall, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two-account stopped registration retirement, application deletion and explicit file-phase repair pass while preserving instance data; native running-supervisor resource handoff passes separately | Windows running update through its original Task Scheduler entry, uninstall/reinstall completion and running-Core composition, cold first-registration timeout investigation, recovery before owner settlement, and combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
 provider evidence. This does not substitute for the combined fresh-environment
@@ -19504,3 +19504,71 @@ then explicit interrupted-uninstall/update repair and the complete Chocolatey
 flow. Production signing, the supported Homebrew lifecycle, final release
 orchestration and combined branch integration remain open. This is R&D evidence;
 release qualification still requires its separate entry gate and owner approval.
+
+### Windows application-file removal and retained repair — R&D, 2026-10-22
+
+The native installer now accepts a closed removal command and a separate explicit
+finish command. File removal receives a one-time transfer from the all-account
+coordinator only after every account confirms retirement, its native participant
+exits, the inventory is empty and exclusive entry-image custody is held. Before
+deletion it copies the currently trusted native installer into an administrator-only
+sibling recovery directory, verifies its exact bytes with streaming SHA-256, and
+flushes a content-free owners-settled record. No instance path or database
+credential enters this elevated file owner.
+
+The preflight walks directory metadata without reading program contents or
+imposing a file-size ceiling. It checks protected ownership, canonical names,
+volume and object identity, and refuses reparse paths, hardlinks and named streams
+before deleting an entry image. The existing held image handles authorize their
+own unlink; remaining files and directories use checked postorder deletion.
+Verified application absence and the still-empty inventory precede archiving the
+exact pending record as a removal receipt.
+
+Explicit repair runs from the retained helper, verifies its own recorded hash,
+and derives the target from its protected record. It accepts only the original
+root object or verified absence under the same operation. Partial deletion and
+failed receipt publication keep the pending hold. Repeated completed repair checks
+absence and the receipt without deleting a replacement or replaying retirement.
+
+Native run [39736449431](https://github.com/branespaceai/branespace/actions/runs/39736449431)
+proved combined two-account stopped registration/task retirement and actual
+application-tree deletion, with both synthetic SQLite rows and all original
+home-file hashes preserved. It also passed the actual installer command with a
+read-only 4 MiB application file, blocked final-directory deletion followed by
+explicit repair, refusal of a replacement root, completion repair after application
+absence, and hardlink/junction refusal before deletion with outside bytes retained.
+That run stopped in the named-stream fixture's .NET setup call before that last
+case reached the product. The fixture now uses the existing PowerShell stream
+commands used elsewhere in the repository.
+
+The corrected native removal group passed in 5 minutes 21 seconds:
+[39737370416](https://github.com/branespaceai/branespace/actions/runs/39737370416),
+job `119686153558`, at source `9158e3e72e21cee87cf5337582f5028d07b2fac6`.
+The terminal log confirms all preceding cases plus named-stream refusal before
+deletion, explicit repair after fixture correction, and preservation of the outside
+file. The log is retained at
+`/private/tmp/brane-windows-removal-files-119686153558.log`. Other workflow jobs
+were intentionally skipped; this result covers the native removal group only.
+The previous native logs remain under `/private/tmp` with their job IDs:
+`119677125934` (missing test includes and metadata initialization),
+`119678778710` (duplicate fixture marker cleanup), `119680428989` (cross-volume
+hardlink fixture), and `119683162965` (the named-stream fixture API). These failures
+were not treated as successful complete runs or as permission to replay an
+uncertain removal.
+
+Scoped Ruff, Python formatting, whitespace and affected-directory structure checks
+passed. The architecture guard passed with its existing 480 warnings; no structural
+exception was added. Native compilation uses warnings as errors. No exhaustive
+product suite, compatibility repin, release artifact, main-checkout integration,
+development-home mutation or public deployment was performed.
+
+A source review identified the next concrete lifecycle gap: completed removal
+retains the empty shared consumer directory, whereas guarded initial installation
+requires a fresh directory. Reinstallation after removal must be completed and
+exercised without asking the user to delete operational files manually. Recovery
+before the owners-settled record is retained, the combined running-Core update/
+uninstall rehearsal and Chocolatey composition also remain open. Hosted ordinary
+account peers are manually started because those accounts have no interactive
+desktop; real task publication/readback/removal and file custody are exercised.
+This remains disposable R&D, not a full running-Core uninstall or release
+qualification.
