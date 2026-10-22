@@ -19754,3 +19754,25 @@ lost storage-publication acknowledgement and refusal to finish a previously
 running consumer as stopped. Package/release authentication remains synthetic in
 those disposable native fixtures. No qualification, repin, main integration or
 public publication occurred.
+
+
+The first hosted completion check on the recovery change did not reach the new
+reconstruction assertion. Run
+[39755207851](https://github.com/branespaceai/branespace/actions/runs/39755207851),
+job `119745368775`, source `48d1e8ede6d12ae61831d8663224bfa63bf1c7f9`, failed
+when the ordinary fixture's `subprocess.run(timeout=45)` killed its native child.
+The installer had reached restart/completion and retained its file receipt. The
+first task publication took 0.911 seconds; this is distinct from the earlier
+unreproduced first-registration timeout. The full log is retained at
+`/private/tmp/brane-recovery-coordinates-windows-119745368775.log`.
+
+The disposable completion observer now allows 180 seconds for the whole native
+lifecycle and samples closed phase/timing records every 15 seconds. An observation
+timeout neither kills nor relaunches its child; failed ordinary-owner teardown
+also stops trying to retire records that the incomplete update may still own.
+The outer disposable administrator fixture retains its separate cleanup. Product
+phase deadlines, process lifetime and retry policy are unchanged. Four focused
+regressions include a real short-lived child surviving the observer's deadline;
+the complete 14-test owner-inspection file passes in 1.472 seconds. This corrects
+a fixture lifetime boundary; it does not yet explain the time spent in native
+completion or establish that the full Windows repair workflow works.

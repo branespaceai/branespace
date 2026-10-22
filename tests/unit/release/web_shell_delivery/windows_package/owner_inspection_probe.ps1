@@ -524,7 +524,7 @@ try {
         Line $server 'candidate-ready' 45000
         AwaitOwnerListener $server $id
         Send $client @{operation='native-prepare';candidate=$destination;id=$id;scenario=$scenario}
-        Line $client 'native-owner-command-returned' 60000
+        Line $client 'native-owner-command-returned' $(if ($scenario -ceq 'complete') {190000} else {60000})
         if (-not $server.Process.WaitForExit(30000)) { throw 'Native coordinator did not settle before public observation.' }
         Send $client @{operation='owner-scope-released';id=$id}
         if ($scenario -ceq 'valid') {

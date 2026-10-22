@@ -11,7 +11,9 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
+import time
 from contextlib import ExitStack
 from dataclasses import replace
 from unittest.mock import patch
@@ -269,6 +271,92 @@ def exercise(installed, candidate, paths, selected, shared):
     assert paths.state.read_bytes() == saved_state
 
 
+_UPDATE_PHASES = frozenset(
+    {
+        "inspected",
+        "preparing",
+        "prepared",
+        "stopping",
+        "stopped",
+        "admitting_storage",
+        "storage_admitted",
+        "registering",
+        "selected",
+        "publishing",
+        "published",
+        "completing",
+        "completed",
+        "cancelling",
+        "cancelled",
+    }
+)
+
+
+def _phase_observation(paths, update_id):
+    from branespace.app.runtime.desktop.files import read_json
+
+    attempt = paths.directory.parent.parent / "package-updates" / update_id
+    try:
+        value = read_json(attempt / "fixture-phase-timing.json")
+    except OSError, RuntimeError:
+        return {"phases": []}
+    phases = value.get("phases")
+    if (
+        type(phases) is not list
+        or len(phases) > 32
+        or any(
+            type(item) is not dict
+            or set(item) != {"phase", "elapsed_ms"}
+            or type(item["phase"]) is not str
+            or item["phase"] not in _UPDATE_PHASES
+            or type(item["elapsed_ms"]) is not int
+            or not 0 <= item["elapsed_ms"] <= 600000
+            for item in phases
+        )
+    ):
+        return {"phases": []}
+    return {"phases": phases}
+
+
+def observe_native_command(arguments, *, paths, update_id, timeout):
+    """Observe one fixture child; an expired wait neither kills nor relaunches it."""
+    started = time.monotonic()
+    process = subprocess.Popen(
+        arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    while True:
+        remaining = timeout - (time.monotonic() - started)
+        try:
+            stdout, stderr = process.communicate(timeout=max(0, min(15, remaining)))
+        except subprocess.TimeoutExpired:
+            print(
+                "fixture-native-wait "
+                + json.dumps(
+                    {
+                        "elapsed_ms": int((time.monotonic() - started) * 1000),
+                        **_phase_observation(paths, update_id),
+                    }
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
+            if time.monotonic() - started >= timeout:
+                raise
+        else:
+            print(
+                "fixture-native-finished "
+                + json.dumps(
+                    {
+                        "elapsed_ms": int((time.monotonic() - started) * 1000),
+                        **_phase_observation(paths, update_id),
+                    }
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
+            return subprocess.CompletedProcess(arguments, process.returncode, stdout, stderr)
+
+
 def native_candidate_substitutions():
     """Synthetic release-only substitutions in the signed R&D candidate.
 
@@ -329,3 +417,22 @@ def native_candidate_substitutions():
 
         release_custody.verify_web_shell_release = installed_release
         registration_update.verify_web_shell_release = installed_release
+
+        from branespace.app.runtime.custody import updates
+        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+        original_phase = updates._WindowsPackagePreparation._phase
+        started, phases = time.monotonic(), []
+
+        def phase(owner, value):
+            original_phase(owner, value)
+            if value not in _UPDATE_PHASES or len(phases) >= 32:
+                raise AssertionError("Unknown disposable update phase")
+            phases.append({"phase": value, "elapsed_ms": int((time.monotonic() - started) * 1000)})
+            write_bytes(
+                owner.attempt / "fixture-phase-timing.json",
+                json_bytes({"phases": phases}),
+                replace=True,
+            )
+
+        updates._WindowsPackagePreparation._phase = phase

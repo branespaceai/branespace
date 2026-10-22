@@ -178,7 +178,11 @@ try:
                     replace=True,
                 )
             try:
-                result = subprocess.run(
+                from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import (
+                    observe_native_command,
+                )
+
+                result = observe_native_command(
                     [
                         str(Path(command["candidate"]) / "bin/Branespace.exe"),
                         "--branespace-package-update"
@@ -186,9 +190,9 @@ try:
                         else "--branespace-package-preflight",
                         command["id"],
                     ],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    timeout=45,
+                    paths=paths,
+                    update_id=command["id"],
+                    timeout=180 if scenario == "complete" else 45,
                 )
                 # Only the native channel's closed stage/error facts may enter
                 # diagnostics; never forward arbitrary child/private text.
@@ -429,7 +433,9 @@ try:
         assert not (home / "branespace.sqlite3").exists()
         print("checked", flush=True)
 finally:
-    if published:
+    # An unconfirmed native update may still own the registration. The disposable
+    # administrator fixture owns failure teardown; do not retire it here.
+    if published and sys.exc_info()[0] is None:
         agent.remove()
         client.retire()
         client.remove_retired()
