@@ -383,3 +383,120 @@ class SQLitePersonalRestoreTests(unittest.TestCase):
         self.assert_phase(record, "prepared")
         native.write_bytes(original)
         self.assertEqual(self.apply(record).phase, "settled")
+
+
+class SQLiteForwardRecoveryTests(unittest.TestCase):
+    """Fresh process/source revisions exercise the real archive and admission chain."""
+
+    def setUp(self):
+        from tests.integration.substrate.runtime.test_core_storage_maintenance import (
+            CoreStorageMaintenanceTests,
+        )
+
+        self.cli = CoreStorageMaintenanceTests.cli.__get__(self)
+        self.python = CoreStorageMaintenanceTests.python.__get__(self)
+        self.upgrade = CoreStorageMaintenanceTests.upgrade.__get__(self)
+        CoreStorageMaintenanceTests.setUp(self)
+        self.python("""
+import sys
+from pathlib import Path
+from branespace.app.services.backups.personal import create_personal_backup
+home = Path(sys.argv[1]).resolve()
+backup = create_personal_backup(home=home, directory=home.parent/'backup',
+                               admission_directory=home.parent/'anchor')
+assert backup.revision.revision == 1
+""")
+
+    def restore(self, *, lost_ack=False):
+        source = """
+import sys
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.backups.personal_restore import (
+    prepare_personal_restore, apply_personal_restore, reconcile_personal_restore)
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.runtime.personal_restore import _PreparedReplacement
+from branespace.kernel.domain.substrate.storage import (
+    CORE_HISTORY_TRANSITION_EVENT, CORE_PROVIDER_ADMITTED_EVENT)
+home = Path(sys.argv[1]).resolve()
+before = capture_settled_binding(home)
+assert before.selection_revision == 2
+record = prepare_personal_restore(home=home, backup_directory=home.parent/'backup',
+                                 safety_directory=home.parent/'safety')
+assert record.intent.recovery.source.revision == 1
+assert record.intent.recovery.target == before.admitted_revision
+arguments = dict(home=home, restore_id=record.intent.restore_id,
+                 review_digest=record.intent.review_ack_digest)
+"""
+        if lost_ack:
+            source += """
+original = _PreparedReplacement.replace
+def lost(self):
+    original(self)
+    raise RuntimeError('Synthetic lost native acknowledgement')
+with patch.object(_PreparedReplacement, 'replace', lost):
+    try:
+        apply_personal_restore(**arguments)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('Lost acknowledgement was accepted')
+with patch.object(_PreparedReplacement, 'replace', side_effect=AssertionError('Replayed restore')):
+    result = reconcile_personal_restore(home=home, restore_id=record.intent.restore_id)
+"""
+        else:
+            source += "result = apply_personal_restore(**arguments)\n"
+        source += """
+assert result.phase == 'settled'
+selected = select_core_storage(home)
+assert selected.binding == before
+with selected.conversation_storage().session(readonly=True) as session, session.read_snapshot():
+    assert session.history.current() == result.admission
+with closing(connect_readonly_database(database_path(home))) as connection:
+    assert connection.execute('SELECT count(*) FROM events WHERE event_type=?',
+                              (CORE_PROVIDER_ADMITTED_EVENT,)).fetchone()[0] == 0
+    rows = connection.execute('SELECT payload_json FROM events WHERE event_type=?',
+                              (CORE_HISTORY_TRANSITION_EVENT,)).fetchall()
+    assert len(rows) == 1
+assert reconcile_personal_restore(home=home, restore_id=record.intent.restore_id) == result
+print('RESTORED_WITH_CURRENT_ARTIFACT_AND_CANONICAL_RECOVERY')
+"""
+        self.assertIn("RESTORED_WITH_CURRENT_ARTIFACT", self.python(source).stdout)
+
+    def test_code_only_update_restores_prior_backup_and_allows_later_admission(self):
+        self.upgrade(migration=False)
+        self.cli("storage-maintain")
+        self.restore()
+        self.upgrade(migration=False)
+        self.cli("storage-maintain")
+        self.cli("init")
+
+    def test_lost_native_acknowledgement_reconciles_without_replacing_again(self):
+        self.upgrade(migration=False)
+        self.cli("storage-maintain")
+        self.restore(lost_ack=True)
+
+    def test_undeclared_schema_change_refuses_before_recovery_custody(self):
+        self.upgrade(migration=True)
+        self.cli("storage-maintain")
+        self.python("""
+import sys
+from pathlib import Path
+from branespace.app.services.backups.personal_restore import prepare_personal_restore
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+home = Path(sys.argv[1]).resolve()
+before = select_core_storage(home).binding
+try:
+    prepare_personal_restore(home=home, backup_directory=home.parent/'backup',
+                             safety_directory=home.parent/'safety')
+except CoreStorageUnavailable as error:
+    assert 'unchanged-schema' in str(error), str(error)
+else:
+    raise AssertionError('Undeclared schema recovery was admitted')
+assert not (home.parent/'safety').exists()
+assert select_core_storage(home).binding == before
+""")

@@ -182,6 +182,48 @@ class CoreHistoryAdmission:
 
 
 @dataclass(frozen=True, slots=True)
+class CoreStorageRecovery:
+    """A verified unchanged-schema restore retains the later selected revision.
+
+    This records provenance, not a fabricated provider-admission event. Schema
+    transformations require a separately implemented adapter route.
+    """
+
+    source: CoreStorageRevision
+    target: CoreStorageRevision
+    fingerprint_digest: str
+    migration_digest: str
+    route: str = "unchanged_schema.v1"
+
+    def __post_init__(self):
+        if (
+            type(self.source) is not CoreStorageRevision
+            or type(self.target) is not CoreStorageRevision
+            or self.source.identity != self.target.identity
+            or self.source.revision >= self.target.revision
+            or self.route != "unchanged_schema.v1"
+        ):
+            raise CoreStorageUnavailable("Forward recovery requires an exact supported route.")
+        _digest(self.fingerprint_digest)
+        _digest(self.migration_digest)
+
+    @classmethod
+    def from_payload(cls, payload):
+        try:
+            values = dict(payload)
+            for name in ("source", "target"):
+                revision = dict(values[name])
+                revision["identity"] = CoreStoreIdentity(**revision["identity"])
+                values[name] = CoreStorageRevision(**revision)
+            result = cls(**values)
+            if asdict(result) != payload:
+                raise ValueError
+            return result
+        except KeyError, TypeError, ValueError:
+            raise CoreStorageUnavailable("Forward recovery provenance is invalid.") from None
+
+
+@dataclass(frozen=True, slots=True)
 class CoreHistoryTransition:
     """One authorized restore's provenance; prior branch references are not local sequences."""
 
@@ -202,9 +244,16 @@ class CoreHistoryTransition:
     exclusions_digest: str
     anchor_id: str
     anchor_digest: str
+    recovery: CoreStorageRecovery | None = None
 
     def __post_init__(self):
         CoreAnchorEnrollment(self.identity, self.anchor_id, self.anchor_digest)
+        if self.recovery is not None and (
+            type(self.recovery) is not CoreStorageRecovery
+            or self.recovery.target.identity != self.identity
+            or self.recovery.fingerprint_digest != self.fingerprint_digest
+        ):
+            raise CoreStorageUnavailable("Restore recovery differs from its fixed source.")
         for value in (
             self.restore_id,
             self.departed_history_id,
@@ -237,7 +286,24 @@ class CoreHistoryTransition:
             raise CoreStorageUnavailable("Restore must introduce an unused history identity.")
 
     def to_payload(self):
-        return asdict(self)
+        result = asdict(self)
+        if self.recovery is None:
+            result.pop("recovery")
+        return result
+
+    @classmethod
+    def from_payload(cls, payload):
+        try:
+            values = dict(payload)
+            values["identity"] = CoreStoreIdentity(**values["identity"])
+            if values.get("recovery") is not None:
+                values["recovery"] = CoreStorageRecovery.from_payload(values["recovery"])
+            result = cls(**values)
+            if result.to_payload() != payload:
+                raise ValueError
+            return result
+        except KeyError, TypeError, ValueError:
+            raise CoreStorageUnavailable("Restore provenance is invalid.") from None
 
     @property
     def digest(self):

@@ -3,7 +3,7 @@
 import os
 import time
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -65,13 +65,29 @@ def _owner_under_maintenance(home, custody, vault):
         require_storage_maintenance(custody, home)
 
 
-def _verify(home, selected, restoration, directory, manifest, native_tool_directory):
-    if manifest.revision != selected.admitted_revision:
-        raise CoreStorageUnavailable("Restore requires the exact selected provider and schema.")
-    if verify_configuration(
-        directory, manifest.configuration, manifest.revision
-    ) != current_configuration(home, selected):
+def _verify_configuration(home, selected, directory, manifest, recovery):
+    archived = verify_configuration(directory, manifest.configuration, manifest.revision)
+    current = current_configuration(home, selected)
+    if recovery is not None:
+        if recovery.source != manifest.revision or recovery.target != selected.admitted_revision:
+            raise CoreStorageUnavailable("Restore configuration differs from its recovery route.")
+        archived = replace(
+            archived,
+            binding=replace(
+                archived.binding,
+                artifact_digest=selected.artifact_digest,
+                selection_revision=selected.selection_revision,
+            ),
+        )
+    if archived != current:
         raise CoreStorageUnavailable("Restore configuration differs from this instance.")
+
+
+def _verify(home, selected, restoration, directory, manifest, native_tool_directory):
+    recovery = restoration.recovery_plan(
+        source_revision=manifest.revision, fingerprint=manifest.fingerprint
+    )
+    _verify_configuration(home, selected, directory, manifest, recovery)
     read_retention(directory, manifest.retention)
     if (
         restoration.verify_backup(
@@ -80,11 +96,13 @@ def _verify(home, selected, restoration, directory, manifest, native_tool_direct
             archive_digest=manifest.archive_digest,
             fingerprint=manifest.fingerprint,
             tool_version=manifest.tool_version,
+            recovery=recovery,
         )
         != manifest.fingerprint
     ):
         raise CoreStorageUnavailable("Native backup verification differs from its manifest.")
     verify_objects(directory, manifest.objects)
+    return recovery
 
 
 def verify_personal_backup(*, home, backup_directory, native_tool_directory=None, vault=None):
@@ -137,7 +155,7 @@ def prepare_personal_restore(
         if state.phase != "ready" or state.admission != binding.admission:
             raise CoreStorageUnavailable("An existing restore must be reconciled first.")
         backup = read_retained_manifest(backup_directory, anchor)
-        _verify(
+        recovery = _verify(
             home, selected, services.restoration, backup_directory, backup, native_tool_directory
         )
         safety, retention = capture_personal_archive(
@@ -173,6 +191,7 @@ def prepare_personal_restore(
             retention.exclusions_digest,
             str(uuid4()),
             int(clock()),
+            recovery=recovery,
         )
         # Recheck the exact preserved head under native exclusion before closure.
         # Apply repeats this check, so any intervening write requires fresh review.
@@ -224,10 +243,7 @@ def inspect_personal_restore(*, home, restore_id=None, offset=0, limit=100, vaul
 
 def _finish(home, selected, services, anchor, intent, admission, backup, retention):
     services.restoration.verify_publication(admission, retention)
-    if verify_configuration(
-        Path(intent.backup_directory), backup.configuration, backup.revision
-    ) != current_configuration(home, selected):
-        raise CoreStorageUnavailable("Instance configuration changed during restoration.")
+    _verify_configuration(home, selected, Path(intent.backup_directory), backup, intent.recovery)
     restore_objects(
         home,
         Path(intent.backup_directory),
@@ -257,9 +273,11 @@ def apply_personal_restore(
             (Path(intent.backup_directory), backup),
             (Path(intent.safety_directory), safety),
         ):
-            _verify(
+            recovery = _verify(
                 home, selected, services.restoration, directory, manifest, native_tool_directory
             )
+            if recovery != (intent.recovery if manifest == backup else None):
+                raise CoreStorageUnavailable("Restore recovery route changed after preparation.")
         with services.restoration.restoration(
             expected_fingerprint=safety.fingerprint, transition=intent.transition()
         ) as lease:
@@ -287,10 +305,15 @@ def reconcile_personal_restore(*, home, restore_id, vault=None):
             )
         intent = record.intent
         backup, _, retention = restore_artifacts(anchor, intent)
-        if backup.revision != selected.admitted_revision:
+        if (
+            services.restoration.recovery_plan(
+                source_revision=backup.revision, fingerprint=backup.fingerprint
+            )
+            != intent.recovery
+        ):
             raise CoreStorageUnavailable("Restore provider artifact changed.")
-        current = services.restoration.current_history()
         transition = intent.transition()
+        current = services.restoration.current_history(transition=transition)
         if current.transition_digest == transition.digest:
             services.restoration.verify_publication(current, retention)
             if anchor.inspect().phase == "ready":

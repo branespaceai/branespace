@@ -329,9 +329,26 @@ class SQLServerPersonalCoreRestoration:
             transactions=transactions,
         )
 
+    def recovery_plan(self, *, source_revision, fingerprint):
+        if (
+            source_revision != self._revision
+            or fingerprint.history.identity != self._revision.identity
+        ):
+            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
+        return None
+
     def verify_backup(
-        self, *, native_tool_directory, archive_path, archive_digest, fingerprint, tool_version
+        self,
+        *,
+        native_tool_directory,
+        archive_path,
+        archive_digest,
+        fingerprint,
+        tool_version,
+        recovery=None,
     ):
+        if recovery is not None:
+            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
         from branespace.data_layer.sqlserver.runtime.archive import (
             TOOL_VERSION,
             verify_core_archive,
@@ -360,7 +377,9 @@ class SQLServerPersonalCoreRestoration:
             native_tool_directory=native_tool_directory,
         )
 
-    def current_history(self):
+    def current_history(self, *, transition=None):
+        if transition is not None and transition.recovery is not None:
+            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
         with open_connection(self._operator, maintenance=True) as connection:
             transactions = SQLServerUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():

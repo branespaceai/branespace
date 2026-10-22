@@ -20012,3 +20012,38 @@ ordinary shutdown of the replacement still requires zero for both children.
 The failed fixture's
 private records, old application, candidate and test signing identity are retained
 pending explicit disposable cleanup.
+
+## Code-only forward recovery — focused R&D, 2026-10-22
+
+The selected SQLite adapter now declares an unchanged-schema recovery route for an
+older retained backup. The host verifies the original archive/configuration, keeps
+the current selected artifact, destination and revision, and binds source/target
+provenance into the protected intent and canonical history transition. Admission
+reads that checkpoint together with actual subsequent provider-admission events;
+restoration does not fabricate missing update events or renumber prior history.
+Configuration comparison permits only the declared artifact/revision difference.
+Unknown schema transitions still refuse before replacement or anchor closure.
+
+`python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_restore`
+passed all 15 cases in 51.866 seconds. The new cases use fresh source/process
+revisions and real native SQLite archives: backup before a code-only update,
+restoration at the current revision, a later successful update, lost replacement
+acknowledgement without replay, and refusal of an undeclared schema change. Existing
+file, deletion, exclusion, publication and uncertain-outcome cases also pass.
+`tests.unit.substrate.storage.test_recovery_admission` passed seven focused checks
+for revision ordering, closed provenance, exact source and event authority.
+Ruff and the architecture guard pass; the latter retains 480 pre-existing warnings.
+No exhaustive suite, database benchmark or release qualification ran.
+
+PostgreSQL, Oracle, MySQL and SQL Server use the shared typed recovery contract and
+canonical checkpoint parser, but their personal adapters continue to refuse earlier
+revision restoration until their native paths are implemented and rehearsed. Native
+schema transformations and automatic pre-update backup composition remain open.
+This is a completed SQLite code-only slice, not completion of the recovery goal.
+
+The separate fresh Windows fixture uses committed source `7bc923e862` and excludes
+this unfinished cross-provider recovery work. Its transfer verifies 59 members and
+3,718 Core files. Both native source inputs and reused executables match the previous
+compiled fixture. PowerShell parsing passes. The Prepare script is
+`/private/tmp/brane-running-package-vm-20261022/listener-fixed/prepare.txt`; execution
+waits for closure of the earlier fixture's task and temporary signing identity.

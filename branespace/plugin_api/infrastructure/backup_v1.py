@@ -16,6 +16,8 @@ from branespace.kernel.domain.substrate.storage import (
     CoreHistoryTransition,
     CoreRestoreRetention,
     CoreStorageFingerprint,
+    CoreStorageRecovery,
+    CoreStorageRevision,
 )
 from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup, CoreStorageRestoreLease
 
@@ -52,6 +54,17 @@ class PersonalCoreStorageRestoration(Protocol):
     Native connections, utilities and schema validation remain in the adapter.
     """
 
+    def recovery_plan(
+        self, *, source_revision: CoreStorageRevision, fingerprint: CoreStorageFingerprint
+    ) -> CoreStorageRecovery | None:
+        """Declare the exact supported route; None means the unchanged revision.
+
+        This grants no replacement authority. The host must still verify immutable
+        archive/configuration bytes and bind the returned provenance in its intent.
+        Unsupported earlier schemas fail before replacement.
+        """
+        ...
+
     def verify_backup(
         self,
         *,
@@ -60,11 +73,14 @@ class PersonalCoreStorageRestoration(Protocol):
         archive_digest: str,
         fingerprint: CoreStorageFingerprint,
         tool_version: str,
+        recovery: CoreStorageRecovery | None = None,
     ) -> CoreStorageFingerprint:
         """Validate the native artifact without replacing or adopting a database."""
         ...
 
-    def current_history(self) -> CoreHistoryAdmission:
+    def current_history(
+        self, *, transition: CoreHistoryTransition | None = None
+    ) -> CoreHistoryAdmission:
         """Observe a candidate for comparison with an independently fixed intent."""
         ...
 

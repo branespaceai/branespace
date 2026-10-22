@@ -15,6 +15,7 @@ from branespace.bootstrap.storage.history import (
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreHistoryTransition,
+    CoreStorageRecovery,
     CoreStorageUnavailable,
     storage_payload_digest,
 )
@@ -37,6 +38,7 @@ class CoreRestoreIntent:
     history_id: str
     cutover_iat: int
     schema: int = 1
+    recovery: CoreStorageRecovery | None = None
 
     def __post_init__(self):
         if (
@@ -103,6 +105,7 @@ class CoreRestoreIntent:
             exclusions_digest=self.exclusions_digest,
             anchor_id=self.departed.anchor_id,
             anchor_digest=self.departed.anchor_digest,
+            recovery=self.recovery,
         )
 
 
@@ -154,6 +157,11 @@ def read_restore_record(lease: HistoryAnchorLease, restore_id: str):
             **{
                 **intent,
                 "departed": _admission(intent["departed"]),
+                "recovery": (
+                    None
+                    if intent.get("recovery") is None
+                    else CoreStorageRecovery.from_payload(intent["recovery"])
+                ),
                 "backup": RetainedCoreBackup(
                     **{**backup, "admission": _admission(backup["admission"])}
                 ),

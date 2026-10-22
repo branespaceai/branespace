@@ -85,8 +85,8 @@ def require_selected_revision(
             expected_history
         )
     rows = connection.execute(
-        "SELECT * FROM events WHERE event_type=? ORDER BY sequence",
-        (CORE_PROVIDER_ADMITTED_EVENT,),
+        "SELECT * FROM events WHERE event_type IN (?, ?) ORDER BY sequence",
+        (CORE_PROVIDER_ADMITTED_EVENT, CORE_HISTORY_TRANSITION_EVENT),
     ).fetchall()
     initialization = connection.execute(
         "SELECT sequence FROM events WHERE event_type=? LIMIT 1", (CORE_STORE_INITIALIZED_EVENT,)

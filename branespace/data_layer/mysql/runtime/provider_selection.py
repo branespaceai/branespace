@@ -15,6 +15,7 @@ from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
+    CORE_HISTORY_TRANSITION_EVENT,
     CORE_PROVIDER_ADMITTED_EVENT,
     CORE_STORE_EVENT_SOURCE,
     CORE_STORE_INITIALIZED_EVENT,
@@ -26,8 +27,8 @@ from branespace.kernel.services.runtime.storage_admission import require_provide
 def _require_admission_chain(connection, transactions, revision, migrations, *, current_schema):
     records = rows(
         connection,
-        "SELECT id FROM events WHERE event_type=%(kind)s ORDER BY sequence",
-        {"kind": CORE_PROVIDER_ADMITTED_EVENT},
+        "SELECT id FROM events WHERE event_type IN (%(kind)s, %(restored)s) ORDER BY sequence",
+        {"kind": CORE_PROVIDER_ADMITTED_EVENT, "restored": CORE_HISTORY_TRANSITION_EVENT},
     )
     initialization = row(
         connection,

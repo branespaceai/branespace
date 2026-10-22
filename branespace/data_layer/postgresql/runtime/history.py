@@ -59,7 +59,11 @@ def _parse(event, kind):
     try:
         values = dict(event.payload)
         values["identity"] = CoreStoreIdentity(**values["identity"])
-        result = kind(**values)
+        result = (
+            CoreHistoryTransition.from_payload(event.payload)
+            if kind is CoreHistoryTransition
+            else kind(**values)
+        )
         if (
             event.source != CORE_STORE_EVENT_SOURCE
             or event.actor_id != "local.node.operator"

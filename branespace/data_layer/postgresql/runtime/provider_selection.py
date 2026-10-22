@@ -15,6 +15,7 @@ from branespace.data_layer.postgresql.runtime.history import (
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
+    CORE_HISTORY_TRANSITION_EVENT,
     CORE_PROVIDER_ADMITTED_EVENT,
     CORE_STORE_EVENT_SOURCE,
     CORE_STORE_INITIALIZED_EVENT,
@@ -65,8 +66,8 @@ def require_session_admission(
 
 def _require_admission_chain(connection, revision, migrations, *, current_schema):
     rows = connection.execute(
-        "SELECT id FROM events WHERE event_type=%s ORDER BY sequence",
-        (CORE_PROVIDER_ADMITTED_EVENT,),
+        "SELECT id FROM events WHERE event_type IN (%s, %s) ORDER BY sequence",
+        (CORE_PROVIDER_ADMITTED_EVENT, CORE_HISTORY_TRANSITION_EVENT),
     ).fetchall()
     initialization = connection.execute(
         "SELECT sequence FROM events WHERE event_type=%s LIMIT 1", (CORE_STORE_INITIALIZED_EVENT,)
