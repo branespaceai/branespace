@@ -29,6 +29,7 @@ from branespace.data_layer.postgresql.runtime.namespace import PostgreSQLManaged
 from branespace.data_layer.postgresql.runtime.personal import (
     PostgreSQLPersonalCoreBackup,
     PostgreSQLPersonalCoreStorageBootstrap,
+    backup_for_update,
 )
 from branespace.data_layer.postgresql.runtime.restoration import (
     PostgreSQLManagedStorageRestoration,
@@ -89,6 +90,9 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
         backup=PostgreSQLPersonalCoreBackup(operator, runtime, revision),
+        backup_for_update=partial(
+            backup_for_update, operator, runtime, revision, expected_history=context.history
+        ),
         restoration=PostgreSQLPersonalCoreRestoration(operator, runtime, revision),
         record_schemas=PostgreSQLRecordSchemaMaintenance(
             operator, runtime, revision, expected_history=context.history

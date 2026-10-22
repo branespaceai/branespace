@@ -313,7 +313,16 @@ def _require_roster(
     stream.seek(0)
 
 
-def export_core(snapshot, tools, destination, archive_path, *, timeout=60, prepared=False):
+def export_core(
+    snapshot,
+    tools,
+    destination,
+    archive_path,
+    *,
+    timeout=60,
+    prepared=False,
+    expected_archive_profile=None,
+):
     """Export one exact native snapshot; caller retains external and native exclusion."""
     snapshot.require_active()
     _target(snapshot._owner, destination)
@@ -354,6 +363,7 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60, prepa
             objects,
             records,
             profile=snapshot.profile,
+            expected_profile=expected_archive_profile,
         )
         pack(
             native,

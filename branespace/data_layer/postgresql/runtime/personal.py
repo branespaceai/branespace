@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 
+from branespace.data_layer.postgresql.database.catalog import require_catalog
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.database.migrations import (
+    forward_recovery_catalog,
     load_migrations,
     require_migration_history,
 )
@@ -154,11 +156,45 @@ class PostgreSQLPersonalCoreStorageBootstrap:
         return count
 
 
+def backup_for_update(operator, runtime, revision, scope, *, expected_history=None):
+    """Capture the verified original schema through the existing native backup port."""
+    if type(scope) is not CoreStorageMaintenanceScope or scope.after != revision:
+        raise CoreStorageUnavailable("Update backup differs from its candidate revision.")
+    scope.require_compatible_forward()
+    if not scope.database_backup_required:
+        raise CoreStorageUnavailable("Update backup requires pending reviewed schema work.")
+    bootstrap = PostgreSQLPersonalCoreStorageBootstrap(
+        operator, runtime, expected_history=expected_history
+    )
+    if bootstrap.inspect_maintenance(scope.before, revision) != scope:
+        raise CoreStorageUnavailable("Update backup scope changed before capture.")
+    catalog = forward_recovery_catalog(scope.applied_migration_digest)
+    if (
+        catalog.target_digest != scope.migration_digest
+        or catalog.declaration.transformations != scope.pending
+    ):
+        raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
+    with (
+        open_connection(operator, readonly=True) as connection,
+        postgresql_read_snapshot(connection),
+    ):
+        require_selected_revision(connection, scope.before, migrations=catalog.source)
+        require_catalog(
+            connection,
+            profile="personal",
+            migrations=catalog.source,
+            expected_profile=catalog.declaration.catalog_profile,
+        )
+    return PostgreSQLPersonalCoreBackup(operator, runtime, scope.before, recovery_catalog=catalog)
+
+
 class PostgreSQLPersonalCoreBackup:
     """Database portion only; caller retains personal home and external anchor custody."""
 
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, recovery_catalog=None):
         self._operator, self._runtime, self._revision = operator, runtime, revision
+        self._catalog = recovery_catalog
+        self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
         from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryStore
@@ -177,7 +213,7 @@ class PostgreSQLPersonalCoreBackup:
             _require_personal_namespace(connection)
             transactions = PostgreSQLUnitOfWork(connection)
             with transactions.transaction() as scope:
-                require_selected_revision(connection, self._revision)
+                require_selected_revision(connection, self._revision, migrations=self._migrations)
                 require_maintenance_privileges(connection, self._runtime)
                 return PostgreSQLHistoryStore(connection, transactions).enroll_anchor(
                     enrollment, scope=scope
@@ -227,7 +263,7 @@ class PostgreSQLPersonalCoreBackup:
             ).fetchone()
             if row is None:
                 raise CoreStorageUnavailable("Personal backup write exclusion is unavailable.")
-            require_selected_revision(control, self._revision)
+            require_selected_revision(control, self._revision, migrations=self._migrations)
             require_maintenance_privileges(control, self._runtime)
             PostgreSQLHistoryReader(control, PostgreSQLUnitOfWork(control)).require_current(
                 expected_history
@@ -238,7 +274,15 @@ class PostgreSQLPersonalCoreBackup:
                 lease = _PersonalCaptureLease(self, control, connection, expected_history)
                 try:
                     with lease.snapshot() as snapshot:
-                        artifact = export_core(snapshot, tools, self._operator, archive_path)
+                        artifact = export_core(
+                            snapshot,
+                            tools,
+                            self._operator,
+                            archive_path,
+                            expected_archive_profile=None
+                            if self._catalog is None
+                            else self._catalog.declaration.archive_profile,
+                        )
                         fingerprint = artifact.fingerprint
                         history, event, sequence = boundary or (
                             fingerprint.history.history_id,
@@ -296,6 +340,10 @@ class _PersonalCaptureLease:
             self._namespace._revision,
             timeout=300,
             profile="personal",
+            migrations=self._namespace._migrations,
+            expected_profile=None
+            if self._namespace._catalog is None
+            else self._namespace._catalog.declaration.catalog_profile,
         )
 
     def close(self):

@@ -20591,3 +20591,38 @@ it must not truncate a legitimate database/file backup. Installer capture, exact
 receipt consumption during repair, equivalent adapter ports and the complete
 package-manager schema-update rehearsal remain pending. No qualification, public
 release, dependent-repository repin or compatibility artifact was performed.
+
+
+### PostgreSQL pre-update native capture — R&D checkpoint, 2026-10-22
+
+The selected PostgreSQL adapter now exposes the existing candidate backup port.
+Before touching schema, it verifies the exact old admission and migration catalog,
+the trusted declared forward route, the native schema and the approved pending
+migrations. Capture keeps the old revision and uses PostgreSQL's native snapshot
+and pg_dump with the original archive profile. A new candidate does not fabricate
+a current-schema backup or accept archive-supplied DDL.
+
+Four focused native checks passed in fresh disposable pgvector/PostgreSQL 17.11
+containers, using the existing Docker transport for pg_dump/pg_restore:
+
+- PostgreSQLSchemaRecoveryTests.test_pre_update_inspection_rejects_undeclared_route_and_changed_native_schema
+  and test_candidate_native_backup_captures_old_schema_and_restores_forward:
+  **2 passed in 10.935s**. This includes real host capture, update, explicit restore
+  at the current version, message preservation and a fresh write.
+- PostgreSQLSchemaRecoveryTests.test_native_vector_search_survives_schema_forward_recovery
+  and PostgreSQLPersonalRestoreTests.test_native_database_and_files_restore_with_new_history_and_fresh_writes:
+  **2 passed in 18.669s**.
+- tests.architecture.application.test_backup_storage_boundary plus
+  tests.architecture.governance.test_forward_storage_recovery_adrs: **10 passed**.
+  Scoped Ruff and diff checks passed.
+
+The two native runs used python -B /private/tmp/brane-run-pg-update-backup.py
+with those exact test names; logs are brane-pg-candidate-backup-native-pgvector.log
+and brane-pg-update-backup-native-regression.log under /private/tmp.
+An initial fixture used the Alpine tool spelling instead of the established
+Debian pgvector image and was refused by the exact native-tool test guard. Its log
+is retained; no product verification was relaxed.
+
+This is R&D evidence. The installed update coordinator's schema-change gate stays
+closed until its backup progress phase and integrated workflow are finished.
+No release identity, compatibility lock, production artifact or dev-home data changed.

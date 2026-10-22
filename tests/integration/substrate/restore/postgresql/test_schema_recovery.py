@@ -57,7 +57,7 @@ class PostgreSQLSchemaRecoveryTests(unittest.TestCase):
             vault=self.vault,
         )
 
-    def schema_update(self):
+    def schema_update(self, *, before_update=None):
         original_files = resources.files
         profiles = self.root / "profiles"
         profiles.mkdir()
@@ -104,6 +104,21 @@ class PostgreSQLSchemaRecoveryTests(unittest.TestCase):
         self.enterContext(
             patch("branespace.app.runtime.storage.selection.admitted_provider", new=provider)
         )
+        declaration = migrations.PostgreSQLRecoverySource(
+            source_catalog["migration_digest"],
+            source_catalog["catalog_digest"],
+            tuple(source_catalog["tables"]),
+            tuple(source_catalog["sequences"]),
+            source_archive["roster_digest"],
+            source_archive["object_count"],
+            (identity,),
+        )
+        self.enterContext(patch.object(migrations, "APPROVED_RECOVERY_SOURCES", (declaration,)))
+        from branespace.data_layer.postgresql.runtime import personal
+
+        self.enterContext(patch.object(personal, "APPROVED_NORMAL_UPDATE_MIGRATIONS", (identity,)))
+        if before_update is not None:
+            before_update(candidate)
         with personal_storage_maintenance(self.home) as custody:
             updated = maintain_selected_core_under_maintenance(
                 self.home, custody=custody, vault=self.vault
@@ -145,18 +160,98 @@ class PostgreSQLSchemaRecoveryTests(unittest.TestCase):
             roster_digest=storage_payload_digest(roster),
         )
         (profiles / "archive_profile.json").write_text(json.dumps(archive))
-        declaration = migrations.PostgreSQLRecoverySource(
-            source_catalog["migration_digest"],
-            source_catalog["catalog_digest"],
-            tuple(source_catalog["tables"]),
-            tuple(source_catalog["sequences"]),
-            source_archive["roster_digest"],
-            source_archive["object_count"],
-            (identity,),
-        )
-        self.enterContext(patch.object(migrations, "APPROVED_RECOVERY_SOURCES", (declaration,)))
         self.addCleanup(self.remove_test_workspace)
         return select_core_storage(self.home, vault=self.vault).binding
+
+    def update_scope(self, candidate):
+        from branespace.app.runtime.custody.storage import inspect_selected_core_update
+
+        before = self.selected.binding
+        after = replace(
+            before,
+            artifact_digest=candidate.artifact_digest,
+            selection_revision=before.selection_revision + 1,
+        )
+        return inspect_selected_core_update(self.home, before=before, after=after, vault=self.vault)
+
+    def test_candidate_native_backup_captures_old_schema_and_restores_forward(self):
+        from branespace.app.runtime.custody.storage import capture_selected_core_update_backup
+        from branespace.data_layer.postgresql.runtime.personal import PostgreSQLPersonalCoreBackup
+
+        earlier = self.message("Synthetic pre-update message")
+        original = self.selected.binding
+        captured = []
+
+        def capture(candidate):
+            scope = self.update_scope(candidate)
+            tools = VectorContainerTools(self.target.operator(self.vault))
+            with (
+                personal_storage_maintenance(self.home) as custody,
+                patch.object(PostgreSQLPersonalCoreBackup, "_tools", return_value=tools),
+            ):
+                captured.append(
+                    capture_selected_core_update_backup(
+                        home=self.home,
+                        custody=custody,
+                        expected=scope,
+                        directory=self.directory,
+                        admission_directory=self.external,
+                        native_tool_directory=Path("/native/tools"),
+                        vault=self.vault,
+                    )
+                )
+            self.assertEqual(captured[0].revision, original.admitted_revision)
+            self.assertEqual(
+                captured[0].fingerprint.migration_digest, scope.storage.applied_migration_digest
+            )
+
+        current = self.schema_update(before_update=capture)
+        later = self.message("Synthetic post-update message")
+        record = self.prepare()
+        finished = self.apply(record)
+        self.assertEqual(finished.phase, "settled")
+        selected = select_core_storage(self.home, vault=self.vault)
+        self.assertEqual(selected.binding, current)
+        with (
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertIsNotNone(session.branes.get_brane(earlier.message_id))
+            self.assertIsNone(session.branes.get_brane(later.message_id))
+        self.message("Synthetic fresh message after pre-update backup restoration")
+
+    def test_pre_update_inspection_rejects_undeclared_route_and_changed_native_schema(self):
+        from branespace.app.runtime.custody.storage import inspect_selected_core_update_backup
+        from branespace.data_layer.postgresql.runtime.personal import backup_for_update
+
+        def inspect(candidate):
+            scope = self.update_scope(candidate)
+            with (
+                patch.object(migrations, "APPROVED_RECOVERY_SOURCES", ()),
+                self.assertRaisesRegex(CoreStorageUnavailable, "no declared"),
+            ):
+                inspect_selected_core_update_backup(self.home, expected=scope, vault=self.vault)
+            with self.assertRaises(CoreStorageUnavailable):
+                backup_for_update(
+                    self.target.operator(self.vault),
+                    self.target.runtime(self.vault),
+                    scope.storage.before,
+                    scope.storage,
+                )
+            with open_connection(self.target.operator(self.vault)) as connection:
+                connection.execute("CREATE VIEW unreviewed_backup_view AS SELECT id FROM branes")
+                try:
+                    with self.assertRaises(CoreStorageUnavailable):
+                        inspect_selected_core_update_backup(
+                            self.home, expected=scope, vault=self.vault
+                        )
+                finally:
+                    connection.execute("DROP VIEW unreviewed_backup_view")
+            inspect_selected_core_update_backup(self.home, expected=scope, vault=self.vault)
+            self.assertFalse(self.directory.exists())
+            self.assertFalse(self.external.exists())
+
+        self.schema_update(before_update=inspect)
 
     def remove_test_workspace(self):
         locator = self.root / "safety" / "prepared-core.dump.workspace.json"
