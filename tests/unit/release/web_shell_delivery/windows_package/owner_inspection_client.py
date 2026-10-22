@@ -113,7 +113,9 @@ try:
             faulthandler.dump_traceback_later(60, file=sys.stderr)
             try:
                 for check in exercise(app, Path(command["candidate"]), paths, selected, client):
+                    faulthandler.cancel_dump_traceback_later()
                     print(check, flush=True)
+                    faulthandler.dump_traceback_later(60, file=sys.stderr)
             finally:
                 faulthandler.cancel_dump_traceback_later()
             print("preflight-checked", flush=True)

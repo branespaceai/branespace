@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-download, windows-owner, windows-files, windows-completion, windows-continuation, windows-storage, linux-dnf, application-updates]
+        options: [all, windows-download, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-storage, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -149,13 +149,13 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
 
   windows-owner:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-inspection' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' }}
     name: Windows / native owner ${{ matrix.scope }} (unqualified)
     runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON(inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || '["inspection", "completion", "continuation"]') }}
+        scope: ${{ fromJSON(inputs.focused_check == 'windows-inspection' && '["inspection"]' || inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || '["inspection", "completion", "continuation"]') }}
     # Includes cold MSVC setup and disposable Windows account/profile creation.
     # Per-channel and process deadlines remain bounded by the fixture itself.
     timeout-minutes: 9

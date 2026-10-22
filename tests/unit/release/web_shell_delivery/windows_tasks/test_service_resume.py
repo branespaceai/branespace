@@ -703,8 +703,12 @@ class WindowsServiceResumeNativeTests(WindowsServiceResumeNativeFixture):
 
 class WindowsRunningResumeNativeTests(WindowsServiceResumeNativeFixture):
     def prepare_home(self):
+        from branespace.app.runtime.custody.registrations import _owner_preflight_temporary
         from branespace.app.runtime.storage.selection import initialize_selected_core
 
+        # The fixture's credentialed launch deliberately clears inherited TEMP.
+        # Match the real native owner's private temporary-file environment.
+        self.enterContext(_owner_preflight_temporary(purpose="package-update"))
         initialize_selected_core(self.paths.home)
 
     def selection_spec(self):

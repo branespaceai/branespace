@@ -18894,3 +18894,26 @@ startup/HTTP/shutdown; its fixture and child log are retained at
 `/private/tmp/brane-real-core-continuation-tj9rlnmi`. No developer instance or
 existing interpreter was changed. Eleven focused protocol/authority checks pass.
 Native Windows continuation execution is pending.
+
+
+Run `39701898886` at `ff9ae58ff` passed both native inspection (`119572858965`)
+and stopped completion (`119572858692`). The inspection completed the corrected
+interrupted-stop check, preserved its private journal/reservation, confirmed
+unchanged public registration after fixture-only teardown, and removed the
+fixture task/registration. Its stack diagnostic located the earlier slow phase
+in fresh source-artifact hashing during a later preflight case, after database
+initialization had completed. The fixture had accumulated seven result labels
+before returning any. It now yields each completed case immediately and resets
+its diagnostic timer at each result; the existing per-case, step and job deadlines
+remain unchanged. Product fresh-artifact verification is unchanged. Original logs
+are retained as `/private/tmp/brane-windows-resume-inspection-119572858965.log` and
+`/private/tmp/brane-windows-resume-completion-119572858692.log`.
+
+The first real continuation run, `39702388611` at
+`42bcc7ab288b791211d6152212908daf47c36336`, passed both resource-only continuation
+checks but failed before real startup: SQLite migration 0032 could not open its
+temporary file in the fixture's deliberately cleared environment. The ordinary
+fixture now enters the existing native owner's private temporary-directory
+context before initialization and retains it through child shutdown. No database
+adapter or normal service behavior was changed. Its failed log is retained at
+`/private/tmp/brane-windows-real-continuation-119574431931.log`; native rerun is pending.

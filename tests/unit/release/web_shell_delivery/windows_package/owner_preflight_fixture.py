@@ -112,7 +112,6 @@ def exercise(installed, candidate, paths, selected, shared):
         assert paths.selection.read_bytes() == saved_selection
         assert shared._record("active") == public_before
 
-    checks = []
     with (
         patch.object(application, "app_spec", side_effect=spec),
         patch.object(direct_update, "verify_web_shell_release") as release,
@@ -144,7 +143,7 @@ def exercise(installed, candidate, paths, selected, shared):
             scope.storage.require_compatible_forward()
             snapshot.require_current()
         unchanged()
-        checks.append("ordinary-account-inspects-exact-selected-storage-without-mutation")
+        yield "ordinary-account-inspects-exact-selected-storage-without-mutation"
 
         # This ordinary fixture calls the shared preparation owner directly;
         # the native read-only preflight entrypoint remains read-only. Future
@@ -192,7 +191,7 @@ def exercise(installed, candidate, paths, selected, shared):
         ):
             pass
         unchanged()
-        checks.append("ordinary-windows-preparation-excludes-startup-and-storage-then-releases")
+        yield "ordinary-windows-preparation-excludes-startup-and-storage-then-releases"
 
         with inspect(candidate) as (snapshot, prepared), ExitStack() as custody:
             preparation = PackagePreparationCustody(
@@ -223,7 +222,7 @@ def exercise(installed, candidate, paths, selected, shared):
         ):
             pass
         unchanged()
-        checks.append("failed-windows-preparation-retains-partial-custody-without-replay")
+        yield "failed-windows-preparation-retains-partial-custody-without-replay"
 
         private_candidate = paths.home / "private-candidate"
         directory(private_candidate, private=True, create=True)
@@ -233,7 +232,7 @@ def exercise(installed, candidate, paths, selected, shared):
         except DesktopServiceError as error:
             assert str(error) == "invalid_app_bundle", str(error)
         unchanged()
-        checks.append("private-candidate-refused")
+        yield "private-candidate-refused"
 
         release.side_effect = DesktopServiceError("invalid_app_bundle")
         try:
@@ -243,7 +242,7 @@ def exercise(installed, candidate, paths, selected, shared):
             assert str(error) == "invalid_app_bundle", str(error)
         release.side_effect = None
         unchanged()
-        checks.append("rejected-release-preserves-storage-and-registration")
+        yield "rejected-release-preserves-storage-and-registration"
 
         runner.record(paths, "starting", attempts=[])
         try:
@@ -254,7 +253,7 @@ def exercise(installed, candidate, paths, selected, shared):
         finally:
             write_bytes(paths.state, saved_state, replace=True)
         unchanged()
-        checks.append("unsettled-runtime-postponed")
+        yield "unsettled-runtime-postponed"
 
         hold = paths.directory / "registration-update.json"
         write_bytes(hold, json_bytes({**plan.evidence(), "phase": "pending"}))
@@ -266,9 +265,8 @@ def exercise(installed, candidate, paths, selected, shared):
         finally:
             windows.remove_file(hold)
         unchanged()
-        checks.append("prior-update-hold-preserved")
+        yield "prior-update-hold-preserved"
     assert paths.state.read_bytes() == saved_state
-    return checks
 
 
 def native_candidate_substitutions():
