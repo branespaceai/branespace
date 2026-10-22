@@ -20089,3 +20089,21 @@ and all failed-attempt evidence retained; Administrator Finish removed that fixt
 temporary signing identity. Fresh fixture `d2db4693-9cf5-467f-ad9a-d8faa93265f0` prepared
 successfully from the separately fixed Windows source. Its owner startup and complete
 running-update rehearsal remain pending; no old attempt was retried.
+
+
+### Oracle unchanged-schema recovery — focused R&D, 2026-10-22
+
+The Oracle personal adapter now confirms an original native Data Pump backup at
+its source revision, then publishes the new canonical history at the retained
+current revision in one transaction. Source-revision inspection is restricted to
+the fixed recovery intent; it does not create a replacement admission event.
+
+Both new real-native tests passed in separate disposable Oracle 23.26.3 containers:
+restoration after a code-only update (323.879s), and reconciliation after a lost
+native replacement acknowledgement without rerunning Data Pump (248.385s). The
+initial lost-ack test incorrectly expected its injected RuntimeError to escape the
+adapter; the adapter correctly translated it to CoreStorageUnavailable. The test
+now checks that replacement completed before the injected loss and forbids both
+replacement and Data Pump replay during reconciliation. Each container was removed.
+Ruff passes. Schema transformations and automatic pre-update backup composition
+remain open. These are focused conformance checks, not release qualification.

@@ -9,6 +9,7 @@ import oracledb
 from branespace.data_layer.oracle.agents.composition.session import OracleConversationSession
 from branespace.data_layer.oracle.database.catalog import require_catalog
 from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.migrations import manifest_digest
 from branespace.data_layer.oracle.database.schema import _initialization_lock
 from branespace.data_layer.oracle.database.snapshot import native_snapshot
 from branespace.data_layer.oracle.database.statements import row
@@ -26,6 +27,8 @@ from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfW
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryTransition,
     CoreStorageFingerprint,
+    CoreStorageRecovery,
+    CoreStorageRevision,
     CoreStorageUnavailable,
 )
 from branespace.kernel.ports.substrate.namespace import (
@@ -351,23 +354,45 @@ class OraclePersonalCoreRestoration:
     def __init__(self, operator, runtime, revision):
         self._operator, self._runtime, self._revision = operator, runtime, revision
 
-    def _selection(self, connection, history, transactions):
+    def _selection(self, connection, history, transactions, *, revision=None):
+        revision = self._revision if revision is None else revision
         _require_personal_namespace(connection)
         require_session_admission(
             connection,
             expected_store_id=self._revision.identity.store_id,
-            expected_revision=self._revision,
+            expected_revision=revision,
             expected_history=history,
             transactions=transactions,
         )
 
     def recovery_plan(self, *, source_revision, fingerprint):
         if (
-            source_revision != self._revision
+            type(source_revision) is not CoreStorageRevision
+            or type(fingerprint) is not CoreStorageFingerprint
+            or source_revision.identity != self._revision.identity
             or fingerprint.history.identity != self._revision.identity
+            or fingerprint.migration_digest != manifest_digest()
         ):
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
-        return None
+            raise CoreStorageUnavailable("Oracle recovery has no supported unchanged-schema route.")
+        if source_revision == self._revision:
+            return None
+        return CoreStorageRecovery(
+            source_revision, self._revision, fingerprint.digest, fingerprint.migration_digest
+        )
+
+    def _recovery(self, recovery, fingerprint=None):
+        if recovery is None:
+            return self._revision
+        if (
+            type(recovery) is not CoreStorageRecovery
+            or recovery.target != self._revision
+            or recovery.migration_digest != manifest_digest()
+            or fingerprint is not None
+            and self.recovery_plan(source_revision=recovery.source, fingerprint=fingerprint)
+            != recovery
+        ):
+            raise CoreStorageUnavailable("Oracle forward recovery differs from its fixed route.")
+        return recovery.source
 
     def verify_backup(
         self,
@@ -379,8 +404,7 @@ class OraclePersonalCoreRestoration:
         tool_version,
         recovery=None,
     ):
-        if recovery is not None:
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
+        self._recovery(recovery, fingerprint)
         from branespace.data_layer.oracle.runtime.archive import TOOL_VERSION, verify_core_archive
 
         if (
@@ -405,13 +429,14 @@ class OraclePersonalCoreRestoration:
                 )
 
     def current_history(self, *, transition=None):
-        if transition is not None and transition.recovery is not None:
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
         with open_connection(self._operator, maintenance=True) as connection:
             transactions = OracleUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
                 current = inspect_current_history(connection, transactions)
-                self._selection(connection, current, transactions)
+                revision = self._revision
+                if transition is not None and current.transition_digest != transition.digest:
+                    revision = self._recovery(transition.recovery)
+                self._selection(connection, current, transactions, revision=revision)
                 return current
 
     def verify_publication(self, admission, retention):
@@ -440,13 +465,19 @@ class OraclePersonalCoreRestoration:
             or transition.departed_generation != 0
         ):
             raise CoreStorageUnavailable("Personal restoration requires its exact fixed intent.")
+        source_revision = self._recovery(transition.recovery)
+        revision = (
+            source_revision
+            if expected_fingerprint.digest == transition.fingerprint_digest
+            else self._revision
+        )
         with (
             open_connection(self._operator, maintenance=True) as connection,
             _initialization_lock(connection, self._operator.namespace) as lock,
         ):
             transactions = OracleUnitOfWork(connection)
             with transactions.transaction(defer_unstarted=True):
-                self._selection(connection, expected, transactions)
+                self._selection(connection, expected, transactions, revision=revision)
                 require_maintenance_privileges(connection, self._runtime)
             lease = OraclePersonalRestoreLease(self, connection, lock, expected, transition)
             try:
@@ -455,9 +486,9 @@ class OraclePersonalCoreRestoration:
                     # acknowledgement was lost before native readback. Inspect
                     # the exact job and use the same bounded fresh-snapshot
                     # handling as confirmation; never repeat replacement.
-                    _inspect_replacement(lease, expected_fingerprint, self._revision, 300)
+                    _inspect_replacement(lease, expected_fingerprint, revision, 300)
                 else:
-                    with lease.snapshot(expected) as snapshot:
+                    with lease.snapshot(expected, revision=revision) as snapshot:
                         if snapshot.fingerprint() != expected_fingerprint:
                             raise CoreStorageUnavailable(
                                 "Personal database changed after restore preparation."
@@ -472,6 +503,7 @@ class OraclePersonalRestoreLease:
     def __init__(self, owner, connection, lock, history, transition):
         self._namespace, self._connection, self._lock = owner, connection, lock
         self._candidate_history, self._transition = history, transition
+        self._source_revision = owner._recovery(transition.recovery)
         self._thread, self._deadline = get_ident(), time.monotonic() + 300
         self._closed, self._unknown, self._confirmed = False, False, None
 
@@ -485,13 +517,13 @@ class OraclePersonalRestoreLease:
             raise CoreStorageUnavailable("Personal Oracle restoration custody is unavailable.")
         self._lock.require_held()
 
-    def snapshot(self, history, *, timeout=300):
+    def snapshot(self, history, *, timeout=300, revision=None):
         self._require_open()
         return native_snapshot(
             self,
             self._connection,
             history,
-            self._namespace._revision,
+            self._namespace._revision if revision is None else revision,
             timeout=min(timeout, int(self._deadline - time.monotonic())),
         )
 
@@ -532,7 +564,7 @@ class OraclePersonalRestoreLease:
         self._require_fingerprint(expected)
         if type(timeout) is not int or not 1 <= timeout <= 300:
             raise CoreStorageUnavailable("Oracle replacement inspection deadline is invalid.")
-        actual = _inspect_replacement(self, expected, self._namespace._revision, timeout)
+        actual = _inspect_replacement(self, expected, self._source_revision, timeout)
         self._candidate_history, self._confirmed = expected.history, expected
         return actual
 
@@ -543,7 +575,7 @@ class OraclePersonalRestoreLease:
         session = OracleConversationSession(
             self._connection,
             self._namespace._revision.identity.store_id,
-            expected_revision=self._namespace._revision,
+            expected_revision=self._source_revision,
             expected_history=self._candidate_history,
         )
         try:
@@ -555,6 +587,7 @@ class OraclePersonalRestoreLease:
                 session._expected_history = admission
                 publish_exclusions(session, scope, transition=transition, retention=retention)
                 session.require_participants(scope)
+                self._namespace._selection(self._connection, admission, session.transactions)
                 self._require_open()
             self._candidate_history = admission
             return admission
