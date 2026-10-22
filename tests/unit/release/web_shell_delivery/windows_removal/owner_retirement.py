@@ -5,6 +5,7 @@ The setup creates an unrelated SQLite fixture and physical file solely to prove
 that registration removal leaves existing instance bytes intact.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -81,17 +82,37 @@ def exercise(paths, application, selection):
     unchanged()
     print("WINDOWS_REMOVAL_CANCELLED_WITH_REAL_TASK_AND_DATA_PRESERVED", flush=True)
 
-    # The ordinary coordinator removes only its exact native/public/private
-    # registration, while retaining the application's and instance's files.
+    # Match the protected native reservation to the frozen public inventory.
+    # The elevated fixture independently freezes/checks this digest before
+    # publishing the hold. The ordinary owner never writes the shared marker.
+    operation = str(uuid4())
+    inventory = hashlib.sha256(
+        b"branespace.windows_package_consumers.v1\n" + shared._record("active")
+    ).hexdigest()
+    prefix = (
+        "branespace.windows_package_retirement.v1\n"
+        + operation
+        + "\n"
+        + inventory
+        + "\n"
+        + str(application)
+        + "\n"
+    ).encode("utf-8")
     with registered_consumers(paths, application) as snapshot:
-        owner = participant(snapshot)
+        owner = _PackageOwnerRetirement(
+            paths, snapshot, operation, hashlib.sha256(prefix).hexdigest()
+        )
         try:
             assert owner.prepare() == "ready"
-            owner.retire()
+            print(
+                "WINDOWS_REMOVAL_RESERVATION_READY " + base64.b64encode(prefix).decode(), flush=True
+            )
+            assert input() == "reserved"
+            owner.retire(retirement_prefix=prefix)
             assert owner.state == "completed"
             snapshot.require_current()
             try:
-                owner.retire()
+                owner.retire(retirement_prefix=prefix)
             except DesktopServiceError as error:
                 assert str(error) == "removal_incomplete"
             else:
@@ -101,6 +122,15 @@ def exercise(paths, application, selection):
     assert json.loads((owner.attempt / "state.json").read_text())["phase"] == "completed"
     assert paths.label not in windows.task_names(paths)
     assert not paths.selection.exists() and not paths.state.exists()
+    try:
+        shared.phase()
+    except DesktopServiceError as error:
+        assert str(error) == "update_incomplete"
+    else:
+        raise AssertionError("Retirement cleared the shared startup hold")
+    unchanged()
+    print("WINDOWS_RESERVED_OWNER_RETIRED_REAL_TASK_DATA_AND_HOLD_PRESERVED", flush=True)
+    assert input() == "released"
     assert shared.phase() is None
     with registered_consumers(paths, application) as empty:
         assert not empty.consumers

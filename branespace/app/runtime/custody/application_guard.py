@@ -349,3 +349,34 @@ def windows_package_request(raw, update_id):
     # candidate archive; each account's reply additionally binds its own records.
     selection_digest = hashlib.sha256(b"\n".join(fields[:6]) + b"\n").hexdigest()
     return anchor, installed, records, fields[4].decode("ascii"), selection_digest
+
+
+def windows_retirement_prefix(raw: bytes, application: Path) -> tuple[str, str]:
+    """Validate the closed removal purpose before requesting its native proof.
+
+    The digest is an identity, not authority. The protected native reservation
+    must remain held while registration retirement changes private/native state.
+    """
+    if type(raw) is not bytes or not 0 < len(raw) < 8192:
+        raise DesktopServiceError("invalid_application_retirement")
+    fields = raw.split(b"\n")
+    try:
+        operation = fields[1].decode("ascii") if len(fields) == 5 else ""
+        canonical_id = str(UUID(operation)) == operation
+    except ValueError, UnicodeError:
+        canonical_id = False
+    if (
+        not canonical_id
+        or fields[0] != b"branespace.windows_package_retirement.v1"
+        or re.fullmatch(rb"[0-9a-f]{64}", fields[2]) is None
+        or not isinstance(application, Path)
+        or not application.is_absolute()
+        or application == application.parent
+        or ".." in application.parts
+        or fields[3] != str(application).encode("utf-8")
+        or not 0 < len(fields[3]) < 4096
+        or any(byte < 32 or byte == 127 for byte in fields[3])
+        or fields[4] != b""
+    ):
+        raise DesktopServiceError("invalid_application_retirement")
+    return operation, hashlib.sha256(raw).hexdigest()

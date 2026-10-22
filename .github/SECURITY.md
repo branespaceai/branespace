@@ -315,6 +315,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   pending record remains held and ordinary inventory/startup operations stay
   blocked. This entry changes only public operational records; owner settlement,
   private startup removal and final application-file removal remain separate.
+  The ordinary stopped-owner cleanup can now compose that entry with its exact
+  private registration and Task Scheduler definition. It holds the protected
+  removal reservation across both public transitions, native task removal and
+  private operational-record removal. Missing proof prevents mutation; an
+  uncertain shared write retains recovery state and cannot be retried implicitly.
+  The ordinary account neither clears the hold nor removes application/data
+  files. Running-owner retirement and final installer removal remain separate.
   The read-only Windows owner inspection entry derives the application from its
   own native image and the account from the current ordinary OS identity. Only
   an administrator-owned, verified local channel supplies the bounded public

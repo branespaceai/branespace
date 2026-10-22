@@ -19286,3 +19286,35 @@ No production credential, running Core or selected user database was used.
 This is stopped-registration R&D evidence, not a complete uninstall or release
 qualification. Running-owner retirement, installer coordination and application
 file removal still require their integrated checks.
+
+
+### Windows reserved registration retirement and inspection — 2026-10-22
+
+Source `e0c42893052b95c24b92b76355e7d4c1d7824a26` passed native run
+[39724711042](https://github.com/branespaceai/branespace/actions/runs/39724711042),
+job `119645880787`. The dedicated native removal entry accepts only each ordinary
+account's unchanged active-to-retiring and retiring-to-absent transitions under
+its exact protected removal reservation. Two-account checks refused a foreign
+owner, an update-purpose prefix, changed operation/application/selection, new
+registration and replay. Closing the native controller preserved the startup
+hold. The separate real-task stopped-retirement checks also passed for both
+ordinary accounts with existing database/file bytes retained. Startup regressions
+reported 34 tests: 33 passed and one expected skip. The log is retained at
+`/private/tmp/brane-windows-inspection-fixed-119645880787.log`.
+
+The preceding native run `39723619798` passed the new native removal cases but
+timed out in the existing private-inventory inspection phase. The correction
+rejects malformed, foreign, duplicate and unsettled inert records before private
+selection reads and native task enumeration; valid-shaped records still require
+exact live private matching. The corrected native run passed with unchanged
+observation budgets. This does not claim a measured root cause for every earlier
+startup timeout.
+
+The next integration connects that protected native entry to ordinary private
+registration cleanup, retaining the exact reservation through native task and
+private operational-record removal. Its focused tests cover missing proof,
+incorrect purpose/application, closed transitions and uncertain first/final
+writes. Native integrated verification is pending at this checkpoint. It leaves
+application files and all instance data intact; complete installer uninstall,
+running-owner retirement and interrupted repair remain open. This is R&D, not
+release qualification.

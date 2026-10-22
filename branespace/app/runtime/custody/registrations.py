@@ -80,7 +80,21 @@ class SharedPackageRegistration:
     short operations. No command here authorizes application replacement.
     """
 
-    def __init__(self, command: Path, paths: ServicePaths, selection: DesktopSelection):
+    def __init__(
+        self,
+        command: Path,
+        paths: ServicePaths,
+        selection: DesktopSelection,
+        *,
+        retirement_prefix: bytes | None = None,
+    ):
+        self._retirement_prefix = retirement_prefix
+        if retirement_prefix is not None:
+            from .application_guard import windows_retirement_prefix
+
+            if paths.platform != "win32":
+                raise DesktopServiceError("invalid_application_retirement")
+            windows_retirement_prefix(retirement_prefix, command.parents[1])
         self._command = command
         self._registration = paths.label
         self._platform = paths.platform
@@ -90,6 +104,10 @@ class SharedPackageRegistration:
     def _process_owner(self) -> str:
         if self._platform != "win32":
             return str(os.getuid())
+        if self._retirement_prefix is not None:
+            # The ordinary owner is checked by the OS here and by the dedicated
+            # native CAS. The ordinary owner opcode is blocked by the hold.
+            return windows.user_sid()
         code, raw = self._request("owner")
         if (
             code != 1
@@ -100,7 +118,11 @@ class SharedPackageRegistration:
         return raw.decode("ascii")
 
     @classmethod
-    def for_selection(cls, paths: ServicePaths, selection: DesktopSelection):
+    def for_selection(
+        cls, paths: ServicePaths, selection: DesktopSelection, *, retirement_prefix=None
+    ):
+        if retirement_prefix is not None and paths.platform != "win32":
+            raise DesktopServiceError("invalid_application_retirement")
         if paths.platform == "win32":
             from branespace.app.runtime.desktop import inputs_windows
 
@@ -114,7 +136,7 @@ class SharedPackageRegistration:
             windows._require_task_inputs(selection.interpreter, service)
             if not inputs_windows.read_bytes(command, 16 * 1024 * 1024).startswith(b"MZ"):
                 raise DesktopServiceError("invalid_app_bundle")
-            return cls(command, paths, selection)
+            return cls(command, paths, selection, retirement_prefix=retirement_prefix)
         if paths.platform not in {"linux", "darwin"}:
             return None
         manager = systemd if paths.platform == "linux" else launchd
@@ -217,7 +239,20 @@ class SharedPackageRegistration:
 
     def _change(self, before: str | None, after: str | None) -> None:
         old, new = self._record(before), self._record(after)
-        if self._request("change", str(len(old)), str(len(new)), payload=old + new) != (1, b""):
+        prefix = self._retirement_prefix
+        if prefix is not None:
+            if (before, after) not in {("active", "retiring"), ("retiring", None)}:
+                raise DesktopServiceError("invalid_application_retirement")
+            reply = self._request(
+                "retire-reserved",
+                str(len(prefix)),
+                str(len(old)),
+                str(len(new)),
+                payload=prefix + old + new,
+            )
+        else:
+            reply = self._request("change", str(len(old)), str(len(new)), payload=old + new)
+        if reply != (1, b""):
             raise DesktopServiceError("service_operation_unverified")
 
     def prepare(self) -> None:
@@ -272,7 +307,22 @@ class SharedPackageRegistration:
             raise DesktopServiceError("registration_changed")
         replacement.require_active()
 
+    def retirement_custody(self):
+        from contextlib import nullcontext
+
+        from .application import windows_update_reservation
+        from .application_guard import windows_retirement_prefix
+
+        if self._retirement_prefix is None:
+            return nullcontext()
+        application = self._command.parents[1]
+        operation, digest = windows_retirement_prefix(self._retirement_prefix, application)
+        return windows_update_reservation(application, operation, digest)
+
     def retire(self) -> None:
+        if self._retirement_prefix is not None:
+            self._change("active", "retiring")
+            return
         current = self._observe_for_explicit_retry()
         if current is None:
             # A previous removal may have committed before its acknowledgment
@@ -286,7 +336,7 @@ class SharedPackageRegistration:
             raise DesktopServiceError("package_registration_incomplete")
 
     def remove_retired(self) -> None:
-        if self._observe() != "retiring":
+        if self._retirement_prefix is None and self._observe() != "retiring":
             raise DesktopServiceError("package_registration_incomplete")
         self._change("retiring", None)
 
@@ -622,7 +672,7 @@ class RegistrationSnapshot:
             consumers
         )
 
-    def retire(self, consumer: RegisteredConsumer) -> None:
+    def retire(self, consumer: RegisteredConsumer, *, retirement_prefix=None) -> None:
         """Retire one settled consumer while retaining the private inventory lease.
 
         The coordinator must already hold its runtime/runner custody and prove
@@ -636,7 +686,10 @@ class RegistrationSnapshot:
             raise DesktopServiceError("registration_changed")
         expected = tuple(item for item in self._current_consumers if item != consumer)
         try:
-            _remove_registration(consumer.paths)
+            if retirement_prefix is None:
+                _remove_registration(consumer.paths)
+            else:
+                _remove_registration(consumer.paths, retirement_prefix=retirement_prefix)
         finally:
             # Exact absence can follow a lost private file-removal acknowledgement.
             # Do not replay the operation or accept any unrelated inventory drift.

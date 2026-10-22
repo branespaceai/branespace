@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from contextlib import nullcontext
 
 from branespace.app.runtime.custody.registration_update import (
     registration_update_pending,
@@ -195,19 +196,28 @@ def remove(paths: ServicePaths) -> None:
         _remove_registration(paths)
 
 
-def _remove_registration(paths: ServicePaths) -> None:
+def _remove_registration(paths: ServicePaths, *, retirement_prefix=None) -> None:
     # Caller holds registration and operator custody and has confirmed shutdown.
     require_no_registration_update(paths)
-    shared = SharedPackageRegistration.for_selection(paths, load(paths))
-    if shared is not None:
-        # Preserve the operator's removal intent even if its first shared
-        # record write is interrupted before the native acknowledgment.
-        record(paths, "needs_attention", attempts=[], reason=REGISTRATION_RETIRING)
-        shared.retire()
-    manager(paths).remove()
-    if shared is not None:
-        shared.remove_retired()
-    # Keep the lock directory so a concurrent native caller cannot create a
-    # different lock inode. No Core home, installed artifact or binding is removed.
-    for path in (paths.selection, paths.state):
-        remove_file(path)
+    selected = load(paths)
+    shared = (
+        SharedPackageRegistration.for_selection(paths, selected)
+        if retirement_prefix is None
+        else SharedPackageRegistration.for_selection(
+            paths, selected, retirement_prefix=retirement_prefix
+        )
+    )
+    if retirement_prefix is not None and shared is None:
+        raise DesktopServiceError("invalid_application_retirement")
+    with shared.retirement_custody() if shared is not None else nullcontext():
+        if shared is not None:
+            # Preserve removal intent before the first shared mutation. An exact
+            # Windows reservation stays held through task and record removal.
+            record(paths, "needs_attention", attempts=[], reason=REGISTRATION_RETIRING)
+            shared.retire()
+        manager(paths).remove()
+        if shared is not None:
+            shared.remove_retired()
+        # Keep lock identities. No Core home, installed artifact or binding is removed.
+        for path in (paths.selection, paths.state):
+            remove_file(path)

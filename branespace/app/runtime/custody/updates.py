@@ -567,9 +567,10 @@ def _windows_package_preparation_main():
 class _PackageOwnerRetirement:
     """One ordinary account; shared package files remain the native parent's job.
 
-    All owners prepare before any retirement. The parent then releases its public
-    inventory lease, letting each owner perform existing exact registration CAS.
-    New consumers may postpone the final file-removal guard, never escape it.
+    All owners prepare before any retirement. The parent releases its public
+    inventory lease before each owner's exact CAS. Windows reserved retirement
+    additionally retains its native startup hold through private cleanup; the
+    POSIX path checks the final inventory again before application-file removal.
     """
 
     def __init__(self, anchor, snapshot, operation, digest):
@@ -668,12 +669,28 @@ class _PackageOwnerRetirement:
         self._phase("prepared")
         return "ready"
 
-    def retire(self):
+    def retire(self, *, retirement_prefix=None):
         from branespace.app.runtime.custody.direct_update import _receive
         from branespace.app.runtime.desktop import management
         from branespace.app.runtime.desktop.files import is_locked, locked
 
         self._require("prepared")
+        if retirement_prefix is not None:
+            from .application import windows_update_reservation
+            from .application_guard import windows_retirement_prefix
+
+            application = self.snapshot._application
+            operation, digest = windows_retirement_prefix(retirement_prefix, application)
+            if (
+                os.name != "nt"
+                or self.group is not None
+                or (operation, digest) != (self.operation, self.digest)
+            ):
+                raise DesktopServiceError("removal_incomplete")
+            # The stopped-owner path holds the exact native reservation through
+            # task/private retirement. Running Windows owners still need their
+            # native listener/storage transfer; never use the POSIX path here.
+            self.custody.enter_context(windows_update_reservation(application, operation, digest))
         self._phase("stopping")
         if self.group is not None:
             if self.group.stop(timeout_seconds=30) != "stopped":
@@ -700,7 +717,10 @@ class _PackageOwnerRetirement:
             management.manager(consumer.paths).settle_retirement(consumer.selection)
         self._phase("retiring")
         for consumer in self.snapshot.consumers:
-            self.snapshot.retire(consumer)
+            if retirement_prefix is None:
+                self.snapshot.retire(consumer)
+            else:
+                self.snapshot.retire(consumer, retirement_prefix=retirement_prefix)
         self.snapshot.require_current()
         self._phase("completed")
 
