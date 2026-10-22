@@ -475,6 +475,7 @@ def finish_pending(snapshot, pending):
                             plan.after.spec.app_home,
                             custody=storage[plan.after.spec.app_home],
                             expected=publication,
+                            source_migration_digest=publication.migration_digest,
                         )
                     elif scope is not None:
                         admit_selected_core_update(
@@ -736,7 +737,13 @@ class _PackageOwnerRepair(update._PackageOwnerUpdate):
         ):
             home = plan.after.spec.app_home
             if publication is not None:
-                resume_selected_core_update(home, custody=self._storage[home], expected=publication)
+                # This coordinator still admits only code-only update plans.
+                resume_selected_core_update(
+                    home,
+                    custody=self._storage[home],
+                    expected=publication,
+                    source_migration_digest=publication.migration_digest,
+                )
             elif scope is not None:
                 admit_selected_core_update(home, custody=self._storage[home], expected=scope)
         self._phase("registering")

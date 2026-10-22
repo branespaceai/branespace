@@ -611,3 +611,209 @@ with closing(connect_readonly_database(database_path(home))) as connection:
     assert connection.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
     assert connection.execute("SELECT name FROM sqlite_schema WHERE name='maintenance_probe'").fetchone() is None
 """)
+
+
+_UPDATE_BACKUP_JOURNAL = """
+from contextlib import closing
+from types import SimpleNamespace
+from uuid import uuid4
+from unittest.mock import patch
+from branespace.app.runtime.custody import personal_backup, storage
+from branespace.app.runtime.custody.registration_update import RegistrationUpdatePlan
+from branespace.app.runtime.desktop.files import DesktopServiceError, read_json, write_bytes, json_bytes
+from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadata, persist_installed_runtime_metadata
+from branespace.bootstrap.storage.maintenance import capture_maintenance_state, stage_maintenance
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database, connect_readonly_database, database_path)
+user = home.parent/'user'
+user.mkdir(mode=0o700)
+paths = ServicePaths(home, user, sys.platform)
+paths.prepare()
+metadata = persist_installed_runtime_metadata(home, InstalledRuntimeMetadata.create(
+    shell_port=49152).mark_initial_pairing_issued())
+selection = DesktopSelection(WebShellLaunchSpec(
+    compatibility_record_path=home.parent/'release.json',
+    expected_compatibility_record_sha256='sha256:'+'a'*64,
+    compatibility_lock_path=home.parent/'lock.json', shell_archive_path=home.parent/'shell.tar.gz',
+    core_wheel_path=home.parent/'core.whl', integration_contract_path=home.parent/'contract.md',
+    app_home=home), metadata.installation_id, Path(sys.executable).absolute())
+plan = RegistrationUpdatePlan(str(uuid4()), selection, replace(selection, spec=replace(
+    selection.spec, expected_compatibility_record_sha256='sha256:'+'b'*64)), before, after, False)
+consumer = SimpleNamespace(paths=paths, selection=selection)
+attempt = home.parent/'attempt'
+attempt.mkdir(mode=0o700)
+record_path = attempt/('backup-'+selection.installation_id+'.json')
+archive = attempt/('backup-'+selection.installation_id)
+if expected.storage.database_backup_required:
+    storage.inspect_selected_core_update_backup(home, expected=expected)
+personal_backup.stage_update_backups(attempt, (plan,), (expected,))
+def capture(custody):
+    personal_backup.capture_update_backups(attempt, (consumer,), (plan,), (expected,), {home: custody})
+    return personal_backup.update_backup_arguments(attempt, plan, scope=expected)
+def refuse(operation, message):
+    try:
+        operation()
+    except (CoreStorageUnavailable, DesktopServiceError, FileNotFoundError):
+        return
+    raise AssertionError(message)
+"""
+
+
+@unittest.skipUnless(os.name == "posix" and os.geteuid() != 0, "ordinary native owner")
+class SQLiteUpdateBackupAdmissionTests(unittest.TestCase):
+    setUp = SQLitePreUpdateBackupTests.setUp
+    candidate = SQLitePreUpdateBackupTests.candidate
+    prepare_candidate = SQLitePreUpdateBackupTests.prepare_candidate
+
+    def exercise(self, body):
+        self.prepare_candidate()
+        return self.candidate(_UPDATE_BACKUP_JOURNAL + body)
+
+    def test_recorded_native_backup_admits_schema_and_restores_forward(self):
+        self.exercise("""
+with personal_storage_maintenance(home) as custody:
+    options = capture(custody)
+    assert capture_settled_binding(home) == before
+    assert read_json(record_path)['backup_required']
+    result = storage.admit_selected_core_update(home, custody=custody, expected=expected, **options)
+    assert result.applied_count == 1
+    assert capture_settled_binding(home) == after
+    with patch.object(storage, 'maintain_selected_core_under_maintenance', side_effect=AssertionError('Replayed DDL')):
+        observed = storage.admit_selected_core_update(home, custody=custody, expected=expected, **options)
+        assert observed.applied_count == 0
+from branespace.app.services.backups.personal_restore import prepare_personal_restore, apply_personal_restore
+record = prepare_personal_restore(home=home, backup_directory=archive, safety_directory=home.parent/'safety')
+assert record.intent.recovery.requires_preparation and record.intent.recovery.prepared
+restored = apply_personal_restore(home=home, restore_id=record.intent.restore_id,
+                                 review_digest=record.intent.review_ack_digest)
+assert restored.phase == 'settled'
+assert select_core_storage(home).binding == after
+with closing(connect_readonly_database(database_path(home))) as connection:
+    assert connection.execute("SELECT name FROM sqlite_schema WHERE name='maintenance_probe'").fetchone()
+""")
+
+    def test_lost_database_admission_ack_publishes_without_repeating_mutation(self):
+        self.exercise("""
+with personal_storage_maintenance(home) as custody:
+    options = capture(custody)
+    with patch('branespace.app.runtime.storage.maintenance.publish_maintained_binding',
+               side_effect=OSError('Synthetic lost admission acknowledgement')):
+        try:
+            storage.admit_selected_core_update(home, custody=custody, expected=expected, **options)
+        except OSError:
+            pass
+        else:
+            raise AssertionError('Lost acknowledgement reported success')
+    assert capture_maintenance_state(home) == (before, expected.intent)
+    options = personal_backup.update_backup_arguments(attempt, plan, publication=expected.intent)
+    with patch.object(storage, 'maintain_selected_core_under_maintenance',
+                      side_effect=AssertionError('Replayed migration')):
+        result = storage.resume_selected_core_update(home, custody=custody, expected=expected.intent, **options)
+    assert result.applied_count == 0 and capture_settled_binding(home) == after
+""")
+
+    def test_unstarted_intent_resumes_once_using_the_original_backup(self):
+        self.exercise("""
+with personal_storage_maintenance(home) as custody:
+    options = capture(custody)
+    stage_maintenance(home, expected.intent)
+    with patch.object(storage, 'capture_selected_core_update_backup', side_effect=AssertionError('Recaptured backup')):
+        options = personal_backup.update_backup_arguments(attempt, plan, publication=expected.intent)
+        result = storage.resume_selected_core_update(home, custody=custody, expected=expected.intent, **options)
+    assert result.applied_count == 1 and capture_settled_binding(home) == after
+""")
+
+    def test_missing_corrupt_or_foreign_receipt_cannot_admit(self):
+        self.exercise("""
+with personal_storage_maintenance(home) as custody:
+    refuse(lambda: personal_backup.update_backup_arguments(attempt, plan, scope=expected), 'Missing capture accepted')
+    options = capture(custody)
+    saved = read_json(record_path)
+    refuse(lambda: personal_backup.stage_update_backups(attempt, (plan,), (expected,)), 'Capture receipt overwritten')
+    assert read_json(record_path) == saved
+    foreign = replace(plan, update_id=str(uuid4()))
+    refuse(lambda: personal_backup.update_backup_arguments(attempt, foreign, scope=expected),
+           'Foreign attempt accepted')
+    for altered in ({}, dict(options, backup_manifest_digest='f'*64)):
+        refuse(lambda: storage.admit_selected_core_update(home, custody=custody, expected=expected, **altered),
+               'Unbound backup admitted DDL')
+    with (archive/'core.dump').open('r+b') as stream:
+        stream.write(b'Corrupt native archive')
+    refuse(lambda: storage.admit_selected_core_update(home, custody=custody, expected=expected, **options),
+           'Corrupt archive admitted DDL')
+assert capture_maintenance_state(home) == (before, None)
+with closing(connect_readonly_database(database_path(home))) as connection:
+    assert connection.execute("SELECT name FROM sqlite_schema WHERE name='maintenance_probe'").fetchone() is None
+""")
+
+    def test_uncertain_backup_ack_is_retained_without_recapture(self):
+        self.exercise("""
+original = personal_backup.write_bytes
+def lost(path, raw, **kwargs):
+    if path == record_path and kwargs.get('replace'):
+        raise OSError('Synthetic lost receipt publication')
+    return original(path, raw, **kwargs)
+with personal_storage_maintenance(home) as custody:
+    with patch.object(personal_backup, 'write_bytes', side_effect=lost):
+        try:
+            capture(custody)
+        except OSError:
+            pass
+        else:
+            raise AssertionError('Lost capture publication reported success')
+    assert (archive/'core.dump').is_file()
+    assert read_json(record_path)['manifest_digest'] is None
+    refuse(lambda: personal_backup.update_backup_arguments(attempt, plan, scope=expected),
+           'Unrecorded capture accepted')
+    from branespace.data_layer.sqlite.runtime.personal_backup import SQLitePersonalCoreBackup
+    with patch.object(SQLitePersonalCoreBackup, 'capture', side_effect=AssertionError('Recaptured archive')):
+        refuse(lambda: capture(custody), 'Uncertain archive recaptured')
+assert capture_settled_binding(home) == before
+""")
+
+    def test_partial_ddl_or_migration_receipts_never_become_code_only_repair(self):
+        self.exercise("""
+with personal_storage_maintenance(home) as custody:
+    options = capture(custody)
+    stage_maintenance(home, expected.intent)
+    with closing(connect_existing_database(database_path(home))) as connection:
+        connection.execute('CREATE TABLE maintenance_probe (value TEXT NOT NULL)')
+    with patch.object(storage, 'maintain_selected_core_under_maintenance',
+                      side_effect=AssertionError('Replayed partial DDL')):
+        refuse(lambda: storage.resume_selected_core_update(home, custody=custody, expected=expected.intent, **options),
+               'Unreceipted partial DDL replayed')
+    # Simulate committed migration receipts without the final canonical admission.
+    from branespace.data_layer.sqlite.database.manager import load_migrations, run_migrations
+    with closing(connect_existing_database(database_path(home))) as connection:
+        connection.execute('DROP TABLE maintenance_probe')
+        run_migrations(connection, load_migrations())
+    with patch.object(storage, 'maintain_selected_core_under_maintenance',
+                      side_effect=AssertionError('Replayed uncertain schema')):
+        missing_archive = {'source_migration_digest': expected.storage.applied_migration_digest}
+        for supplied in (options, missing_archive):
+            refuse(lambda: storage.resume_selected_core_update(
+                home, custody=custody, expected=expected.intent, **supplied),
+                   'Completed DDL without canonical admission was considered code-only')
+assert capture_maintenance_state(home) == (before, expected.intent)
+""")
+
+    def test_code_only_record_needs_no_backup_or_recovery_anchor(self):
+        self.upgrade(migration=False)
+        self.candidate(
+            _UPDATE_BACKUP_JOURNAL
+            + """
+from branespace.bootstrap.storage.history import read_history_binding
+with personal_storage_maintenance(home) as custody:
+    with patch.object(storage, 'capture_selected_core_update_backup', side_effect=AssertionError('Unneeded backup')):
+        options = capture(custody)
+    assert options == {'source_migration_digest': expected.storage.migration_digest}
+    assert read_history_binding(home, before.identity) is None
+    assert not archive.exists()
+    stage_maintenance(home, expected.intent)
+    result = storage.resume_selected_core_update(home, custody=custody, expected=expected.intent, **options)
+    assert result.applied_count == 0 and capture_settled_binding(home) == after
+"""
+        )

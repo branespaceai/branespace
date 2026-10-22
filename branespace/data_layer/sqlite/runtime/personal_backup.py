@@ -3,7 +3,8 @@
 import sqlite3
 from contextlib import closing, contextmanager
 
-from branespace.data_layer.sqlite.database.native_snapshot import native_snapshot
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.sqlite.database.native_snapshot import native_snapshot, require_catalog
 from branespace.data_layer.sqlite.database.recovery_catalog import forward_recovery_catalog
 from branespace.data_layer.sqlite.runtime.archive import export_core
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader, SQLiteHistoryStore
@@ -16,6 +17,7 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
     require_selected_revision,
 )
 from branespace.data_layer.sqlite.runtime.retained import capture_retained_tail
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
     CoreAnchorEnrollment,
@@ -44,10 +46,19 @@ def backup_for_update(path, revision, scope, *, expected_history=None):
         != scope
     ):
         raise CoreStorageUnavailable("Update backup scope changed before capture.")
-    source_digest = migration_manifest_digest(scope.migrations[: scope.applied_count])
-    catalog = forward_recovery_catalog(source_digest)
+    catalog = forward_recovery_catalog(scope.applied_migration_digest)
     if catalog.target_digest != scope.migration_digest or catalog.transformations != scope.pending:
         raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
+    # A pending intent is not proof that DDL never began. Inspect actual native
+    # schema as well as migration receipts before any normal admission or repair.
+    with closing(connect_readonly_database(path)) as connection, sqlite_read_snapshot(connection):
+        require_selected_revision(
+            connection,
+            scope.before,
+            migration_digest=catalog.source_digest,
+            expected_history=expected_history,
+        )
+        require_catalog(connection, migrations=catalog.source)
     return SQLitePersonalCoreBackup(path, scope.before, migrations=catalog.source)
 
 

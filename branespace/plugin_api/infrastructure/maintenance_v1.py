@@ -86,6 +86,15 @@ class CoreStorageMaintenanceScope:
         return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
 
     @property
+    def applied_migration_digest(self) -> str:
+        """Exact already-applied catalog, distinct from the candidate's complete catalog."""
+        values = [
+            (item.version, item.name, item.checksum)
+            for item in self.migrations[: self.applied_count]
+        ]
+        return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
+
+    @property
     def pending(self) -> tuple[CoreStorageMigration, ...]:
         return self.migrations[self.applied_count :]
 

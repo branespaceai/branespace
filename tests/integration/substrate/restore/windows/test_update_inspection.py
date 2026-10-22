@@ -113,7 +113,9 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
     committed_digest = hashlib.sha256(database_path(home).read_bytes()).hexdigest()
     with patch.object(storage, 'maintain_selected_core_under_maintenance',
                       side_effect=AssertionError('database admission replay')):
-        result = storage.resume_selected_core_update(home, custody=custody, expected=scope.intent)
+        result = storage.resume_selected_core_update(
+            home, custody=custody, expected=scope.intent,
+            source_migration_digest=scope.storage.applied_migration_digest)
         assert result.applied_count == 0
         assert storage.admit_selected_core_update(home, custody=custody, expected=scope) == result
     assert hashlib.sha256(database_path(home).read_bytes()).hexdigest() == committed_digest
@@ -138,7 +140,9 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
         patch.object(storage, 'publish_maintained_binding') as publish,
     ):
         try:
-            storage.resume_selected_core_update(home, custody=custody, expected=scope.intent)
+            storage.resume_selected_core_update(
+                home, custody=custody, expected=scope.intent,
+                source_migration_digest=scope.storage.applied_migration_digest)
         except CoreStorageUnavailable:
             pass
         else:
@@ -147,7 +151,9 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
         publish.assert_not_called()
 with patch.object(storage, '_selected_provider') as provider:
     try:
-        storage.resume_selected_core_update(home, custody=custody, expected=scope.intent)
+        storage.resume_selected_core_update(
+            home, custody=custody, expected=scope.intent,
+            source_migration_digest=scope.storage.applied_migration_digest)
     except CoreStorageUnavailable:
         pass
     else:

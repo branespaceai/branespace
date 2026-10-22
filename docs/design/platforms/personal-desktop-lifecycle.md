@@ -20444,3 +20444,104 @@ MySQL verification for this slice:
 All four MySQL containers created during this slice were removed by their bounded
 runner. No user instance, development checkout, release artifact, database
 benchmark or public deployment was used or changed.
+
+### Candidate-owned pre-update backup capture — R&D checkpoint, 2026-10-22
+
+Status: focused implementation and real SQLite round trip passed; installer
+composition and release qualification remain incomplete. Source commit: `cc453b42`.
+This implements part of ADR-162/175's already-approved backup prerequisite and
+introduces no new update or restoration authority.
+
+A verified candidate can now obtain a prior-schema backup port from the selected
+storage adapter. The adapter checks the exact inspected before/after revisions,
+reviewed migration tail and declared forward recovery catalog before any archive
+or recovery-anchor enrollment. Ordinary runtime selection still rejects a changed
+artifact. Other adapters return no update-backup port until their equivalent route
+is implemented; there is no fallback to SQLite.
+
+The native owner retains its existing stopped-instance maintenance custody while
+SQLite's native backup API captures the old database. The existing backup service
+captures physical files and non-secret configuration and retains the complete
+manifest in the independent recovery anchor. Candidate verification checks the
+native database, physical files and configuration against the exact recovery route.
+The selected application/database revision is not advanced by this capture.
+
+This avoids launching an old interpreter solely to take a backup or adding another
+stop/restart cycle. Historical schema definitions remain adapter-owned; the host
+contains no SQL and archive contents supply no executable migration statements.
+
+Focused checks:
+
+- Native archive, personal backup and architecture tests: **43 passed** in 44.787s.
+- Additional archive-corruption/overwrite checks, existing code-only update and
+  schema-prerequisite checks, and the expanded adapter-boundary check: **12 passed**
+  in 26.963s (including repeated architecture checks).
+- After strengthening the physical-file assertion, the complete capture → explicit
+  maintenance → forward restore case passed in **13.435s**, preserving the current
+  revision, schema and exact file contents. Explicit maintenance in this fixture
+  does not claim the package-manager coordinator is wired yet.
+- Scoped Ruff check/format and `git diff --check` passed. The architecture guard
+  passed over 7,382 source files and 1,363 owned directories, with the existing
+  483 size warnings and no policy violations.
+
+Commands used the project's Python 3.14 environment and `-B -m unittest -v` with:
+`tests.integration.substrate.restore.sqlite.test_archive`,
+`tests.integration.substrate.restore.sqlite.test_personal_backup`,
+`tests.architecture.application.test_backup_storage_boundary`, and
+`tests.architecture.governance.test_forward_storage_recovery_adrs`.
+The additional run selected the two new failure cases and
+`SQLiteUpdateInspectionTests.test_native_code_only_admission_preserves_store_and_reconciles_without_replay`
+and `SQLiteUpdateInspectionTests.test_schema_update_cannot_skip_its_backup_prerequisite`.
+Disposable logs remain under `/private/tmp/brane-preupdate-backup-*.log` and
+`/private/tmp/brane-preupdate-architecture.log`.
+
+The installer still refuses schema-changing updates. Before that gate can open,
+its stopped phase must capture and bind the exact backup receipt to the update;
+admission and explicit repair must verify that same receipt without recapturing
+or replaying uncertain work. The remote adapters' capture factories and the full
+package-manager rehearsal also remain outstanding. No production artifacts,
+compatibility pins, dev-home data or public release state changed.
+
+
+### Bind pre-update backups to admission and repair — R&D checkpoint, 2026-10-22
+
+Status: the focused SQLite capture → update admission → explicit forward restore
+workflow passes. The native package-manager coordinators still reject schema-changing
+updates; their long-running backup phase is not enabled by this checkpoint.
+
+The private update record binds the exact registration, maintenance intent, original
+migration catalog and verified backup manifest. Capture cannot overwrite a prior
+archive or erase its requirement after an uncertain acknowledgement. Admission
+requires the same instance, independently retained receipt, native database, file
+archive and declared forward-recovery route. Host composition contains no SQL.
+
+Explicit repair now receives the originally inspected source catalog. It may continue
+an untouched schema once or publish an already committed canonical admission without
+executing maintenance again. Partial DDL, advanced migration receipts without final
+admission, a damaged archive, or missing capture acknowledgement remain unresolved.
+The fault check exposed why repair must not infer the original schema from current
+migration rows, especially before the first provider-admission event. The correction
+records that fact before work starts; it does not change canonical event semantics.
+
+Verification with the project's Python 3.14 environment:
+
+- `-B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_backup.SQLiteUpdateBackupAdmissionTests tests.integration.substrate.restore.sqlite.test_registration_update tests.architecture.application.test_backup_storage_boundary`: **23 passed**, 97.068s, including seven new integration cases.
+- Three `tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests` cases:
+  `test_repair_finishes_admitted_database_binding_without_maintenance_replay`,
+  `test_repair_observes_storage_publication_after_its_acknowledgement_is_lost`, and
+  `test_partial_publication_repair_does_not_repeat_database_admission`: **3 passed**,
+  24.887s. These use real disposable native file exchange and SQLite with synthetic
+  release authentication; they do not qualify a release.
+- Scoped Ruff check/format and diff checks passed. The architecture guard passed
+  over 7,382 source files and 1,363 owned directories with 484 size warnings and no
+  policy violation. The expanded backup test file crosses the warning threshold
+  but remains below the 1,000-line limit.
+- Updated Windows probe bodies compile; native Windows execution is a separate
+  hosted check. Neither the dev home nor the user's installed application changed.
+
+The next integration slice must give native backup its own observable progress phase.
+The current native preparation/stopping protocol has a shared two-minute budget;
+it must not truncate a legitimate database/file backup. Installer capture, exact
+receipt consumption during repair, equivalent adapter ports and the complete
+package-manager schema-update rehearsal remain pending. No qualification, public
+release, dependent-repository repin or compatibility artifact was performed.

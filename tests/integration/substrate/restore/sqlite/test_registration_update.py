@@ -11,6 +11,7 @@ from tests.integration.substrate.runtime import test_core_storage_maintenance as
 PUBLICATION_PRELUDE = """
 import sys
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 from branespace.app.runtime.custody import storage
@@ -24,6 +25,9 @@ before = read_bindings(home)[1]
 after = replace(before, artifact_digest=_binding_descriptor(before, home).artifact_digest,
                 selection_revision=before.selection_revision + 1)
 scope = storage.inspect_selected_core_update(home, before=before, after=after)
+repairs = (storage.finish_selected_core_update_publication, partial(
+    storage.resume_selected_core_update,
+    source_migration_digest=scope.storage.applied_migration_digest))
 def admit_without_publishing(custody):
     with patch('branespace.app.runtime.storage.maintenance.publish_maintained_binding',
                side_effect=OSError('disposable publication interruption')):
@@ -52,7 +56,9 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
     stage_maintenance(home, scope.intent)
     with patch.object(storage, 'maintain_selected_core_under_maintenance',
                       wraps=storage.maintain_selected_core_under_maintenance) as maintain:
-        result = storage.resume_selected_core_update(home, custody=custody, expected=scope.intent)
+        result = storage.resume_selected_core_update(
+            home, custody=custody, expected=scope.intent,
+            source_migration_digest=scope.storage.applied_migration_digest)
         assert result.applied_count == 0
         maintain.assert_called_once()
         assert storage.admit_selected_core_update(home, custody=custody, expected=scope) == result
@@ -83,7 +89,9 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
         patch.object(storage, 'publish_maintained_binding') as publish,
     ):
         try:
-            storage.resume_selected_core_update(home, custody=custody, expected=scope.intent)
+            storage.resume_selected_core_update(
+                home, custody=custody, expected=scope.intent,
+                source_migration_digest=scope.storage.applied_migration_digest)
         except CoreStorageUnavailable:
             pass
         else:
@@ -108,7 +116,9 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
         patch.object(storage, 'publish_maintained_binding') as publish,
     ):
         try:
-            storage.resume_selected_core_update(home, custody=custody, expected=scope.intent)
+            storage.resume_selected_core_update(
+                home, custody=custody, expected=scope.intent,
+                source_migration_digest=scope.storage.applied_migration_digest)
         except CoreStorageUnavailable as error:
             assert 'backup/recovery route' in str(error)
         else:
@@ -135,14 +145,18 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
     with patch('branespace.app.runtime.storage.maintenance.publish_maintained_binding',
                side_effect=OSError('disposable lost admission acknowledgement')):
         try:
-            storage.resume_selected_core_update(home, custody=custody, expected=scope.intent)
+            storage.resume_selected_core_update(
+                home, custody=custody, expected=scope.intent,
+                source_migration_digest=scope.storage.applied_migration_digest)
         except OSError:
             pass
         else:
             raise AssertionError('Incomplete publication reported success')
     with patch.object(storage, 'maintain_selected_core_under_maintenance',
                       side_effect=AssertionError('maintenance replay')):
-        result = storage.resume_selected_core_update(home, custody=custody, expected=scope.intent)
+        result = storage.resume_selected_core_update(
+            home, custody=custody, expected=scope.intent,
+            source_migration_digest=scope.storage.applied_migration_digest)
         assert result.applied_count == 0
 assert read_bindings(home)[1] == after
 """
@@ -158,7 +172,8 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
     with patch.object(storage, 'maintain_selected_core_under_maintenance',
                       side_effect=AssertionError('maintenance replay')):
         result = storage.resume_selected_core_update(
-            home, custody=custody, expected=scope.intent)
+            home, custody=custody, expected=scope.intent,
+            source_migration_digest=scope.storage.applied_migration_digest)
         assert result.applied_count == 0
 assert read_bindings(home)[1] == after
 """
@@ -189,8 +204,7 @@ with patch.object(storage, 'publish_maintained_binding') as publish:
         else:
             raise AssertionError('Uncommitted database admission published')
     with patch.object(storage, '_selected_provider') as provider:
-        for repair in (storage.finish_selected_core_update_publication,
-                       storage.resume_selected_core_update):
+        for repair in repairs:
             try:
                 repair(home, custody=custody, expected=scope.intent)
             except CoreStorageUnavailable:
@@ -213,8 +227,7 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
     changed = replace(scope.intent, migration_digest='a' * 64)
     with patch.object(storage, 'publish_maintained_binding') as publish:
         with patch.object(storage, '_selected_provider') as provider:
-            for repair in (storage.finish_selected_core_update_publication,
-                           storage.resume_selected_core_update):
+            for repair in repairs:
                 try:
                     repair(home, custody=custody, expected=changed)
                 except CoreStorageUnavailable:
@@ -224,8 +237,7 @@ with personal_storage_maintenance(home, require_existing=True) as custody:
             provider.assert_not_called()
         path = Path('branespace/__init__.py')
         path.write_text(path.read_text() + '\\n# Changed after canonical admission.\\n')
-        for repair in (storage.finish_selected_core_update_publication,
-                       storage.resume_selected_core_update):
+        for repair in repairs:
             try:
                 repair(home, custody=custody, expected=scope.intent)
             except CoreStorageUnavailable:
