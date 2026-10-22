@@ -871,14 +871,20 @@ exercise(paths, application, selection)
             $bytes = [Text.Encoding]::ASCII.GetBytes("released`n")
             $client.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
             $client.StandardInput.BaseStream.Close()
+            # Inventory plus two new retirement scenarios have separate bounded
+            # progress observations; a failure identifies the unfinished phase.
+            foreach ($expected in @('PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME',
+                'WINDOWS_REMOVAL_CANCELLED_WITH_REAL_TASK_AND_DATA_PRESERVED',
+                'WINDOWS_STOPPED_OWNER_RETIRED_REAL_TASK_DATABASE_AND_FILES_PRESERVED')) {
+                $line=$client.StandardOutput.ReadLineAsync()
+                if (-not $line.Wait(30000) -or $line.Result -cne $expected) {throw ('Ordinary client did not complete '+$expected)}
+                Write-Host ('ordinary-account-'+$i+': '+$expected)
+            }
             $output = $client.StandardOutput.ReadToEndAsync()
-            if (-not $client.WaitForExit(30000)) { throw 'Native Python inventory client exceeded its wait.' }
+            if (-not $client.WaitForExit(10000)) { throw 'Native Python inventory client did not settle after its checks.' }
             if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) { throw 'Python inventory client output did not settle.' }
             [IO.File]::WriteAllText((Join-Path $work ('python-client-'+$i+'.err')), $errors.Result)
-            $expected=@('PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME',
-                'WINDOWS_REMOVAL_CANCELLED_WITH_REAL_TASK_AND_DATA_PRESERVED',
-                'WINDOWS_STOPPED_OWNER_RETIRED_REAL_TASK_DATABASE_AND_FILES_PRESERVED') -join "`n"
-            if ($client.ExitCode -ne 0 -or ($output.Result -replace "`r",'').Trim() -cne $expected) {
+            if ($client.ExitCode -ne 0 -or $output.Result.Trim()) {
                 throw ('Python inventory client {0}: exit={1}; diagnostics={2}' -f $i,$client.ExitCode,$errors.Result)
             }
         } finally {

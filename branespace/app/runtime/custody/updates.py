@@ -573,7 +573,6 @@ class _PackageOwnerRetirement:
     """
 
     def __init__(self, anchor, snapshot, operation, digest):
-        from branespace.app.runtime.desktop.bundles import sync_directory
         from branespace.app.runtime.desktop.files import directory, json_bytes, write_bytes
 
         self.snapshot, self.operation, self.digest = snapshot, operation, digest
@@ -603,7 +602,11 @@ class _PackageOwnerRetirement:
             ),
         )
         self._phase("inspected")
-        sync_directory(workspace)
+        if os.name != "nt":
+            from branespace.app.runtime.desktop.bundles import sync_directory
+
+            sync_directory(workspace)
+        # Windows creation/publication flushes its retained directory handles.
 
     def _phase(self, phase):
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
