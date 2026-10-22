@@ -19447,3 +19447,60 @@ structure checks passed. The architecture guard passed with 7,369 source files,
 no structural exception was added. The native job compiled product/fixture C with
 warnings as errors and executed the actual PowerShell fixture. Main checkout,
 development home, public services and final release artifacts were unchanged.
+
+
+### All-account Windows removal custody — R&D, 2026-10-22
+
+Source `2ee3ccdef93ce8c62da33b218a5a7024836fbff8` passed private native run
+[39731217732](https://github.com/branespaceai/branespace/actions/runs/39731217732),
+job `119666471627`, in 4 minutes 28 seconds. Its log is retained at
+`/private/tmp/brane-windows-group-removal-119666471627.log`.
+
+The product coordinator validates the complete frozen inventory, opens one
+participant per ordinary account, and prepares every participant before it
+reserves removal. Each participant must bind the same original inventory and
+application. After reservation, the installer thaws public records so each
+ordinary account can retire only its own exact task and registration. A wait-only
+handle captured from the accepted pipe peer proves native process exit before
+that participant's temporary task is settled. All successful terminal replies
+precede releasing installer-side image readers, freezing a fresh empty inventory
+and claiming exclusive native application custody. Closing that scope preserves
+the durable startup hold; it neither deletes files nor implies completed uninstall.
+
+The native rehearsal passed:
+
+- the preceding single-account cancel, unreserved refusal and confirmed-retirement
+  scenarios with actual private/public registration and Task Scheduler cleanup;
+- two-account cancellation with both startup definitions, database rows and
+  physical-file hashes preserved;
+- a deliberately unready second account, which postponed before any native
+  reservation or registration retirement; the first prepared account cancelled,
+  while the second account's unconfirmed temporary task remained for explicit
+  disposable cleanup;
+- two-account successful retirement, exact temporary-task cleanup, empty-inventory
+  verification and actual exclusive native application custody, with each user's
+  existing SQLite row and home-file bytes preserved; and
+- a fresh empty-inventory operation reaching the same native custody and retaining
+  its exact hold without launching an account participant.
+
+Applications remained present and byte-identical. Each completed fixture marker
+was removed only by explicit test cleanup to construct the next independent
+scenario. The hosted account peers were manually started because the runner has
+no interactive desktop; product task creation/readback and cleanup remained real.
+The fixtures contain stopped startup registrations and synthetic SQLite data,
+not a running Core or a production release. Earlier running-supervisor evidence
+remains separate; this does not close the pending combined running-task VM test.
+
+The changed fixture passed local Ruff, formatting and Python syntax checks;
+whitespace and all four affected code-directory structure checks passed. Native
+CI compiled product/fixture C with warnings treated as errors and ran the actual
+PowerShell paths. The previous 45 Python behavior checks were not repeated because
+this follow-up changed native coordination and Windows-only fixtures, not their
+Python product implementation. No broad suite, release artifact, compatibility
+repin, main checkout, owner development home or production service was changed.
+
+Next is retained native recovery material and actual application-file removal,
+then explicit interrupted-uninstall/update repair and the complete Chocolatey
+flow. Production signing, the supported Homebrew lifecycle, final release
+orchestration and combined branch integration remain open. This is R&D evidence;
+release qualification still requires its separate entry gate and owner approval.
