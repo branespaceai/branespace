@@ -298,6 +298,16 @@ ADR-175, coordinated with ADR-162's existing capture-only delegation. This bound
 independent amendment needs no new number, companion or identity retirement. Implementation
 and transition qualification remain separate; no historical dev-data importer is authorized.
 
+The owner-approved 2026-10-22 SQL Server scope amendment requires a dedicated database per
+Core instance, with ID and unrelated applications in separate databases on the same server.
+Native whole-database recovery is the concrete pressure; database ownership and operator scope
+are durable. Shared schemas with custom reconstruction and deferral were the alternatives.
+ADR-175 owns this boundary, so this is an in-place amendment, not a new decision. Other engines'
+cohosting rules, runtime privileges and ADR-173's independent ID recovery remain unchanged.
+The tradeoff is separate database provisioning in exchange for native backup/restore. Exact media,
+workspace and permission checks remain implementation work. No new companion or retired identity
+is introduced; existing normal-update capture authority and release qualification are unchanged.
+
 The owner-approved 2026-10-18 amendment extends same-instance backup and explicit
 restoration to personal native ownership without managed enrollment. The selected
 adapter captures the database; file/configuration archives remain separate and bound

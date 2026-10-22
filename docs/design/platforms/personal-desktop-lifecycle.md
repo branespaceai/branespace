@@ -20445,6 +20445,52 @@ All four MySQL containers created during this slice were removed by their bounde
 runner. No user instance, development checkout, release artifact, database
 benchmark or public deployment was used or changed.
 
+### SQL Server backup scope — owner-approved decision, 2026-10-22
+
+Status: owner approved the dedicated-database boundary on 2026-10-22. ADR-175 and
+its register now carry that decision; native implementation and qualification remain open.
+
+The current SQL Server operator owns one schema. The backup adapter uses Microsoft's
+BCP native row format and adapter-owned catalog reconstruction so that restoration
+can preserve other schemas in the same database. ADR-175 permits independently owned
+Core and ID namespaces to cohost in one database and forbids rewinding ID during Core
+recovery. This explains the existing implementation, but it creates a concrete
+trade-off with the owner's preference for complete native database backup/restore.
+
+SQL Server's native `BACKUP DATABASE` captures a database, not a single schema.
+`RESTORE DATABASE` consequently requires authority over that database. An existing
+database can be restored by its actual owner; membership in the `db_owner` database
+role alone is insufficient. Backup media must be accessible to the SQL Server
+service. References: Microsoft's
+[BACKUP reference](https://learn.microsoft.com/en-us/sql/t-sql/statements/backup-transact-sql?view=sql-server-ver17)
+and [RESTORE permissions](https://learn.microsoft.com/en-us/sql/t-sql/statements/restore-statements-transact-sql?view=sql-server-ver17#permissions).
+Microsoft's client-side
+[SqlPackage export](https://learn.microsoft.com/en-us/sql/tools/sqlpackage/sqlpackage-export?view=sql-server-ver17)
+and [import](https://learn.microsoft.com/en-us/sql/tools/sqlpackage/sqlpackage-import?view=sql-server-ver17)
+provide a logical alternative; import needs a new or empty database. They do not
+provide an established drop-in single-schema restore for our existing contract.
+
+The recommended boundary is one dedicated SQL Server database per Core instance,
+with ID and unrelated applications in separate databases on the same server if
+desired. Ordinary runtime credentials would still have no DDL or backup authority.
+The separately provisioned maintenance identity would be limited to the instance's
+database and its explicit recovery workspace. No server administrator account or
+server-wide create/restore privilege would be granted by Branespace.
+
+This permits testing a complete native backup/restore route instead of extending
+custom schema reconstruction. Native backup-media transport, exact permissions,
+workspace isolation and preserving the current restore contract still require a
+small real-interface feasibility check before choosing the implementation. No new
+transport, tool dependency or broad privilege is assumed authorized by this note.
+
+The alternative is to retain shared-database support and the current schema-scoped
+bulk-copy route. That preserves the existing provisioning boundary but retains more
+adapter-owned reconstruction. Deferring the decision also leaves SQL Server's
+schema-changing update recovery incomplete. If the dedicated-database boundary is
+approved, amend ADR-175 and its register/invariant checks before implementation;
+other database adapters and public release remain outside this decision.
+
+
 ### Candidate-owned pre-update backup capture — R&D checkpoint, 2026-10-22
 
 Status: focused implementation and real SQLite round trip passed; installer

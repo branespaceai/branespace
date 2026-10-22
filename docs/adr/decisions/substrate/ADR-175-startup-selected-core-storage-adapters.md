@@ -19,7 +19,7 @@ Owner-approved 2026-10-16: ADR-162 updates delegate exact compatible-storage adm
 Owner-approved 2026-10-18: personal backup and explicit recovery need no managed enrollment;
 updates delegate capture, never restore. Selected sessions expose caller-captured history only.
 ADR-162 retains fresh native pairing; ADR-134/171/172 retain historical work without replay.
-Owner-approved 2026-10-22: exact forward recovery retains selected revision/admission provenance.
+Owner-approved 2026-10-22: forward recovery retains admission; SQL Server uses dedicated databases.
 Implementation authorized; acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162, ADR-171, ADR-172
 Builds on ADR-003, ADR-173 and ADR-174.
@@ -82,9 +82,9 @@ Replacement requires controlled maintenance/restart, not hot switching or ordina
 disable/uninstall. Infrastructure packages need exact host admission/integrity checks, which do not
 prove benign code or permit feature-plugin imports of private Core modules.
 
-Initialization rejects foreign/incompatible Core namespaces; a separate populated ID namespace is
-not itself a conflict. DB initialization and boot publication are not atomic: exact target intent
-and durable receipts reconcile them without treating missing acknowledgement as abort.
+Initialization rejects foreign/incompatible Core namespaces subject to the engine cohosting rules below.
+DB initialization and boot publication are not atomic: exact target intent and durable receipts
+reconcile them without treating missing acknowledgement as abort.
 
 Under ADR-162, one exact normal update action may delegate compatible admission for the already
 selected provider, destination, namespace and store identity. Bind old and verified candidate
@@ -262,16 +262,17 @@ only restoration; its cost is adapter-owned historical catalogs and tested trans
 
 ### Engine and storage-owner independence
 
-SQLite, PostgreSQL, Oracle, SQL Server and MySQL each need demonstrated version, transaction,
-ordering, namespace, recovery and migration conformance before production eligibility. Driver
-connectivity is insufficient; shared SQL syntax and transactional multi-statement DDL are not
-assumed.
+Each engine needs version, transaction, ordering, namespace, recovery and migration conformance;
+connectivity, shared SQL syntax and transactional multi-statement DDL are insufficient assumptions.
 
-ID and Core may cohost in one physical database only with separately owned namespaces, credentials,
-privileges and migration histories. The engine maps those boundaries to its schema/database/user
-facilities. Table-name prefixes alone are not isolation. ID retains its own authentication storage
-implementation; Core adapter support does not prove ID supports the same engine. OIDC remains the
-application boundary, without cross-owner SQL joins, foreign keys or transactions.
+SQL Server requires one dedicated database per Core instance. ID and unrelated applications use
+separate databases, optionally on the same server. Native whole-database backup/restore replaces
+schema-scoped reconstruction. Separately provisioned maintenance authority covers only that database
+and its explicit recovery workspace; runtime gains no DDL/backup authority, and Branespace grants
+no server-wide create/restore privileges. Other engines may cohost ID/Core only with separately owned
+namespaces, credentials, privileges and migration histories; table prefixes alone are not isolation.
+ID retains its own adapter; Core support does not prove ID engine support. OIDC remains the boundary,
+without cross-owner SQL joins, foreign keys or transactions.
 
 ### One instance database and a separate file store
 
@@ -345,5 +346,4 @@ setup/binding/credential mechanisms, not provider integrations.
 
 ## Consequences
 
-One canonical Core store needs conformant engines, recoverable startup and privileged admission; no
-universal SQL.
+One canonical Core store requires conformant engines, recoverable startup and explicit operator authority.

@@ -1357,6 +1357,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Historical turn, pending-input, routing and occurrence facts grant no current mutation or dispatch:
   current-history selection and capacity preserve prior states without replay. Resuming a
   restored schedule captures new recurring intent under ordinary current permissions.
+- The approved SQL Server storage boundary (ADR-175, 2026-10-22) requires a dedicated
+  database per Core instance. ID and unrelated applications use separate databases.
+  Native whole-database backup/restore must retain exact instance identity, media and
+  recovery custody. Separately provisioned maintenance authority covers only that
+  database and its explicit recovery workspace; ordinary runtime gains no DDL or
+  backup authority, and Branespace grants no server-wide create/restore privileges.
+  The schema-scoped bulk-copy implementation is not evidence for this native route.
 - The approved forward-recovery boundary (ADR-175, 2026-10-22) permits an earlier
   backup only through a trusted adapter's exact supported route to the selected
   artifact/schema. Original archives remain immutable; historical catalogs and
