@@ -69,13 +69,37 @@ class WindowsUpdateInspectionTests(unittest.TestCase):
         marker.write_text(marker.read_text() + "\n# Disposable update candidate.\n")
 
     def run_child(self, *arguments):
-        result = subprocess.run(
-            [sys.executable, "-B", *arguments, str(self.home)],
-            cwd=self.source,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        # Preserve stack locations if initialization stalls on a hosted runner.
+        # No locals are printed; the original one-minute execution budget stays.
+        diagnostic = """
+import faulthandler, runpy, sys
+mode, payload = sys.argv[1:3]
+sys.argv = [payload if mode == '-m' else '-c', *sys.argv[3:]]
+faulthandler.dump_traceback_later(20, repeat=True)
+try:
+    if mode == '-m':
+        runpy.run_module(payload, run_name='__main__', alter_sys=True)
+    elif mode == '-c':
+        exec(compile(payload, '<windows-update-probe>', 'exec'))
+    else:
+        raise AssertionError('Unsupported fixture command')
+finally:
+    faulthandler.cancel_dump_traceback_later()
+"""
+        try:
+            result = subprocess.run(
+                [sys.executable, "-B", "-c", diagnostic, *arguments, str(self.home)],
+                cwd=self.source,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired as error:
+            output = b"\n".join(value for value in (error.stdout, error.stderr) if value)
+            self.fail(
+                "Windows update fixture timed out; retained child diagnostics:\n"
+                + output.decode("utf-8", errors="replace")
+            )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
