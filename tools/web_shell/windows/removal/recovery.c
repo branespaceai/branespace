@@ -10,7 +10,7 @@
 #include <wchar.h>
 #include <string.h>
 
-static const char schema[] = "branespace.windows_removal_files.v1";
+static const char schema[] = "branespace.windows_removal_files.v2";
 static const char prefix[] = "branespace.windows_package_reservation.v1\n";
 struct bw_removal_recovery {
     struct bw_principals principals;
@@ -116,13 +116,15 @@ static int locate(BwRemovalRecovery *r) {
     return 1;
 }
 
-BwRemovalRecovery *bw_removal_retain(const struct branespace_windows_removal_facts *facts) {
+BwRemovalRecovery *bw_removal_retain(const struct branespace_windows_removal_facts *facts,
+    const struct bw_consumer_identity *inventory) {
     BwRemovalRecovery *r = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*r));
     PSECURITY_DESCRIPTOR descriptor = NULL;
     HANDLE source = INVALID_HANDLE_VALUE;
     int valid = 0;
-    if (!r || !facts) goto done;
+    if (!r || !facts || !inventory) goto done;
     r->record.facts = *facts;
+    r->record.inventory = *inventory;
     if (FAILED(StringCchCopyA(r->record.schema, sizeof(r->record.schema), schema)) ||
         !bw_principals(&r->principals) || !locate(r) ||
         !ConvertStringSecurityDescriptorToSecurityDescriptorW(

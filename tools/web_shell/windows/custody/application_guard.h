@@ -65,5 +65,8 @@ struct branespace_windows_removal_facts {
 int branespace_windows_removal_facts(BranespaceWindowsUpdateGuard *guard,
     struct branespace_windows_removal_facts *facts);
 int branespace_windows_removal_images(BranespaceWindowsUpdateGuard *guard);
+/* Borrowed destination only after image release and verified app absence.
+ * The retained pending record still excludes a new install or registration. */
+const wchar_t *branespace_windows_removal_application(BranespaceWindowsUpdateGuard *guard);
 int branespace_windows_removal_complete(BranespaceWindowsUpdateGuard *guard);
 #endif

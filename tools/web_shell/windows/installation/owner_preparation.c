@@ -551,6 +551,7 @@ int bw_removal_group_take_files(BwRemovalGroup *group, BranespaceWindowsUpdateGu
         !group->guard || !bw_consumers_records(group->empty, &count) || count ||
         !bw_consumers_current(group->empty)) return 0;
     group->phase = REMOVAL_TRANSFERRED;
+    if (!bw_consumers_retire_snapshot(group->inventory)) return 0;
     *guard = group->guard; group->guard = NULL;
     *empty = group->empty; group->empty = NULL;
     return 1;

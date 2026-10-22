@@ -125,3 +125,4 @@ foreach ($entry in $participants) {
 }
 Record 'two-account-removal-complete-startup-absent-and-private-data-retained'
 . (Join-Path $fixtures '..\windows_removal\file_removal.ps1')
+. (Join-Path $fixtures '..\windows_removal\reinstall.ps1')

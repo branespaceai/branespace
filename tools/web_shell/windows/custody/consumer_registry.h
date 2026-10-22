@@ -57,6 +57,18 @@ int bw_consumers_current(const BwConsumerSnapshot *snapshot);
  * participant bindings; a thawed snapshot is never current custody. */
 int bw_consumers_thaw(BwConsumerSnapshot *snapshot);
 int bw_consumers_thawed(const BwConsumerSnapshot *snapshot);
+/* After confirmed removal, the original thawed inventory is inert. Release its
+ * filesystem readers before deleting the separately verified empty registry. */
+int bw_consumers_retire_snapshot(BwConsumerSnapshot *snapshot);
+struct bw_consumer_identity {
+    BY_HANDLE_FILE_INFORMATION directory, lock;
+};
+int bw_consumers_empty_identity(const BwConsumerSnapshot *snapshot, struct bw_consumer_identity *identity);
+/* The application must already be absent under the live removal guard. Only
+ * the original empty directory/lock may be removed. Partial absence is admitted
+ * solely by the retained owners-settled identity supplied by the removal owner. */
+int bw_consumers_remove_empty(BranespaceWindowsUpdateGuard *guard, const struct bw_consumer_identity *identity);
+int bw_consumers_absent(const wchar_t *application);
 #endif
 void bw_consumers_release(BwConsumerSnapshot *snapshot);
 #endif

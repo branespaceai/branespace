@@ -355,10 +355,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   File deletion streams directory metadata without reading application contents;
   no private instance path is accepted. The retained helper's explicit finish
   command checks its own hash, the original root identity, exact pending intent
-  and a fresh empty inventory. Partial deletion and failed completion keep the
-  startup hold; only verified application absence archives its exact receipt.
-  Repeated completed repair observes absence and the receipt, never deletes a
-  replacement. This file-phase repair does not infer missing owner settlement or
+  and a fresh empty inventory while the application exists. The retained record
+  also binds the empty registry directory and lock identities. After application
+  removal, only those exact objects may be deleted; unknown records and replacement
+  directories remain untouched. Interrupted registry cleanup may finish from its
+  original partial state or verified absence under the same startup hold. Only
+  verified application and registry absence archives the receipt, allowing a later
+  fresh install without adopting an old inventory. Repeated completed repair
+  observes both absences and the receipt, never deletes a new installation. This file-phase repair does not infer missing owner settlement or
   resolve an interruption before the owners-settled record was retained.
   The read-only Windows owner inspection entry derives the application from its
   own native image and the account from the current ordinary OS identity. Only

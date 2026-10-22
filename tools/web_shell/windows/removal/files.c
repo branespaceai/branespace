@@ -12,15 +12,23 @@ static int empty_current(BwConsumerSnapshot *inventory) {
 }
 static int same_root(const BY_HANDLE_FILE_INFORMATION *a, const BY_HANDLE_FILE_INFORMATION *b) {
     return a->dwVolumeSerialNumber == b->dwVolumeSerialNumber &&
-        a->nFileIndexHigh == b->nFileIndexHigh && a->nFileIndexLow == b->nFileIndexLow;
+        a->nFileIndexHigh == b->nFileIndexHigh && a->nFileIndexLow == b->nFileIndexLow &&
+        !CompareFileTime(&a->ftCreationTime, &b->ftCreationTime);
 }
 
-static int remove_files(BranespaceWindowsUpdateGuard *guard, BwConsumerSnapshot *inventory,
+static int empty_bound(BwConsumerSnapshot *inventory, const struct bw_removal_record *record) {
+    struct bw_consumer_identity identity;
+    return record && bw_consumers_empty_identity(inventory, &identity) &&
+        same_root(&identity.directory, &record->inventory.directory) &&
+        same_root(&identity.lock, &record->inventory.lock);
+}
+
+static int remove_files(BranespaceWindowsUpdateGuard *guard, BwConsumerSnapshot **inventory,
     const struct bw_removal_record *record) {
     struct branespace_windows_removal_facts *current = HeapAlloc(GetProcessHeap(), 0, sizeof(*current));
     struct bw_principals principals = {0};
     int result = 75, stage = 1;
-    if (!current || !record || !empty_current(inventory) ||
+    if (!current || !record || !inventory ||
         !branespace_windows_removal_facts(guard, current) ||
         wcscmp(current->application, record->facts.application) ||
         current->intent_size != record->facts.intent_size ||
@@ -30,15 +38,21 @@ static int remove_files(BranespaceWindowsUpdateGuard *guard, BwConsumerSnapshot 
     int present = attributes != INVALID_FILE_ATTRIBUTES;
     if (!present && GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
     stage = 2;
-    if (present && (!same_root(&current->root, &record->facts.root) ||
+    if (present && (!empty_bound(*inventory, record) || !same_root(&current->root, &record->facts.root) ||
         !bw_removal_tree(current->application, &record->facts.root, &principals, 0))) goto done;
     stage = 3;
-    if (!empty_current(inventory) || branespace_windows_removal_images(guard) != BRANESPACE_GUARD_OK) goto done;
+    if ((*inventory && !empty_bound(*inventory, record)) ||
+        branespace_windows_removal_images(guard) != BRANESPACE_GUARD_OK) goto done;
     stage = 4;
     if (present && !bw_removal_tree(current->application, &record->facts.root, &principals, 1)) goto done;
     stage = 5;
-    if (!empty_current(inventory) || branespace_windows_removal_complete(guard) != BRANESPACE_GUARD_OK ||
-        !empty_current(inventory)) goto done;
+    if (*inventory && !empty_bound(*inventory, record)) goto done;
+    bw_consumers_release(*inventory); *inventory = NULL;
+    if (bw_consumers_remove_empty(guard, &record->inventory) != BW_CONSUMERS_OK ||
+        !bw_consumers_absent(record->facts.application)) goto done;
+    stage = 6;
+    if (branespace_windows_removal_complete(guard) != BRANESPACE_GUARD_OK ||
+        !bw_consumers_absent(record->facts.application)) goto done;
     result = 0;
 done:
     if (result) fprintf(stderr, "Windows application removal retained its recovery record: stage=%d error=%lu.\n",
@@ -54,10 +68,12 @@ int bw_removal_files_begin(BwRemovalGroup *group) {
     BwRemovalRecovery *recovery = NULL;
     struct branespace_windows_removal_facts *facts = HeapAlloc(GetProcessHeap(), 0, sizeof(*facts));
     int result = 75;
+    struct bw_consumer_identity identity;
     if (!facts || !bw_removal_group_take_files(group, &guard, &inventory) ||
         !empty_current(inventory) || !branespace_windows_removal_facts(guard, facts) ||
-        !(recovery = bw_removal_retain(facts))) goto done;
-    result = remove_files(guard, inventory, bw_removal_record(recovery));
+        !bw_consumers_empty_identity(inventory, &identity) ||
+        !(recovery = bw_removal_retain(facts, &identity))) goto done;
+    result = remove_files(guard, &inventory, bw_removal_record(recovery));
 done:
     bw_removal_recovery_close(recovery);
     if (guard) branespace_windows_update_guard_close(guard);
@@ -67,15 +83,15 @@ done:
 }
 
 /* A terminal receipt is observation, never permission to remove a replacement.
- * Require the exact absent application and empty held inventory even on repeat. */
-static int completed(const struct bw_removal_record *record, BwConsumerSnapshot *inventory) {
+ * Require the exact absent application and absent inventory even on repeat. */
+static int completed(const struct bw_removal_record *record) {
     struct bw_principals principals = {0};
     wchar_t *path = HeapAlloc(GetProcessHeap(), 0, PATH_CAPACITY*sizeof(wchar_t));
     HANDLE receipt = INVALID_HANDLE_VALUE;
     char id[37], bytes[192]; DWORD received = 0;
     BY_HANDLE_FILE_INFORMATION info;
     int ok = 0;
-    if (!path || !bw_removal_operation(&record->facts, id) || !empty_current(inventory) ||
+    if (!path || !bw_removal_operation(&record->facts, id) || !bw_consumers_absent(record->facts.application) ||
         GetFileAttributesW(record->facts.application) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND ||
         !bw_principals(&principals) ||
         FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s.branespace-removed.%hs", record->facts.application, id)) ||
@@ -85,7 +101,7 @@ static int completed(const struct bw_removal_record *record, BwConsumerSnapshot 
         info.nFileSizeLow != record->facts.intent_size ||
         !ReadFile(receipt, bytes, record->facts.intent_size, &received, NULL) ||
         received != record->facts.intent_size || memcmp(bytes, record->facts.intent, received)) goto done;
-    ok = empty_current(inventory);
+    ok = bw_consumers_absent(record->facts.application);
 done:
     if (receipt != INVALID_HANDLE_VALUE) CloseHandle(receipt);
     bw_free_principals(&principals);
@@ -110,15 +126,18 @@ int bw_removal_files_finish(void) {
     DWORD attributes = GetFileAttributesW(space->marker);
     int pending = attributes != INVALID_FILE_ATTRIBUTES;
     if (!pending && GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
-    if (bw_consumers_freeze(record->facts.application, pending, &inventory) != BW_CONSUMERS_OK ||
-        !empty_current(inventory)) goto done;
     if (!pending) {
-        if (completed(record, inventory)) result = 0;
+        if (completed(record)) result = 0;
         goto done;
     }
+    attributes = GetFileAttributesW(record->facts.application);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
+    } else if (bw_consumers_freeze(record->facts.application, 1, &inventory) != BW_CONSUMERS_OK ||
+        !empty_bound(inventory, record)) goto done;
     if (branespace_windows_update_guard(record->facts.application, record->facts.intent, record->facts.intent_size,
         BRANESPACE_GUARD_RESUME, &guard) != BRANESPACE_GUARD_OK) goto done;
-    result = remove_files(guard, inventory, record);
+    result = remove_files(guard, &inventory, record);
 done:
     if (guard) branespace_windows_update_guard_close(guard);
     bw_consumers_release(inventory);

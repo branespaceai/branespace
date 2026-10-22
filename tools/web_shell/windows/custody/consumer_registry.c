@@ -584,4 +584,101 @@ int bw_consumers_thawed(const BwConsumerSnapshot *s) {
     return s && s->thaw_state == 2 && !s->locked && !s->records_held && s->records;
 }
 
+int bw_consumers_retire_snapshot(BwConsumerSnapshot *s) {
+    if (!bw_consumers_thawed(s)) return 0;
+    s->thaw_state = 3; /* One attempt, no longer usable by participant readback. */
+    int ok = 1;
+    if (s->lock != INVALID_HANDLE_VALUE) {
+        HANDLE held = s->lock; s->lock = INVALID_HANDLE_VALUE;
+        if (!CloseHandle(held)) ok = 0;
+    }
+    if (s->directory != INVALID_HANDLE_VALUE) {
+        HANDLE held = s->directory; s->directory = INVALID_HANDLE_VALUE;
+        if (!CloseHandle(held)) ok = 0;
+    }
+    return bw_namespace_close(&s->space) && ok;
+}
+
+int bw_consumers_empty_identity(const BwConsumerSnapshot *s, struct bw_consumer_identity *identity) {
+    return identity && s && !s->count && bw_consumers_current(s) &&
+        GetFileInformationByHandle(s->directory, &identity->directory) &&
+        GetFileInformationByHandle(s->lock, &identity->lock);
+}
+static int identity_matches(HANDLE file, const BY_HANDLE_FILE_INFORMATION *expected) {
+    BY_HANDLE_FILE_INFORMATION actual;
+    return GetFileInformationByHandle(file, &actual) &&
+        actual.dwVolumeSerialNumber == expected->dwVolumeSerialNumber &&
+        actual.nFileIndexHigh == expected->nFileIndexHigh && actual.nFileIndexLow == expected->nFileIndexLow &&
+        !CompareFileTime(&actual.ftCreationTime, &expected->ftCreationTime);
+}
+static int empty_names(const BwConsumerSnapshot *s, int allow_lock) {
+    wchar_t pattern[PATH_CAPACITY];
+    WIN32_FIND_DATAW data;
+    if (!child_path(s, L"*", pattern)) return 0;
+    HANDLE found = FindFirstFileW(pattern, &data);
+    if (found == INVALID_HANDLE_VALUE) return 0;
+    int ok = 1;
+    do {
+        if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
+        if (!allow_lock || wcscmp(data.cFileName, L"registry.lock")) { ok = 0; break; }
+    } while (FindNextFileW(found, &data));
+    ok = ok && GetLastError() == ERROR_NO_MORE_FILES;
+    FindClose(found);
+    return ok;
+}
+
+int bw_consumers_absent(const wchar_t *application) {
+    BwConsumerSnapshot *s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*s));
+    int absent = s && namespace_open(application, s, 1) && file_exists(s->root) == 0;
+    bw_consumers_release(s);
+    return absent;
+}
+
+int bw_consumers_remove_empty(BranespaceWindowsUpdateGuard *guard, const struct bw_consumer_identity *identity) {
+    const wchar_t *application = branespace_windows_removal_application(guard);
+    BwConsumerSnapshot *s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*s));
+    struct paths { wchar_t native[PATH_CAPACITY], actual[PATH_CAPACITY], lock[PATH_CAPACITY]; } *paths =
+        HeapAlloc(GetProcessHeap(), 0, sizeof(*paths));
+    int result = BW_CONSUMERS_UNAVAILABLE;
+    if (!application || !identity || !s || !paths || !namespace_open(application, s, 1) ||
+        !administrator(&s->principals)) goto done;
+    if (file_exists(s->root) == 0) { result = BW_CONSUMERS_OK; goto done; }
+    if (FAILED(StringCchPrintfW(paths->native, PATH_CAPACITY, L"\\\\?\\%s", s->root))) goto done;
+    s->directory = CreateFileW(paths->native, READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (s->directory == INVALID_HANDLE_VALUE || !bw_facts(s->directory, 1) ||
+        !registry_acl(s->directory, &s->principals, NULL) || !identity_matches(s->directory, &identity->directory) ||
+        !bw_canonical(s->directory, paths->actual) || wcscmp(paths->actual, s->root) ||
+        !empty_names(s, 1) || !child_path(s, L"registry.lock", paths->lock)) goto done;
+    s->lock = open_file(paths->lock, GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, OPEN_EXISTING, NULL);
+    if (s->lock == INVALID_HANDLE_VALUE) {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
+    } else {
+        BY_HANDLE_FILE_INFORMATION info;
+        char byte = 0; DWORD received = 0;
+        OVERLAPPED offset = {0};
+        if (!bw_facts(s->lock, 0) || bw_access_profile(s->lock, &s->principals, 2, 0) != 2 ||
+            !identity_matches(s->lock, &identity->lock) || !GetFileInformationByHandle(s->lock, &info) ||
+            info.nFileSizeHigh || info.nFileSizeLow != 1 ||
+            !ReadFile(s->lock, &byte, 1, &received, NULL) || received != 1 || byte != '1' ||
+            !LockFileEx(s->lock, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset)) goto done;
+        s->locked = 1;
+        FILE_DISPOSITION_INFO deletion = {TRUE};
+        if (!empty_names(s, 1) || !SetFileInformationByHandle(s->lock, FileDispositionInfo, &deletion, sizeof(deletion))) goto done;
+        HANDLE held = s->lock; s->lock = INVALID_HANDLE_VALUE; s->locked = 0;
+        if (!CloseHandle(held) || file_exists(paths->lock) != 0) goto done;
+    }
+    FILE_DISPOSITION_INFO deletion = {TRUE};
+    if (!branespace_windows_removal_application(guard) || !empty_names(s, 0) ||
+        !SetFileInformationByHandle(s->directory, FileDispositionInfo, &deletion, sizeof(deletion))) goto done;
+    HANDLE held = s->directory; s->directory = INVALID_HANDLE_VALUE;
+    if (!CloseHandle(held) || file_exists(s->root) != 0) goto done;
+    result = BW_CONSUMERS_OK;
+done:
+    if (paths) HeapFree(GetProcessHeap(), 0, paths);
+    bw_consumers_release(s);
+    return result;
+}
+
 #endif /* Installer-only all-account inventory. */

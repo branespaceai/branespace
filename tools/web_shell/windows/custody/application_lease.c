@@ -739,6 +739,15 @@ done:
     return result;
 }
 
+const wchar_t *branespace_windows_removal_application(BranespaceWindowsUpdateGuard *g) {
+    struct bw_principals p = {0};
+    int valid = g && g->publishing == 6 &&
+        GetFileAttributesW(g->space.application) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND &&
+        bw_principals(&p) && guard_record(g->record, &p, g->intent, g->length);
+    bw_free_principals(&p);
+    return valid ? g->space.application : NULL;
+}
+
 int branespace_windows_removal_complete(BranespaceWindowsUpdateGuard *g) {
     struct bw_principals p = {0}; char id[37];
     wchar_t *receipt = NULL;
