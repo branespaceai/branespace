@@ -92,8 +92,10 @@ public sealed class WindowsDownloadInputs : IDisposable {
         } catch { Dispose(); throw; }
     }
     SafeFileHandle Lock(string path, bool directory) {
+        // Directory holds exclude relocation, not normal child publication.
+        // File inputs remain read-only with no write/delete sharing.
         SafeFileHandle h = CreateFileW(path, directory ? 0x81u : 0x80000000u,
-            1, IntPtr.Zero, 3, 0x00200000u | (directory ? 0x02000000u : 0u), IntPtr.Zero);
+            directory ? 3u : 1u, IntPtr.Zero, 3, 0x00200000u | (directory ? 0x02000000u : 0u), IntPtr.Zero);
         if (h.IsInvalid) { h.Dispose(); throw new IOException("Acquisition input is unavailable."); }
         owned.Add(h);
         Info info;

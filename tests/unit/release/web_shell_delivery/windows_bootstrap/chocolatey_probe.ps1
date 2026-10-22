@@ -53,6 +53,14 @@ function AssertInstalled([string]$core,[string]$package) {
     if ($LASTEXITCODE -ne 0 -or $inventory -cne ('branespace|'+$package)) {throw ('Chocolatey inventory differs: '+$inventory)}
 }
 try {
+    Add-Type -Path (Join-Path $PSScriptRoot 'directory_sharing.cs')
+    $readOnly=[BranespaceTest.DirectorySharing]::Observe((Join-Path $work 'read-only-parent'),1)
+    $writable=[BranespaceTest.DirectorySharing]::Observe((Join-Path $work 'child-publication-parent'),3)
+    Write-Host ('directory-sharing='+(@{read_only=$readOnly;child_publication=$writable}|ConvertTo-Json -Compress))
+    if ($readOnly[0] -ne 32 -or $readOnly[1] -ne 32 -or $writable[0] -ne 0 -or $writable[1] -ne 32) {
+        throw 'Native directory-sharing hypothesis was not reproduced.'
+    }
+    Record 'parent-relocation-blocked-while-child-publication-is-allowed'
     $result.chocolatey_version=& $choco --version
     if ($LASTEXITCODE -ne 0) {throw 'Chocolatey is unavailable.'}
     $store=[Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')

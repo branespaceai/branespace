@@ -48,7 +48,9 @@ public sealed class BootstrapStaging : IDisposable {
         return new Security {Length=(uint)Marshal.SizeOf(typeof(Security)), Descriptor=descriptor};
     }
     void LockDirectory(string path) {
-        SafeFileHandle handle=CreateFileW(path,0x81,1,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+        // Keep ancestors immovable, while allowing the installer to rename
+        // children (including its completion receipt) in the same directory.
+        SafeFileHandle handle=CreateFileW(path,0x81,3,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
         if (handle.IsInvalid) {handle.Dispose();throw new IOException("Cannot retain the installation directory.");}
         held.Add(handle);
         Info info;

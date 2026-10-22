@@ -582,7 +582,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   a trust input; downloaded metadata cannot supply a command or signing policy.
   An observation deadline does not terminate or retry the native process. Only
   confirmed native completion permits cleanup of the bootstrap's acquisition
-  files. Explicit removal authenticates and holds the selected manifest, catalog
+  files. Ancestor directory handles permit child writes while denying ancestor
+  deletion/relocation, matching the native namespace owner; payload file handles
+  still deny both writes and deletion. This permits native receipt publication
+  when the application sits directly in Program Files.
+  Explicit removal authenticates and holds the selected manifest, catalog
   and installer without acquiring the archive. Its observation is scoped to the
   installer and cannot authorize candidate installation or payload use. The
   bootstrap requires the full payload scope for install/update and the installer
