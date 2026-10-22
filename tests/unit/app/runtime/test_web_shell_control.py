@@ -357,6 +357,83 @@ class WindowsControlCustodyTests(unittest.TestCase):
                     security.require_peer(42, server=True)
                 security.kernel.CloseHandle.assert_called_once_with(35)
 
+    def connection_api(self):
+        api = WindowsControlApi.__new__(WindowsControlApi)
+        api.kernel, api.security, api.custody = Mock(), Mock(), IOCustody()
+        api.last_error = Mock(return_value=231)
+        api.kernel.CreateFileW.side_effect = [c.c_void_p(-1).value, 42]
+        api.kernel.WaitNamedPipeW.return_value = True
+        return api
+
+    def test_busy_unconnected_pipe_waits_with_original_deadline_then_verifies_peer(self):
+        api = self.connection_api()
+        pipe = api.client("closed-address", deadline=time.monotonic() + 1)
+        self.addCleanup(pipe.close)
+        self.assertEqual(api.kernel.CreateFileW.call_count, 2)
+        address, milliseconds = api.kernel.WaitNamedPipeW.call_args.args
+        self.assertEqual(address, "closed-address")
+        self.assertTrue(0 < milliseconds <= 1000)
+        api.security.inspect_descriptor.assert_called_once_with(42)
+        api.security.require_peer.assert_called_once_with(42, server=False)
+        api.kernel.WriteFile.assert_not_called()
+
+    def test_access_denial_or_missing_pipe_never_waits_or_retries(self):
+        for error in (5, 2):
+            api = self.connection_api()
+            api.last_error.return_value = error
+            with self.subTest(error=error), self.assertRaises(OSError):
+                api.client("closed-address", deadline=time.monotonic() + 1)
+            api.kernel.CreateFileW.assert_called_once()
+            api.kernel.WaitNamedPipeW.assert_not_called()
+            api.security.inspect_descriptor.assert_not_called()
+
+    def test_failed_busy_wait_does_not_attempt_another_connection(self):
+        api = self.connection_api()
+        api.kernel.WaitNamedPipeW.return_value = False
+        api.last_error.side_effect = [231, 121]
+        with self.assertRaises(TimeoutError):
+            api.client("closed-address", deadline=time.monotonic() + 1)
+        api.kernel.CreateFileW.assert_called_once()
+        api.security.inspect_descriptor.assert_not_called()
+
+    def test_peer_rejection_cannot_be_reclassified_as_preconnection_busy(self):
+        api = self.connection_api()
+        api.kernel.CreateFileW.side_effect = [42]
+        api.security.require_peer.side_effect = OSError(231, "rejected peer")
+        with self.assertRaises(OSError):
+            api.client("closed-address", deadline=time.monotonic() + 1)
+        api.kernel.CreateFileW.assert_called_once()
+        api.kernel.WaitNamedPipeW.assert_not_called()
+        api.kernel.CloseHandle.assert_called_once_with(42)
+
+    def test_connection_acquired_after_deadline_closes_without_peer_or_io(self):
+        api = self.connection_api()
+        api.kernel.CreateFileW.side_effect = [42]
+        with (
+            patch(
+                "branespace.app.runtime.web_shell.windows_control_io.remaining",
+                side_effect=[1, TimeoutError("expired")],
+            ),
+            self.assertRaises(TimeoutError),
+        ):
+            api.client("closed-address", deadline=1)
+        api.security.inspect_descriptor.assert_not_called()
+        api.kernel.CloseHandle.assert_called_once_with(42)
+
+    def test_busy_connection_race_cannot_reset_an_expired_deadline(self):
+        api = self.connection_api()
+        api.kernel.CreateFileW.side_effect = [c.c_void_p(-1).value] * 2
+        with (
+            patch(
+                "branespace.app.runtime.web_shell.windows_control_io.remaining",
+                side_effect=[0.1, 0.1, TimeoutError("expired")],
+            ),
+            self.assertRaises(TimeoutError),
+        ):
+            api.client("closed-address", deadline=1)
+        api.kernel.CreateFileW.assert_called_once()
+        api.kernel.WaitNamedPipeW.assert_called_once_with("closed-address", 100)
+
     def test_failed_descriptor_cleanup_closes_the_just_created_server(self):
         @contextmanager
         def descriptor():
@@ -522,6 +599,28 @@ class WindowsNativeControlTests(unittest.TestCase):
                 self.assertEqual(child.returncode, 0, stderr.decode())
                 self.exchange()
 
+    def test_busy_instance_waits_boundedly_without_sending_or_replaying_request(self):
+        from branespace.app.runtime.web_shell.control import WebShellControlUnavailableError
+
+        first = self.client("abandon")
+        with self.accept(first) as channel:
+            channel.settimeout(2)
+            self.assertEqual(channel.recv(1), b"x")
+            started = time.monotonic()
+            with self.assertRaises(WebShellControlUnavailableError):
+                request_installed_runtime_control(
+                    self.home,
+                    WebShellControlRequest(request_id=REQUEST_ID, operation="status"),
+                    timeout_seconds=0.2,
+                )
+            self.assertGreaterEqual(time.monotonic() - started, 0.1)
+            self.assertLess(time.monotonic() - started, 2)
+            first.stdin.write(b"close\n")
+            first.stdin.flush()
+            out, error = first.communicate(timeout=5)
+            self.assertEqual((first.returncode, out.strip(), error), (0, b"verified", b""))
+        self.exchange()
+
     def test_client_connecting_between_idle_polls_is_preserved(self):
         with self.assertRaises(TimeoutError):
             self.listener.accept()
@@ -629,7 +728,7 @@ class WindowsNativeControlTests(unittest.TestCase):
             self.assertFalse(api.kernel.LocalFree(descriptor))
         try:
             with self.assertRaises(OSError):
-                api.client(address)
+                api.client(address, deadline=time.monotonic() + 2)
         finally:
             api.close(handle)
         self.exchange()

@@ -788,7 +788,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   explicit current-user DACLs, remote-client rejection and first-instance exclusion.
   Each endpoint verifies its connected peer before authority-bearing data; clients
   confer no impersonation authority. Pipe names and caller-supplied PIDs are not
-  credentials. Closed operations and bounded frames/I/O require cancellation and
+  credentials. A busy pipe may wait only before connection, within the original
+  deadline, using the native availability wait. Descriptor/peer rejection and
+  any already-dispatched request never enter that connection retry.
+  Closed operations and bounded frames/I/O require cancellation and
   handle cleanup; an uncertain mutation is never automatically retried. Failure
   grants no HTTP fallback, broader ACL, elevation or new pairing/service authority.
   Same-user native compromise and host administrators retain the existing exclusions.

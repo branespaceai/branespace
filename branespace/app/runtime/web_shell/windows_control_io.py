@@ -88,6 +88,7 @@ class WindowsControlApi:
             ),
             (self.kernel.CreateFileW, [c.c_wchar_p, U32, U32, PTR, U32, U32, PTR], PTR),
             (self.kernel.ConnectNamedPipe, [PTR, ov], I32),
+            (self.kernel.WaitNamedPipeW, [c.c_wchar_p, U32], I32),
             (self.kernel.DisconnectNamedPipe, [PTR], I32),
             (self.kernel.ReadFile, [PTR, PTR, U32, num, ov], I32),
             (self.kernel.WriteFile, [PTR, PTR, U32, num, ov], I32),
@@ -128,20 +129,29 @@ class WindowsControlApi:
                 self.close(handle)
             raise
 
-    def client(self, address):
+    def client(self, address, *, deadline):
         self.security.require_process_principal()
-        handle = self.check_handle(
-            self.kernel.CreateFileW(
-                address,
-                0x120003,
-                0,
-                None,
-                3,
-                0x40100000,
-                None,
-            )
-        )  # READ/WRITE_DATA (no CREATE_INSTANCE), OVERLAPPED, SQOS ANONYMOUS
+        while True:
+            self.custody.require_healthy()
+            remaining(deadline)
+            handle = self.kernel.CreateFileW(
+                address, 0x120003, 0, None, 3, 0x40100000, None
+            )  # READ/WRITE_DATA (no CREATE_INSTANCE), OVERLAPPED, SQOS ANONYMOUS
+            if handle and handle != _INVALID:
+                break
+            error = self.last_error()
+            if error != 231:  # ERROR_PIPE_BUSY, before connection or request bytes.
+                raise OSError(error, _ERROR)
+            milliseconds = max(1, math.ceil(min(30, remaining(deadline)) * 1000))
+            if not self.kernel.WaitNamedPipeW(address, milliseconds):
+                error = self.last_error()
+                if error == 121:  # ERROR_SEM_TIMEOUT
+                    raise TimeoutError(_ERROR)
+                raise OSError(error, _ERROR)
+            # Another client may take the available instance first. Keep the
+            # original deadline; never retry descriptor/peer checks or any I/O.
         try:
+            remaining(deadline)
             self.security.inspect_descriptor(handle)
             self.security.require_peer(handle, server=False)
             return WindowsPipe(self, handle)

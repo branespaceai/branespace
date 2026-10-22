@@ -174,6 +174,6 @@ def connect_windows_control(home, timeout, *, purpose="runtime"):
     deadline = time.monotonic() + timeout
     api = WindowsControlApi()
     with private_directory(home / "config") as directory:
-        pipe = api.client(_address(api, directory, purpose))
+        pipe = api.client(_address(api, directory, purpose), deadline=deadline)
         with WindowsControlChannel(pipe, deadline=deadline) as channel:
             yield channel

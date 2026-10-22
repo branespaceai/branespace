@@ -18820,3 +18820,26 @@ ordinary observer to inspect public records. This changes no product lock or
 retry semantics. Both original logs are retained under `/private/tmp` as
 `brane-windows-resume-inspection-119558189410.log` and
 `brane-windows-resume-completion-119558189126.log`. The combined rerun remains pending.
+
+
+The second run, `39698535344` at `90ef59fc4953b48162950f1ea6420d890f448dd6`,
+again passed stopped completion and both new native continuation tests. Inspection
+failed earlier in an existing retirement check: an immediate new connection met
+`ERROR_PIPE_BUSY` while the prior rejected request was still disconnecting.
+The transport had not used its connection timeout for this condition. It now uses
+Windows `WaitNamedPipeW` before connection only, with the original deadline;
+missing pipes, access denial, peer rejection and dispatched I/O are never retried.
+Six local checks cover successful waiting, denial, timeout, deadline exhaustion,
+late-handle cleanup and peer rejection; a deterministic native test holds a pipe busy and checks the
+bounded timeout without sending a request. Microsoft documents this preconnection
+sequence in its [named-pipe client guidance](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-client).
+The failed inspection and successful completion logs are retained as
+`/private/tmp/brane-windows-resume-inspection-119561787381.log` and
+`/private/tmp/brane-windows-resume-completion-119561787192.log`. No mutating command
+was automatically retried or made successful by relaxing a lock.
+
+The final focused transport/protocol command passed 33 tests in 0.022 seconds.
+The initial POSIX socket check needed execution outside the tool sandbox; its
+restricted run failed at socket bind before exercising the transport. The
+permitted rerun passed. Ruff, formatting, whitespace and both affected structural
+scopes pass without an exception.
