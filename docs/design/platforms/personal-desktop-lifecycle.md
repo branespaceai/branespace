@@ -20190,3 +20190,40 @@ this exact source and fixture. The owner-supplied results are retained locally a
 It is R&D conformance evidence using a temporary test identity, not public signing,
 Chocolatey publication or release qualification. The overall distribution goal,
 schema-changing recovery and automatic pre-update backup composition remain open.
+
+
+### SQLite forward-schema preparation — focused R&D, 2026-10-22
+
+The SQLite adapter can now verify an immutable historical archive against a trusted
+shipped catalog, copy it through SQLite's native backup API into a fresh private
+workspace, and apply only an explicitly declared forward migration tail there.
+Schema definitions and SQL come from the admitted adapter, never the archive.
+The resulting native archive separately binds source/prepared fingerprints and the
+exact transformation identities. The prepared schema retains the source canonical
+admission until a restore receipt is published; no provider admission is fabricated.
+
+The initial disposable native experiment preserved the original archive and selected
+database byte-for-byte while transforming the copy. Focused tests exercise a real
+second storage revision, an added relational table with a foreign key, original
+history/event preservation, undeclared routes, changed SQL/source bytes, cancellation,
+partial migration failure without output reuse, changed prepared bytes and changed
+policy. Review found a fingerprint/hash interval that needed a metadata check; that
+check and its explicit file-change regression now pass too.
+
+Verification commands (using the project's Python 3.14 virtual environment):
+
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_archive.SQLiteNativeArchiveTests`
+  passed 20 tests in 14.634s before the final integrity regression was added.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_archive.SQLiteNativeArchiveTests.test_forward_preparation_detects_change_between_fingerprint_and_hash tests.integration.substrate.restore.sqlite.test_personal_restore.SQLitePersonalRestoreTests`
+  passed 13 tests in 22.728s, covering that regression and the 12 existing host restores.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_restore.SQLiteForwardRecoveryTests`
+  passed three existing unchanged-schema recovery/refusal tests in 32.701s.
+- Ruff, formatting, `git diff --check` and
+  `python -B tools/repository/architecture_guard.py --check` passed.
+
+This is adapter preparation, not a completed schema-changing restore. The typed
+host intent/publication path still needs to consume the prepared archive, other
+adapters need their native preparation, and normal-update backup requirements remain
+closed. No actual migration was added to the recovery allowlist: tests supply exact
+synthetic trusted declarations within their isolated process. No historical dev
+importer, performance benchmark, release repinning or qualification was introduced.

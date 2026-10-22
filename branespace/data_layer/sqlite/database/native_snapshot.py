@@ -43,8 +43,8 @@ def _catalog(connection):
     )
 
 
-@lru_cache(maxsize=1)
-def _fixed_catalog():
+@lru_cache(maxsize=4)
+def _fixed_catalog(migrations):
     # Build from shipped SQL, never from archive-supplied statements. Immutable
     # definitions are reusable within this exact running adapter artifact.
     with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:
@@ -52,16 +52,15 @@ def _fixed_catalog():
         connection.execute("PRAGMA foreign_keys=ON")
         for statement in _HEADER_SQL:
             connection.execute(statement)
-        run_migrations(connection, load_migrations())
+        run_migrations(connection, migrations)
         return _catalog(connection)
 
 
-def require_catalog(connection):
-    if migration_compatibility_problem(
-        applied=applied_migrations(connection), expected=load_migrations()
-    ):
+def require_catalog(connection, *, migrations=None):
+    selected = load_migrations() if migrations is None else migrations
+    if migration_compatibility_problem(applied=applied_migrations(connection), expected=selected):
         raise CoreStorageUnavailable("SQLite backup requires the admitted current schema.")
-    fixed = {row[1]: row for row in _fixed_catalog()}
+    fixed = {row[1]: row for row in _fixed_catalog(selected)}
     actual = _catalog(connection)
     indexed = {row[1]: row for row in actual}
     if any(indexed.get(name) != expected for name, expected in fixed.items()):
@@ -107,7 +106,22 @@ def _value(value):
     raise CoreStorageUnavailable("SQLite snapshot contains an unsupported value.")
 
 
-def fingerprint(connection, revision, history, *, require_active):
+def fingerprint(
+    connection,
+    revision,
+    history,
+    *,
+    require_active,
+    migrations=None,
+    admission_migration_digest=None,
+):
+    selected = load_migrations() if migrations is None else migrations
+    schema_digest = migration_manifest_digest(selected)
+    # A recovery copy has the target schema but still retains the original
+    # canonical admission. Only publication of its restore receipt advances it.
+    admission_digest = (
+        schema_digest if admission_migration_digest is None else admission_migration_digest
+    )
     require_active()
     if not connection.in_transaction:
         raise CoreStorageUnavailable("SQLite fingerprint requires a coherent read snapshot.")
@@ -115,10 +129,10 @@ def fingerprint(connection, revision, history, *, require_active):
     require_selected_revision(
         connection,
         revision,
-        migration_digest=migration_manifest_digest(),
+        migration_digest=admission_digest,
         expected_history=history,
     )
-    catalog = require_catalog(connection)
+    catalog = require_catalog(connection, migrations=selected)
     with closing(connection.execute("PRAGMA quick_check")) as integrity:
         valid = tuple(map(tuple, integrity.fetchmany(2))) == (("ok",),)
     if not valid:
@@ -185,7 +199,7 @@ def fingerprint(connection, revision, history, *, require_active):
     require_active()
     return CoreStorageFingerprint(
         history,
-        migration_manifest_digest(),
+        schema_digest,
         storage_payload_digest(catalog),
         digest.hexdigest(),
         storage_payload_digest(sequences),

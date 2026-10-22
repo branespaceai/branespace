@@ -43,8 +43,9 @@ from branespace.plugin_api.infrastructure.maintenance_v1 import (
 APPROVED_NORMAL_UPDATE_MIGRATIONS: tuple[CoreStorageMigration, ...] = ()
 
 
-def migration_manifest_digest() -> str:
-    manifest = [(item.version, item.name, item.checksum) for item in load_migrations()]
+def migration_manifest_digest(migrations=None) -> str:
+    selected = load_migrations() if migrations is None else migrations
+    manifest = [(item.version, item.name, item.checksum) for item in selected]
     return hashlib.sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
 
 
