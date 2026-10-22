@@ -20,7 +20,8 @@ struct bw_owner_preparation {
     BwOwnerChannel *channel;
     DWORD thread;
     char digest[65], selection[65], update_id[37];
-    int state; /* 1 inspected; 2 dispatch/unknown; 3 ready; 4 terminal; 5 stopped. */
+    int state; /* 1 inspected; 2 unknown; 3 ready; 4 terminal; 5 stopped;
+                * 6 admitted; 7 selected; 8 published; 9 backed up. */
 };
 
 static int sha256_text(const char *body, size_t length, char text[65]) {
@@ -186,10 +187,41 @@ int bw_owner_preparation_stop(BwOwnerPreparation *owner, DWORD timeout) {
     owner->state = 5; return 1;
 }
 
+int bw_owner_preparation_hold(BwOwnerPreparation *owner, DWORD timeout) {
+    if (!timeout || timeout > 120000 || !owner ||
+        (owner->state != 5 && owner->state != 9) || !current(owner)) return 0;
+    ULONGLONG until = GetTickCount64() + timeout;
+    char body[96]; size_t length = frame(owner, "hold", body);
+    int prior = owner->state;
+    owner->state = 2;
+    if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
+        !received(owner, "held", until) || !current(owner)) return 0;
+    owner->state = prior; return 1;
+}
+
+int bw_owner_preparation_backup(BwOwnerPreparation *owner,
+    int (*keep_peers)(void *, BwOwnerPreparation *), void *context) {
+    if (!owner || owner->state != 5 || !current(owner) || !keep_peers) return 0;
+    char command[96], expected[96], pulse[96], actual[96];
+    size_t length = frame(owner, "backup", command), count = 0;
+    size_t done_size = frame(owner, "backed_up", expected), pulse_size = frame(owner, "backing_up", pulse);
+    owner->state = 2; /* Capture may have happened even when its reply is lost. */
+    if (!length || !done_size || !pulse_size || !keep_peers(context, owner) ||
+        !bw_owner_send(owner->channel, command, length, 10000)) return 0;
+    for (;;) {
+        if (!bw_owner_receive(owner->channel, actual, sizeof(actual), &count, 120000) ||
+            !current(owner)) return 0;
+        if (count == done_size && !memcmp(actual, expected, count)) {
+            owner->state = 9; return 1;
+        }
+        if (count != pulse_size || memcmp(actual, pulse, count) || !keep_peers(context, owner)) return 0;
+    }
+}
+
 int bw_owner_preparation_admit(BwOwnerPreparation *owner, DWORD timeout) {
     if (!timeout || timeout > 120000) return 0;
     ULONGLONG until = GetTickCount64() + timeout;
-    if (!owner || owner->state != 5 || !current(owner)) return 0;
+    if (!owner || owner->state != 9 || !current(owner)) return 0;
     char body[96]; size_t length = frame(owner, "admit", body);
     owner->state = 2; /* Lost storage outcome is never automatically replayed. */
     if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||

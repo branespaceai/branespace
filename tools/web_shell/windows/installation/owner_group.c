@@ -8,7 +8,7 @@
 #error All-account update coordination belongs only to the native installer.
 #endif
 
-enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, SELECTING, SELECTED, COMPLETING_FILES, FILES_COMPLETED, PUBLISHING_REGISTRATIONS, REGISTRATIONS_PUBLISHED, COMPLETING_PRIVATE, COMPLETED, CANCELLING, CANCELLED };
+enum phase { INSPECTED, PREPARING, PREPARED, RESERVING, STOPPING, BACKING_UP, HELD, PUBLISHING, PUBLISHED, ADMITTING, ADMITTED, SELECTING, SELECTED, COMPLETING_FILES, FILES_COMPLETED, PUBLISHING_REGISTRATIONS, REGISTRATIONS_PUBLISHED, COMPLETING_PRIVATE, COMPLETED, CANCELLING, CANCELLED };
 struct bw_owner_group {
     BwConsumerSnapshot *inventory;
     BwVerifiedCandidate *candidate;
@@ -112,6 +112,15 @@ int bw_owner_group_cancel(BwOwnerGroup *g) {
     return settled;
 }
 
+static int keep_backup_peers(void *context, BwOwnerPreparation *active) {
+    BwOwnerGroup *g = context;
+    if (!g || g->phase != BACKING_UP || !current(g)) return 0;
+    ULONGLONG until = GetTickCount64() + 10000;
+    for (size_t i = 0; i < g->count; ++i)
+        if (g->owners[i] != active && !bw_owner_preparation_hold(g->owners[i], remaining(until))) return 0;
+    return current(g);
+}
+
 int bw_owner_group_stop(BwOwnerGroup *g) {
     if (!g || g->phase != PREPARED || !remaining(g->until) || !current(g)) return 0;
     /* Recheck each participant's live binding before publishing the common
@@ -130,6 +139,10 @@ int bw_owner_group_stop(BwOwnerGroup *g) {
     for (size_t i = 0; i < g->count; ++i)
         if (!bw_owner_preparation_stop(g->owners[i], remaining(g->until))) return 0;
     if (!current(g) || branespace_windows_update_guard_claim(g->guard) != BRANESPACE_GUARD_OK || !current(g)) return 0;
+    g->phase = BACKING_UP;
+    for (size_t i = 0; i < g->count; ++i)
+        if (!bw_owner_preparation_backup(g->owners[i], keep_backup_peers, g)) return 0;
+    if (!current(g)) return 0;
     g->phase = HELD;
     return 1;
 }

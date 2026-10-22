@@ -34,7 +34,9 @@ static int bad_completion, thawed, bad_thaw, bad_record;
 static unsigned thaws, record_publications, private_completions;
 static int bad_private_completion, bad_allow_runtime;
 static unsigned runtime_allowed;
-static DWORD prepare_delay, budgets[2];
+static DWORD prepare_delay, backup_delay, budgets[2];
+static unsigned backups, holds;
+static int bad_backup, bad_hold;
 static const char *scenario;
 
 static void check(int result, const char *message) {
@@ -42,6 +44,7 @@ static void check(int result, const char *message) {
 }
 static void reset(const char *name) {
     scenario = name; clock_now = 1000;
+    backups = holds = backup_delay = 0; bad_backup = bad_hold = 0;
     memset(&snapshot, 0, sizeof(snapshot)); memset(owners, 0, sizeof(owners));
     opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
     bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
@@ -107,7 +110,7 @@ int bw_publication_place(BwCandidatePublication *p, BwVerifiedCandidate *c,
     BranespaceWindowsUpdateGuard *held, const void *intent, DWORD length) {
     check(p == &publication && c == &candidate && held == &guard && marker && guarded && claims == 1 &&
         length == sizeof(body)-1 && !memcmp(intent, body, length) && !publications, "publication before custody/replay");
-    for (unsigned i = 0; i < opens; ++i) check(owners[i].state == 5, "publication before stopped owner");
+    for (unsigned i = 0; i < opens; ++i) check(owners[i].state == 9, "publication before backed-up owner");
     ++publications; return !bad_publish;
 }
 int bw_publication_complete(BwCandidatePublication *p, BwVerifiedCandidate *c,
@@ -170,8 +173,25 @@ int bw_owner_preparation_stop(BwOwnerPreparation *o, DWORD timeout) {
     o->state = 5; if (stale_on_stop == o->number) stale = 1;
     return 1;
 }
+int bw_owner_preparation_hold(BwOwnerPreparation *o, DWORD timeout) {
+    check((o->state == 5 || o->state == 9) && timeout && timeout <= 10000 && guarded && claims == 1,
+        "keepalive outside stopped/backed-up custody or unbounded wait");
+    ++holds; return bad_hold != o->number;
+}
+int bw_owner_preparation_backup(BwOwnerPreparation *o,
+    int (*keep_peers)(void *, BwOwnerPreparation *), void *context) {
+    check(o->state == 5 && guarded && claims == 1 && stops == opens && !publications,
+        "backup before all owners stopped or after publication");
+    ++backups; o->state = 2;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!keep_peers(context, o)) return 0;
+        clock_now += backup_delay;
+    }
+    if (bad_backup == o->number) return 0;
+    o->state = 9; return 1;
+}
 int bw_owner_preparation_admit(BwOwnerPreparation *o, DWORD timeout) {
-    check(publications == 1 && !bad_publish && guarded && marker && o->state == 5 &&
+    check(publications == 1 && !bad_publish && guarded && marker && o->state == 9 &&
         timeout && timeout <= 120000, "admission before publication or outside custody");
     ++admissions; o->state = 2;
     if (bad_admit == o->number) return 0;
@@ -348,6 +368,21 @@ int main(void) {
         bw_owner_group_cancel(g), "staging failure disrupted private instances");
     bw_owner_group_release(g);
     puts("staging-before-stop-and-one-shot-publication-under-all-account-custody");
+
+    reset("long-private-backups"); backup_delay = 50000; g = prepared();
+    check(bw_owner_group_stop(g) && backups == 2 && holds == 6 && clock_now > 300000 &&
+        bw_owner_group_ready(g) && bw_owner_group_publish(g), "backup inherited prepare budget or lost peers");
+    bw_owner_group_release(g);
+    for (int n = 1; n <= 2; ++n) {
+        reset("backup-unconfirmed"); bad_backup = n; g = prepared();
+        check(!bw_owner_group_stop(g) && backups == (unsigned)n && !publications &&
+            !bw_owner_group_publish(g) && !bw_owner_group_admit(g), "unknown backup permitted replacement");
+        retained(g); check(backups == (unsigned)n, "unknown backup repeated");
+    }
+    reset("backup-peer-lost"); bad_hold = 2; g = prepared();
+    check(!bw_owner_group_stop(g) && backups == 1 && !publications && !bw_owner_group_publish(g),
+        "lost stopped peer permitted replacement"); retained(g);
+    puts("all-backups-precede-replacement-with-bounded-peer-liveness-and-no-replay");
 
     reset("empty-inventory"); snapshot.count = 0; g = prepared();
     check(!opens && bw_owner_group_stop(g) && bw_owner_group_ready(g), "empty installation cannot acquire custody");

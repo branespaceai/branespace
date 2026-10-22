@@ -18,6 +18,11 @@ BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *snapshot
 int bw_owner_preparation_prepare(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_reservation(BwOwnerPreparation *owner, char body[192], DWORD *length);
 int bw_owner_preparation_stop(BwOwnerPreparation *owner, DWORD timeout_ms);
+/* Backup waits accept only bound liveness frames. The callback keeps the other
+ * stopped accounts alive; it grants no backup, admission or replacement proof. */
+int bw_owner_preparation_hold(BwOwnerPreparation *owner, DWORD timeout_ms);
+int bw_owner_preparation_backup(BwOwnerPreparation *owner,
+    int (*keep_peers)(void *, BwOwnerPreparation *), void *context);
 int bw_owner_preparation_admit(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_select(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_publish(BwOwnerPreparation *owner, DWORD timeout_ms);
@@ -28,9 +33,11 @@ void bw_owner_preparation_release(BwOwnerPreparation *owner);
 /* One installer transaction retains all account participants and their common
  * reservation. The caller retains the borrowed candidate and inventory. Every
  * account is inspected/prepared before a reservation or stop. Stop succeeds
- * only after all accounts confirm and both native image gates are claimed.
+ * only after all accounts confirm, both native image gates are claimed, and
+ * every required private backup is captured and verified before publication.
  * Channel waits during open/prepare/stop share two minutes; synchronous native
- * calls, including COM, are not preemptible.
+ * calls, including COM, are not preemptible. Backup has a separate two-minute
+ * idle wait renewed only by exact liveness frames, not a total archive-size limit.
  * Prepare materializes a second inert candidate before stopping instances;
  * Publish moves the held new files into place and retains the old tree. Failure
  * retains both pending holds and its rename journal for explicit repair.

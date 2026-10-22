@@ -81,6 +81,7 @@ class PackageAdmissionTests(unittest.TestCase):
         owner = self.owner()
         self.assertEqual(owner.prepare(), "ready")
         self.assertEqual(owner.stop(), "stopped")
+        self.assertEqual(owner.backup(), "backed_up")
         return owner
 
     def test_real_admission_preserves_identity_and_registration_until_completion(self):
@@ -94,6 +95,7 @@ class PackageAdmissionTests(unittest.TestCase):
                 self.paths.home,
                 custody=owner.preparation.storage[self.paths.home],
                 expected=self.scope,
+                source_migration_digest=self.scope.storage.applied_migration_digest,
             )
             with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
                 owner.admit()
@@ -432,9 +434,9 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
             admit.assert_not_called()
         self.assertEqual(capture_settled_binding(self.paths.home), self.binding)
         self.assertIsNone(read_maintenance(self.paths.home))
-        self.assertEqual(owner.state, "stopped")
+        self.assertEqual(owner.state, "backed_up")
         owner.close()
-        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "stopped")
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "backed_up")
 
     def test_changed_selected_binding_blocks_admission_before_effect(self):
         owner = self.stopped()

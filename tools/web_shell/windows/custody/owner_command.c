@@ -407,13 +407,14 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
     if (!preparation_read(output, response, &received) || received != size ||
         memcmp(response, expected, size) || WaitForSingleObject(initial_writer, 5000) != WAIT_OBJECT_0 ||
         !initial->complete || !bw_owner_send(channel, expected, size, 5000)) return 0;
-    int state = 0; /* inspected, prepared, stopping, stopped, admitted, selected, cancelled, published, completed */
+    int state = 0; /* inspected, prepared, stopping, stopped, admitted, selected, cancelled, published, completed, backed up */
     static const struct transition {
         int before, after;
         const char *command, *reply;
     } update_transitions[] = {
         {0, 1, "prepare", "ready"}, {1, 2, "stop", "stopped"},
-        {3, 4, "admit", "admitted"}, {4, 5, "select", "selected"},
+        {3, 9, "backup", "backed_up"}, {9, 4, "admit", "admitted"},
+        {3, 3, "hold", "held"}, {9, 9, "hold", "held"}, {4, 5, "select", "selected"},
         {5, 7, "publish", "published"}, {7, 8, "complete", "completed"},
         {0, 6, "cancel", "cancelled"}, {1, 6, "cancel", "cancelled"}
     };
@@ -435,12 +436,18 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
             }
         }
         if (!transition) return 0;
+        int backup = !retirement && state == 3 && transition->after == 9;
         state = transition->after; /* No next request is read before the exact reply. */
         int stop = state == 2, terminal = state == 6 || state == 8;
         if (!preparation_write(input, command, received)) return 0;
         size = preparation_reply(expected, transition->reply, digest);
-        if (!preparation_read(output, response, &received) || received != size ||
-            memcmp(response, expected, size)) return 0;
+        for (;;) {
+            if (!preparation_read(output, response, &received)) return 0;
+            if (received == size && !memcmp(response, expected, size)) break;
+            char pulse[96]; size_t pulse_size = preparation_reply(pulse, "backing_up", digest);
+            if (!backup || received != pulse_size || memcmp(response, pulse, pulse_size) ||
+                !bw_owner_send(channel, pulse, pulse_size, 5000)) return 0;
+        }
         if (stop) {
             /* The exact private stopped reply proves settlement under the
              * installer's reservation. Keep its protected parent namespace,

@@ -101,8 +101,11 @@ try {
     # The native command emits only fixed phase/status lines and a request UUID;
     # ordinary participants never forward private data through these streams.
     $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
-    if (-not $process.WaitForExit(600000)) {
-        throw ('Installer outcome is unconfirmed; process '+$process.Id+' may still be running. Request '+$request+'. Do not repeat this operation.')
+    # Native phase waits remain bounded. A verified backup can legitimately take
+    # longer than ten minutes; observing it must not impose a total file-size limit.
+    # Cancelling this observer never kills or retries an uncertain native update.
+    while (-not $process.WaitForExit(10000)) {
+        Write-Progress -Id 1 -Activity ('Branespace '+$operation) -Status 'Waiting for the authenticated installer to finish.'
     }
     if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) {throw 'Installer output did not settle; retain this attempt for inspection.'}
     if ($process.ExitCode -ne 0) {throw ('Native installer exit '+$process.ExitCode+': '+$errors.Result.Trim())}
@@ -115,6 +118,7 @@ try {
     if ($workspace) {Write-Warning ('Installer files retained at '+$workspace+'. Request '+$request+'.')}
     throw
 } finally {
+    Write-Progress -Id 1 -Activity 'Branespace installation' -Completed
     # Closing observation handles must never terminate an uncertain native update.
     if ($null -ne $process) {$process.Dispose()}
     if ($null -ne $verified -and $null -ne $verified.custody) {$verified.custody.Dispose()}

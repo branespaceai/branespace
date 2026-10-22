@@ -697,6 +697,35 @@ with personal_storage_maintenance(home) as custody:
     assert capture_settled_binding(home) == after
 """)
 
+    def test_windows_participant_captures_before_schema_admission(self):
+        self.exercise("""
+import os, threading
+from branespace.app.runtime.custody.updates import _WindowsPackagePreparation
+with personal_storage_maintenance(home) as custody:
+    participant = _WindowsPackagePreparation.__new__(_WindowsPackagePreparation)
+    participant.owner, participant.active = (os.getpid(), threading.get_ident()), True
+    participant.state, participant.attempt = 'stopped', attempt
+    participant.installed = home.parent/'application'
+    participant.scopes = (expected,)
+    participant.preparation = SimpleNamespace(
+        snapshot=SimpleNamespace(consumers=(consumer,), require_current=lambda: None),
+        plans=(plan,), storage={home: custody}, update_id=plan.update_id, selection_digest='c'*64)
+    refuse(participant.admit, 'Admitted before backup')
+    with patch('branespace.app.runtime.custody.application.windows_update_reservation'), \
+         patch('branespace.app.runtime.web_shell.release_custody.verify_web_shell_release'):
+        assert participant.hold() == 'held'
+        assert participant.backup() == 'backed_up'
+        assert participant.hold() == 'held'
+        assert capture_settled_binding(home) == before
+        assert read_json(record_path)['backup_required'] and read_json(record_path)['manifest_digest']
+        refuse(participant.backup, 'Repeated Windows backup')
+        assert participant.admit() == 'admitted'
+    assert capture_settled_binding(home) == after
+    assert read_json(attempt/'state.json')['phase'] == 'storage_admitted'
+    with closing(connect_readonly_database(database_path(home))) as connection:
+        assert connection.execute("SELECT name FROM sqlite_schema WHERE name='maintenance_probe'").fetchone()
+""")
+
     def test_recorded_native_backup_admits_schema_and_restores_forward(self):
         self.exercise("""
 with personal_storage_maintenance(home) as custody:

@@ -137,6 +137,7 @@ class _WindowsPackagePreparation:
         from branespace.app.runtime.desktop.files import directory, json_bytes, write_bytes
         from branespace.bootstrap.windows.custody import create_private_directory
 
+        from .personal_backup import stage_update_backups
         from .storage import SelectedStorageUpdateScope
 
         plans, scopes = inspected
@@ -197,6 +198,7 @@ class _WindowsPackagePreparation:
                 }
             ),
         )
+        stage_update_backups(self.attempt, plans, scopes)
         self._phase("inspected")
 
     def _require(self, *states):
@@ -305,6 +307,33 @@ class _WindowsPackagePreparation:
         self._phase("stopped")
         return "stopped"
 
+    def hold(self):
+        self._require("stopped", "backed_up")
+        self.preparation.snapshot.require_current()
+        return "held"
+
+    def backup(self):
+        from .application import windows_update_reservation
+        from .personal_backup import capture_update_backups
+
+        self._require("stopped")
+        preparation = self.preparation
+        preparation.snapshot.require_current()
+        with windows_update_reservation(
+            self.installed, preparation.update_id, preparation.selection_digest
+        ):
+            self._phase("backing_up")
+            capture_update_backups(
+                self.attempt,
+                preparation.snapshot.consumers,
+                preparation.plans,
+                self.scopes,
+                preparation.storage,
+            )
+            preparation.snapshot.require_current()
+        self._phase("backed_up")
+        return "backed_up"
+
     def admit(self):
         """Admit the inspected storage only after the native parent publishes files."""
         from branespace.app.runtime.desktop.application import RELEASE_FILES
@@ -314,9 +343,10 @@ class _WindowsPackagePreparation:
         from branespace.bootstrap.storage.runtime import require_storage_maintenance
 
         from .application import windows_update_reservation
+        from .personal_backup import update_backup_arguments
         from .storage import admit_selected_core_update
 
-        self._require("stopped")
+        self._require("backed_up")
         preparation = self.preparation
         preparation.snapshot.require_current()
         with windows_update_reservation(
@@ -341,7 +371,10 @@ class _WindowsPackagePreparation:
                 home = plan.after.spec.app_home
                 if scope is not None:
                     admit_selected_core_update(
-                        home, custody=preparation.storage[home], expected=scope
+                        home,
+                        custody=preparation.storage[home],
+                        expected=scope,
+                        **update_backup_arguments(self.attempt, plan, scope=scope),
                     )
                 if (
                     capture_settled_binding(home) != plan.storage_after
@@ -444,6 +477,8 @@ class _WindowsPackagePreparation:
             "cancelled",
             "stopping",
             "stopped",
+            "backing_up",
+            "backed_up",
             "admitting_storage",
             "storage_admitted",
             "registering",
@@ -500,6 +535,7 @@ def _windows_preparation_session(source, destination, candidate, update_id):
 
     from .application_guard import windows_package_request
     from .direct_update import inspect_package_update
+    from .personal_backup import backup_liveness
 
     frame, reply = _windows_owner_io(source, destination)
 
@@ -531,6 +567,12 @@ def _windows_preparation_session(source, destination, candidate, update_id):
                         reply(participant.prepare(), digest)
                     elif command == b"stop":
                         reply(participant.stop(), digest)
+                    elif command == b"hold":
+                        reply(participant.hold(), digest)
+                    elif command == b"backup":
+                        with backup_liveness(lambda: reply("backing_up", digest)):
+                            state = participant.backup()
+                        reply(state, digest)
                     elif command == b"admit":
                         reply(participant.admit(), digest)
                     elif command == b"select":

@@ -315,7 +315,7 @@ class PackagePreparationTests(unittest.TestCase):
                 ),
             ):
                 result, replies, observed, attempt = self.protocol(
-                    ["prepare", "stop", "admit", "select", "publish", "complete"],
+                    ["prepare", "stop", "backup", "admit", "select", "publish", "complete"],
                     snapshot_exit_error=fail_exit,
                 )
             self.assertEqual(result, int(fail_exit))
@@ -365,6 +365,45 @@ class PackagePreparationTests(unittest.TestCase):
             self.assertEqual(read_json(attempt / "state.json")["phase"], "stopped")
             idle.assert_called_once_with(self.selected)
             self.assert_released()
+
+    def test_backup_gate_cannot_be_skipped_or_replayed(self):
+        for ending, phase in (
+            (["admit"], "stopped"),
+            (["backup", "backup"], "backed_up"),
+            (["hold", "backup", "hold", "cancel"], "backed_up"),
+        ):
+            self.update = str(uuid4())
+            self.plan = replace(self.plan, update_id=self.update)
+            with (
+                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
+                patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+            ):
+                result, replies, _observations, attempt = self.protocol(
+                    ["prepare", "stop", *ending]
+                )
+            self.assertEqual(result, 1)
+            self.assertEqual(replies[-1], "unavailable")
+            self.assertNotIn("admitted", replies)
+            self.assertEqual(replies.count("backed_up"), int("backup" in ending))
+            self.assertEqual(read_json(attempt / "state.json")["phase"], phase)
+            self.assert_released()
+
+    def test_failed_capture_retains_backup_phase_without_admission(self):
+        with (
+            patch("branespace.app.runtime.custody.application.windows_update_reservation"),
+            patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+            patch(
+                "branespace.app.runtime.custody.personal_backup.capture_update_backups",
+                side_effect=OSError("Uncertain native backup"),
+            ) as capture,
+        ):
+            result, replies, _observations, attempt = self.protocol(
+                ["prepare", "stop", "backup", "admit"]
+            )
+        self.assertEqual((result, replies), (1, ["inspected", "ready", "stopped", "unavailable"]))
+        capture.assert_called_once()
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "backing_up")
+        self.assert_released()
 
     def test_missing_native_reservation_cannot_stop_or_admit_storage(self):
         with (
@@ -431,11 +470,11 @@ class PackagePreparationTests(unittest.TestCase):
                 patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
             ):
                 result, responses, _observations, attempt = self.protocol(
-                    ["prepare", "stop", "admit", *ending]
+                    ["prepare", "stop", "backup", "admit", *ending]
                 )
             self.assertEqual(
                 (result, responses),
-                (1, ["inspected", "ready", "stopped", "admitted", "unavailable"]),
+                (1, ["inspected", "ready", "stopped", "backed_up", "admitted", "unavailable"]),
             )
             self.assertEqual(read_json(attempt / "state.json")["phase"], "storage_admitted")
             self.assert_released()
@@ -453,11 +492,22 @@ class PackagePreparationTests(unittest.TestCase):
                 ) as publish,
             ):
                 result, responses, _observations, attempt = self.protocol(
-                    ["prepare", "stop", "admit", "select", *ending]
+                    ["prepare", "stop", "backup", "admit", "select", *ending]
                 )
             self.assertEqual(
                 (result, responses),
-                (1, ["inspected", "ready", "stopped", "admitted", "selected", "unavailable"]),
+                (
+                    1,
+                    [
+                        "inspected",
+                        "ready",
+                        "stopped",
+                        "backed_up",
+                        "admitted",
+                        "selected",
+                        "unavailable",
+                    ],
+                ),
             )
             publish.assert_called_once()
             self.assertEqual(read_json(attempt / "state.json")["phase"], "selected")

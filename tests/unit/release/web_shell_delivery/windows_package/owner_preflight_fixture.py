@@ -278,6 +278,8 @@ _UPDATE_PHASES = frozenset(
         "prepared",
         "stopping",
         "stopped",
+        "backing_up",
+        "backed_up",
         "admitting_storage",
         "storage_admitted",
         "registering",
@@ -418,14 +420,33 @@ def native_candidate_substitutions():
         release_custody.verify_web_shell_release = installed_release
         registration_update.verify_web_shell_release = installed_release
 
-        from branespace.app.runtime.custody import updates
+        from contextlib import contextmanager
+
+        from branespace.app.runtime.custody import personal_backup, updates
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 
+        original_liveness = personal_backup.backup_liveness
+
+        @contextmanager
+        def short_backup_liveness(reply):
+            pulses = []
+
+            def observed_pulse():
+                reply()
+                pulses.append(True)
+
+            with original_liveness(observed_pulse, interval=0.01):
+                yield
+            assert pulses, "Native fixture did not exercise backup liveness frames"
+
+        personal_backup.backup_liveness = short_backup_liveness
         original_phase = updates._WindowsPackagePreparation._phase
         started, phases = time.monotonic(), []
 
         def phase(owner, value):
             original_phase(owner, value)
+            if value == "backing_up":
+                time.sleep(0.1)  # Exercise native relay liveness without a large archive.
             if value not in _UPDATE_PHASES or len(phases) >= 32:
                 raise AssertionError("Unknown disposable update phase")
             phases.append({"phase": value, "elapsed_ms": int((time.monotonic() - started) * 1000)})

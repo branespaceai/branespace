@@ -331,7 +331,7 @@ def inspect_package_update(
             target=installed,
             update_id=update_id,
             replace_unchanged=True,
-            package_backups=anchor.platform in {"linux", "darwin"},
+            package_backups=True,
         )
         snapshot.require_current()
         yield snapshot, inspected

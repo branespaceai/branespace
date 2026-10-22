@@ -166,7 +166,7 @@ int wmain(int count, wchar_t **args) {
         if (bw_owner_group_cancel(group)) notice("preparation-cancelled");
         goto done;
     }
-    phase = "stop";
+    phase = "stop-and-backup";
     if (!bw_owner_group_stop(group)) goto done;
     phase = "publication";
     if (!bw_owner_group_publish(group)) goto done;
