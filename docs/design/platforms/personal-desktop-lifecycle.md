@@ -19969,9 +19969,10 @@ Windows packages across all five storage adapters. Relative artifact names and
 bytes, zip resource readers, module origins, instance paths and OS policy remain
 unchanged. Unreadable migration/artifact entries now fail explicitly instead of
 silently disappearing from an inventory. Focused local resource, storage digest
-and governance checks pass; Windows-native deep-path CI and the corrected running
-update rehearsal remain required. No database engine integration, release
-qualification, public publication or development-home mutation is claimed.
+and governance checks pass. Native Windows CI on commit `175982c9e` passed all four
+resource regressions without skips ([run 39775617424](https://github.com/branespaceai/branespace/actions/runs/39775617424));
+the corrected running update rehearsal remains pending. No database engine integration,
+release qualification, public publication or development-home mutation is claimed.
 
 The independently approved forward-recovery amendment is recorded in ADR-175,
 its register, ADR-162, security guidance and focused governance checks. That
