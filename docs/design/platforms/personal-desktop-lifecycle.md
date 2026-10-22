@@ -19006,3 +19006,46 @@ cleanup with an untrusted temporary certificate; execution is pending. Two local
 diagnostic regressions, Python AST/YAML parsing, Ruff check/format, whitespace,
 and both affected structural scopes pass without exceptions. No VM preparation
 or update has been attempted.
+
+Private run `39709255997` at `966d753e615a70e113bf3fb42f171e2222842cba`
+passed native PowerShell parsing and early-failure certificate cleanup. A later
+source review found the VM fixture catalog covered all payload files, while the
+actual acquisition contract requires a catalog covering only the manifest. The
+manifest already binds the complete archive and installer. The original manual
+preparation link was disabled before receiving any VM execution result, and its
+bytes were retained. This was a fixture defect; the product verifier was unchanged.
+
+The focused job now invokes the fixture's actual packaging functions and the
+product acquisition verifier. Its first expanded run `39710680789` timed out
+without sufficient phase markers; that log is retained. The unattended check
+then adopted the existing disposable hosted machine-store trust pattern and
+added fixed phase markers. This is an explicit test substitution: the manual
+VM script continues to use only the preparing account's CurrentUser stores.
+Run `39711341610` proved corrected-package verification and rejection of the
+previous broad catalog, then failed because its fixture identity file preceded
+a parent ACL change. The check now creates that file after the ACL change,
+matching real Prepare. Both failure logs remain under
+`/private/tmp/brane-running-package-vm-20261022`.
+
+Run `39711731532`, job `119604407538`, at
+`18047871e` passed all four observations: native script parsing, actual package
+acquisition verification, prior-catalog rejection, and interrupted-preparation
+certificate cleanup. Its exact log is
+`/private/tmp/brane-running-package-vm-20261022/packaging-pass-119604407538.log`.
+The corrected 791,423-byte transfer has 41 verified members and 33 changed Core
+files; archive SHA-256 is
+`9f9a8b0de3c6882e49156e54282b83ab756ce62d3db59ca6525f3b4d54030372`.
+It retains source coordinate `9d27d2e916a338654697d4199a871fe9e7f402ae`; the later
+passing commit changes only the hosted fixture setup. Native helper sources are
+unchanged from the successful local compilation. Both affected structure scopes
+remain compliant without exceptions. The corrected manual script and its exact
+trust/cleanup scope are prepared, but VM execution and the complete running
+update remain pending owner approval/action. No release qualification follows.
+
+Read-only Homebrew review still finds no supported vendor-script opt-out for
+upgrade/reinstall in the installed source or current cookbook. The private
+proposal remains unadopted; no installed Homebrew or upstream project changed.
+The next independent Windows implementation work is initial publication: the
+existing initial native reservation must be connected to authenticated file
+materialization, a fresh empty consumer inventory, and explicit completion.
+That path must create no instance, task or database.
