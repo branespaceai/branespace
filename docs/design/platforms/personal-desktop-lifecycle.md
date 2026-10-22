@@ -18,7 +18,7 @@ They do not qualify a distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two ordinary Windows accounts cancel or retire stopped startup registrations while preserving existing database/file bytes | Running-instance Windows package update through its original Task Scheduler entry, complete native uninstall, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two ordinary Windows accounts cancel or retire stopped startup registrations while preserving existing database/file bytes; retirement also passes under the protected native startup hold | Running-instance Windows package update through its original Task Scheduler entry, complete native uninstall, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
 provider evidence. This does not substitute for the combined fresh-environment
@@ -19310,11 +19310,38 @@ exact live private matching. The corrected native run passed with unchanged
 observation budgets. This does not claim a measured root cause for every earlier
 startup timeout.
 
-The next integration connects that protected native entry to ordinary private
-registration cleanup, retaining the exact reservation through native task and
-private operational-record removal. Its focused tests cover missing proof,
-incorrect purpose/application, closed transitions and uncertain first/final
-writes. Native integrated verification is pending at this checkpoint. It leaves
-application files and all instance data intact; complete installer uninstall,
-running-owner retirement and interrupted repair remain open. This is R&D, not
-release qualification.
+Source `6ac79da9a91f57d206bf685b468a4a56b26addee` connects that protected native
+entry to ordinary private registration cleanup. Native run
+[39725761375](https://github.com/branespaceai/branespace/actions/runs/39725761375),
+job `119649156127`, passed in 3 minutes 21 seconds. Each of two fresh ordinary
+accounts prepared its stopped registration, then retired its actual Task
+Scheduler entry and public/private operational records under the exact protected
+reservation. The elevated fixture independently checked the full public inventory
+before creating the hold. Both accounts retained the existing SQLite test row and
+physical-file hashes; ordinary registration operations stayed blocked afterward.
+Native close preserved the pending marker, which only the disposable test cleanup
+then removed. The actual application files remained present. The retained log is
+`/private/tmp/brane-windows-reserved-owner-119649156127.log`.
+
+Twenty-four focused Python tests passed, including six new cases for missing
+proof, incorrect purpose/application, closed transitions and uncertain first/final
+writes. The existing native startup group again reported 34 tests: 33 passed and
+one expected platform skip. Scoped Ruff, formatting, whitespace and structure
+checks passed; the five affected source/test directories have no structural
+exceptions. The native macOS LaunchAgent retirement regression passed separately
+with disposable local-service access after the command sandbox refused startup.
+An initial local test selector named the wrong module; the corrected complete
+24-test command below passed.
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_removal.test_reserved_client tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection tests.unit.app.desktop.test_windows.WindowsSharedRegistrationClientTests tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation.WindowsTaskRetirementReadinessTests tests.unit.app.desktop.test_management.DesktopManagementTests.test_remove_preserves_data_and_does_not_delete_if_shutdown_unknown
+python -B -m unittest -v tests.unit.app.desktop.test_management.DesktopManagementTests.test_native_launchd_retirement_unloads_its_disposable_job
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-startup
+```
+
+This fixture runs the actual ordinary-account adapter and native registry entry;
+it does not run Core, execute the inert selected application, or establish the
+complete installer command. Running-owner retirement, native cross-user removal
+orchestration, final application-file removal and interrupted repair remain open.
+No development home, main checkout, release artifact or production service was
+changed. This is R&D evidence, not release qualification.
