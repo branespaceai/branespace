@@ -81,7 +81,24 @@ try {
         [IO.File]::WriteAllText($compatibility,('Inert compatibility fixture '+$version),$utf8)
         [IO.File]::WriteAllText((Join-Path $content 'release/fixture-version.txt'),$version,$utf8)
         $archive=Join-Path $release 'application.zip'
-        [IO.Compression.ZipFile]::CreateFromDirectory($content,$archive)
+        # Preserve the framework-generated archive's names for diagnosis. Windows
+        # PowerShell's legacy framework target may emit backslashes in this API.
+        $legacy=Join-Path $work ('framework-archive'+$number+'.zip')
+        [IO.Compression.ZipFile]::CreateFromDirectory($content,$legacy)
+        $read=[IO.Compression.ZipFile]::OpenRead($legacy)
+        try {Write-Host ('framework-archive-names='+(@($read.Entries | ForEach-Object {$_.FullName}) | ConvertTo-Json -Compress))}
+        finally {$read.Dispose()}
+        # Author the same canonical ZIP paths required of production payloads.
+        $file=[IO.File]::Open($archive,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create,$true)
+        try {
+            foreach ($name in @('bin/Branespace.exe','bin/BranespaceService.exe','runtime/python.exe',
+                'release/shell-compatibility.json','release/fixture-version.txt')) {
+                $entry=$zip.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
+                $output=$entry.Open();$inputFile=[IO.File]::OpenRead((Join-Path $content $name))
+                try {$inputFile.CopyTo($output,65536)} finally {$inputFile.Dispose();$output.Dispose()}
+            }
+        } finally {$zip.Dispose();$file.Dispose()}
         Copy-Item -LiteralPath $installer -Destination $release
         $manifest=Join-Path $release 'payload.json';$catalog=Join-Path $release 'payload.cat'
         $document=[ordered]@{schema='branespace.windows_download.v1';version=$version;architecture='x86_64'
