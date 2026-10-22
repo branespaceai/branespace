@@ -20107,3 +20107,29 @@ now checks that replacement completed before the injected loss and forbids both
 replacement and Data Pump replay during reconciliation. Each container was removed.
 Ruff passes. Schema transformations and automatic pre-update backup composition
 remain open. These are focused conformance checks, not release qualification.
+
+
+### Windows empty-runtime-directory regression — focused R&D, 2026-10-22
+
+The fresh `d2db4693-9cf5-467f-ad9a-d8faa93265f0` rehearsal passed native candidate
+preparation, old-runtime retirement, file publication, storage admission, selection,
+and public registration. Final private completion failed because the new supervisor
+refused its incomplete TLS inputs. Owner inspection confirmed the marker and CA
+bundle present, but the required empty `runtime/branespace-ca.d` directory absent.
+The rehearsal ZIP writer included files only; the production native extractor
+already supports and tests explicit directory entries.
+
+The fixture now emits directory entries, includes hidden entries and refuses
+reparse-point inputs. A candidate-local TLS preflight catches incomplete or nonempty
+CA directories before update inspection/retirement. Runtime diagnostics retain the
+original child objects so cooperative retirement cannot erase their exit evidence.
+Nine focused tests pass, including a real PowerShell ZIP round trip, empty TLS
+validation, indirect-input refusal and child-exit recording after the session clears
+its list. Ruff, diff checks and the architecture guard pass; its 480 existing warnings
+are unchanged. Hosted Windows packaging verification is pending.
+
+The failed VM attempt is not retried: application and database admission already
+advanced. A reviewed owner cleanup command verifies the exact idle task, selected
+registration and current binding before removing only that disposable startup task.
+It retains all application, database and update records. Owner cleanup, removal of
+the temporary signing identity and a fresh complete rehearsal remain pending.

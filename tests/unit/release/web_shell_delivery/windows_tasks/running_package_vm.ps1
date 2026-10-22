@@ -57,21 +57,26 @@ function SignFixture($path,$certificate) {
     $signed=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $path -Certificate $certificate -HashAlgorithm SHA256
     if($signed.Status -ne 'Valid'){throw 'Disposable signing failed.'}
 }
-function Package($content,$payload,$probe,$certificate) {
+function ArchiveApplication($content,$zip) {
     Add-Type -AssemblyName System.IO.Compression
-    $null=New-Item -ItemType Directory -Path $payload
-    $zip=Join-Path $payload 'application.zip'
     $output=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $archive=$null
     try {
         $archive=[IO.Compression.ZipArchive]::new($output,[IO.Compression.ZipArchiveMode]::Create,$true)
-        foreach($file in Get-ChildItem -LiteralPath $content -File -Recurse) {
+        foreach($file in Get-ChildItem -LiteralPath $content -Force -Recurse) {
+            if($file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Indirect fixture archive input.'}
             $name=$file.FullName.Substring($content.Length+1).Replace('\','/')
+            if($file.PSIsContainer){$null=$archive.CreateEntry($name+'/');continue}
             $entry=$archive.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
             $input=[IO.File]::OpenRead($file.FullName)
             try{$destination=$entry.Open();try{$input.CopyTo($destination,65536)}finally{$destination.Dispose()}}finally{$input.Dispose()}
         }
     } finally {if($null -ne $archive){$archive.Dispose()};$output.Dispose()}
+}
+function Package($content,$payload,$probe,$certificate) {
+    $null=New-Item -ItemType Directory -Path $payload
+    $zip=Join-Path $payload 'application.zip'
+    ArchiveApplication $content $zip
     $installer=Join-Path $payload 'BranespaceInstaller.exe'
     Copy-Item -LiteralPath $probe -Destination $installer
     $doc=[ordered]@{schema='branespace.windows_download.v1';version='0.1.0';architecture='x86_64'

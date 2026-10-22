@@ -160,13 +160,16 @@ def _owner_preflight_diagnostics(home, owner):
         json_bytes,
         write_bytes,
     )
+    from branespace.app.runtime.desktop.tls import bundled_tls_environment
 
     inspect = owner.inspect_package_update
 
     @contextmanager
     def observed(*args, **options):
-        stage = "inspection"
+        stage = "runtime"
         try:
+            bundled_tls_environment()
+            stage = "inspection"
             with inspect(*args, **options) as value:
                 stage = "participant"
                 yield value
@@ -194,6 +197,57 @@ def _owner_preflight_diagnostics(home, owner):
     owner.inspect_package_update = observed
 
 
+def _observe_session(home, application, generation, session, *, console_attached, in_job):
+    """Retain child observations even when cooperative retirement clears the session."""
+    from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+    children = tuple(session._children)
+    path = home / "logs" / ("fixture-runtime-" + str(os.getpid()) + ".json")
+    facts = {
+        "pid": os.getpid(),
+        "console_attached": console_attached,
+        "in_job": in_job,
+        "application": str(application),
+        "generation": generation,
+        "children": [{"role": child.role, "pid": child.process.pid} for child in children],
+        "state": "running",
+    }
+    try:
+        write_bytes(path, json_bytes(facts))
+    except BaseException:
+        session.stop()
+        raise
+
+    class Observation:
+        def __enter__(self):
+            session.__enter__()
+            return self
+
+        def wait(self):
+            result = session.wait()
+            facts["result"] = result
+            return result
+
+        def __exit__(self, *args):
+            try:
+                return session.__exit__(*args)
+            finally:
+                facts["state"] = "settled"
+                facts["child_exits"] = [child.process.poll() for child in children]
+                write_bytes(path, json_bytes(facts), replace=True)
+                for child in children:
+                    tail = child.errors.private_tail()
+                    if tail:
+                        write_bytes(
+                            home
+                            / "logs"
+                            / ("fixture-" + str(os.getpid()) + "-" + child.role + ".txt"),
+                            tail[-32768:],
+                        )
+
+    return Observation()
+
+
 def install():
     if os.name != "nt":
         raise AssertionError("This fixture requires its Windows runtime")
@@ -201,7 +255,7 @@ def install():
     from branespace.app.runtime.custody import direct_update, registration_update
     from branespace.app.runtime.desktop import application as desktop_application
     from branespace.app.runtime.desktop import runner, selection, windows
-    from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+    from branespace.app.runtime.desktop.files import write_bytes
     from branespace.app.runtime.web_shell import release_custody, supervisor
 
     # The archive and entrypoint signatures still undergo native authentication.
@@ -223,7 +277,6 @@ def install():
     def observed_start(spec, **options):
         if spec.app_home != home:
             raise AssertionError("Runtime escaped the disposable home")
-        path = home / "logs" / ("fixture-runtime-" + str(os.getpid()) + ".json")
         try:
             session = start(spec, **options)
         except BaseException:
@@ -246,50 +299,13 @@ def install():
         if not api.IsProcessInJob(api.GetCurrentProcess(), None, ctypes.byref(in_job)):
             session.stop()
             raise AssertionError("Cannot inspect the disposable runner job")
-        facts = {
-            "pid": os.getpid(),
-            "console_attached": bool(api.GetConsoleWindow()),
-            "in_job": bool(in_job.value),
-            "application": str(application),
-            "generation": configuration["generation"],
-            "children": [
-                {"role": child.role, "pid": child.process.pid} for child in session._children
-            ],
-            "state": "running",
-        }
-        try:
-            write_bytes(path, json_bytes(facts))
-        except BaseException:
-            session.stop()
-            raise
-
-        class Observation:
-            def __enter__(self):
-                session.__enter__()
-                return self
-
-            def wait(self):
-                result = session.wait()
-                facts["result"] = result
-                return result
-
-            def __exit__(self, *args):
-                try:
-                    return session.__exit__(*args)
-                finally:
-                    facts["state"] = "settled"
-                    facts["child_exits"] = [child.process.poll() for child in session._children]
-                    write_bytes(path, json_bytes(facts), replace=True)
-                    for child in session._children:
-                        tail = child.errors.private_tail()
-                        if tail:
-                            write_bytes(
-                                home
-                                / "logs"
-                                / ("fixture-" + str(os.getpid()) + "-" + child.role + ".txt"),
-                                tail[-32768:],
-                            )
-
-        return Observation()
+        return _observe_session(
+            home,
+            application,
+            configuration["generation"],
+            session,
+            console_attached=bool(api.GetConsoleWindow()),
+            in_job=bool(in_job.value),
+        )
 
     runner.start_web_shell = observed_start

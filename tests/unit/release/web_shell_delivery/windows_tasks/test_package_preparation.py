@@ -2,9 +2,14 @@
 
 import hashlib
 import io
+import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager
+import zipfile
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +23,7 @@ from branespace.app.runtime.desktop.files import DesktopServiceError, is_locked,
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
+from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage import maintenance
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -551,3 +557,141 @@ class WindowsPrivateSelectionDefinitionTests(unittest.TestCase):
             snapshot._publish_selection(consumer, replacement)
         self.assertEqual(load(paths), replacement)
         self.assertEqual(snapshot._current_consumers[0].selection, replacement)
+
+
+class RunningPackageArtifactTests(unittest.TestCase):
+    """Exercise the rehearsal's actual archive writer and startup preconditions."""
+
+    def setUp(self):
+        from tests.unit.release.web_shell_delivery.windows_tasks import running_package_support
+
+        self.support = running_package_support
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = ensure_home(self.root / "home")
+        self.runtime = self.root / "prepared application" / "runtime"
+        self.runtime.mkdir(parents=True)
+        (self.runtime / "desktop-runtime.json").write_text("{}\n")
+        (self.runtime / "branespace-ca.pem").write_bytes(b"synthetic CA bytes\n")
+
+    def archive(self, *, refused=False):
+        powershell = shutil.which("pwsh") or shutil.which("powershell.exe")
+        if powershell is None:
+            self.skipTest("PowerShell is required for the fixture archive round trip")
+        script = self.root / "archive.ps1"
+        script.write_text(r"""
+param([string]$Fixture,[string]$Content,[string]$Archive)
+$ErrorActionPreference='Stop'
+$tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile($Fixture,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'Fixture syntax is invalid.'}
+$functions=@($ast.FindAll({param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -ceq 'ArchiveApplication'
+},$false))
+if($functions.Count -ne 1){throw 'Archive function is not unique.'}
+. ([scriptblock]::Create($functions[0].Extent.Text))
+ArchiveApplication $Content $Archive
+""")
+        target = self.root / "application.zip"
+        result = subprocess.run(
+            [
+                powershell,
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                str(script),
+                str(Path(__file__).with_name("running_package_vm.ps1")),
+                str(self.runtime.parent),
+                str(target),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if refused:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Indirect fixture archive input", result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return target
+
+    def test_archive_round_trip_preserves_empty_tls_directory_and_file_bytes(self):
+        from branespace.app.runtime.desktop import tls
+
+        (self.runtime / "branespace-ca.d").mkdir()
+        payload = self.runtime / "Lib" / "fixture.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(bytes(range(256)) * 1024)
+        (self.runtime.parent / "plugins").mkdir()
+        target = self.root / "unpacked"
+        with zipfile.ZipFile(self.archive()) as archive:
+            self.assertEqual(archive.getinfo("runtime/branespace-ca.d/").file_size, 0)
+            self.assertEqual(archive.read("runtime/Lib/fixture.bin"), payload.read_bytes())
+            archive.extractall(target)
+        self.assertTrue((target / "plugins").is_dir())
+        with patch.object(tls.sys, "base_prefix", str(target / "runtime")):
+            environment = tls.bundled_tls_environment()
+        self.assertEqual(environment["SSL_CERT_DIR"], str(target / "runtime/branespace-ca.d"))
+        self.assertEqual(list((target / "runtime/branespace-ca.d").iterdir()), [])
+
+    @unittest.skipIf(sys.platform == "win32", "Creating a link needs separate Windows authority")
+    def test_archive_refuses_indirect_input(self):
+        (self.runtime / "linked.pem").symlink_to(self.runtime / "branespace-ca.pem")
+        self.archive(refused=True)
+
+    def test_incomplete_runtime_refuses_before_owner_preflight_or_shutdown(self):
+        from branespace.app.runtime.desktop import tls
+
+        owner = SimpleNamespace(inspect_package_update=MagicMock(return_value=nullcontext(1)))
+        inspect = owner.inspect_package_update
+        self.support._owner_preflight_diagnostics(self.home, owner)
+        with patch.object(tls.sys, "base_prefix", str(self.runtime)):
+            with (
+                self.assertRaisesRegex(ValueError, "TLS trust is unavailable"),
+                owner.inspect_package_update(),
+            ):
+                self.fail("Incomplete runtime reached update participant")
+            inspect.assert_not_called()
+            (self.runtime / "branespace-ca.d").mkdir()
+            with owner.inspect_package_update() as value:
+                self.assertEqual(value, 1)
+            inspect.assert_called_once_with()
+            (self.runtime / "branespace-ca.d" / "unexpected.pem").write_bytes(b"synthetic")
+            with (
+                self.assertRaisesRegex(ValueError, "TLS trust is unavailable"),
+                owner.inspect_package_update(),
+            ):
+                self.fail("Unexpected certificate directory reached participant")
+            inspect.assert_called_once_with()
+        records = [
+            json.loads(p.read_bytes()) for p in (self.home / "logs").glob("fixture-update-*")
+        ]
+        self.assertEqual([record["stage"] for record in records], ["runtime", "runtime"])
+
+    def test_retirement_records_children_after_session_clears_its_collection(self):
+        from branespace.app.runtime.web_shell.processes import CORE_UPDATE_STOP_EXIT_CODE
+
+        children = [
+            SimpleNamespace(
+                role=role,
+                process=SimpleNamespace(pid=pid, poll=lambda result=result: result),
+                errors=SimpleNamespace(private_tail=lambda: b""),
+            )
+            for role, pid, result in (("Core", 101, CORE_UPDATE_STOP_EXIT_CODE), ("Shell", 102, 0))
+        ]
+        session = MagicMock(_children=children)
+        session.wait.return_value = 0
+        session.__exit__.side_effect = lambda *_args: session._children.clear()
+        observed = self.support._observe_session(
+            self.home, self.runtime.parent, "old", session, console_attached=False, in_job=True
+        )
+        with observed as running:
+            self.assertEqual(running.wait(), 0)
+        self.assertEqual(session._children, [])
+        records = list((self.home / "logs").glob("fixture-runtime-*.json"))
+        self.assertEqual(len(records), 1)
+        record = json.loads(records[0].read_bytes())
+        self.assertEqual(record["child_exits"], [CORE_UPDATE_STOP_EXIT_CODE, 0])
+        self.assertEqual(record["state"], "settled")
+        self.assertEqual(record["result"], 0)
+        self.assertEqual([child["pid"] for child in record["children"]], [101, 102])
