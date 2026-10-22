@@ -20770,3 +20770,38 @@ The new diagnostic retains process output and bounded stack locations without
 raising that timeout. Log: `/private/tmp/brane-update-backup-windows-diagnostic-success.log`.
 This is focused conformance evidence, not ordinary-login, full installer or release
 qualification.
+
+
+### MySQL candidate captures a pre-update native backup — R&D, 2026-10-22
+
+The selected MySQL adapter now supplies the existing `backup_for_update` port.
+The candidate proves the exact installed revision, applied migration prefix,
+approved pending transformations, historical native catalog and recovery workspace
+authority before returning its native capture service. Capture retains the old
+revision and uses `mysqldump` with the existing host-held writer and archive custody.
+Ordinary backup behavior is unchanged; production migration/recovery allowlists
+remain empty until an exact release route is reviewed.
+
+The first native run exposed an incorrect verification dependency: retained source
+bytes were checked against the candidate's not-yet-applied live schema. For an exact
+forward-recovery declaration, archive verification now uses that declaration's
+historical catalog. It remains independent of live-schema readiness, so it can
+verify a retained backup before or during maintenance. Capture, preparation,
+replacement and history publication retain their separate live admission checks.
+No failed capture was replayed against the same fixture. The failed run is retained
+in `/private/tmp/brane-mysql-candidate-native-backup.log`.
+
+The corrected real-interface run passed **three tests in 64.591s**:
+
+- `MySQLSchemaRecoveryTests.test_pre_update_inspection_rejects_undeclared_route_and_changed_native_schema`;
+- `MySQLSchemaRecoveryTests.test_candidate_native_backup_captures_old_schema_and_restores_forward`;
+- `MySQLSchemaRecoveryTests.test_prepared_restore_reconciles_lost_ack_without_repeating_native_work`.
+
+The first case also refuses a mismatched candidate revision without creating backup
+files. The round trip captures through the host's update-backup port before DDL,
+applies the synthetic additive migration, restores explicitly at the new revision
+and accepts a fresh write. The interruption case forbids repeated import or repeated
+preparation during reconciliation. Log:
+`/private/tmp/brane-mysql-candidate-backup-verification-fixed.log`. Scoped Ruff and
+diff checks passed. Both owned TLS MySQL containers were removed. These are native
+R&D checks, not installer integration or release qualification.

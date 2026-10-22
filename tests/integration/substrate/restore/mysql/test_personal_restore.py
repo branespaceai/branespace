@@ -403,7 +403,7 @@ class MySQLSchemaRecoveryTests(unittest.TestCase):
         with self.admin() as connection, connection.cursor() as cursor:
             cursor.execute("DROP DATABASE IF EXISTS `" + self.workspace() + "`")
 
-    def schema_update(self):
+    def schema_update(self, *, before_update=None):
         import json
         from dataclasses import replace
 
@@ -441,6 +441,18 @@ class MySQLSchemaRecoveryTests(unittest.TestCase):
         self.enterContext(
             patch("branespace.app.runtime.storage.selection.admitted_provider", new=provider)
         )
+        declaration = migrations.MySQLRecoverySource(
+            source_profile["migration_digest"],
+            source_profile["catalog_digest"],
+            tuple(source_profile["tables"]),
+            (CoreStorageMigration(added.version, added.name, added.checksum),),
+        )
+        self.enterContext(patch.object(migrations, "APPROVED_RECOVERY_SOURCES", (declaration,)))
+        self.enterContext(
+            patch.object(personal, "APPROVED_NORMAL_UPDATE_MIGRATIONS", declaration.transformations)
+        )
+        if before_update is not None:
+            before_update(candidate)
         with personal_storage_maintenance(self.home) as custody:
             updated = maintain_selected_core_under_maintenance(
                 self.home, custody=custody, vault=self.vault
@@ -451,14 +463,92 @@ class MySQLSchemaRecoveryTests(unittest.TestCase):
         )
 
         disposable_profile(self)
-        declaration = migrations.MySQLRecoverySource(
-            source_profile["migration_digest"],
-            source_profile["catalog_digest"],
-            tuple(source_profile["tables"]),
-            (CoreStorageMigration(added.version, added.name, added.checksum),),
-        )
-        self.enterContext(patch.object(migrations, "APPROVED_RECOVERY_SOURCES", (declaration,)))
         return select_core_storage(self.home, vault=self.vault).binding
+
+    def update_scope(self, candidate):
+        from dataclasses import replace
+
+        from branespace.app.runtime.custody.storage import inspect_selected_core_update
+
+        before = self.selected.binding
+        after = replace(
+            before,
+            artifact_digest=candidate.artifact_digest,
+            selection_revision=before.selection_revision + 1,
+        )
+        return inspect_selected_core_update(self.home, before=before, after=after, vault=self.vault)
+
+    def test_candidate_native_backup_captures_old_schema_and_restores_forward(self):
+        from branespace.app.runtime.custody.storage import capture_selected_core_update_backup
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+        original = self.selected.binding
+        captured = []
+
+        def capture(candidate):
+            scope = self.update_scope(candidate)
+            with personal_storage_maintenance(self.home) as custody:
+                captured.append(
+                    capture_selected_core_update_backup(
+                        home=self.home,
+                        custody=custody,
+                        expected=scope,
+                        directory=self.directory,
+                        admission_directory=self.external,
+                        native_tool_directory=Path("/native/tools"),
+                        vault=self.vault,
+                    )
+                )
+            self.assertEqual(captured[0].revision, original.admitted_revision)
+            self.assertEqual(
+                captured[0].fingerprint.migration_digest, scope.storage.applied_migration_digest
+            )
+
+        self.workspace_grant()
+        current = self.schema_update(before_update=capture)
+        later = self.later_message()
+        finished = self.apply(self.prepare())
+        self.assertEqual(finished.phase, "settled")
+        selected = select_core_storage(self.home, vault=self.vault)
+        self.assertEqual(selected.binding, current)
+        with (
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertIsNotNone(session.branes.get_brane(self.message.message_id))
+            self.assertIsNone(session.branes.get_brane(later.message_id))
+        self.later_message()
+
+    def test_pre_update_inspection_rejects_undeclared_route_and_changed_native_schema(self):
+        from branespace.app.runtime.custody.storage import inspect_selected_core_update_backup
+        from branespace.data_layer.mysql.database import migrations
+        from branespace.data_layer.mysql.database.statements import execute
+        from branespace.data_layer.mysql.runtime.personal import backup_for_update
+
+        def inspect(candidate):
+            scope = self.update_scope(candidate)
+            with (
+                patch.object(migrations, "APPROVED_RECOVERY_SOURCES", ()),
+                self.assertRaisesRegex(CoreStorageUnavailable, "no declared"),
+            ):
+                inspect_selected_core_update_backup(self.home, expected=scope, vault=self.vault)
+            with self.assertRaises(CoreStorageUnavailable):
+                backup_for_update(self.operator, self.runtime, scope.storage.before, scope.storage)
+            with open_connection(self.operator, maintenance=True) as connection:
+                execute(connection, "CREATE VIEW unreviewed_backup_view AS SELECT id FROM branes")
+                try:
+                    with self.assertRaises(CoreStorageUnavailable):
+                        inspect_selected_core_update_backup(
+                            self.home, expected=scope, vault=self.vault
+                        )
+                finally:
+                    execute(connection, "DROP VIEW unreviewed_backup_view")
+            inspect_selected_core_update_backup(self.home, expected=scope, vault=self.vault)
+            self.assertFalse(self.directory.exists())
+            self.assertFalse(self.external.exists())
+
+        self.workspace_grant()
+        self.schema_update(before_update=inspect)
 
     def _roundtrip(self, *, lost_ack=False):
         import hashlib

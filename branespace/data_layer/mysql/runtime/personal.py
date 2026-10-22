@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 
+from branespace.data_layer.mysql.database.catalog import require_catalog
 from branespace.data_layer.mysql.database.connection import open_connection
 from branespace.data_layer.mysql.database.migrations import (
+    forward_recovery_catalog,
     load_migrations,
     require_migration_history,
 )
@@ -169,11 +171,50 @@ class MySQLPersonalCoreStorageBootstrap:
             return applied
 
 
+def backup_for_update(operator, runtime, revision, scope, *, expected_history=None):
+    """Capture the original schema through the candidate's trusted native backup port."""
+    if type(scope) is not CoreStorageMaintenanceScope or scope.after != revision:
+        raise CoreStorageUnavailable("Update backup differs from its candidate revision.")
+    scope.require_compatible_forward()
+    if not scope.database_backup_required:
+        raise CoreStorageUnavailable("Update backup requires pending reviewed schema work.")
+    bootstrap = MySQLPersonalCoreStorageBootstrap(
+        operator, runtime, expected_history=expected_history
+    )
+    if bootstrap.inspect_maintenance(scope.before, revision) != scope:
+        raise CoreStorageUnavailable("Update backup scope changed before capture.")
+    catalog = forward_recovery_catalog(scope.applied_migration_digest)
+    if (
+        catalog.target_digest != scope.migration_digest
+        or catalog.declaration.transformations != scope.pending
+    ):
+        raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
+    from branespace.data_layer.mysql.runtime.privileges import _require_operator
+
+    with open_connection(operator, maintenance=True) as connection:
+        _require_operator(connection, operator.database, recovery=True)
+        transactions = MySQLUnitOfWork(connection, readonly=True)
+        with transactions.read_snapshot():
+            require_selected_revision(
+                connection, scope.before, transactions=transactions, migrations=catalog.source
+            )
+            require_catalog(
+                connection,
+                transactions=transactions,
+                runtime=runtime,
+                migrations=catalog.source,
+                expected_profile=catalog.declaration.catalog_profile,
+            )
+    return MySQLPersonalCoreBackup(operator, runtime, scope.before, recovery_catalog=catalog)
+
+
 class MySQLPersonalCoreBackup:
     """Native database capture while the host owns maintenance and recovery admission."""
 
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, recovery_catalog=None):
         self._operator, self._runtime, self._revision = operator, runtime, revision
+        self._catalog = recovery_catalog
+        self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
         from branespace.data_layer.mysql.runtime.history import MySQLHistoryStore
@@ -191,7 +232,12 @@ class MySQLPersonalCoreBackup:
             _require_personal_namespace(connection)
             transactions = MySQLUnitOfWork(connection)
             with transactions.transaction(defer_unstarted=True) as scope:
-                require_selected_revision(connection, self._revision, transactions=transactions)
+                require_selected_revision(
+                    connection,
+                    self._revision,
+                    transactions=transactions,
+                    migrations=self._migrations,
+                )
                 require_maintenance_privileges(connection, self._runtime)
                 return MySQLHistoryStore(connection, transactions).enroll_anchor(
                     enrollment, scope=scope
@@ -224,7 +270,9 @@ class MySQLPersonalCoreBackup:
             # The ordinary writer gate permits coherent native readers on other
             # connections. It remains held until every host archive domain is done.
             with transactions.transaction(defer_unstarted=True) as scope:
-                require_selected_revision(control, self._revision, transactions=transactions)
+                require_selected_revision(
+                    control, self._revision, transactions=transactions, migrations=self._migrations
+                )
                 require_maintenance_privileges(control, self._runtime)
                 MySQLHistoryReader(control, transactions).require_current(expected_history)
                 with open_connection(self._operator, maintenance=True) as connection:
@@ -286,7 +334,15 @@ class _PersonalCaptureLease:
 
         self._require_open()
         return native_snapshot(
-            self, self._connection, self._history, self._namespace._revision, timeout=300
+            self,
+            self._connection,
+            self._history,
+            self._namespace._revision,
+            timeout=300,
+            migrations=self._namespace._migrations,
+            expected_profile=None
+            if self._namespace._catalog is None
+            else self._namespace._catalog.declaration.catalog_profile,
         )
 
     def close(self):

@@ -415,13 +415,19 @@ class MySQLPersonalCoreRestoration:
         with open_connection(self._operator, maintenance=True) as connection:
             transactions = MySQLUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
-                current = inspect_current_history(connection, transactions)
-                self._selection(connection, current, transactions)
-                catalog = require_catalog(
-                    connection, transactions=transactions, runtime=self._runtime
-                )
-                if plan is not None:
+                if plan is None:
+                    current = inspect_current_history(connection, transactions)
+                    self._selection(connection, current, transactions)
+                    catalog = require_catalog(
+                        connection, transactions=transactions, runtime=self._runtime
+                    )
+                else:
+                    # This verifies retained source bytes before, during or after
+                    # maintenance. The declared profile owns their expected DDL;
+                    # live-schema admission belongs to capture/replacement custody.
+                    _require_personal_namespace(connection)
                     _require_operator(connection, self._operator.database, recovery=True)
+                    catalog = None
         return verify_core_archive(
             archive_path=archive_path,
             archive_digest=archive_digest,
