@@ -20164,3 +20164,29 @@ cleanup on the disposable hosted runner. The fresh VM transfer under
 source, preserves 79 transferred members with verified hashes, and passes PowerShell
 parsing. The prior VM's task/certificate cleanup and the full fresh VM update remain
 pending. No public deployment, qualification or release repinning occurred.
+
+
+### Windows running-update rehearsal completed — R&D, 2026-10-22
+
+The owner ran the corrected archive fixture from source `d7842f048` on Windows
+Server 2025, with the elevated preparing Administrator and the separate ordinary
+CodexBuddy account. Preparation first confirmed removal of the previous fixture's
+temporary signing identity; its failed application, database and completion records
+remain intact. No uncertain update was retried.
+
+Fresh workspace `BranespaceUpdateRnD-564d4187-1885-49b6-b58d-cbe0c466f4a5` and protected
+inputs `BranespaceRunningUpdateInputs-aa540b6f-0402-413d-9f4a-cac376795f0a` completed
+owner startup, authenticated native update and owner verification. Native exit was
+zero; publication, storage admission, selection, file completion, public records and
+private completion each returned success. Owner verification confirmed the original
+task, loopback origin and storage identity preserved, compatible storage admitted,
+two quiet runtime generations, cooperative shutdown and removal of only the test
+task. Administrator Finish confirmed removal of the test signing certificate and
+private key. Test files and private instance data remain as disposable evidence.
+
+This closes the previously failing complete Windows running-update rehearsal for
+this exact source and fixture. The owner-supplied results are retained locally at
+`/private/tmp/brane-running-package-vm-20261022/archive-fixed/vm-prepare-result.json`.
+It is R&D conformance evidence using a temporary test identity, not public signing,
+Chocolatey publication or release qualification. The overall distribution goal,
+schema-changing recovery and automatic pre-update backup composition remain open.
