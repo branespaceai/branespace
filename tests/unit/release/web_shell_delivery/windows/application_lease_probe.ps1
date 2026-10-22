@@ -750,7 +750,9 @@ try {
             $client.StandardInput.BaseStream.Flush()
             # Inventory and retirement have separate bounded
             # progress observations; a failure identifies the unfinished phase.
-            foreach ($expected in @('PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME',
+            foreach ($expected in @('PRIVATE_INVENTORY_CURRENT_SNAPSHOT_READY',
+                'PRIVATE_INVENTORY_CHANGED_SELECTION_REFUSED',
+                'PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME',
                 'WINDOWS_REMOVAL_CANCELLED_WITH_REAL_TASK_AND_DATA_PRESERVED')) {
                 $line=$client.StandardOutput.ReadLineAsync()
                 if (-not $line.Wait(30000) -or $line.Result -cne $expected) {throw ('Ordinary client did not complete '+$expected)}

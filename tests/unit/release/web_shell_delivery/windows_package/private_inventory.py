@@ -142,12 +142,23 @@ def main():
         raise AssertionError("A missing public inventory was accepted")
     print("PRIVATE_INVENTORY_MATCHED_UNDER_NATIVE_HOLDS", flush=True)
     assert input() == "released"
+    import faulthandler
+
+    def checkpoint(value):
+        # These are protocol milestones, not buffered console messages. Each
+        # bounded parent wait covers one phase; retain a stack if it stalls.
+        faulthandler.cancel_dump_traceback_later()
+        faulthandler.dump_traceback_later(25)
+        print(value, flush=True)
+
+    faulthandler.dump_traceback_later(25)
     assert paths.label in windows.task_names(paths)
     assert agent._request("inspect", selection)["instances"] == 0
     with registered_consumers(paths, application) as snapshot:
         assert len(snapshot.consumers) == 1 and snapshot.consumers[0].selection == selection
         assert len(snapshot.sha256) == 64
         snapshot.require_current()
+        checkpoint("PRIVATE_INVENTORY_CURRENT_SNAPSHOT_READY")
         with rejected("service_busy"), registration_locked(paths.directory.parent):
             raise AssertionError("Private registration custody was not retained")
         changed = replace(
@@ -161,6 +172,7 @@ def main():
         snapshot.require_current()
     with rejected("registration_inventory_unavailable"):
         snapshot.require_current()
+    checkpoint("PRIVATE_INVENTORY_CHANGED_SELECTION_REFUSED")
     windows.remove_file(paths.selection)
     with rejected("registration_changed"), registered_consumers(paths, application):
         raise AssertionError("A hidden orphan startup task was ignored")
@@ -174,7 +186,8 @@ def main():
     with registered_consumers(paths, application) as snapshot:
         assert not snapshot.consumers
     assert paths.label not in windows.task_names(paths)
-    print("PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME")
+    faulthandler.cancel_dump_traceback_later()
+    print("PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME", flush=True)
     from tests.unit.release.web_shell_delivery.windows_removal.owner_retirement import exercise
 
     exercise(paths, application, selection)
