@@ -18,7 +18,7 @@ They do not qualify a distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
 | Package managers | Disposable native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration and Chocolatey composition with running Core |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two-account stopped registration retirement and native removal preserve instance data; inert signed-package install/remove/reinstall and explicit file-phase repair pass; native running-supervisor resource handoff passes separately | Windows running update through its original Task Scheduler entry, running-Core removal composition, cold first-registration timeout investigation, recovery before owner settlement, and combined final rehearsals |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two-account stopped registration retirement and native removal preserve instance data; inert signed-package install/remove/reinstall and explicit file-phase repair pass; native running-supervisor resource handoff passes separately | Windows running update through its original Task Scheduler entry, running-Core removal composition, recovery before owner settlement, backup-dependent schema updates, and combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
 provider evidence. This does not substitute for the combined fresh-environment
@@ -19924,5 +19924,31 @@ records bounded failure locations before the owner protocol closes an error.
 It records no raw exception messages or values and cannot replay an update.
 All five `RunningPackageFixtureTests` passed in 1.014 seconds, including the
 real registration-plan comparison and failure-preserving diagnostics. Native
-packaging and a fresh full-size VM rehearsal remain to run. No product trust,
-permission, retry or deadline policy changed; this is not release qualification.
+run [39770134775](https://github.com/branespaceai/branespace/actions/runs/39770134775),
+job `119795306842`, passed at `94a9ffee4a84d64daaf01cfdd157fcf8af852b10`.
+It parsed the PowerShell fixture, verified its signed package through the actual
+acquisition path, confirmed the retained plugin directory, rejected the earlier
+malformed catalog and removed the test certificate. Strict non-root MinGW
+compilation of the current three native fixture executables also passed in the
+network-isolated builder; that builder was stopped. The fresh transfer contains
+43 hash-checked members and verifies 3,717 current Core files. Its scoped approved
+Administrator Prepare script is at
+`/private/tmp/brane-running-package-vm-20261022/catalog-fixed/prepare.txt`.
+The full-size running VM result remains pending. No product trust, permission,
+retry or deadline policy changed; this is not release qualification. Discovery-only
+inventory validation covers 22,211 tests/1,808 modules. The affected directory
+passes the strict structure check without exceptions; the repository architecture
+guard passes with its unchanged 480 warnings. No exhaustive suite was run.
+
+A separate remaining update gap is confirmed by source inspection. Normal update
+preflight and storage admission currently refuse `database_backup_required` scopes;
+the personal backup implementation is not yet composed into those paths. Recovery
+currently requires the manifest's exact selected artifact/schema revision. Thus
+merely removing the refusal or saving a pre-update dump would not provide the
+exact schema/artifact recovery route required by ADR-175. Completion needs a
+focused, selected-adapter workflow that demonstrates capture, verified compatible
+migration and explicit recovery across that same transition, then composition
+under existing update custody before application replacement. This is tracked
+implementation work under the approved normal-update/backup decisions, not a
+claim that schema-changing updates already work. Code-only updates retain their
+existing evidence; no database benchmark or live-instance mutation was performed.
