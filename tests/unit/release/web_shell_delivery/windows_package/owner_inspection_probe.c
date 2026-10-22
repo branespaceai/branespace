@@ -166,7 +166,9 @@ static int preflight(int argc, wchar_t **argv) {
     const char *pins[] = {pin};
     struct bw_payload_selection selection = {version, "x86_64", compatibility, archive, bytes, pins, 1};
     BwVerifiedPayload *payload = bw_payload_verify(argv[5], &selection);
-    BwVerifiedCandidate *candidate = payload ? bw_candidate_prepare(payload, argv[6], 30000) : NULL;
+    /* Match the product installer: this helper also admits a full Python/Core
+     * application, rather than only the small native contract fixtures. */
+    BwVerifiedCandidate *candidate = payload ? bw_candidate_prepare(payload, argv[6], 120000) : NULL;
     BwConsumerSnapshot *snapshot = NULL;
     int code = 3;
     if (!candidate || bw_consumers_freeze(argv[2], 0, &snapshot) != BW_CONSUMERS_OK) goto done;

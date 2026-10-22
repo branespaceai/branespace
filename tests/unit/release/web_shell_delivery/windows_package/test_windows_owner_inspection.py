@@ -360,3 +360,32 @@ class NativeObservationTests(unittest.TestCase):
         ):
             with self.subTest(value=value), patch.object(files, "read_json", return_value=value):
                 self.assertEqual(reporter(paths, "fixture"), expected)
+
+
+class PrivateRepairObservationTests(unittest.TestCase):
+    def test_failed_repair_cancels_diagnostic_without_retry_or_reporting_private_error(self):
+        from tests.unit.release.web_shell_delivery.windows_registration import recovery_rehearsal
+
+        failure = RuntimeError("private fixture failure text")
+        output = io.StringIO()
+
+        def fails(paths, plan, attempt, phase):
+            phase("private-completion")
+            raise failure
+
+        with (
+            patch.object(
+                recovery_rehearsal, "_exercise_completed_repair", side_effect=fails
+            ) as run,
+            patch.object(recovery_rehearsal.faulthandler, "dump_traceback_later") as arm,
+            patch.object(recovery_rehearsal.faulthandler, "cancel_dump_traceback_later") as cancel,
+            patch.object(recovery_rehearsal.sys, "stderr", output),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            recovery_rehearsal.exercise_completed_repair(None, None, None)
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(run.call_count, 1)
+        arm.assert_called_once_with(20, file=output)
+        self.assertEqual(cancel.call_count, 2)
+        self.assertIn("phase=private-completion elapsed_ms=", output.getvalue())
+        self.assertNotIn(str(failure), output.getvalue())

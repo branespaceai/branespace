@@ -19846,6 +19846,32 @@ the first native account record. Inspection now retains the original account
 anchor while validating the caller's membership and rereading unchanged retained
 records under the private inventory lock. A two-instance regression repairs both
 from the non-first home. All 11 completion-repair checks passed in 8.407 seconds.
-The discovery-only inventory is now 22,207 IDs/1,808 modules. Native confirmation
-of this final anchor adjustment is pending. Earlier owner/file phases, running-instance
-recovery, whole-workflow integration and qualification remain open.
+The discovery-only inventory is now 22,207 IDs/1,808 modules. Native run
+[39762477884](https://github.com/branespaceai/branespace/actions/runs/39762477884),
+job `119769785775`, source `262da7613`, failed in its subsequent ordinary-owner
+verification. The native update completed with exit zero in 49.545 seconds and
+its private phase reached completed; the next aggregate 60-second check did not
+return. The failure log is retained at
+`/private/tmp/brane-windows-private-repair-final-119769785775.log`.
+This does not establish whether the later repair was slow or blocked. Bounded
+stack diagnostics and closed repair phase markers now cover that gap; no product
+or fixture deadline, retry, custody or cleanup policy changed. The focused owner
+inspection and repair command passed 26 tests in 8.299 seconds, including failure
+diagnostic cleanup without retry. Native diagnosis is pending. Earlier owner/file
+phases, running-instance recovery, whole-workflow integration and qualification
+remain open.
+
+The owner separately completed the frozen running-update VM fixture's
+Administrator preparation and ordinary CodexBuddy startup. The new task runs real
+Core/Shell at `http://127.0.0.1:55972` against its fresh selected SQLite home.
+Administrator Update returned exit 3 while extracting its candidate, before owner
+inspection. Read-only owner evidence shows 7,761 of 9,026 files materialized
+(246,783,663 of 263,479,802 expanded bytes), the installed generation still old,
+and no installed update hold. The test helper used a 30-second extraction budget;
+the product installer already uses 120 seconds. The helper now matches that
+existing product budget. The original failed attempt and partial extraction are
+retained; a corrected helper must be checked before a fresh explicit attempt.
+Ordinary verification and explicit temporary-certificate removal remain pending. Exact disposable paths
+and owner-reported results are retained in
+`/private/tmp/brane-running-package-vm-20261022/observed-preparation.json`.
+This is not a result for the newer private repair implementation or qualification.

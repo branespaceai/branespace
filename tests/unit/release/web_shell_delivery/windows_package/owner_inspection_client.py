@@ -221,6 +221,10 @@ try:
             if json.loads(input()) != {"operation": "owner-scope-released", "id": command["id"]}:
                 raise AssertionError("Native coordinator settlement was not confirmed")
             if scenario == "complete":
+                import faulthandler
+
+                faulthandler.dump_traceback_later(40, file=sys.stderr)
+                print("fixture-completion-verification-started", file=sys.stderr, flush=True)
                 from branespace.app.runtime.storage.selection import (
                     _binding_descriptor,
                     admitted_provider,
