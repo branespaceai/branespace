@@ -19776,3 +19776,28 @@ regressions include a real short-lived child surviving the observer's deadline;
 the complete 14-test owner-inspection file passes in 1.472 seconds. This corrects
 a fixture lifetime boundary; it does not yet explain the time spent in native
 completion or establish that the full Windows repair workflow works.
+
+
+The instrumented native completion rerun passed:
+[39757256989](https://github.com/branespaceai/branespace/actions/runs/39757256989),
+job `119752311872`, source `7d79b73eebee2e52655ce75f535666a3589deb0e`.
+The job took 3 minutes 22 seconds. The ordinary native child completed in 38.339
+seconds, including successful selected-storage admission, private selection,
+protected file completion, public publication and stopped-instance completion.
+The ordinary client reconstructed its original plan from the retained v2 record
+and the actual replacement selection/binding, then checked the old/new identities.
+Original Task Scheduler/public registration cleanup and disposable certificate
+removal passed. No Core/Shell was started in this scope.
+
+Phase observations now survive observer waits. This successful attempt was below
+the old 45-second fixture cutoff; it does not explain why the earlier attempt
+exceeded that cutoff. No product deadline or performance guarantee changed.
+The full log is retained at
+`/private/tmp/brane-recovery-observation-windows-119752311872.log`.
+Focused checks total 46 distinct tests across recovery coordinates, selected SQLite
+admission, existing macOS repair and fixture/owner inspection. Test inventory
+validation covers 22,196 IDs across 1,807 modules without executing that inventory.
+Affected structural checks pass without new exceptions; the architecture guard
+passes with its existing 480 warnings. Full Windows interrupted repair and the
+running-instance VM rehearsal remain open, as do the remaining five-part goal
+items in the current-status table.
