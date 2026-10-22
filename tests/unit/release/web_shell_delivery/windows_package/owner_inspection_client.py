@@ -14,7 +14,7 @@ sys.path.insert(0, sys.argv[1])
 sys.path.append(str(Path(sys.base_prefix) / "Lib/site-packages"))
 from branespace.app.runtime.custody.registrations import SharedPackageRegistration
 from branespace.app.runtime.desktop import windows
-from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+from branespace.app.runtime.desktop.files import DesktopServiceError, json_bytes, write_bytes
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 from branespace.bootstrap.home.installed_runtime import (
@@ -231,6 +231,15 @@ try:
                     replacement_shared._record("active"),
                 )
                 client = replacement_shared
+            elif scenario == "stop":
+                # A retained package reservation intentionally excludes ordinary
+                # application readers, including this registration command.
+                try:
+                    client._request("observe", client._registration)
+                except DesktopServiceError as error:
+                    assert str(error) == "update_incomplete", str(error)
+                else:
+                    raise AssertionError("Interrupted update admitted ordinary public inspection")
             else:
                 assert client._request("observe", client._registration) == (1, before_public)
             if command["operation"] == "native-prepare":
@@ -309,6 +318,20 @@ try:
                         else "native-preparation-stop-retained-with-private-data-unchanged",
                         flush=True,
                     )
+                    if scenario == "stop":
+                        # Only the disposable fixture's administrator removes
+                        # the retained hold after independently recording it.
+                        if json.loads(input()) != {
+                            "operation": "fixture-stop-hold-removed",
+                            "id": command["id"],
+                        }:
+                            raise AssertionError("Disposable stop teardown was not confirmed")
+                        assert client._request("observe", client._registration) == (
+                            1,
+                            before_public,
+                        )
+                        assert read_json(attempt / "state.json")["phase"] == "stopped"
+                        print("native-stop-public-registration-unchanged", flush=True)
                 else:
                     print(
                         "native-preparation-"

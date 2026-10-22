@@ -538,6 +538,8 @@ try {
                 } else {
                     # Explicit teardown of this data-free stopped fixture only.
                     Remove-Item -LiteralPath $marker -Force
+                    Send $client @{operation='fixture-stop-hold-removed';id=$id}
+                    Line $client 'native-stop-public-registration-unchanged'
                     Record 'authenticated-native-stop-retained-private-journal-and-reservation'
                 }
             } elseif ($scenario -ceq 'unreserved') {

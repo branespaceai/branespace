@@ -18843,3 +18843,19 @@ The initial POSIX socket check needed execution outside the tool sandbox; its
 restricted run failed at socket bind before exercising the transport. The
 permitted rerun passed. Ruff, formatting, whitespace and both affected structural
 scopes pass without an exception.
+
+
+The third run, `39699721929` at `cbf7165cb4b3a896eed6d09ba8dd352d36edf277`,
+passed stopped completion (`119565743303`) and the four storage-transfer, two
+service-continuation, 13 listener/control and four retirement tests. The corrected
+preflight observer and all preflight/cancellation cases also passed. Inspection
+job `119565743558` then reached the deliberately interrupted stopped update and
+failed because its observer expected ordinary public registration access while
+the native pending hold was retained. Native application admission correctly
+returned `update_incomplete` before that read. The fixture now requires this
+rejection, checks the unchanged private state and exact retained hold, then waits
+for explicit fixture-only administrator teardown before asserting the original
+public record is unchanged. This changes no product admission or recovery rule.
+Both original job logs remain under `/private/tmp` with their job IDs. The focused
+native rerun remains pending; complete running-Core/Shell composition and explicit
+interrupted repair remain outstanding.
