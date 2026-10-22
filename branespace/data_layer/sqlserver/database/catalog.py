@@ -36,7 +36,7 @@ def _normalize_definition(text, namespace):
     return "".join(parts)
 
 
-def read_catalog(connection, *, record_tables=()):
+def read_catalog(connection, *, record_tables=(), tables=None):
     # An exact trusted plan bounds inspection; this does not admit these objects.
     # Production admission separately checks canonical receipts, hashes and grants.
     if (
@@ -48,12 +48,13 @@ def read_catalog(connection, *, record_tables=()):
         or len(record_tables) != len(set(record_tables))
     ):
         raise CoreStorageUnavailable("SQL Server record-table inspection plan is invalid.")
+    fixed_tables = _SUBSTRATE_TABLES if tables is None else set(tables)
     tables = rows(
         connection,
         "SELECT name AS table_name,is_memory_optimized,temporal_type,is_filetable,"
         "is_node,is_edge FROM sys.tables WHERE schema_id=SCHEMA_ID() ORDER BY name",
     )
-    if {t["table_name"] for t in tables} != _SUBSTRATE_TABLES | set(record_tables) or any(
+    if {t["table_name"] for t in tables} != fixed_tables | set(record_tables) or any(
         any(
             t[k]
             for k in ("is_memory_optimized", "temporal_type", "is_filetable", "is_node", "is_edge")
@@ -211,20 +212,20 @@ def read_catalog(connection, *, record_tables=()):
     return catalog
 
 
-def catalog_profile(catalog):
+def catalog_profile(catalog, *, migrations=None):
     from branespace.data_layer.sqlserver.extensions.record_recovery import fixed_catalog
 
     catalog = fixed_catalog(catalog)
     return {
         "schema_version": 1,
         "sqlserver_major": 17,
-        "migration_digest": manifest_digest(),
+        "migration_digest": manifest_digest(migrations),
         "catalog_digest": storage_payload_digest(catalog),
         "tables": sorted(item["table_name"] for item in catalog["tables"]),
     }
 
 
-def require_catalog(connection):
+def require_catalog(connection, *, migrations=None, expected_profile=None):
     from contextlib import nullcontext
 
     from branespace.data_layer.sqlserver.extensions.record_recovery import admitted_catalog
@@ -239,15 +240,21 @@ def require_catalog(connection):
         else SQLServerUnitOfWork(connection, readonly=True).read_snapshot()
     )
     with scope:
-        require_migration_history(connection, complete=True)
-        catalog = admitted_catalog(connection)
+        require_migration_history(connection, complete=True, migrations=migrations)
+        catalog = admitted_catalog(
+            connection, tables=None if expected_profile is None else expected_profile["tables"]
+        )
     try:
-        expected = json.loads(
-            resources.files(__package__).joinpath("fingerprint_profile.json").read_text()
+        expected = (
+            expected_profile
+            if expected_profile is not None
+            else json.loads(
+                resources.files(__package__).joinpath("fingerprint_profile.json").read_text()
+            )
         )
     except OSError, ValueError:
         raise CoreStorageUnavailable("SQL Server recovery profile is unavailable.") from None
-    if catalog_profile(catalog) != expected:
+    if catalog_profile(catalog, migrations=migrations) != expected:
         raise CoreStorageUnavailable(
             "SQL Server schema differs from its admitted recovery profile."
         )

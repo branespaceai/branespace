@@ -18,7 +18,7 @@ A focused pass is not a qualified distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; SQLite/PostgreSQL/MySQL/Oracle candidate backup and forward-recovery checks pass; SQL Server native current-schema backup/restore and Windows media custody pass focused checks; native Linux backup coordination and retained-repair checks pass | SQL Server forward-schema recovery; required-backup composition for Windows and direct updates; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and retained-repair checks pass | Required-backup composition for Windows and direct updates; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -26,8 +26,10 @@ transport and restore were demonstrated with separate Core/database OS users.
 The R&D implementation replaces the BCP archive path and passes native personal
 backup, restoration, writer-exclusion, plugin-record and lost-acknowledgment checks.
 Windows shared-media custody and the converted native regressions also pass.
-Forward-schema recovery and update-backup composition remain open; this is not a
-completed adapter release. The owner will assess performance during fresh-environment
+SQL Server's candidate pre-update capture and forward-schema recovery now pass
+focused native checks, including plugin relationships and interrupted preparation.
+Installation-owner backup composition remains open; this is not a completed adapter
+release. The owner will assess performance during fresh-environment
 testing; no benchmark is required here.
 
 The four web apps have successful credentialed GitHub staging deployments. This
@@ -44,26 +46,22 @@ creation or signing credential was performed or obtained by this work.
 
 The remaining completion checklist, in dependency order, is:
 
-1. Finish SQL Server forward-schema recovery and candidate update backup through
-   the existing storage ports. Current-schema native backup/restoration passes on
-   Linux, including plugin records and application-only updates; shared-media
-   handling also passes native Windows checks.
-2. Finish required-backup update composition on every supported installation
+1. Finish required-backup update composition on every supported installation
    owner. The POSIX package participant now captures before replacement; Windows
    and standalone direct paths still refuse updates that need a schema backup.
    Complete explicit recovery for interruptions before owner/file settlement.
-3. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
+2. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
    Windows desktop workflow with real Core, including removal and repair.
    The private Homebrew prototype is not an adopted upstream capability.
    Chocolatey is an optional follow-up under the owner's 2026-10-23 scope change.
-4. Finish signed application-release CI/CD and integrate the private source
+3. Finish signed application-release CI/CD and integrate the private source
    branches. Production signing credentials and trust are separate from disposable
    test identities; passing web deployment CI does not close this item.
-5. Run the complete disposable user workflow on the integrated source: install,
+4. Run the complete disposable user workflow on the integrated source: install,
    setup, browser continuity, background startup, update with backup where needed,
    explicit recovery, uninstall preserving data and reinstall. Reuse valid focused
    evidence; do not rerun exhaustive suites as an incremental debugging loop.
-6. Present the exact qualification scope and expected duration for owner approval,
+5. Present the exact qualification scope and expected duration for owner approval,
    then freeze once, run final verification and prepare the comprehensive handoff.
 
 The owner has reserved fresh-environment acceptance, final public documentation
@@ -21156,3 +21154,72 @@ Logs retain the earlier failures and corrected runs:
 No user database, signing trust, service registration, release artifact or source
 pin changed. Forward-schema recovery, required update backup, full integrated
 installation workflows and release qualification remain open.
+
+
+### SQL Server pre-update capture and forward recovery — R&D, 2026-10-23
+
+The selected SQL Server adapter now supplies the existing `backup_for_update`
+port. Candidate code validates the old database against an explicitly declared
+historical catalog, captures its native `.bak` before schema admission, and
+retains the ordinary backup receipt. Missing recovery declarations, unexpected
+schema objects and an occupied recovery workspace refuse before archive creation.
+The application layer and infrastructure interfaces are unchanged.
+
+Explicit recovery restores the immutable source backup into the separately
+provisioned restricted database, verifies its native contents, applies only the
+adapter's declared transformations and creates a prepared native archive. The
+selected application/revision stays current. The canonical restoration receipt
+binds original and prepared provenance without fabricating admission history.
+A failed or uncertain transformation retains its locator, native media and started
+DDL receipt; it neither changes the original database nor grants runtime access
+to the recovery workspace. Lost replacement acknowledgment is settled through
+readback without repeating preparation or native replacement.
+
+The first candidate test ran under the disposable container's root account and
+was correctly rejected by the updater's OS-owner check. The runner was changed
+to execute tests as UID 10000/GID 10002; the SQL service runs separately as UID
+10001. The next run found that retained backup verification prematurely required
+the candidate schema on the original database. Verification now uses the declared
+historical profile, while capture and replacement retain their live-database
+admission checks. An unrelated SQL Server startup failure occurred before any
+test dispatch; its diagnostics and the corrected runs remain separate.
+
+Focused SQL Server 2025 native evidence, with strict TLS and dedicated disposable
+owner/runtime databases:
+
+- Candidate backup, one schema update, prepared forward recovery, retained current
+  revision and fresh writes: **1 passed in 43.145 seconds**.
+- Refusal of undeclared recovery/schema drift/occupied workspace, retained partial
+  transformation without source mutation, and lost native acknowledgment without
+  replay: **3 passed in 89.393 seconds**.
+- Native plugin fields/relationships/grants across schema recovery, ordinary
+  database plus physical-file recovery, and existing application-only recovery:
+  **3 passed in 118.693 seconds**.
+- Explicit route/checksum guards, bounded native command handling and the existing
+  backup architecture contracts: **14 passed in 0.027 seconds**. Scoped Ruff,
+  formatting, diff and affected source-structure checks passed.
+
+The native command was
+`python -B /private/tmp/brane-run-sqlserver-native-owner.py` with exact methods in
+`tests.integration.substrate.restore.sqlserver.test_personal_restore.SQLServerSchemaRecoveryTests`
+and the two named `SQLServerPersonalRestoreTests` regressions above. The local
+command was `python -B -m unittest -v` with
+`tests.integration.substrate.restore.sqlserver.test_core_storage.SQLServerRecoveryCatalogTests`,
+`tests.integration.substrate.restore.sqlserver.test_native_tools.NativeSQLServerCommandTests`
+and `tests.architecture.application.test_backup_storage_boundary`.
+
+Retained logs:
+`/private/tmp/brane-sqlserver-forward-first-20261023.log`,
+`/private/tmp/brane-sqlserver-forward-owner-20261023.log`,
+`/private/tmp/brane-sqlserver-forward-historical-20261023.log`,
+`/private/tmp/brane-sqlserver-forward-startup-failure.txt`,
+`/private/tmp/brane-sqlserver-forward-historical-retry-20261023.log`,
+`/private/tmp/brane-sqlserver-forward-failure-contracts-20261023.log`, and
+`/private/tmp/brane-sqlserver-forward-compatibility-20261023.log`.
+
+Each run removed its disposable containers and media volume. The tests declare
+one additive schema transition in fixture code; production recovery declarations
+remain empty until a real reviewed release transition is supplied. No user data,
+main checkout, runtime permission, production signing trust, release artifact or
+compatibility pin changed. Native SQL Server-on-Windows recovery, combined
+installation/update workflows and release qualification were not run here.

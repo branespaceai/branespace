@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from branespace.data_layer.sqlserver.database.connection import open_connection
 from branespace.data_layer.sqlserver.database.migrations import (
+    forward_recovery_catalog,
     load_migrations,
     require_migration_history,
 )
@@ -168,11 +169,52 @@ class SQLServerPersonalCoreStorageBootstrap:
             return applied
 
 
+def backup_for_update(operator, runtime, revision, scope, *, expected_history=None):
+    if type(scope) is not CoreStorageMaintenanceScope or scope.after != revision:
+        raise CoreStorageUnavailable("Update backup differs from its candidate revision.")
+    scope.require_compatible_forward()
+    if not scope.database_backup_required:
+        raise CoreStorageUnavailable("Update backup requires pending reviewed schema work.")
+    bootstrap = SQLServerPersonalCoreStorageBootstrap(
+        operator, runtime, expected_history=expected_history
+    )
+    if bootstrap.inspect_maintenance(scope.before, revision) != scope:
+        raise CoreStorageUnavailable("Update backup scope changed before capture.")
+    catalog = forward_recovery_catalog(scope.applied_migration_digest)
+    if (
+        catalog.target_digest != scope.migration_digest
+        or catalog.declaration.transformations != scope.pending
+    ):
+        raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
+    from branespace.data_layer.native_files.sqlserver import shared_media
+    from branespace.data_layer.sqlserver.database.catalog import require_catalog
+    from branespace.data_layer.sqlserver.runtime.archive import _workspace
+
+    with (
+        shared_media(operator.backup_media),
+        open_connection(operator, maintenance=True) as connection,
+    ):
+        transactions = SQLServerUnitOfWork(connection, readonly=True)
+        with transactions.read_snapshot():
+            require_selected_revision(
+                connection, scope.before, transactions=transactions, migrations=catalog.source
+            )
+            require_catalog(
+                connection,
+                migrations=catalog.source,
+                expected_profile=catalog.declaration.catalog_profile,
+            )
+            _workspace(connection)
+    return SQLServerPersonalCoreBackup(operator, runtime, scope.before, recovery_catalog=catalog)
+
+
 class SQLServerPersonalCoreBackup:
     """Native database capture while the host owns maintenance and recovery admission."""
 
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, recovery_catalog=None):
         self._operator, self._runtime, self._revision = operator, runtime, revision
+        self._catalog = recovery_catalog
+        self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
         from branespace.data_layer.sqlserver.runtime.history import SQLServerHistoryStore
@@ -190,7 +232,12 @@ class SQLServerPersonalCoreBackup:
             _require_personal_namespace(connection)
             transactions = SQLServerUnitOfWork(connection)
             with transactions.transaction(defer_unstarted=True) as scope:
-                require_selected_revision(connection, self._revision, transactions=transactions)
+                require_selected_revision(
+                    connection,
+                    self._revision,
+                    transactions=transactions,
+                    migrations=self._migrations,
+                )
                 require_maintenance_privileges(connection, self._runtime)
                 return SQLServerHistoryStore(connection, transactions).enroll_anchor(
                     enrollment, scope=scope
@@ -223,7 +270,9 @@ class SQLServerPersonalCoreBackup:
             # The ordinary writer gate permits coherent native readers on other
             # connections. It remains held until every host archive domain is done.
             with transactions.transaction(defer_unstarted=True) as scope:
-                require_selected_revision(control, self._revision, transactions=transactions)
+                require_selected_revision(
+                    control, self._revision, transactions=transactions, migrations=self._migrations
+                )
                 require_maintenance_privileges(control, self._runtime)
                 SQLServerHistoryReader(control, transactions).require_current(expected_history)
                 with open_connection(self._operator, maintenance=True) as connection:
@@ -285,8 +334,210 @@ class _PersonalCaptureLease:
 
         self._require_open()
         return native_snapshot(
-            self, self._connection, self._history, self._namespace._revision, timeout=300
+            self,
+            self._connection,
+            self._history,
+            self._namespace._revision,
+            timeout=300,
+            migrations=self._namespace._migrations,
+            expected_profile=None
+            if self._namespace._catalog is None
+            else self._namespace._catalog.declaration.catalog_profile,
         )
 
     def close(self):
         self._closed = True
+
+
+def prepare_recovery_archive(
+    owner, *, archive_path, archive_digest, fingerprint, recovery, prepared_archive_path
+):
+    """Transform a native backup only in the separately provisioned recovery database."""
+    import json
+    import os
+    import time
+    from types import SimpleNamespace
+
+    from branespace.data_layer.sqlserver.database.migrations import run_forward_migrations
+    from branespace.data_layer.sqlserver.database.snapshot import native_snapshot
+    from branespace.data_layer.sqlserver.runtime import archive
+
+    plan = forward_recovery_catalog(recovery.source_migration_digest)
+    deadline = time.monotonic() + 300
+    locator = prepared_archive_path.with_name(prepared_archive_path.name + ".workspace.json")
+    if prepared_archive_path.exists() or locator.exists():
+        raise CoreStorageUnavailable("SQL Server recovery preparation already has retained state.")
+    with (
+        open_connection(owner._operator, maintenance=True) as control,
+        _initialization_lock(control, owner._operator.namespace) as lock,
+        open_connection(owner._operator, maintenance=True) as connection,
+    ):
+        transactions = SQLServerUnitOfWork(control)
+        with transactions.transaction(defer_unstarted=True):
+            current = inspect_current_history(control, transactions)
+            owner._selection(control, current, transactions)
+            require_maintenance_privileges(control, owner._runtime)
+        workspace, targets = archive._workspace(connection)
+        with (
+            archive._verified_archive(
+                archive_path,
+                archive_digest,
+                fingerprint,
+                None,
+                deadline,
+                runtime_user=owner._runtime.user,
+                migrations=plan.source,
+                expected_profile=plan.declaration.catalog_profile,
+            ) as (packed, _, _, files),
+            archive.shared_media(owner._operator.backup_media) as shared,
+            shared.create() as source,
+            shared.create() as empty,
+        ):
+            with packed.open("database.bak") as native:
+                while chunk := native.read(archive._CHUNK):
+                    archive._deadline(deadline)
+                    if source.stream.write(chunk) != len(chunk):
+                        raise CoreStorageUnavailable(
+                            "SQL Server recovery media copy was incomplete."
+                        )
+            source.stream.flush()
+            os.fsync(source.stream.fileno())
+            source.seal()
+            # This private locator reserves the exact native workspace attempt.
+            # A failed/uncertain restore or DDL retains it and the media for inspection.
+            with archive._archive(locator, create=True) as record:
+                record.write(
+                    json.dumps(
+                        {
+                            "schema": "branespace.sqlserver_recovery_workspace.v1",
+                            "source_archive_digest": archive_digest,
+                            "source_fingerprint_digest": fingerprint.digest,
+                            "transformation_digest": recovery.transformation_digest,
+                            "database": owner._operator.database,
+                            "workspace": workspace,
+                            "source_media": source.server_path,
+                            "empty_workspace_media": empty.server_path,
+                        },
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode()
+                )
+                record.flush()
+                os.fsync(record.fileno())
+            lock.require_held()
+            archive._backup(connection, workspace, empty, deadline)
+            archive._restore(connection, workspace, source, files, targets, deadline)
+
+            def require_current():
+                archive._deadline(deadline)
+                lock.require_held()
+                source.require_held()
+                if row(connection, "SELECT DB_NAME() AS name")["name"] != workspace:
+                    raise CoreStorageUnavailable(
+                        "SQL Server preparation left its recovery workspace."
+                    )
+
+            def remaining():
+                require_current()
+                return max(1, min(300, int(deadline - time.monotonic())))
+
+            lease = SimpleNamespace(_require_open=require_current)
+            if archive._command(
+                connection,
+                "DBCC CHECKDB("
+                + archive.identifier(workspace)
+                + ") WITH NO_INFOMSGS,ALL_ERRORMSGS",
+                deadline=deadline,
+            ):
+                raise CoreStorageUnavailable("SQL Server source database verification failed.")
+            with native_snapshot(
+                lease,
+                connection,
+                fingerprint.history,
+                recovery.source,
+                timeout=remaining(),
+                migrations=plan.source,
+                expected_profile=plan.declaration.catalog_profile,
+            ) as snapshot:
+                if snapshot.fingerprint() != fingerprint:
+                    raise CoreStorageUnavailable(
+                        "SQL Server workspace differs from its original backup."
+                    )
+            run_forward_migrations(
+                connection, require_custody=require_current, migrations=plan.target
+            )
+            with native_snapshot(
+                lease,
+                connection,
+                fingerprint.history,
+                recovery.source,
+                timeout=remaining(),
+                migrations=plan.target,
+                admission_migration_digest=plan.source_digest,
+            ) as snapshot:
+                prepared = archive.export_core(snapshot, prepared_archive_path, database=workspace)
+                actual = prepared.fingerprint
+                if (actual.history, actual.event_id, actual.event_sequence) != (
+                    fingerprint.history,
+                    fingerprint.event_id,
+                    fingerprint.event_sequence,
+                ):
+                    raise CoreStorageUnavailable(
+                        "SQL Server preparation changed canonical history."
+                    )
+            archive._restore(
+                connection, workspace, empty, archive._logical(targets), targets, deadline
+            )
+            archive._command(
+                connection, "USE " + archive.identifier(owner._operator.database), deadline=deadline
+            )
+            if archive._workspace(connection) != (workspace, targets):
+                raise CoreStorageUnavailable("SQL Server recovery workspace reset differs.")
+            lock.require_held()
+            empty.remove()
+            source.remove()
+            return prepared
+
+
+def read_prepared_recovery(owner, *, archive_path, archive_digest):
+    """Read inert bounded facts, then verify the immutable prepared native archive."""
+    import json
+    import zipfile
+
+    from branespace.data_layer.native_files import resources
+    from branespace.data_layer.sqlserver.runtime import archive
+    from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
+    from branespace.kernel.domain.substrate.storage import (
+        CoreHistoryAdmission,
+        CoreStorageFingerprint,
+        CoreStoreIdentity,
+    )
+
+    try:
+        with archive._archive(archive_path) as stream, zipfile.ZipFile(stream) as packed:
+            if not 0 < packed.getinfo("metadata.json").file_size <= archive._MAX_METADATA:
+                raise ValueError
+            header = json.loads(
+                packed.read("metadata.json"), object_pairs_hook=json_object_without_duplicate_keys
+            )
+            value = dict(header["fingerprint"])
+            history = dict(value["history"])
+            history["identity"] = CoreStoreIdentity(**history["identity"])
+            value["history"] = CoreHistoryAdmission(**history)
+            value["table_counts"] = tuple(tuple(pair) for pair in value["table_counts"])
+            fingerprint = CoreStorageFingerprint(**value)
+    except OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile:
+        raise CoreStorageUnavailable("Prepared SQL Server fingerprint is invalid.") from None
+    expected = json.loads(
+        resources.files("branespace.data_layer.sqlserver.database")
+        .joinpath("fingerprint_profile.json")
+        .read_text()
+    )
+    return archive.verify_core_archive(
+        archive_path=archive_path,
+        archive_digest=archive_digest,
+        fingerprint=fingerprint,
+        current_catalog=None,
+        runtime_user=owner._runtime.user,
+        expected_profile=expected,
+    )

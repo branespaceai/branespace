@@ -24,7 +24,15 @@ from branespace.kernel.domain.substrate.storage import (
 from branespace.kernel.services.runtime.storage_admission import require_provider_admission_chain
 
 
-def _require_admission_chain(connection, transactions, revision, migrations, *, current_schema):
+def _require_admission_chain(
+    connection,
+    transactions,
+    revision,
+    migrations,
+    *,
+    current_schema,
+    admission_migration_digest=None,
+):
     records = rows(
         connection,
         "SELECT id FROM events WHERE event_type IN (%(kind)s, %(restored)s) ORDER BY sequence",
@@ -42,15 +50,25 @@ def _require_admission_chain(connection, transactions, revision, migrations, *, 
         tuple(events.get_event(record["id"]) for record in records),
         initialization_sequence=initialization["sequence"],
         revision=revision,
-        migration_digest=manifest_digest(migrations) if current_schema else None,
+        migration_digest=(admission_migration_digest or manifest_digest(migrations))
+        if current_schema
+        else None,
     )
 
 
-def require_selected_revision(connection, revision, *, transactions=None, current_schema=True):
+def require_selected_revision(
+    connection,
+    revision,
+    *,
+    transactions=None,
+    current_schema=True,
+    migrations=None,
+    admission_migration_digest=None,
+):
     owner = transactions if transactions is not None else SQLServerUnitOfWork(connection)
     with owner.coherent_read():
         owner.require_readable(connection)
-        migrations = load_migrations()
+        migrations = load_migrations() if migrations is None else migrations
         actual = inspect_core_identity(
             connection, owner, expected_store_id=revision.identity.store_id
         )
@@ -59,7 +77,12 @@ def require_selected_revision(connection, revision, *, transactions=None, curren
         if current_schema:
             require_migration_history(connection, complete=True, migrations=migrations)
         _require_admission_chain(
-            connection, owner, revision, migrations, current_schema=current_schema
+            connection,
+            owner,
+            revision,
+            migrations,
+            current_schema=current_schema,
+            admission_migration_digest=admission_migration_digest,
         )
 
 
@@ -70,6 +93,7 @@ def require_session_admission(
     expected_revision=None,
     expected_history=None,
     transactions=None,
+    admission_migration_digest=None,
 ):
     owner = transactions if transactions is not None else SQLServerUnitOfWork(connection)
     with owner.coherent_read():
@@ -84,7 +108,12 @@ def require_session_admission(
                     "SQLServer canonical identity differs from its binding."
                 )
             _require_admission_chain(
-                connection, owner, expected_revision, migrations, current_schema=True
+                connection,
+                owner,
+                expected_revision,
+                migrations,
+                current_schema=True,
+                admission_migration_digest=admission_migration_digest,
             )
         return current
 

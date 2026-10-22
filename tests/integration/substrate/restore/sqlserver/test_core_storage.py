@@ -1,6 +1,7 @@
 """SQLServer composition/history contracts and native same-deployment replacement."""
 
 import tempfile
+import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -307,3 +308,50 @@ class SQLServerNativeRecoveryTests(SQLServerRestoreFixture):
         self.assertEqual(current.inspect()[1], "migrating")
         with self.assertRaises(NamespaceAdmissionError):
             current.start_service()
+
+
+class SQLServerRecoveryCatalogTests(unittest.TestCase):
+    def test_schema_recovery_requires_a_unique_explicit_route_and_exact_transformations(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlserver.database import migrations as native
+        from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+
+        source = (
+            native.SQLServerMigration("0001.0001", "source", "CREATE TABLE fixture (id INT)"),
+        )
+        added = native.SQLServerMigration(
+            "0002.0001", "target", "ALTER TABLE fixture ADD marker INT"
+        )
+        target = (*source, added)
+        declaration = native.SQLServerRecoverySource(
+            native.manifest_digest(source),
+            "a" * 64,
+            ("fixture",),
+            (CoreStorageMigration(added.version, added.name, added.checksum),),
+        )
+        with patch.object(native, "load_migrations", return_value=target):
+            for invalid in (
+                (),
+                (declaration, declaration),
+                (replace(declaration, transformations=()),),
+            ):
+                with (
+                    self.subTest(routes=len(invalid)),
+                    patch.object(native, "APPROVED_RECOVERY_SOURCES", invalid),
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    native.forward_recovery_catalog(declaration.migration_digest)
+            with patch.object(native, "APPROVED_RECOVERY_SOURCES", (declaration,)):
+                route = native.forward_recovery_catalog(declaration.migration_digest)
+                self.assertEqual(route.source, source)
+                self.assertEqual(route.target, target)
+                for changed in (
+                    (replace(source[0], source="CREATE TABLE fixture (changed INT)"), added),
+                    (*source, replace(added, source="ALTER TABLE fixture ADD changed INT")),
+                ):
+                    with (
+                        patch.object(native, "load_migrations", return_value=changed),
+                        self.assertRaises(CoreStorageUnavailable),
+                    ):
+                        native.forward_recovery_catalog(declaration.migration_digest)

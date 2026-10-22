@@ -99,9 +99,23 @@ def table_rows(connection, catalog, table):
 
 
 class SQLServerSnapshot:
-    def __init__(self, owner, connection, transactions, history, revision, deadline):
+    def __init__(
+        self,
+        owner,
+        connection,
+        transactions,
+        history,
+        revision,
+        deadline,
+        *,
+        migrations=None,
+        expected_profile=None,
+        admission_migration_digest=None,
+    ):
         self._owner, self._connection, self._transactions = owner, connection, transactions
         self.history, self.revision = history, revision
+        self._migrations, self._expected_profile = migrations, expected_profile
+        self._admission_migration_digest = admission_migration_digest
         self._deadline, self._thread, self._closed = deadline, get_ident(), False
 
     def require_open(self):
@@ -113,14 +127,24 @@ class SQLServerSnapshot:
     def require_active(self):
         self.require_open()
 
+    def catalog(self):
+        self.require_open()
+        return require_catalog(
+            self._connection, migrations=self._migrations, expected_profile=self._expected_profile
+        )
+
     def fingerprint(self):
         self.require_open()
         SQLServerHistoryReader(self._connection, self._transactions).require_current(self.history)
         if self.revision is not None:
             require_selected_revision(
-                self._connection, self.revision, transactions=self._transactions
+                self._connection,
+                self.revision,
+                transactions=self._transactions,
+                migrations=self._migrations,
+                admission_migration_digest=self._admission_migration_digest,
             )
-        catalog = require_catalog(self._connection)
+        catalog = self.catalog()
         sequences = sequence_states(self._connection)
         digest, counts = hashlib.sha256(), []
         for table in sorted(item["table_name"] for item in catalog["tables"]):
@@ -153,7 +177,7 @@ class SQLServerSnapshot:
         self.require_open()
         return CoreStorageFingerprint(
             self.history,
-            manifest_digest(),
+            manifest_digest(self._migrations),
             storage_payload_digest(catalog),
             digest.hexdigest(),
             storage_payload_digest(sequences),
@@ -176,14 +200,32 @@ def context_rows(connection, catalog, table):
 
 
 @contextmanager
-def native_snapshot(owner, connection, history, revision, *, timeout=60):
+def native_snapshot(
+    owner,
+    connection,
+    history,
+    revision,
+    *,
+    timeout=60,
+    migrations=None,
+    expected_profile=None,
+    admission_migration_digest=None,
+):
     if type(timeout) is not int or not 1 <= timeout <= 300:
         raise CoreStorageUnavailable("SQLServer snapshot deadline is invalid.")
     owner._require_open()
     transactions = SQLServerUnitOfWork(connection, readonly=True)
     with transactions.read_snapshot():
         snapshot = SQLServerSnapshot(
-            owner, connection, transactions, history, revision, time.monotonic() + timeout
+            owner,
+            connection,
+            transactions,
+            history,
+            revision,
+            time.monotonic() + timeout,
+            migrations=migrations,
+            expected_profile=expected_profile,
+            admission_migration_digest=admission_migration_digest,
         )
         try:
             yield snapshot

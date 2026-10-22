@@ -353,7 +353,7 @@ def read_record_objects(connection, catalog):
     return validate_manifest(manifest)
 
 
-def admitted_catalog(connection):
+def admitted_catalog(connection, *, tables=None):
     from branespace.data_layer.sqlserver.database.catalog import read_catalog
 
     require(in_transaction(connection))
@@ -366,7 +366,7 @@ def admitted_catalog(connection):
         "WHERE o.object_kind='table' AND l.completion_event_id IS NOT NULL",
     )
     catalog = read_catalog(
-        connection, record_tables=tuple(item["object_name"] for item in candidates)
+        connection, record_tables=tuple(item["object_name"] for item in candidates), tables=tables
     )
     catalog["record_fields"] = read_record_objects(connection, catalog)
     return catalog

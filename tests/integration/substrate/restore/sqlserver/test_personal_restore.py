@@ -684,3 +684,307 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
             )
             self.assertEqual(session.remote_sources.list_page(limit=2), ())
             self.assertEqual(session.events.head_sequence(), before)
+
+
+@unittest.skipUnless(
+    fixture.NATIVE_AVAILABLE, "requires disposable TLS SQL Server and native media"
+)
+class SQLServerSchemaRecoveryTests(unittest.TestCase):
+    setUp = SQLServerPersonalRestoreTests.setUp
+    select = SQLServerPersonalRestoreTests.select
+    create = SQLServerPersonalRestoreTests.create
+    artifact = SQLServerPersonalRestoreTests.artifact
+    later_message = SQLServerPersonalRestoreTests.later_message
+    prepare = SQLServerPersonalRestoreTests.prepare
+    apply = SQLServerPersonalRestoreTests.apply
+    reconcile = SQLServerPersonalRestoreTests.reconcile
+    assert_phase = SQLServerPersonalRestoreTests.assert_phase
+
+    def schema_update(self, *, before_update=None):
+        import json
+        from dataclasses import replace
+
+        from branespace.app.runtime.storage.maintenance import (
+            maintain_selected_core_under_maintenance,
+        )
+        from branespace.app.runtime.storage.selection import admitted_provider
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.data_layer.sqlserver.database import catalog, migrations, schema
+        from branespace.data_layer.sqlserver.runtime import personal, provider_selection
+        from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+        from tests.integration.substrate.restore.sqlserver.test_native_tools import (
+            disposable_profile,
+        )
+
+        source_profile = json.loads(
+            catalog.resources.files("branespace.data_layer.sqlserver.database")
+            .joinpath("fingerprint_profile.json")
+            .read_text()
+        )
+        source = migrations.load_migrations()
+        added = migrations.SQLServerMigration(
+            "9999.0001",
+            "recovery-marker",
+            "ALTER TABLE branes ADD recovery_marker NVARCHAR(16) COLLATE Latin1_General_100_BIN2_UTF8 "
+            "NOT NULL CONSTRAINT branes_recovery_marker_default DEFAULT N'prepared'",
+        )
+        target = (*source, added)
+        for module in (migrations, schema, personal, provider_selection):
+            self.enterContext(patch.object(module, "load_migrations", return_value=target))
+        candidate = replace(admitted_provider(engine="sqlserver"), artifact_digest="4" * 64)
+
+        def provider(*, engine):
+            self.assertEqual(engine, "sqlserver")
+            return candidate
+
+        provider.__wrapped__ = provider
+        self.enterContext(
+            patch("branespace.app.runtime.storage.selection.admitted_provider", new=provider)
+        )
+        declaration = migrations.SQLServerRecoverySource(
+            source_profile["migration_digest"],
+            source_profile["catalog_digest"],
+            tuple(source_profile["tables"]),
+            (CoreStorageMigration(added.version, added.name, added.checksum),),
+        )
+        self.enterContext(patch.object(migrations, "APPROVED_RECOVERY_SOURCES", (declaration,)))
+        self.enterContext(
+            patch.object(personal, "APPROVED_NORMAL_UPDATE_MIGRATIONS", declaration.transformations)
+        )
+        if before_update is not None:
+            before_update(candidate)
+        with personal_storage_maintenance(self.home) as custody:
+            updated = maintain_selected_core_under_maintenance(
+                self.home, custody=custody, vault=self.vault
+            )
+        self.assertEqual(updated.applied_count, 1)
+        disposable_profile(self)
+        return self.select().binding
+
+    def update_scope(self, candidate):
+        from dataclasses import replace
+
+        from branespace.app.runtime.custody.storage import inspect_selected_core_update
+
+        before = self.selected.binding
+        after = replace(
+            before,
+            artifact_digest=candidate.artifact_digest,
+            selection_revision=before.selection_revision + 1,
+        )
+        return inspect_selected_core_update(self.home, before=before, after=after, vault=self.vault)
+
+    def _roundtrip(self, *, lost_ack=False):
+        from branespace.app.runtime.custody.storage import capture_selected_core_update_backup
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+        original = self.selected.binding
+        captured = []
+
+        def capture(candidate):
+            scope = self.update_scope(candidate)
+            with personal_storage_maintenance(self.home) as custody:
+                captured.append(
+                    capture_selected_core_update_backup(
+                        home=self.home,
+                        custody=custody,
+                        expected=scope,
+                        directory=self.directory,
+                        admission_directory=self.external,
+                        native_tool_directory=None,
+                        vault=self.vault,
+                    )
+                )
+            self.assertEqual(captured[0].revision, original.admitted_revision)
+            self.assertEqual(
+                captured[0].fingerprint.migration_digest, scope.storage.applied_migration_digest
+            )
+
+        current = self.schema_update(before_update=capture)
+        later = self.later_message()
+        record = self.prepare()
+        self.assertTrue(record.intent.recovery.requires_preparation)
+        self.assertTrue(record.intent.recovery.prepared)
+        self.assertNotEqual(
+            record.intent.recovery.prepared_fingerprint_digest, captured[0].fingerprint.digest
+        )
+        if lost_ack:
+            from branespace.data_layer.sqlserver.runtime.restoration import (
+                SQLServerPersonalCoreRestoration,
+            )
+
+            original_replace = archive.PreparedNativeReplacement.replace
+
+            def lost(prepared):
+                original_replace(prepared)
+                raise RuntimeError("Synthetic lost native acknowledgement")
+
+            with (
+                patch.object(archive.PreparedNativeReplacement, "replace", lost),
+                self.assertRaisesRegex(RuntimeError, "Synthetic lost"),
+            ):
+                self.apply(record)
+            with (
+                patch.object(
+                    archive.PreparedNativeReplacement,
+                    "replace",
+                    side_effect=AssertionError("Replay"),
+                ),
+                patch.object(
+                    SQLServerPersonalCoreRestoration,
+                    "prepare_recovery",
+                    side_effect=AssertionError("Prepare replay"),
+                ),
+            ):
+                finished = self.reconcile(record)
+        else:
+            finished = self.apply(record)
+        self.assertEqual(finished.phase, "settled")
+        selected = self.select()
+        self.assertEqual(selected.binding, current)
+        with (
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.history.current(), finished.admission)
+            self.assertIsNotNone(session.branes.get_brane(self.message.message_id))
+            self.assertIsNone(session.branes.get_brane(later.message_id))
+        with open_connection(self.operator) as connection:
+            self.assertEqual(
+                row(
+                    connection,
+                    "SELECT recovery_marker FROM branes WHERE id=%(1)s",
+                    (self.message.message_id,),
+                )["recovery_marker"],
+                "prepared",
+            )
+            workspace, _ = archive._workspace(connection)
+            self.assertIsNotNone(workspace)
+        self.later_message()
+        self.assertEqual(self.reconcile(record), finished)
+
+    def test_candidate_native_backup_captures_old_schema_and_restores_forward(self):
+        self._roundtrip()
+
+    def test_prepared_restore_reconciles_lost_ack_without_repeating_native_work(self):
+        self._roundtrip(lost_ack=True)
+
+    def test_update_inspection_rejects_undeclared_route_changed_schema_and_occupied_workspace(self):
+        from branespace.app.runtime.custody.storage import inspect_selected_core_update_backup
+        from branespace.data_layer.sqlserver.database import migrations
+        from branespace.data_layer.sqlserver.database.statements import execute
+
+        def inspect(candidate):
+            scope = self.update_scope(candidate)
+            with (
+                patch.object(migrations, "APPROVED_RECOVERY_SOURCES", ()),
+                self.assertRaisesRegex(CoreStorageUnavailable, "no declared"),
+            ):
+                inspect_selected_core_update_backup(self.home, expected=scope, vault=self.vault)
+            with open_connection(self.operator, maintenance=True) as connection:
+                workspace, _ = archive._workspace(connection)
+                for prefix in ("", archive.identifier(workspace) + ".dbo."):
+                    execute(
+                        connection, "CREATE TABLE " + prefix + "unreviewed_backup_table (id INT)"
+                    )
+                    try:
+                        with self.assertRaises(CoreStorageUnavailable):
+                            inspect_selected_core_update_backup(
+                                self.home, expected=scope, vault=self.vault
+                            )
+                    finally:
+                        execute(connection, "DROP TABLE " + prefix + "unreviewed_backup_table")
+            inspect_selected_core_update_backup(self.home, expected=scope, vault=self.vault)
+            self.assertFalse(self.directory.exists())
+            self.assertFalse(self.external.exists())
+
+        self.schema_update(before_update=inspect)
+
+    def test_interrupted_transformation_retains_workspace_and_never_changes_original(self):
+        import hashlib
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlserver.database import migrations
+        from branespace.data_layer.sqlserver.runtime.privileges import recovery_database
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        self.create()
+        source = self.directory / "core.dump"
+        with source.open("rb") as stream:
+            original_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        current = self.schema_update()
+        execute = migrations.execute
+
+        def interrupted(connection, statement, *args, **kwargs):
+            result = execute(connection, statement, *args, **kwargs)
+            if "ADD recovery_marker" in statement:
+                raise RuntimeError("Synthetic lost transformation acknowledgement")
+            return result
+
+        with (
+            patch.object(migrations, "execute", interrupted),
+            self.assertRaisesRegex(RuntimeError, "Synthetic lost transformation"),
+        ):
+            self.prepare()
+        self.assertTrue((self.root / "safety" / "prepared-core.dump.workspace.json").exists())
+        self.assertFalse((self.root / "safety" / "prepared-core.dump").exists())
+        workspace = recovery_database(self.operator.database)
+        with open_connection(self.operator, maintenance=True) as connection:
+            record = row(
+                connection,
+                "SELECT outcome FROM "
+                + archive.identifier(workspace)
+                + ".dbo.core_schema_migrations WHERE version='9999.0001'",
+            )
+            self.assertEqual(record, {"outcome": "started"})
+        with (
+            self.assertRaises(ConversationStorageError),
+            open_connection(replace(self.runtime, database=workspace), namespace_required=False),
+        ):
+            self.fail("Ordinary runtime opened recovery workspace")
+        self.assertEqual(self.select().binding, current)
+        with (
+            patch.object(
+                migrations, "run_forward_migrations", side_effect=AssertionError("DDL replay")
+            ),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            self.prepare()
+        with source.open("rb") as stream:
+            self.assertEqual(hashlib.file_digest(stream, "sha256").hexdigest(), original_digest)
+        self.later_message()
+
+    def test_schema_recovery_preserves_native_plugin_relationships_and_grants(self):
+        from tests.integration.substrate.restore.sqlserver.test_native_tools import (
+            publish_native_record,
+        )
+        from tests.unit.extensions.test_native_record_fields import (
+            record_declaration,
+            sample_document,
+        )
+
+        declaration, target = record_declaration(reference=True), record_declaration("target")
+        request, receipt = SQLServerPersonalRestoreTests.prepare_record_schema(
+            self, (declaration, target)
+        )
+        provider = self.select().conversation_storage()
+        principal, target_key = publish_native_record(
+            provider, request, target, {"label": "Target"}
+        )
+        document = {**sample_document(), "target": target_key.record_id}
+        _, key = publish_native_record(provider, request, declaration, document)
+        self._roundtrip()
+        with (
+            self.select().conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.record_fields.require_prepared(request), receipt)
+            actual = session.record_fields.for_private_scope(principal).read(
+                request=request, record_type_id=declaration.record_type_id, version=key.key
+            )
+            self.assertEqual(dict(actual), document)
+        with open_connection(self.runtime) as connection:
+            require_runtime_privileges(connection, self.runtime)
+        publish_native_record(
+            self.select().conversation_storage(), request, target, {"label": "Fresh"}
+        )

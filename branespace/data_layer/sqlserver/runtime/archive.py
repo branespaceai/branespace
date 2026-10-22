@@ -17,6 +17,7 @@ import pyodbc
 from branespace.data_layer.native_files.archive import private_archive as _archive
 from branespace.data_layer.native_files.sqlserver import shared_media
 from branespace.data_layer.sqlserver.database.catalog import (
+    catalog_profile,
     identifier,
     require_catalog,
     sequence_states,
@@ -187,25 +188,28 @@ def _restore(connection, database, media, source_files, target_files, deadline):
     media.require_held()
 
 
-def export_core(snapshot, archive_path, *, native_tool_directory=None):
+def export_core(snapshot, archive_path, *, native_tool_directory=None, database=None):
     """Capture the whole selected database; no external utility or row reconstruction."""
     snapshot.require_active()
     destination, deadline = snapshot._connection.destination, snapshot._deadline
+    database = destination.database if database is None else database
+    if database not in {destination.database, recovery_database(destination.database)}:
+        raise CoreStorageUnavailable("SQL Server backup belongs to an unrelated database.")
     with shared_media(destination.backup_media) as shared, shared.create() as media:
         fingerprint = snapshot.fingerprint()
         catalog, sequences = (
-            require_catalog(snapshot._connection),
+            snapshot.catalog(),
             sequence_states(snapshot._connection),
         )
         with open_connection(destination, maintenance=True) as connection:
             _require_operator(connection)
-            files = _logical(_files(connection))
+            files = _logical(_files(connection, database))
             _validate_files(files)
             version = row(
                 connection,
                 "SELECT CONVERT(varchar(40),SERVERPROPERTY('ProductVersion')) AS version",
             )["version"]
-            _backup(connection, destination.database, media, deadline)
+            _backup(connection, database, media, deadline)
         raw = json.dumps(
             {
                 "format": TOOL_VERSION,
@@ -250,7 +254,7 @@ def export_core(snapshot, archive_path, *, native_tool_directory=None):
         return NativeCoreArchive(fingerprint, digest, size)
 
 
-def _header(packed, fingerprint, catalog, *, runtime_user):
+def _header(packed, fingerprint, catalog, *, runtime_user, migrations=None, expected_profile=None):
     infos = packed.infolist()
     names = [info.filename for info in infos]
     expected = {"metadata.json", "database.bak"}
@@ -286,6 +290,14 @@ def _header(packed, fingerprint, catalog, *, runtime_user):
     ):
         raise CoreStorageUnavailable("SQL Server backup differs from retained provenance.")
     try:
+        if expected_profile is not None:
+            if catalog_profile(header["catalog"], migrations=migrations) != expected_profile:
+                raise CoreStorageUnavailable(
+                    "SQL Server backup differs from its trusted historical schema."
+                )
+            # The release-owned historical profile validates fixed definitions;
+            # exact dynamic layouts still pass the existing closed manifest checks.
+            catalog = header["catalog"]
         restored_catalog = archive_record_catalog(
             header["catalog"], catalog, runtime_user=runtime_user
         )
@@ -322,7 +334,15 @@ def _header(packed, fingerprint, catalog, *, runtime_user):
 
 @contextmanager
 def _verified_archive(
-    archive_path, archive_digest, fingerprint, catalog, deadline, *, runtime_user
+    archive_path,
+    archive_digest,
+    fingerprint,
+    catalog,
+    deadline,
+    *,
+    runtime_user,
+    migrations=None,
+    expected_profile=None,
 ):
     with _archive(archive_path) as source, tempfile.TemporaryFile() as held:
         while chunk := source.read(_CHUNK):
@@ -336,7 +356,12 @@ def _verified_archive(
         try:
             with zipfile.ZipFile(held) as packed:
                 catalog, sequences, files = _header(
-                    packed, fingerprint, catalog, runtime_user=runtime_user
+                    packed,
+                    fingerprint,
+                    catalog,
+                    runtime_user=runtime_user,
+                    migrations=migrations,
+                    expected_profile=expected_profile,
                 )
                 yield packed, catalog, sequences, files
         except zipfile.BadZipFile, EOFError:
@@ -351,6 +376,8 @@ def verify_core_archive(
     current_catalog,
     runtime_user,
     native_tool_directory=None,
+    migrations=None,
+    expected_profile=None,
 ):
     if type(fingerprint) is not CoreStorageFingerprint:
         raise CoreStorageUnavailable("SQL Server archive requires its exact fingerprint.")
@@ -362,6 +389,8 @@ def verify_core_archive(
         current_catalog,
         deadline,
         runtime_user=runtime_user,
+        migrations=migrations,
+        expected_profile=expected_profile,
     ) as (packed, *_):
         # Consume CRC verification in bounded chunks, without opening any SQL writer.
         with packed.open("database.bak") as stream:
@@ -429,6 +458,7 @@ def _verify_in_workspace(lease, media, files, fingerprint, shared, deadline):
             fingerprint.history,
             revision,
             timeout=max(1, min(300, math.ceil(deadline - time.monotonic()))),
+            admission_migration_digest=getattr(lease, "_source_migration", None),
         ) as snapshot:
             if snapshot.fingerprint() != fingerprint:
                 raise CoreStorageUnavailable(

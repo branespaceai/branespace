@@ -58,6 +58,7 @@ def compose_core_storage(context):
     from branespace.data_layer.sqlserver.runtime.personal import (
         SQLServerPersonalCoreBackup,
         SQLServerPersonalCoreStorageBootstrap,
+        backup_for_update,
     )
     from branespace.data_layer.sqlserver.runtime.privileges import probe_initialization_credentials
     from branespace.data_layer.sqlserver.runtime.restoration import SQLServerPersonalCoreRestoration
@@ -109,6 +110,9 @@ def compose_core_storage(context):
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
         backup=SQLServerPersonalCoreBackup(operator, runtime, revision),
+        backup_for_update=partial(
+            backup_for_update, operator, runtime, revision, expected_history=context.history
+        ),
         restoration=SQLServerPersonalCoreRestoration(operator, runtime, revision),
         record_schemas=SQLServerRecordSchemaMaintenance(
             operator, runtime, revision, expected_history=context.history
