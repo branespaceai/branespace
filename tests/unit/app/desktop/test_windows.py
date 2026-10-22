@@ -294,7 +294,11 @@ except WindowsBootstrapBusyError:
 
     def test_runner_records_settlement_and_recovery_latch_in_private_native_files(self):
         paths = SimpleNamespace(directory=self.root, state=self.path, platform="win32")
-        selection = SimpleNamespace(require_runtime=Mock(), spec=object())
+        application = self.root / "application"
+        files.directory(application, private=True, create=True)
+        selection = SimpleNamespace(
+            require_runtime=Mock(), spec=object(), interpreter=application / "runtime/python.exe"
+        )
 
         class SettledSession:
             def __enter__(self):
@@ -310,9 +314,11 @@ except WindowsBootstrapBusyError:
             patch.object(runner, "load", return_value=selection),
             patch.object(runner, "start_web_shell", return_value=SettledSession()) as start,
         ):
-            # The supervisor is stubbed; registration and state custody are native.
+            # The supervisor is stubbed; private application classification and
+            # registration/state custody use the real Windows file interfaces.
             self.assertEqual(runner.run(paths), 0)
-            self.assertEqual(runner.read_state(paths)["state"], "stopped")
+            state = runner.read_state(paths)
+            self.assertEqual(state["state"], "stopped", state)
             self.assertEqual(runner.read_state(paths)["attempts"], [])
             start.assert_called_once()
             runner.record(paths, "needs_attention", attempts=[], reason="recovery_limit")
