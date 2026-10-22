@@ -233,7 +233,7 @@ jobs:
           $null = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
           if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
           Write-Host 'RUNNING_UPDATE_VM_POWERSHELL_SYNTAX_PASSED'
-      - name: Exercise cleanup after interrupted fixture preparation
+      - name: Verify fixture packaging and interrupted preparation cleanup
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -245,14 +245,44 @@ jobs:
             $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
             $identity = @{fixture_id=$id;owner_sid=$sid;signer_owner_sid=$sid}
             $identity | ConvertTo-Json | Set-Content (Join-Path $work 'fixture-identity.json')
-            # This certificate never enters a trusted Root store.
+            $path = (Resolve-Path './tests/unit/release/web_shell_delivery/windows_tasks/running_package_vm.ps1').Path
+            $tokens = $null; $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+            $names = @('JsonFile','Seal','SealTree','SignFixture','Package')
+            $functions = @($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $node.Name}, $false))
+            if ($functions.Count -ne $names.Count) { throw 'Fixture packaging functions changed.' }
+            . ([scriptblock]::Create(($functions | ForEach-Object { $_.Extent.Text }) -join "`n"))
+            $utf8 = [Text.UTF8Encoding]::new($false)
+            Seal $work $true
+            $source = Join-Path $work 'Inert.cs'; $installer = Join-Path $work 'Inert.exe'
+            [IO.File]::WriteAllText($source, 'public class Inert { public static int Main() { return 91; } }', $utf8)
+            $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
+            & $compiler /nologo /target:exe /platform:x64 "/out:$installer" $source
+            if ($LASTEXITCODE -ne 0) { throw 'Inert fixture compilation failed.' }
             $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=Branespace running-update RnD ' + $id) -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddMinutes(10)
             @{thumbprint=$certificate.Thumbprint} | ConvertTo-Json | Set-Content (Join-Path $work 'certificate.json')
+            # Trust is confined to this disposable hosted runner and removed below.
+            $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
+            try { $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite); $store.Add($certificate) } finally { $store.Close() }
+            SignFixture $installer $certificate
+            $content = Join-Path $work 'content'; $payload = Join-Path $work 'payload'
+            $null = New-Item -ItemType Directory -Path (Join-Path $content 'release')
+            [IO.File]::WriteAllText((Join-Path $content 'release/shell-compatibility.json'), 'Synthetic fixture selection.', $utf8)
+            $document = Package $content $payload $installer $certificate
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $pin = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+            $selected = @{Directory=$payload;ExpectedVersion=$document.version;ExpectedArchitecture=$document.architecture;ExpectedCompatibilitySha256=$document.compatibility_sha256;ExpectedArchiveSha256=$document.archive_sha256;ExpectedArchiveBytes=$document.archive_bytes;AllowedSignerSha256=@($pin)}
+            $observed = & ./tools/web_shell/delivery/verify_windows.ps1 @selected
+            if ($observed.verified -ne $true -or $observed.qualified -ne $false) { throw 'The actual acquisition verifier refused the fixture package.' }
+            Write-Host 'FIXTURE_PACKAGE_ACQUISITION_VERIFIED'
             & ./tests/unit/release/web_shell_delivery/windows_tasks/running_package_vm.ps1 -Mode Finish -Work $work
             if (Test-Path ('Cert:\CurrentUser\My\' + $certificate.Thumbprint)) { throw 'Fixture certificate was not removed.' }
             if (Test-Path (Join-Path $work 'selection.json')) { throw 'Cleanup unexpectedly needed prepared selection.' }
             Write-Host 'INTERRUPTED_FIXTURE_CERTIFICATE_CLEANUP_PASSED'
           } finally {
+            if ($null -ne $certificate -and (Test-Path ('Cert:\CurrentUser\Root\' + $certificate.Thumbprint))) {
+              Remove-Item ('Cert:\CurrentUser\Root\' + $certificate.Thumbprint) -Force
+            }
             if ($null -ne $certificate -and (Test-Path ('Cert:\CurrentUser\My\' + $certificate.Thumbprint))) {
               Remove-Item ('Cert:\CurrentUser\My\' + $certificate.Thumbprint) -DeleteKey -Force
             }
