@@ -114,6 +114,74 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
             )
         self.assertEqual(self.reconcile(record), finished)
 
+    def _restore_after_code_update(self, *, lost_ack=False):
+        from dataclasses import replace
+
+        from branespace.app.runtime.storage.maintenance import (
+            maintain_selected_core_under_maintenance,
+        )
+        from branespace.app.runtime.storage.selection import admitted_provider
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+        earlier = self.message
+        backup = self.create()
+        candidate = replace(admitted_provider(engine="sqlserver"), artifact_digest="4" * 64)
+
+        def provider(*, engine):
+            self.assertEqual(engine, "sqlserver")
+            return candidate
+
+        provider.__wrapped__ = provider
+        with patch("branespace.app.runtime.storage.selection.admitted_provider", new=provider):
+            with personal_storage_maintenance(self.home) as custody:
+                updated = maintain_selected_core_under_maintenance(
+                    self.home, custody=custody, vault=self.vault
+                )
+            self.assertEqual(updated.applied_count, 0)
+            current = self.select().binding
+            later = self.later_message()
+            record = self.prepare()
+            self.assertEqual(record.intent.recovery.source, backup.revision)
+            self.assertEqual(record.intent.recovery.target, current.admitted_revision)
+            if lost_ack:
+                original = archive.PreparedNativeReplacement.replace
+
+                def lost(prepared):
+                    original(prepared)
+                    raise RuntimeError("Synthetic lost native acknowledgement")
+
+                with (
+                    patch.object(archive.PreparedNativeReplacement, "replace", lost),
+                    self.assertRaisesRegex(RuntimeError, "Synthetic lost"),
+                ):
+                    self.apply(record)
+                with patch.object(
+                    archive.PreparedNativeReplacement,
+                    "replace",
+                    side_effect=AssertionError("Replay"),
+                ):
+                    finished = self.reconcile(record)
+            else:
+                finished = self.apply(record)
+            self.assertEqual(finished.phase, "settled")
+            selected = self.select()
+            self.assertEqual(selected.binding, current)
+            with (
+                selected.conversation_storage().session(readonly=True) as session,
+                session.read_snapshot(),
+            ):
+                self.assertEqual(session.history.current(), finished.admission)
+                self.assertIsNotNone(session.branes.get_brane(earlier.message_id))
+                self.assertIsNone(session.branes.get_brane(later.message_id))
+            self.later_message()
+            self.assertEqual(self.reconcile(record), finished)
+
+    def test_code_only_update_restores_older_native_archive_at_current_revision(self):
+        self._restore_after_code_update()
+
+    def test_code_only_recovery_reconciles_lost_native_ack_without_replay(self):
+        self._restore_after_code_update(lost_ack=True)
+
     def test_writer_exclusion_survives_native_table_replacement(self):
         self.create()
         self.later_message()

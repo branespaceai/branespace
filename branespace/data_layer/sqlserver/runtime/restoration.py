@@ -7,6 +7,7 @@ from threading import get_ident
 from branespace.data_layer.sqlserver.agents.composition.session import SQLServerConversationSession
 from branespace.data_layer.sqlserver.database.catalog import require_catalog
 from branespace.data_layer.sqlserver.database.connection import open_connection
+from branespace.data_layer.sqlserver.database.migrations import manifest_digest
 from branespace.data_layer.sqlserver.database.schema import _initialization_lock
 from branespace.data_layer.sqlserver.database.snapshot import native_snapshot
 from branespace.data_layer.sqlserver.database.statements import row
@@ -27,6 +28,8 @@ from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerU
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryTransition,
     CoreStorageFingerprint,
+    CoreStorageRecovery,
+    CoreStorageRevision,
     CoreStorageUnavailable,
 )
 from branespace.kernel.ports.substrate.namespace import (
@@ -319,23 +322,49 @@ class SQLServerPersonalCoreRestoration:
     def __init__(self, operator, runtime, revision):
         self._operator, self._runtime, self._revision = operator, runtime, revision
 
-    def _selection(self, connection, history, transactions):
+    def _selection(self, connection, history, transactions, *, revision=None):
+        revision = self._revision if revision is None else revision
         _require_personal_namespace(connection)
         require_session_admission(
             connection,
             expected_store_id=self._revision.identity.store_id,
-            expected_revision=self._revision,
+            expected_revision=revision,
             expected_history=history,
             transactions=transactions,
         )
 
     def recovery_plan(self, *, source_revision, fingerprint):
         if (
-            source_revision != self._revision
+            type(source_revision) is not CoreStorageRevision
+            or type(fingerprint) is not CoreStorageFingerprint
+            or source_revision.identity != self._revision.identity
             or fingerprint.history.identity != self._revision.identity
+            or fingerprint.migration_digest != manifest_digest()
         ):
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
-        return None
+            raise CoreStorageUnavailable(
+                "SQL Server recovery has no supported unchanged-schema route."
+            )
+        if source_revision == self._revision:
+            return None
+        return CoreStorageRecovery(
+            source_revision, self._revision, fingerprint.digest, fingerprint.migration_digest
+        )
+
+    def _recovery(self, recovery, fingerprint=None):
+        if recovery is None:
+            return self._revision
+        if (
+            type(recovery) is not CoreStorageRecovery
+            or recovery.target != self._revision
+            or recovery.migration_digest != manifest_digest()
+            or fingerprint is not None
+            and self.recovery_plan(source_revision=recovery.source, fingerprint=fingerprint)
+            != recovery
+        ):
+            raise CoreStorageUnavailable(
+                "SQL Server forward recovery differs from its fixed route."
+            )
+        return recovery.source
 
     def verify_backup(
         self,
@@ -347,8 +376,7 @@ class SQLServerPersonalCoreRestoration:
         tool_version,
         recovery=None,
     ):
-        if recovery is not None:
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
+        self._recovery(recovery, fingerprint)
         from branespace.data_layer.sqlserver.runtime.archive import (
             TOOL_VERSION,
             verify_core_archive,
@@ -378,15 +406,16 @@ class SQLServerPersonalCoreRestoration:
         )
 
     def current_history(self, *, transition=None):
-        if transition is not None and transition.recovery is not None:
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
         with open_connection(self._operator, maintenance=True) as connection:
             transactions = SQLServerUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
                 current = inspect_current_history(
                     connection, transactions, expected_store_id=self._revision.identity.store_id
                 )
-                self._selection(connection, current, transactions)
+                revision = self._revision
+                if transition is not None and current.transition_digest != transition.digest:
+                    revision = self._recovery(transition.recovery)
+                self._selection(connection, current, transactions, revision=revision)
                 return current
 
     def verify_publication(self, admission, retention):
@@ -415,6 +444,12 @@ class SQLServerPersonalCoreRestoration:
             or transition.departed_generation != 0
         ):
             raise CoreStorageUnavailable("Personal restoration requires its exact fixed intent.")
+        source_revision = self._recovery(transition.recovery)
+        revision = (
+            source_revision
+            if expected_fingerprint.digest == transition.fingerprint_digest
+            else self._revision
+        )
         with (
             open_connection(self._operator, maintenance=True) as connection,
             _initialization_lock(connection, self._operator.namespace) as lock,
@@ -424,11 +459,11 @@ class SQLServerPersonalCoreRestoration:
             # native BCP connections and replacement commits. The row gate
             # still establishes ordinary transaction admission first.
             with transactions.transaction(defer_unstarted=True):
-                self._selection(connection, expected, transactions)
+                self._selection(connection, expected, transactions, revision=revision)
                 require_maintenance_privileges(connection, self._runtime)
             lease = SQLServerPersonalRestoreLease(self, connection, lock, expected, transition)
             try:
-                with lease.snapshot(expected) as snapshot:
+                with lease.snapshot(expected, revision=revision) as snapshot:
                     if snapshot.fingerprint() != expected_fingerprint:
                         raise CoreStorageUnavailable(
                             "Personal database changed after restore preparation."
@@ -443,6 +478,7 @@ class SQLServerPersonalRestoreLease:
     def __init__(self, owner, connection, lock, history, transition):
         self._namespace, self._connection, self._lock = owner, connection, lock
         self._candidate_history, self._transition = history, transition
+        self._source_revision = owner._recovery(transition.recovery)
         self._thread, self._deadline = get_ident(), time.monotonic() + 300
         self._closed, self._unknown, self._confirmed = False, False, None
 
@@ -456,13 +492,13 @@ class SQLServerPersonalRestoreLease:
             raise CoreStorageUnavailable("Personal SQLServer restoration custody is unavailable.")
         self._lock.require_held()
 
-    def snapshot(self, history, *, timeout=300):
+    def snapshot(self, history, *, timeout=300, revision=None):
         self._require_open()
         return native_snapshot(
             self,
             self._connection,
             history,
-            self._namespace._revision,
+            self._namespace._revision if revision is None else revision,
             timeout=min(timeout, int(self._deadline - time.monotonic())),
         )
 
@@ -503,7 +539,9 @@ class SQLServerPersonalRestoreLease:
     def confirm_replacement(self, expected, *, timeout=300):
         self._require_open()
         self._require_fingerprint(expected)
-        with self.snapshot(expected.history, timeout=timeout) as snapshot:
+        with self.snapshot(
+            expected.history, timeout=timeout, revision=self._source_revision
+        ) as snapshot:
             actual = snapshot.fingerprint()
         if actual != expected:
             raise CoreStorageUnavailable("SQLServer replacement differs from the fixed backup.")
@@ -519,7 +557,7 @@ class SQLServerPersonalRestoreLease:
         session = SQLServerConversationSession(
             self._connection,
             self._namespace._revision.identity.store_id,
-            expected_revision=self._namespace._revision,
+            expected_revision=self._source_revision,
             expected_history=self._candidate_history,
         )
         try:
@@ -531,6 +569,7 @@ class SQLServerPersonalRestoreLease:
                 session._expected_history = admission
                 publish_exclusions(session, scope, transition=transition, retention=retention)
                 session.require_participants(scope)
+                self._namespace._selection(self._connection, admission, session.transactions)
                 self._require_open()
             self._candidate_history = admission
             return admission

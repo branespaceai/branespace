@@ -20133,3 +20133,34 @@ advanced. A reviewed owner cleanup command verifies the exact idle task, selecte
 registration and current binding before removing only that disposable startup task.
 It retains all application, database and update records. Owner cleanup, removal of
 the temporary signing identity and a fresh complete rehearsal remain pending.
+
+
+### SQL Server unchanged-schema recovery — focused R&D, 2026-10-22
+
+The SQL Server personal adapter now implements the approved earlier-backup/current-
+revision route using its existing native BCP archive and exclusive restore custody.
+The imported source revision is confirmed before canonical publication verifies the
+retained current revision in the same transaction. An uncertain replacement is
+reconciled from the fixed intent without invoking native replacement again.
+
+The two new real-native tests passed against separate disposable SQL Server
+17.0.5005.3 containers with ODBC 18/BCP and verified TLS: restoration after a code-only
+update (51.059s), and lost-acknowledgement reconciliation without replay (54.379s).
+One intervening vendor container exited during startup before any test or restore
+began; its replacement started normally. All owned server/client containers were
+removed. Ruff, formatting, diff checks and architecture checks pass (480 unchanged
+existing warnings). Broader native suites and qualification were not run.
+
+This completes the bounded unchanged-schema route across SQLite, PostgreSQL, MySQL,
+Oracle and SQL Server. Schema-changing forward transformations and automatic
+pre-update backup composition are still open; this is not closure of the complete
+backup/update goal.
+
+The focused Windows fixture packaging CI also passed on source `d7842f048`:
+https://github.com/branespaceai/branespace/actions/runs/39792085148 . It confirms empty
+TLS-directory packaging, signed acquisition verification and temporary certificate
+cleanup on the disposable hosted runner. The fresh VM transfer under
+`/private/tmp/brane-running-package-vm-20261022/archive-fixed` uses that exact committed
+source, preserves 79 transferred members with verified hashes, and passes PowerShell
+parsing. The prior VM's task/certificate cleanup and the full fresh VM update remain
+pending. No public deployment, qualification or release repinning occurred.
