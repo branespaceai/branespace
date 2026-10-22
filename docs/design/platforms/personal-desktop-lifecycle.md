@@ -8589,8 +8589,10 @@ and [python-oracledb LOB semantics](https://python-oracledb.readthedocs.io/en/la
 
 ### R&D checkpoint — Oracle Core uses native Data Pump archives, 2026-10-18
 
-The Oracle adapter now writes a native Data Pump dump, replacing its custom JSON
-row archive. `branespace-oracle-datapump-v1` contains `core.dmp` and bounded catalog,
+The Oracle adapter now writes a native logical backup using Oracle Data Pump,
+replacing its custom JSON row archive. This is schema/data export and import, not
+RMAN physical database backup or point-in-time recovery.
+`branespace-oracle-datapump-v1` contains `core.dmp` and bounded catalog,
 identity-counter and provenance metadata in a streaming ZIP64 envelope. Application
 files remain in the separate streaming ZIP64 archive implemented earlier. The
 1 MiB buffer is a transfer chunk, not a file-size limit. The Oracle metadata parser
@@ -20445,6 +20447,98 @@ All four MySQL containers created during this slice were removed by their bounde
 runner. No user instance, development checkout, release artifact, database
 benchmark or public deployment was used or changed.
 
+
+### Oracle schema recovery using native Data Pump views — R&D, 2026-10-22
+
+The Oracle adapter now prepares an earlier backup at the selected schema through
+native Data Pump and an exact adapter-declared migration tail. Source bytes remain
+unchanged. Preparation imports into a separate maintenance workspace, verifies the
+historical catalog and fingerprint, applies trusted forward migrations, and exports
+new prepared bytes. The host binds both archive identities to the existing restore
+intent. The selected application revision and canonical admission history remain
+separate from the workspace's transformed schema; no admission events are invented.
+
+Data Pump runs in `SCHEMA` mode with `INCLUDE_PATH_EXPR` selecting `TABLE` and `VIEW`,
+including their native dependents. Oracle supplies view DDL, dependency order, table
+DDL, foreign keys, triggers and vector indexes. The abandoned custom view
+reconstruction is removed. This follows Oracle's
+[Data Pump metadata-filter contract](https://docs.oracle.com/en/database/oracle/oracle-database/26/arpls/DBMS_DATAPUMP.html).
+The admitted catalog limits source objects before export. Import filters cannot
+recover objects absent from a dump, so the export mode itself must include views.
+This is a native logical archive; it does not claim RMAN physical or point-in-time
+recovery. Physical artifact files retain their separate streamed ZIP64 archive.
+
+A DBA provisions an exact empty `BR_RECOVERY_` workspace derived from the selected
+namespace, with `NO AUTHENTICATION` and proxy access through the existing operator
+`WITH NO ROLES`. Branespace does not create an account or grant database-wide
+privileges. The adapter verifies the actual proxy/session identity, exact own-schema
+DDL authority, no active roles, the existing private Data Pump directory and no
+workspace object grants. Oracle's automatically created PUBLIC `INHERIT PRIVILEGES`
+grant on the workspace user is distinguished from access to its table contents.
+
+Native `REMAP_SCHEMA` imports into that workspace while excluding object grants.
+Captured grants remain validated historical facts, not live access there. Ordinary
+runtime access is restored only when the prepared archive reaches its selected
+namespace. A nonempty workspace or excessive authority is refused. Successful
+preparation removes its workspace objects; failed preparation retains them and its
+private locator for inspection. Replacement and reconciliation preserve the
+existing no-replay rule for uncertain outcomes.
+
+Focused results, all using one owned disposable Oracle container at a time:
+
+- `/private/tmp/brane_oracle_schema_view_probe.py` passed its native schema round-trip
+  in **139.190s**. The probe verifies a view, foreign key, native vector/IVF index,
+  remapped dependencies, absence of runtime workspace grants, and exclusion of a
+  decoy table, view and sequence. Log:
+  `/private/tmp/brane-oracle-schema-view-roundtrip.log`.
+- `OracleSchemaRecoveryTests.test_earlier_native_backup_restores_at_current_schema_and_revision`
+  passed the full Branespace source-backup, schema-update, preparation and restore
+  path in **282.768s**, preserving the original archive and current binding. Log:
+  `/private/tmp/brane-oracle-forward-native-schema.log`.
+- The earlier workspace authority/retained-object refusal test passed in **14.442s**.
+  Log: `/private/tmp/brane-oracle-recovery-workspace-fixed.log`.
+- The route declaration and two focused architecture modules passed **10 tests in
+  0.060s**: `OracleRecoveryCatalogTests`, `test_backup_storage_boundary`, and
+  `test_forward_storage_recovery_adrs`. Scoped Ruff and diff checks passed.
+
+The larger rehearsal initially exhausted its disposable 2 GiB container. The owner
+increased Docker Desktop memory to 8 GiB, and the rerun used one 4 GiB Oracle
+container. The retained failure logs are
+`/private/tmp/brane-oracle-native-schema-data-recovery.log` and
+`/private/tmp/brane-oracle-stalled-native-diagnostics.log`. The runner now guarantees
+that failed diagnostics cannot skip cleanup and emits bounded stack locations without
+locals or credentials. No product deadline was increased.
+
+The real rerun exposed two Oracle-specific details. Restoring identity counters can
+invalidate dependent triggers, so the adapter asks native
+`DBMS_UTILITY.COMPILE_SCHEMA` to resolve admitted dependencies and still rejects any
+invalid object afterward. A read snapshot immediately following DDL can report
+`ORA-01466`; the existing bounded read-readiness check now includes the verified
+archive's plugin and vector tables. It closes and refreshes only those reads, never
+replays Data Pump or DDL, and retains the original custody and deadline.
+
+After these corrections,
+`OracleSchemaRecoveryTests.test_prepared_recovery_reconciles_lost_ack_without_replay`
+passed in **374.428s**. It covers plugin business records and native vectors with
+3, 1,536 and 8,192 dimensions, trusted forward preparation, live restore and
+reconciliation after a deliberately lost acknowledgement. The source backup and
+current storage identity are preserved. Log:
+`/private/tmp/brane-oracle-native-schema-readiness.log`. All **17** focused archive,
+recompilation and read-readiness checks passed in **0.137s**, including refusal of
+unadmitted/remaining-invalid objects and lost custody. Log:
+`/private/tmp/brane-oracle-native-post-ddl-unit.log`. Owned Oracle containers were
+removed after each attempt; earlier failed logs remain.
+
+The native scope probe has also been incorporated into
+`OracleDataPumpFeasibilityTests.test_scoped_schema_roundtrip_preserves_views_and_native_dependents`.
+That repository test passed in **160.902s**, verifying native views/dependents,
+excluded decoy objects and absence of runtime access in the workspace. Log:
+`/private/tmp/brane-oracle-repository-scope-roundtrip.log`. The final route and
+architecture checks passed **11 tests in 0.071s**; scoped Ruff and diff checks passed.
+`APPROVED_RECOVERY_SOURCES` remains empty; synthetic declarations exercise R&D only.
+This does not close SQL Server native integration, automatic pre-update backup
+composition, release qualification or the overall installation goal.
+
 ### SQL Server backup scope — owner-approved decision, 2026-10-22
 
 Status: owner approved the dedicated-database boundary on 2026-10-22. ADR-175 and
@@ -20661,3 +20755,18 @@ product privilege check was weakened.
 This establishes the native mechanism and limited database ownership, not product
 completion. Dedicated-database admission/provisioning, backup media transport,
 native recovery workspace integration and package-update recovery remain open.
+
+
+### Windows update admission checks — focused CI, 2026-10-22
+
+Private GitHub run [39839243262](https://github.com/branespaceai/branespace/actions/runs/39839243262)
+passed at `87d81188484fe898fd75599b03bd24578ff960c7` with
+`focused_check=windows-storage`, extended checks disabled. It ran 36 UI checks in
+21.996s, four resource checks in 0.737s, and the native group in 110.962s:
+96 reported checks, of which 14 were skipped and 82 executed. The corrected runner
+fixture and committed-update admission checks passed. The preceding isolated
+60-second initialization timeout was not reproduced; its cause is not claimed fixed.
+The new diagnostic retains process output and bounded stack locations without
+raising that timeout. Log: `/private/tmp/brane-update-backup-windows-diagnostic-success.log`.
+This is focused conformance evidence, not ordinary-login, full installer or release
+qualification.

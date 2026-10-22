@@ -15,6 +15,7 @@ import oracledb
 from branespace.data_layer.native_files.archive import private_archive as _archive
 from branespace.data_layer.oracle.database.catalog import (
     _VIEWS,
+    catalog_profile,
     fixed_catalog,
     identifier,
     native_definition,
@@ -70,7 +71,7 @@ def _hash(stream, deadline):
 
 
 def _job(fingerprint, purpose):
-    if purpose not in {"E", "V", "R"} or type(fingerprint) is not CoreStorageFingerprint:
+    if purpose not in {"E", "V", "R", "P"} or type(fingerprint) is not CoreStorageFingerprint:
         raise CoreStorageUnavailable("Oracle native job identity is invalid.")
     return "BR_" + purpose + "_" + fingerprint.digest[:24].upper()
 
@@ -215,7 +216,7 @@ class _Pump:
                     :codes := NULL;
                     :restarts := s.job_status.restart_count;
                     :valid := CASE WHEN s.job_status.job_name=:name AND
-                        s.job_status.operation=:operation AND s.job_status.job_mode='TABLE'
+                        s.job_status.operation=:operation AND s.job_status.job_mode='SCHEMA'
                         AND s.job_description.owner=:owner THEN 1 ELSE 0 END;
                     IF s.wip IS NOT NULL THEN
                         FOR i IN 1..s.wip.COUNT LOOP
@@ -291,23 +292,35 @@ class _Pump:
                 ).fetchone():
                     raise CoreStorageUnavailable("Oracle native job metadata is unrecognized.")
                 return
-            if existing != (operation, "TABLE"):
+            if existing != (operation, "SCHEMA"):
                 raise CoreStorageUnavailable("Oracle native job identity conflicts.")
             handle = cursor.callfunc("DBMS_DATAPUMP.ATTACH", int, [name])
         self.wait(handle, name, operation)
         self.finish(handle, name)
 
-    def run(self, operation, name, filename, *, verify=False):
+    def run(
+        self, operation, name, filename, *, verify=False, source_schema=None, exclude_grants=False
+    ):
         self.stage = "open"
         try:
-            self._run(operation, name, filename, verify=verify)
+            self._run(
+                operation,
+                name,
+                filename,
+                verify=verify,
+                source_schema=source_schema,
+                exclude_grants=exclude_grants,
+            )
         except oracledb.Error as error:
             raise CoreStorageUnavailable(
                 str(_unavailable(error)) + " Stage: " + self.stage + "."
             ) from None
 
-    def _run(self, operation, name, filename, *, verify=False):
+    def _run(
+        self, operation, name, filename, *, verify=False, source_schema=None, exclude_grants=False
+    ):
         self.check()
+        identifier(source_schema or self.owner)
         with self.connection.cursor() as cursor:
             if cursor.execute("SELECT 1 FROM user_objects WHERE object_name=:1", [name]).fetchone():
                 raise CoreStorageUnavailable("Oracle native job requires prior inspection.")
@@ -320,14 +333,31 @@ class _Pump:
             )
             if operation == "EXPORT" or verify:
                 self.cleanup_jobs[name] = operation
-            handle = cursor.callfunc("DBMS_DATAPUMP.OPEN", int, [operation, "TABLE", None, name])
+            handle = cursor.callfunc("DBMS_DATAPUMP.OPEN", int, [operation, "SCHEMA", None, name])
             self.stage = "define"
             cursor.callproc("DBMS_DATAPUMP.ADD_FILE", [handle, filename, self.directory, None, 1])
             if operation == "EXPORT":
                 self.owned_files.add(filename)
             cursor.callproc(
-                "DBMS_DATAPUMP.METADATA_FILTER", [handle, "SCHEMA_EXPR", "= '" + self.owner + "'"]
+                "DBMS_DATAPUMP.METADATA_FILTER",
+                [handle, "SCHEMA_EXPR", "= '" + (source_schema or self.owner) + "'"],
             )
+            # Schema mode carries the native views as well as table dependents.
+            # The admitted catalog excludes other object types; the native filter
+            # also excludes account metadata and unrelated schema-level objects.
+            cursor.callproc(
+                "DBMS_DATAPUMP.METADATA_FILTER",
+                [handle, "INCLUDE_PATH_EXPR", "IN ('TABLE','VIEW')"],
+            )
+            if source_schema is not None:
+                cursor.callproc(
+                    "DBMS_DATAPUMP.METADATA_REMAP",
+                    [handle, "REMAP_SCHEMA", source_schema, self.owner],
+                )
+            if exclude_grants:
+                cursor.callproc(
+                    "DBMS_DATAPUMP.METADATA_FILTER", [handle, "EXCLUDE_PATH_EXPR", "IN ('GRANT')"]
+                )
             cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "KEEP_MASTER", 1])
             if operation == "EXPORT":
                 cursor.callproc("DBMS_DATAPUMP.SET_PARAMETER", [handle, "CHECKSUM", 1])
@@ -366,7 +396,7 @@ class _Pump:
                 ).fetchone():
                     raise CoreStorageUnavailable("Oracle temporary job cleanup needs inspection.")
                 return
-            if existing != (operation, "TABLE"):
+            if existing != (operation, "SCHEMA"):
                 raise CoreStorageUnavailable("Oracle temporary job identity differs.")
             handle = cursor.callfunc("DBMS_DATAPUMP.ATTACH", int, [name])
             state, _ = self.status(handle, name, operation)
@@ -423,7 +453,7 @@ def _metadata(snapshot, fingerprint, catalog, sequences, version, native):
 def export_core(snapshot, archive_path):
     snapshot.require_active()
     fingerprint = snapshot.fingerprint()
-    catalog = require_catalog(snapshot._connection, transactions=snapshot._transactions)
+    catalog = snapshot.catalog()
     sequences = sequence_states(snapshot._connection)
     name = _job(fingerprint, "E")
     filename = name.lower() + ".dmp"
@@ -470,7 +500,17 @@ def export_core(snapshot, archive_path):
         raise _unavailable(error) from None
 
 
-def _read_metadata(archive, fingerprint, connection, current, runtime_user):
+def _read_metadata(
+    archive,
+    fingerprint,
+    connection,
+    current,
+    runtime_user,
+    *,
+    expected_profile=None,
+    migrations=None,
+    namespace=None,
+):
     entries = archive.infolist()
     if (
         len(entries) != 2
@@ -502,7 +542,7 @@ def _read_metadata(archive, fingerprint, connection, current, runtime_user):
             or value["fingerprint"] != json.loads(json.dumps(fingerprint.to_payload()))
             or value["server_version"] != connection.version
             or value["namespace"]
-            != row(connection, "SELECT USER AS principal FROM dual")["principal"]
+            != (namespace or row(connection, "SELECT USER AS principal FROM dual")["principal"])
             or storage_payload_digest(value["catalog"]) != fingerprint.schema_digest
             or storage_payload_digest(value["sequences"]) != fingerprint.sequences_digest
             or type(value["native_digest"]) is not str
@@ -512,7 +552,9 @@ def _read_metadata(archive, fingerprint, connection, current, runtime_user):
             or value["native_size"] != archive.getinfo("core.dmp").file_size
         ):
             raise ValueError
-        _archive_catalog(value, current, runtime_user)
+        _archive_catalog(
+            value, current, runtime_user, expected_profile=expected_profile, migrations=migrations
+        )
         _sequence_counters(value)
         return value
     except ValueError, TypeError, KeyError, UnicodeError, RecursionError:
@@ -546,12 +588,14 @@ def _sequence_counters(metadata):
     return counters
 
 
-def _archive_catalog(header, current, runtime_user):
+def _archive_catalog(header, current, runtime_user, *, expected_profile=None, migrations=None):
     """Validate fixed DDL and dynamic layout recipes before native reconstruction."""
     catalog = header["catalog"]
-    if type(catalog) is not dict or set(catalog) - {"native_vectors", "record_fields"} != set(
-        current
-    ) - {"native_vectors", "record_fields"}:
+    if type(catalog) is not dict or (
+        current is not None
+        and set(catalog) - {"native_vectors", "record_fields"}
+        != set(current) - {"native_vectors", "record_fields"}
+    ):
         raise CoreStorageUnavailable("Oracle archive catalog shape is invalid.")
     try:
         record_fields = validate_record_manifest(
@@ -562,8 +606,12 @@ def _archive_catalog(header, current, runtime_user):
             table_names=[item["table_name"] for item in catalog["tables"]],
             record_fields=record_fields,
             runtime_user=runtime_user,
+            fixed_tables=None if expected_profile is None else expected_profile["tables"],
         )
-        if fixed_catalog(catalog) != fixed_catalog(current):
+        if (expected_profile is None and fixed_catalog(catalog) != fixed_catalog(current)) or (
+            expected_profile is not None
+            and catalog_profile(catalog, migrations=migrations) != expected_profile
+        ):
             raise CoreStorageUnavailable(
                 "Oracle archive fixed schema differs from its admitted profile."
             )
@@ -594,27 +642,9 @@ def inspect_native_replacement(lease, fingerprint, deadline):
             pump = _pump_for(lease, connection, deadline)
             name = _job(fingerprint, "R")
             pump.inspect(name, "IMPORT")
-            # A completed import may have lost its acknowledgement before view
-            # recompilation. Validate existing view/trigger definitions without
-            # changing their source; no table/data replacement or native job is
-            # started here. Exact catalog verification must still succeed.
-            invalid = rows(
-                connection,
-                "SELECT object_name,object_type FROM user_objects "
-                "WHERE object_type IN ('VIEW','TRIGGER') AND status='INVALID'",
-            )
-            for view in invalid:
-                if view["object_type"] == "VIEW" and view["object_name"] not in _VIEWS:
-                    raise CoreStorageUnavailable("Oracle restored view is not admitted.")
-                pump.check()
-                execute(
-                    connection,
-                    "ALTER "
-                    + view["object_type"]
-                    + " "
-                    + identifier(view["object_name"])
-                    + " COMPILE",
-                )
+            # Native recompilation may have lost its acknowledgement after import
+            # or identity-counter adjustment. It never replays data replacement.
+            compile_recovered_schema(connection, pump.check)
             pump.remove(name.lower() + ".dmp")
     except oracledb.Error as error:
         raise _unavailable(error) from None
@@ -659,6 +689,10 @@ class PreparedNativeReplacement:
                         + " DROP CONSTRAINT "
                         + identifier(item["constraint_name"]),
                     )
+            phase = "remove_views"
+            for view in self._current_catalog["views"]:
+                self._require_open()
+                execute(connection, "DROP VIEW " + identifier(view["view_name"]))
             phase = "remove_tables"
             for table in self._current_catalog["tables"]:
                 self._require_open()
@@ -668,7 +702,22 @@ class PreparedNativeReplacement:
                 self._lease._namespace._operator, namespace_required=False
             ) as native:
                 pump = _pump_for(self._lease, native, self._deadline)
-                pump.run("IMPORT", name, name.lower() + ".dmp")
+                pump.run(
+                    "IMPORT",
+                    name,
+                    name.lower() + ".dmp",
+                    source_schema=self._metadata["namespace"]
+                    if self._metadata["namespace"] != pump.owner
+                    else None,
+                )
+                if self._metadata["namespace"] != pump.owner:
+                    from branespace.data_layer.oracle.runtime.personal import (
+                        restore_recovery_grants,
+                    )
+
+                    restore_recovery_grants(
+                        native, self._catalog, self._lease._namespace._runtime, self._require_open
+                    )
                 # Data Pump recreates native vector/record DDL, triggers, grants,
                 # indexes and identities. Exact inspection completes view upkeep
                 # and file cleanup, including after a lost acknowledgement.
@@ -676,27 +725,7 @@ class PreparedNativeReplacement:
             # Data Pump reconstructs identity counters from populated rows and
             # can lose reserved cached values. Retain their exact captured high
             # water marks, including gaps, as the existing recovery contract requires.
-            counters = _sequence_counters(self._metadata)
-            observed = {
-                (item["table_name"], item["column_name"]): item["last_number"]
-                for item in sequence_states(connection)
-            }
-            for item in self._catalog["identities"]:
-                self._require_open()
-                key = (item["table_name"], item["column_name"])
-                counter = counters[key]
-                if observed.get(key) == counter:
-                    continue
-                cache = "NOCACHE" if item["cache_size"] == 0 else "CACHE " + str(item["cache_size"])
-                execute(
-                    connection,
-                    "ALTER TABLE "
-                    + identifier(item["table_name"])
-                    + " MODIFY ("
-                    + identifier(item["column_name"])
-                    + f" GENERATED ALWAYS AS IDENTITY (START WITH {counter} INCREMENT BY 1 "
-                    + f"MINVALUE {item['min_value']} MAXVALUE {item['max_value']} {cache} NOCYCLE NOORDER))",
-                )
+            restore_identity_counters(connection, self._metadata, self._require_open)
             phase = "fingerprint"
             return self._lease.confirm_replacement(
                 self._fingerprint, timeout=max(1, min(300, int(self._deadline - time.monotonic())))
@@ -735,6 +764,9 @@ def _verified_archive(
     catalog,
     runtime_user,
     deadline,
+    expected_profile=None,
+    migrations=None,
+    namespace=None,
 ):
     with _archive(archive_path) as source, tempfile.TemporaryFile() as held:
         while chunk := source.read(_CHUNK):
@@ -746,13 +778,29 @@ def _verified_archive(
             raise CoreStorageUnavailable("Oracle archive differs from retained provenance.")
         with zipfile.ZipFile(held, "r") as archive:
             metadata = _read_metadata(
-                archive, expected_fingerprint, connection, catalog, runtime_user
+                archive,
+                expected_fingerprint,
+                connection,
+                catalog,
+                runtime_user,
+                expected_profile=expected_profile,
+                migrations=migrations,
+                namespace=namespace,
             )
             yield held, archive, metadata
 
 
 def verify_core_archive(
-    connection, *, archive_path, archive_digest, fingerprint, catalog, runtime_user
+    connection,
+    *,
+    archive_path,
+    archive_digest,
+    fingerprint,
+    catalog,
+    runtime_user,
+    expected_profile=None,
+    migrations=None,
+    namespace=None,
 ):
     """Verify authenticated bytes and native metadata without staging an import."""
     if type(fingerprint) is not CoreStorageFingerprint:
@@ -766,6 +814,9 @@ def verify_core_archive(
             catalog=catalog,
             runtime_user=runtime_user,
             deadline=time.monotonic() + 300,
+            expected_profile=expected_profile,
+            migrations=migrations,
+            namespace=namespace,
         ):
             return fingerprint
     except (zipfile.BadZipFile, RuntimeError, OSError) as error:
@@ -803,6 +854,7 @@ def prepare_replacement(
             catalog=catalog,
             runtime_user=lease._namespace._runtime.user,
             deadline=deadline,
+            namespace=getattr(lease, "_archive_namespace", None),
         ) as (held, archive, metadata):
             with _staging_pump(lease, deadline) as pump:
                 name = _job(expected_fingerprint, "R")
@@ -811,7 +863,15 @@ def prepare_replacement(
                     pump.upload(
                         filename, native, (metadata["native_digest"], metadata["native_size"])
                     )
-                pump.run("IMPORT", _job(expected_fingerprint, "V"), filename, verify=True)
+                pump.run(
+                    "IMPORT",
+                    _job(expected_fingerprint, "V"),
+                    filename,
+                    verify=True,
+                    source_schema=metadata["namespace"]
+                    if metadata["namespace"] != pump.owner
+                    else None,
+                )
             prepared = PreparedNativeReplacement(
                 lease,
                 held,
@@ -836,3 +896,52 @@ def prepare_replacement(
         if isinstance(error, CoreStorageUnavailable):
             raise
         raise CoreStorageUnavailable("Oracle native archive could not be prepared.") from None
+
+
+def compile_recovered_schema(connection, require_current):
+    """Ask Oracle to resolve restored dependencies without rewriting their source."""
+    require_current()
+    invalid_sql = "SELECT object_name,object_type FROM user_objects WHERE status='INVALID'"
+    invalid = rows(connection, invalid_sql)
+    if any(
+        item["object_type"] not in {"VIEW", "TRIGGER"}
+        or (item["object_type"] == "VIEW" and item["object_name"] not in _VIEWS)
+        for item in invalid
+    ):
+        raise CoreStorageUnavailable("Oracle restored object is not admitted.")
+    if invalid:
+        execute(
+            connection,
+            "BEGIN DBMS_UTILITY.COMPILE_SCHEMA(schema => USER, "
+            "compile_all => FALSE, reuse_settings => TRUE); END;",
+        )
+        require_current()
+        if rows(connection, invalid_sql):
+            raise CoreStorageUnavailable("Oracle restored objects could not be recompiled.")
+
+
+def restore_identity_counters(connection, metadata, require_current):
+    counters = _sequence_counters(metadata)
+    observed = {
+        (item["table_name"], item["column_name"]): item["last_number"]
+        for item in sequence_states(connection)
+    }
+    for item in metadata["catalog"]["identities"]:
+        require_current()
+        key = (item["table_name"], item["column_name"])
+        counter = counters[key]
+        if observed.get(key) == counter:
+            continue
+        cache = "NOCACHE" if item["cache_size"] == 0 else "CACHE " + str(item["cache_size"])
+        execute(
+            connection,
+            "ALTER TABLE "
+            + identifier(item["table_name"])
+            + " MODIFY ("
+            + identifier(item["column_name"])
+            + f" GENERATED ALWAYS AS IDENTITY (START WITH {counter} INCREMENT BY 1 "
+            + f"MINVALUE {item['min_value']} MAXVALUE {item['max_value']} {cache} NOCYCLE NOORDER))",
+        )
+    # ALTER TABLE identity maintenance can invalidate dependent triggers even
+    # after Data Pump finished successfully. Let Oracle rebuild those dependencies.
+    compile_recovered_schema(connection, require_current)

@@ -4,13 +4,93 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 from tests.integration.substrate.restore.oracle import test_core_storage as existing
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.oracle.test_record_lifecycle import disposable_profile
+
+
+class OracleNativeRecompilationTests(unittest.TestCase):
+    def test_unadmitted_invalid_objects_are_not_compiled(self):
+        from branespace.data_layer.oracle.runtime import archive
+
+        for kind, name in (("PACKAGE", "UNRELATED"), ("VIEW", "UNRELATED_VIEW")):
+            with (
+                self.subTest(kind=kind),
+                patch.object(
+                    archive, "rows", return_value=[{"object_type": kind, "object_name": name}]
+                ),
+                patch.object(archive, "execute") as execute,
+                self.assertRaisesRegex(CoreStorageUnavailable, "not admitted"),
+            ):
+                archive.compile_recovered_schema(object(), lambda: None)
+            execute.assert_not_called()
+
+    def test_failed_native_recompilation_cannot_complete_recovery(self):
+        from branespace.data_layer.oracle.runtime import archive
+
+        invalid = [{"object_type": "TRIGGER", "object_name": "STILL_INVALID"}]
+        with (
+            patch.object(archive, "rows", return_value=invalid),
+            patch.object(archive, "execute"),
+            self.assertRaisesRegex(CoreStorageUnavailable, "could not be recompiled"),
+        ):
+            archive.compile_recovered_schema(object(), lambda: None)
+
+    def test_lost_custody_prevents_native_recompilation(self):
+        from branespace.data_layer.oracle.runtime import archive
+
+        custody = Mock(side_effect=CoreStorageUnavailable("Synthetic lost custody"))
+        with (
+            patch.object(archive, "rows") as rows,
+            patch.object(archive, "execute") as execute,
+            self.assertRaisesRegex(CoreStorageUnavailable, "lost custody"),
+        ):
+            archive.compile_recovered_schema(object(), custody)
+        rows.assert_not_called()
+        execute.assert_not_called()
+
+    def test_workspace_readiness_refreshes_only_reads_including_dynamic_tables(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+
+        import oracledb
+
+        from branespace.data_layer.oracle.database import migrations
+        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+
+        started, closed = [], []
+
+        @contextmanager
+        def snapshot():
+            self.assertEqual(len(started), len(closed))
+            started.append(1)
+            try:
+                yield
+            finally:
+                closed.append(1)
+
+        connection = SimpleNamespace(call_timeout=5000)
+        stale = oracledb.DatabaseError(SimpleNamespace(code=1466))
+        with (
+            patch.object(OracleUnitOfWork, "read_snapshot", side_effect=snapshot),
+            patch.object(migrations, "rows", side_effect=[[], stale, [], []]) as reads,
+            patch.object(migrations, "execute") as writes,
+            patch.object(migrations.time, "sleep"),
+        ):
+            migrations.require_readable_schema_after_ddl(
+                connection,
+                require_custody=lambda: None,
+                tables=("CORE_STORAGE_IDENTITY", "PLUGIN_DYNAMIC_TABLE"),
+            )
+        self.assertEqual((len(started), len(closed)), (2, 2))
+        self.assertEqual(reads.call_args_list[:2], reads.call_args_list[2:])
+        self.assertIn("PLUGIN_DYNAMIC_TABLE", reads.call_args_list[1].args[1])
+        self.assertEqual(connection.call_timeout, 5000)
+        writes.assert_not_called()
 
 
 @unittest.skipUnless(
@@ -117,3 +197,362 @@ class OracleNativeDataPumpTests(OracleRestoreFixture):
             self.assertEqual(snapshot.fingerprint(), before)
             pump = archive._pump_for(lease, snapshot._connection, snapshot._deadline)
             self.assertFalse(pump.exists(archive._job(before, "E").lower() + ".dmp"))
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_ORACLE_PUMP_DIRECTORY"), "requires disposable Oracle Data Pump"
+)
+class OracleSchemaRecoveryTests(unittest.TestCase):
+    from tests.integration.substrate.restore.oracle.test_personal_backup import (
+        OraclePersonalRestoreTests as _personal,
+    )
+
+    setUp = _personal.setUp
+    select = _personal.select
+    create = _personal.create
+    later_message = _personal.later_message
+    apply = _personal.apply
+    reconcile = _personal.reconcile
+    assert_phase = _personal.assert_phase
+
+    def prepare(self):
+        try:
+            return self._personal.prepare(self)
+        except Exception as failure:
+            # Only this disposable fixture's schema definitions are inspected.
+            # Preserve the native reason before teardown removes its workspace.
+            import json
+            import traceback
+
+            from branespace.data_layer.oracle.database.statements import rows
+
+            causes = []
+            cause = failure
+            seen = set()
+            while cause is not None and id(cause) not in seen:
+                seen.add(id(cause))
+                causes.append(
+                    {
+                        "exception": type(cause).__name__,
+                        "frames": [
+                            {
+                                "file": Path(frame.filename).name,
+                                "function": frame.name,
+                                "line": frame.lineno,
+                            }
+                            for frame in traceback.extract_tb(cause.__traceback__)
+                        ],
+                    }
+                )
+                cause = cause.__cause__ or cause.__context__
+            try:
+                with self.native.admin() as connection:
+                    objects = rows(
+                        connection,
+                        "SELECT object_name,object_type,status FROM dba_objects "
+                        "WHERE owner=:owner AND (status<>'VALID' OR object_type NOT IN "
+                        "('TABLE','INDEX','SEQUENCE','TRIGGER','LOB','VIEW')) "
+                        "ORDER BY object_type,object_name",
+                        {"owner": self.workspace()},
+                    )
+                    errors = rows(
+                        connection,
+                        "SELECT name,type,line,position,message_number,attribute,text "
+                        "FROM dba_errors WHERE owner=:owner ORDER BY name,sequence",
+                        {"owner": self.workspace()},
+                    )
+                print(
+                    "ORACLE_RECOVERY_DIAGNOSTICS "
+                    + json.dumps(
+                        {"invalid_objects": objects, "compiler_errors": errors, "causes": causes}
+                    ),
+                    flush=True,
+                )
+            except Exception as diagnostic_error:
+                print(
+                    "ORACLE_RECOVERY_DIAGNOSTICS_UNAVAILABLE " + type(diagnostic_error).__name__,
+                    flush=True,
+                )
+            raise
+
+    def workspace(self):
+        from branespace.data_layer.oracle.runtime.personal import recovery_namespace
+
+        return recovery_namespace(self.operator.namespace)
+
+    def provision_workspace(self):
+        name = self.workspace()
+        with self.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                f"CREATE USER {name} NO AUTHENTICATION DEFAULT TABLESPACE USERS QUOTA 256M ON USERS"
+            )
+            self.native.created_users.append(name)
+            cursor.execute(
+                f"GRANT CREATE SESSION,CREATE TABLE,CREATE VIEW,CREATE TRIGGER,CREATE SEQUENCE TO {name}"
+            )
+            cursor.execute(f"GRANT EXECUTE ON SYS.DBMS_LOCK TO {name}")
+            cursor.execute(f"GRANT EXECUTE ON SYS.DBMS_FLASHBACK TO {name}")
+            cursor.execute(
+                f"GRANT READ,WRITE ON DIRECTORY {self.operator.backup_directory} TO {name}"
+            )
+            cursor.execute(
+                f"ALTER USER {name} GRANT CONNECT THROUGH {self.operator.user} WITH NO ROLES"
+            )
+
+    def test_workspace_rejects_extra_authority_and_existing_objects(self):
+        from branespace.data_layer.oracle.database.statements import execute
+        from branespace.data_layer.oracle.runtime.personal import recovery_workspace
+
+        self.provision_workspace()
+        with recovery_workspace(self.operator, self.runtime) as (_, connection, require_current):
+            require_current()
+        with self.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute("GRANT CREATE ANY TABLE TO " + self.workspace())
+        with (
+            self.assertRaisesRegex(CoreStorageUnavailable, "limited proxy"),
+            recovery_workspace(self.operator, self.runtime),
+        ):
+            self.fail("Broad authority admitted")
+        with self.native.admin() as connection, connection.cursor() as cursor:
+            cursor.execute("REVOKE CREATE ANY TABLE FROM " + self.workspace())
+        with recovery_workspace(self.operator, self.runtime) as (_, connection, _):
+            execute(connection, "CREATE TABLE retained_partial (id NUMBER PRIMARY KEY)")
+        with (
+            self.assertRaisesRegex(CoreStorageUnavailable, "not empty"),
+            recovery_workspace(self.operator, self.runtime),
+        ):
+            self.fail("Partial workspace adopted")
+
+    def schema_update(self):
+        import json
+        from dataclasses import replace
+
+        from branespace.app.runtime.storage.maintenance import (
+            maintain_selected_core_under_maintenance,
+        )
+        from branespace.app.runtime.storage.selection import admitted_provider
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.data_layer.oracle.database import catalog, migrations, schema
+        from branespace.data_layer.oracle.database.change_tracking import _trigger
+        from branespace.data_layer.oracle.runtime import personal, provider_selection
+        from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+
+        source_profile = json.loads(
+            catalog.resources.files("branespace.data_layer.oracle.database")
+            .joinpath("fingerprint_profile.json")
+            .read_text()
+        )
+        source = migrations.load_migrations()
+        added = migrations.OracleMigration(
+            "9999.0001",
+            "recovery-marker",
+            "BEGIN EXECUTE IMMEDIATE 'ALTER TABLE branes ADD recovery_marker "
+            "VARCHAR2(16 BYTE) DEFAULT ''prepared'' NOT NULL'; "
+            f"EXECUTE IMMEDIATE 'ALTER TRIGGER {_trigger('BRANES')} COMPILE'; END;",
+        )
+        target = (*source, added)
+        for module in (migrations, schema, personal, provider_selection):
+            self.enterContext(patch.object(module, "load_migrations", return_value=target))
+        candidate = replace(admitted_provider(engine="oracle"), artifact_digest="4" * 64)
+
+        def provider(*, engine):
+            self.assertEqual(engine, "oracle")
+            return candidate
+
+        provider.__wrapped__ = provider
+        self.enterContext(
+            patch("branespace.app.runtime.storage.selection.admitted_provider", new=provider)
+        )
+        with personal_storage_maintenance(self.home) as custody:
+            updated = maintain_selected_core_under_maintenance(
+                self.home, custody=custody, vault=self.vault
+            )
+        self.assertEqual(updated.applied_count, 1)
+        disposable_profile(self)
+        declaration = migrations.OracleRecoverySource(
+            source_profile["migration_digest"],
+            source_profile["catalog_digest"],
+            tuple(source_profile["tables"]),
+            (CoreStorageMigration(added.version, added.name, added.checksum),),
+        )
+        self.enterContext(patch.object(migrations, "APPROVED_RECOVERY_SOURCES", (declaration,)))
+        return self.select().binding
+
+    def _roundtrip(self, *, lost_ack=False):
+        import hashlib
+        from dataclasses import replace
+
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import row
+        from branespace.data_layer.oracle.runtime import archive
+        from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
+        from branespace.data_layer.oracle.runtime.restoration import OraclePersonalCoreRestoration
+
+        backup = self.create()
+        with (self.directory / "core.dump").open("rb") as stream:
+            before = hashlib.file_digest(stream, "sha256").hexdigest()
+        print("ORACLE_SOURCE_NATIVE_BACKUP_CAPTURED", flush=True)
+        current = self.schema_update()
+        self.provision_workspace()
+        later = self.later_message()
+        print("ORACLE_CURRENT_SCHEMA_SELECTED", flush=True)
+        record = self.prepare()
+        print("ORACLE_EARLIER_NATIVE_BACKUP_PREPARED", flush=True)
+        self.assertTrue(record.intent.recovery.prepared)
+        self.assertEqual(record.intent.recovery.source, backup.revision)
+        self.assertEqual(record.intent.recovery.target, current.admitted_revision)
+        self.assertNotEqual(
+            record.intent.recovery.prepared_fingerprint_digest, backup.fingerprint.digest
+        )
+        workspace = replace(
+            self.operator,
+            user=self.workspace(),
+            namespace=self.workspace(),
+            proxy_user=self.operator.user,
+        )
+        with open_connection(workspace, namespace_required=False) as connection:
+            self.assertEqual(row(connection, "SELECT COUNT(*) AS n FROM user_objects"), {"n": 0})
+        if lost_ack:
+            original = archive.PreparedNativeReplacement.replace
+
+            def lost(prepared):
+                original(prepared)
+                raise RuntimeError("Synthetic lost native acknowledgement")
+
+            with (
+                patch.object(archive.PreparedNativeReplacement, "replace", lost),
+                self.assertRaises(CoreStorageUnavailable),
+            ):
+                self.apply(record)
+            self.assert_phase(record, "entered")
+            with (
+                patch.object(archive._Pump, "run", side_effect=AssertionError("Replay")),
+                patch.object(
+                    OraclePersonalCoreRestoration,
+                    "prepare_recovery",
+                    side_effect=AssertionError("Prepare replay"),
+                ),
+            ):
+                finished = self.reconcile(record)
+        else:
+            finished = self.apply(record)
+        self.assertEqual(finished.phase, "settled")
+        selected = self.select()
+        self.assertEqual(selected.binding, current)
+        with (
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.history.current(), finished.admission)
+            self.assertIsNotNone(session.branes.get_brane(self.message.message_id))
+            self.assertIsNone(session.branes.get_brane(later.message_id))
+        with open_connection(self.runtime) as connection:
+            require_runtime_privileges(connection, self.runtime)
+            self.assertEqual(
+                row(connection, "SELECT recovery_marker FROM branes FETCH FIRST 1 ROW ONLY")[
+                    "recovery_marker"
+                ],
+                "prepared",
+            )
+        with (self.directory / "core.dump").open("rb") as stream:
+            self.assertEqual(hashlib.file_digest(stream, "sha256").hexdigest(), before)
+        self.later_message()
+        self.assertEqual(self.reconcile(record), finished)
+
+    def test_earlier_native_backup_restores_at_current_schema_and_revision(self):
+        self._roundtrip()
+
+    def test_prepared_recovery_reconciles_lost_ack_without_replay(self):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.oracle.extensions.record_preparation import (
+            OracleRecordSchemaMaintenance,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+        from tests.integration.substrate.restore.oracle.test_record_fields import (
+            OracleNativeRecordFieldFixture,
+        )
+        from tests.integration.substrate.restore.oracle.test_vector_archive import (
+            OracleVectorArchiveTests,
+        )
+        from tests.unit.extensions.test_native_record_fields import (
+            PLUGIN,
+            record_declaration,
+            sample_document,
+        )
+
+        self.layout = compile_record_layout(PLUGIN, record_declaration())
+        self.request = RecordSchemaRequest(
+            PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (self.layout.declaration,)
+        )
+        OracleRecordSchemaMaintenance(
+            self.operator, self.runtime, self.selected.binding.admitted_revision
+        ).prepare(self.request)
+        self.storage = self.selected.conversation_storage()
+        with self.storage.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+            self.principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+        document = sample_document()
+        version = OracleNativeRecordFieldFixture.publish(self, document)
+        vectors = OracleVectorArchiveTests._publish_vectors(self, self.storage)
+        self._roundtrip(lost_ack=True)
+        self.storage = self.select().conversation_storage()
+        self.assertEqual(dict(OracleNativeRecordFieldFixture.read(self, version)), document)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            for job, vector in vectors:
+                self.assertEqual(session.message_vectors.read_page(job_id=job), (vector,))
+        # Restored runtime grants must support new records as well as old reads.
+        later = OracleNativeRecordFieldFixture.publish(self, document)
+        self.assertEqual(dict(OracleNativeRecordFieldFixture.read(self, later)), document)
+
+
+class OracleRecoveryCatalogTests(unittest.TestCase):
+    def test_schema_recovery_requires_a_unique_explicit_route_and_exact_transformations(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.oracle.database import migrations as native
+        from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+
+        source = (
+            native.OracleMigration("0001.0001", "source", "CREATE TABLE fixture (id NUMBER)"),
+        )
+        added = native.OracleMigration("0002.0001", "target", "ALTER TABLE fixture ADD title CLOB")
+        target = (*source, added)
+        declaration = native.OracleRecoverySource(
+            native.manifest_digest(source),
+            "a" * 64,
+            ("FIXTURE",),
+            (CoreStorageMigration(added.version, added.name, added.checksum),),
+        )
+        with patch.object(native, "load_migrations", return_value=target):
+            for invalid in (
+                (),
+                (declaration, declaration),
+                (replace(declaration, transformations=()),),
+            ):
+                with (
+                    self.subTest(routes=len(invalid)),
+                    patch.object(native, "APPROVED_RECOVERY_SOURCES", invalid),
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    native.forward_recovery_catalog(declaration.migration_digest)
+            with patch.object(native, "APPROVED_RECOVERY_SOURCES", (declaration,)):
+                route = native.forward_recovery_catalog(declaration.migration_digest)
+                self.assertEqual(route.source, source)
+                self.assertEqual(route.target, target)
+                self.assertEqual(route.declaration, declaration)
+                for changed in (
+                    (
+                        replace(source[0], source="CREATE TABLE fixture (id NUMBER, extra CLOB)"),
+                        added,
+                    ),
+                    (*source, replace(added, source="ALTER TABLE fixture ADD changed CLOB")),
+                ):
+                    with (
+                        patch.object(native, "load_migrations", return_value=changed),
+                        self.assertRaises(CoreStorageUnavailable),
+                    ):
+                        native.forward_recovery_catalog(declaration.migration_digest)

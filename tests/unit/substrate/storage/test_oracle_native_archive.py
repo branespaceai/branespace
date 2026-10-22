@@ -68,7 +68,7 @@ class OracleNativeArchiveTests(unittest.TestCase):
     def test_inspection_attaches_without_starting_or_resuming(self):
         pump = self.pump()
         cursor = pump.connection.cursor.return_value.__enter__.return_value
-        cursor.execute.return_value.fetchone.return_value = ("IMPORT", "TABLE")
+        cursor.execute.return_value.fetchone.return_value = ("IMPORT", "SCHEMA")
         cursor.callfunc.return_value = 123
         pump.wait, pump.finish = Mock(), Mock()
         pump.inspect("JOB", "IMPORT")
@@ -177,14 +177,15 @@ class OracleNativeArchiveTests(unittest.TestCase):
             SimpleNamespace(code=942, message="private SQL and confidential record")
         )
         lease, pump = MagicMock(), Mock()
+        pump.owner = "OWNER"
         lease.confirm_replacement.side_effect = native_error
         prepared = self.archive.PreparedNativeReplacement(
             lease,
             io.BytesIO(),
             Mock(),
             {"identities": []},
-            {"tables": []},
-            {"catalog": {"identities": []}, "sequences": []},
+            {"tables": [], "views": []},
+            {"catalog": {"identities": []}, "sequences": [], "namespace": "OWNER"},
             time.monotonic() + 5,
         )
         with (
@@ -205,7 +206,7 @@ class OracleNativeArchiveTests(unittest.TestCase):
         self.assertIs(lease._unknown, True)
         with self.assertRaises(CoreStorageUnavailable):
             prepared.replace()
-        pump.run.assert_called_once_with("IMPORT", "JOB", "job.dmp")
+        pump.run.assert_called_once_with("IMPORT", "JOB", "job.dmp", source_schema=None)
 
     def test_post_ddl_snapshot_restart_preserves_deadline_and_nonreplay(self):
         for code, timeout, repeated, succeeds, expected_reads in (

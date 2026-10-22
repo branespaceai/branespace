@@ -86,7 +86,7 @@ def inspect_ivf_index(connection, *, table, index, recipe, empty_at_build=None):
     )["definition"]
     require_ivf_recipe(
         metadata,
-        connection.username.upper(),
+        row(connection, "SELECT USER AS name FROM dual")["name"],
         table=table,
         index=name,
         recipe=recipe,

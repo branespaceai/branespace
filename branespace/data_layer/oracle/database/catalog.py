@@ -74,7 +74,7 @@ def vector_dimensions(column):
     return dimensions
 
 
-def read_catalog(connection, *, transactions=None):
+def read_catalog(connection, *, transactions=None, captured_grants=None, fixed_tables=None):
     """Read complete definitions; normalize generated names, never application data."""
     if connection.version.split(".", 1)[0] != "23":
         raise CoreStorageUnavailable("Oracle recovery requires its admitted 23ai/26ai profile.")
@@ -83,8 +83,20 @@ def read_catalog(connection, *, transactions=None):
     )
     if owner["name"] != owner["ns"]:
         raise CoreStorageUnavailable("Oracle recovery requires the exact namespace owner.")
-    native_vectors, auxiliary_tables = read_native_objects(connection, transactions=transactions)
-    record_fields = read_record_objects(connection, transactions=transactions)
+    native_vectors, auxiliary_tables = read_native_objects(
+        connection,
+        transactions=transactions,
+        captured_grants=None
+        if captured_grants is None
+        else captured_grants.get("native_vectors", []),
+    )
+    record_fields = read_record_objects(
+        connection,
+        transactions=transactions,
+        captured_grants=None
+        if captured_grants is None
+        else captured_grants.get("record_fields", []),
+    )
     auxiliary_objects = {
         (name, kind) for name in auxiliary_tables for kind in ("TABLE", "TABLE PARTITION")
     }
@@ -132,6 +144,7 @@ def read_catalog(connection, *, transactions=None):
         native_vectors,
         table_names=[item["table_name"] for item in tables],
         record_fields=record_fields,
+        fixed_tables=fixed_tables,
     )
     if any(
         (
@@ -364,27 +377,36 @@ def read_catalog(connection, *, transactions=None):
     return result
 
 
-def catalog_profile(catalog):
+def catalog_profile(catalog, *, migrations=None):
     catalog = fixed_catalog(catalog)
     return {
         "schema_version": 1,
         "oracle_major": 23,
-        "migration_digest": manifest_digest(),
+        "migration_digest": manifest_digest(migrations),
         "catalog_digest": storage_payload_digest(catalog),
         "tables": sorted(item["table_name"] for item in catalog["tables"]),
     }
 
 
-def require_catalog(connection, *, transactions=None):
-    require_migration_history(connection, complete=True)
-    catalog = read_catalog(connection, transactions=transactions)
+def require_catalog(
+    connection, *, transactions=None, migrations=None, expected_profile=None, captured_grants=None
+):
+    require_migration_history(connection, complete=True, migrations=migrations)
+    catalog = read_catalog(
+        connection,
+        transactions=transactions,
+        captured_grants=captured_grants,
+        fixed_tables=None if expected_profile is None else expected_profile["tables"],
+    )
     try:
         expected = json.loads(
             resources.files(__package__).joinpath("fingerprint_profile.json").read_text()
         )
     except OSError, ValueError:
         raise CoreStorageUnavailable("Oracle recovery catalog profile is unavailable.") from None
-    if catalog_profile(catalog) != expected:
+    if catalog_profile(catalog, migrations=migrations) != (
+        expected if expected_profile is None else expected_profile
+    ):
         raise CoreStorageUnavailable("Oracle schema differs from its admitted recovery profile.")
     return catalog
 
@@ -420,7 +442,9 @@ def _require_native(condition):
         raise CoreStorageUnavailable("Oracle native vector recovery facts are inconsistent.")
 
 
-def validate_native_manifest(objects, *, table_names=None, runtime_user=None, record_fields=None):
+def validate_native_manifest(
+    objects, *, table_names=None, runtime_user=None, record_fields=None, fixed_tables=None
+):
     """Closed inert facts; neither archive nor plugin supplies SQL identifiers."""
     _require_native(type(objects) is list)
     names = set()
@@ -484,7 +508,7 @@ def validate_native_manifest(objects, *, table_names=None, runtime_user=None, re
         _require_native(
             len(table_names) == len(set(table_names))
             and set(table_names)
-            == set(_SUBSTRATE_TABLES)
+            == set(_SUBSTRATE_TABLES if fixed_tables is None else fixed_tables)
             | {obj["table"] for obj in objects if obj["present"]}
             | record_tables
         )
@@ -519,7 +543,7 @@ def native_definition(obj):
     )
 
 
-def _native_one(connection, transactions, family, identity, journal_type):
+def _native_one(connection, transactions, family, identity, journal_type, captured_grants=None):
     request = SimpleNamespace(**{journal_type.identity_column: identity})
     retained = row(
         connection,
@@ -577,6 +601,9 @@ def _native_one(connection, transactions, family, identity, journal_type):
         inspect_vector_index=inspect_index,
     )
     obj["granted"] = obj["present"] and inspect_table_grants(connection, table, obj["runtime_user"])
+    if captured_grants is not None:
+        _require_native(not obj["granted"])
+        obj["granted"] = captured_grants.get(table, False)
     obj["indexed"] = obj["present"] and inspect_index()
     retirement = journal.read("retire") if family == "message" else None
     if retirement is not None:
@@ -629,7 +656,7 @@ def _ivf_auxiliaries(connection, obj):
             _require_native(len(found) == 1 and found[0].text is not None)
             return found[0].text.strip()
 
-        owner = connection.username.upper()
+        owner = row(connection, "SELECT USER AS name FROM dual")["name"]
         _require_native(
             value("IDX_NAME") == index
             and value("BASE_OBJ/NAME") == table
@@ -729,12 +756,19 @@ def _ivf_auxiliaries(connection, obj):
     return {centroids, members}
 
 
-def read_native_objects(connection, *, transactions=None):
+def read_native_objects(connection, *, transactions=None, captured_grants=None):
     if transactions is None:
         transactions = OracleUnitOfWork(connection, readonly=True)
         with transactions.read_snapshot():
-            return read_native_objects(connection, transactions=transactions)
+            return read_native_objects(
+                connection, transactions=transactions, captured_grants=captured_grants
+            )
     transactions.require_readable(connection)
+    grants = (
+        None
+        if captured_grants is None
+        else {obj["table"]: obj["granted"] for obj in validate_native_manifest(captured_grants)}
+    )
     result, auxiliaries = [], set()
     try:
         for family, (journal, _prefix) in _NATIVE_FAMILIES.items():
@@ -743,12 +777,16 @@ def read_native_objects(connection, *, transactions=None):
                 f"SELECT {journal.identity_column} AS identity FROM {journal.layouts_table}",
             )
             for item in identities:
-                obj = _native_one(connection, transactions, family, item["identity"], journal)
+                obj = _native_one(
+                    connection, transactions, family, item["identity"], journal, grants
+                )
                 if obj["indexed"]:
                     _require_native(admitted_index_version(connection.version))
                     auxiliaries.update(_ivf_auxiliaries(connection, obj))
                 result.append(obj)
-        return validate_native_manifest(sorted(result, key=lambda obj: obj["table"])), auxiliaries
+        result = validate_native_manifest(sorted(result, key=lambda obj: obj["table"]))
+        _require_native(captured_grants is None or result == captured_grants)
+        return result, auxiliaries
     except KeyError, ValueError, TypeError, NativeVectorLayoutUnavailable:
         raise CoreStorageUnavailable(
             "Oracle native vector recovery facts are inconsistent."

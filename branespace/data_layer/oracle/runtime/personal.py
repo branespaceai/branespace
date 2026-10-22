@@ -290,3 +290,357 @@ class _PersonalCaptureLease:
 
     def close(self):
         self._closed = True
+
+
+def recovery_namespace(namespace):
+    """An exact DBA-provisioned account; never CREATE USER or ANY-object authority."""
+    from hashlib import sha256
+
+    return "BR_RECOVERY_" + sha256(namespace.encode("ascii")).hexdigest()[:18].upper()
+
+
+def _workspace_identity(connection, operator, runtime):
+    from branespace.data_layer.oracle.database.statements import rows
+    from branespace.data_layer.oracle.runtime.archive import _require_directory
+
+    name = recovery_namespace(operator.namespace)
+    actual = row(
+        connection,
+        "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
+        "SYS_CONTEXT('USERENV','PROXY_USER') AS proxy, "
+        "SYS_CONTEXT('USERENV','AUTHENTICATED_IDENTITY') AS authenticated, "
+        "SYS_CONTEXT('USERENV','AUTHENTICATION_METHOD') AS authentication, "
+        "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace, "
+        "SYS_CONTEXT('USERENV','DB_UNIQUE_NAME') AS database_name, "
+        "SYS_CONTEXT('USERENV','CON_NAME') AS container_name FROM dual",
+    )
+    # The DBA provisions NO AUTHENTICATION / WITH NO ROLES. Ordinary
+    # accounts cannot inspect DBA_USERS or PROXY_USERS. Verify the actual
+    # authenticated proxy session, its active authority and its own grants;
+    # do not request database-wide catalog access to audit the DBA.
+    account = row(connection, "SELECT user_id FROM user_users")
+    privileges = {
+        item["privilege"] for item in rows(connection, "SELECT privilege FROM session_privs")
+    }
+    if (
+        name in {operator.namespace, runtime.user}
+        or (actual["principal"], actual["proxy"], actual["namespace"])
+        != (name, operator.user, name)
+        or actual["authenticated"] != operator.user
+        or actual["authentication"] != "PASSWORD_PROXY"
+        or rows(connection, "SELECT role FROM session_roles")
+        or privileges
+        != {"CREATE SESSION", "CREATE TABLE", "CREATE VIEW", "CREATE TRIGGER", "CREATE SEQUENCE"}
+    ):
+        raise CoreStorageUnavailable("Oracle recovery requires its exact limited proxy workspace.")
+    grants = rows(connection, "SELECT table_name,grantee,privilege,type FROM user_tab_privs_made")
+    if any(
+        item
+        != {
+            "table_name": name,
+            "grantee": "PUBLIC",
+            "privilege": "INHERIT PRIVILEGES",
+            "type": "USER",
+        }
+        for item in grants
+    ):
+        raise CoreStorageUnavailable("Oracle recovery workspace grants expose its objects.")
+    from dataclasses import replace
+
+    destination = replace(operator, user=name, namespace=name, proxy_user=operator.user)
+    _require_directory(connection, destination, runtime)
+    return {**actual, **account}
+
+
+@contextmanager
+def recovery_workspace(operator, runtime, *, record_path=None, deadline=None):
+    """A preprovisioned empty schema; failure preserves every partial native object."""
+    import json
+    import os
+    import time
+    from dataclasses import replace
+
+    from branespace.data_layer.native_files.archive import private_archive
+    from branespace.data_layer.oracle.database.statements import rows
+    from branespace.data_layer.oracle.runtime.archive import _native_connection
+
+    name = recovery_namespace(operator.namespace)
+    destination = replace(operator, user=name, namespace=name, proxy_user=operator.user)
+    with (
+        _native_connection(destination, namespace_required=False) as connection,
+        _initialization_lock(connection, name) as lock,
+    ):
+        identity = _workspace_identity(connection, operator, runtime)
+        if rows(connection, "SELECT object_name FROM user_objects FETCH FIRST 1 ROW ONLY"):
+            raise CoreStorageUnavailable(
+                "Oracle recovery workspace is not empty; inspect retained state."
+            )
+
+        def require_current():
+            lock.require_held()
+            actual = row(
+                connection,
+                "SELECT USER AS principal,SYS_CONTEXT('USERENV','PROXY_USER') AS proxy FROM dual",
+            )
+            if (deadline is not None and time.monotonic() >= deadline) or actual != {
+                "principal": name,
+                "proxy": operator.user,
+            }:
+                raise CoreStorageUnavailable("Oracle recovery workspace custody changed.")
+
+        if record_path is not None:
+            with private_archive(record_path, create=True) as record:
+                record.write(
+                    json.dumps({"source": operator.namespace, **identity}, sort_keys=True).encode()
+                )
+                os.fsync(record.fileno())
+        yield destination, connection, require_current
+        require_current()
+        if _workspace_identity(connection, operator, runtime) != identity:
+            raise CoreStorageUnavailable("Oracle recovery workspace authorization changed.")
+
+
+def clear_recovery_workspace(connection, catalog, require_current):
+    """Remove only successfully verified workspace objects; never on failure."""
+    from branespace.data_layer.oracle.database.catalog import identifier
+    from branespace.data_layer.oracle.database.statements import execute, rows
+
+    for view in catalog["views"]:
+        require_current()
+        execute(connection, "DROP VIEW " + identifier(view["view_name"]))
+    for constraint in catalog["constraints"]:
+        if constraint["constraint_type"] == "R":
+            require_current()
+            # Generated names are normalized in the fingerprint. Read back this
+            # owned table's real constraints instead of turning metadata into SQL.
+            for item in rows(
+                connection,
+                "SELECT constraint_name FROM user_constraints WHERE table_name=:1 AND constraint_type='R'",
+                (constraint["table_name"],),
+            ):
+                execute(
+                    connection,
+                    "ALTER TABLE "
+                    + identifier(constraint["table_name"])
+                    + " DROP CONSTRAINT "
+                    + identifier(item["constraint_name"]),
+                )
+    for table in catalog["tables"]:
+        require_current()
+        execute(connection, "DROP TABLE " + identifier(table["table_name"]) + " PURGE")
+    if rows(connection, "SELECT object_name FROM user_objects FETCH FIRST 1 ROW ONLY"):
+        raise CoreStorageUnavailable("Oracle recovery workspace cleanup is incomplete.")
+
+
+def prepare_recovery_archive(
+    owner, *, archive_path, archive_digest, fingerprint, recovery, prepared_archive_path
+):
+    import time
+    from types import SimpleNamespace
+
+    from branespace.data_layer.oracle.database.migrations import (
+        forward_recovery_catalog,
+        require_readable_schema_after_ddl,
+        run_forward_migrations,
+    )
+    from branespace.data_layer.oracle.database.snapshot import native_snapshot
+    from branespace.data_layer.oracle.runtime.archive import (
+        _job,
+        _Pump,
+        _verified_archive,
+        export_core,
+        restore_identity_counters,
+    )
+
+    plan = forward_recovery_catalog(recovery.source_migration_digest)
+    deadline = time.monotonic() + 300
+    with (
+        open_connection(owner._operator, maintenance=True) as control,
+        _initialization_lock(control, owner._operator.namespace) as lock,
+    ):
+        transactions = OracleUnitOfWork(control)
+        with transactions.transaction(defer_unstarted=True):
+            current = inspect_current_history(control, transactions)
+            owner._selection(control, current, transactions)
+            require_maintenance_privileges(control, owner._runtime)
+        with (
+            _verified_archive(
+                control,
+                archive_path=archive_path,
+                expected_archive_digest=archive_digest,
+                expected_fingerprint=fingerprint,
+                catalog=None,
+                runtime_user=owner._runtime.user,
+                deadline=deadline,
+                expected_profile=plan.declaration.catalog_profile,
+                migrations=plan.source,
+            ) as (_, archive, metadata),
+            recovery_workspace(
+                owner._operator,
+                owner._runtime,
+                record_path=prepared_archive_path.with_name(
+                    prepared_archive_path.name + ".workspace.json"
+                ),
+                deadline=deadline,
+            ) as (destination, connection, require_workspace),
+        ):
+
+            def require_current():
+                lock.require_held()
+                require_workspace()
+
+            def remaining():
+                require_current()
+                return max(1, min(300, int(deadline - time.monotonic())))
+
+            pump = _Pump(
+                connection,
+                destination.backup_directory,
+                destination.namespace,
+                require_current,
+                deadline,
+            )
+            name = _job(fingerprint, "P")
+            filename = name.lower() + ".dmp"
+            with archive.open("core.dmp", "r") as native:
+                pump.upload(filename, native, (metadata["native_digest"], metadata["native_size"]))
+            pump.run(
+                "IMPORT",
+                name,
+                filename,
+                source_schema=owner._operator.namespace,
+                exclude_grants=True,
+            )
+            pump.remove(filename)
+            _workspace_identity(connection, owner._operator, owner._runtime)
+            restore_identity_counters(connection, metadata, require_current)
+            require_readable_schema_after_ddl(
+                connection,
+                require_custody=require_current,
+                tables=tuple(item["table_name"] for item in metadata["catalog"]["tables"]),
+            )
+            lease = SimpleNamespace(
+                _namespace=SimpleNamespace(_operator=destination, _runtime=owner._runtime),
+                _require_open=require_current,
+            )
+            with native_snapshot(
+                lease,
+                connection,
+                fingerprint.history,
+                recovery.source,
+                timeout=remaining(),
+                migrations=plan.source,
+                expected_profile=plan.declaration.catalog_profile,
+                captured_grants=metadata["catalog"],
+            ) as snapshot:
+                if snapshot.fingerprint() != fingerprint:
+                    raise CoreStorageUnavailable(
+                        "Oracle workspace differs from the original backup."
+                    )
+            run_forward_migrations(
+                connection, require_custody=require_current, migrations=plan.target
+            )
+            with native_snapshot(
+                lease,
+                connection,
+                fingerprint.history,
+                recovery.source,
+                timeout=remaining(),
+                migrations=plan.target,
+                admission_migration_digest=plan.source_digest,
+                captured_grants=metadata["catalog"],
+            ) as snapshot:
+                prepared = export_core(snapshot, prepared_archive_path)
+                catalog = snapshot.catalog()
+                if (
+                    prepared.fingerprint.history,
+                    prepared.fingerprint.event_id,
+                    prepared.fingerprint.event_sequence,
+                ) != (fingerprint.history, fingerprint.event_id, fingerprint.event_sequence):
+                    raise CoreStorageUnavailable(
+                        "Oracle recovery preparation changed canonical history."
+                    )
+            clear_recovery_workspace(connection, catalog, require_current)
+            return prepared
+
+
+def read_prepared_recovery(owner, *, archive_path, archive_digest):
+    """Bounded inert header read followed by complete independent archive verification."""
+    import json
+    import zipfile
+
+    from branespace.data_layer.native_files import resources
+    from branespace.data_layer.native_files.archive import private_archive
+    from branespace.data_layer.oracle.runtime.archive import _MAX_METADATA, verify_core_archive
+    from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
+    from branespace.kernel.domain.substrate.storage import (
+        CoreHistoryAdmission,
+        CoreStorageFingerprint,
+        CoreStoreIdentity,
+    )
+
+    try:
+        with private_archive(archive_path) as stream, zipfile.ZipFile(stream) as archive:
+            if not 0 < archive.getinfo("manifest.json").file_size <= _MAX_METADATA:
+                raise ValueError
+            metadata = json.loads(
+                archive.read("manifest.json"), object_pairs_hook=json_object_without_duplicate_keys
+            )
+            value = dict(metadata["fingerprint"])
+            history = dict(value["history"])
+            history["identity"] = CoreStoreIdentity(**history["identity"])
+            value["history"] = CoreHistoryAdmission(**history)
+            value["table_counts"] = tuple(tuple(pair) for pair in value["table_counts"])
+            fingerprint = CoreStorageFingerprint(**value)
+    except OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile:
+        raise CoreStorageUnavailable("Prepared Oracle fingerprint is invalid.") from None
+    expected = json.loads(
+        resources.files("branespace.data_layer.oracle.database")
+        .joinpath("fingerprint_profile.json")
+        .read_text()
+    )
+    with open_connection(owner._operator, namespace_required=False) as connection:
+        return verify_core_archive(
+            connection,
+            archive_path=archive_path,
+            archive_digest=archive_digest,
+            fingerprint=fingerprint,
+            catalog=None,
+            runtime_user=owner._runtime.user,
+            expected_profile=expected,
+            namespace=recovery_namespace(owner._operator.namespace),
+        )
+
+
+def restore_recovery_grants(connection, catalog, runtime, require_current):
+    """Restore exact captured grants only after prepared data reaches its real owner."""
+    from branespace.data_layer.oracle.database.catalog import (
+        identifier,
+        validate_native_manifest,
+    )
+    from branespace.data_layer.oracle.database.statements import execute
+    from branespace.data_layer.oracle.extensions.record_recovery import (
+        manifest_objects,
+        validate_manifest,
+    )
+
+    vectors = validate_native_manifest(catalog.get("native_vectors", []), runtime_user=runtime.user)
+    records = validate_manifest(catalog.get("record_fields", []), runtime_user=runtime.user)
+    for obj in vectors:
+        if obj["present"] and obj["granted"]:
+            require_current()
+            execute(
+                connection,
+                "GRANT SELECT,INSERT,DELETE ON "
+                + identifier(obj["table"])
+                + " TO "
+                + identifier(runtime.user),
+            )
+    for obj, principal, granted in manifest_objects(records):
+        if obj.kind == "table" and granted:
+            require_current()
+            execute(
+                connection,
+                "GRANT SELECT,INSERT ON " + identifier(obj.name) + " TO " + identifier(principal),
+            )
+    grant_runtime_access(connection, runtime)

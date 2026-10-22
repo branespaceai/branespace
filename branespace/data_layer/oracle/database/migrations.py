@@ -6,7 +6,7 @@ operator reconciliation; it is never treated as a rolled-back statement.
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 
 from oracledb import DatabaseError
@@ -20,7 +20,11 @@ from branespace.data_layer.oracle.database.connection import (
     _STRUCTURED_CONTENT_TABLES,
 )
 from branespace.data_layer.oracle.database.statements import execute, rows
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageUnavailable,
+    storage_payload_digest,
+)
+from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
 
 _SOURCES = (
     "substrate/substrate",
@@ -200,12 +204,12 @@ def require_valid_objects(connection):
         raise CoreStorageUnavailable("Oracle schema contains an invalid native object.")
 
 
-def run_forward_migrations(connection, *, require_custody) -> int:
+def run_forward_migrations(connection, *, require_custody, migrations=None) -> int:
     """The native initialization/maintenance owner retains exclusion across commits."""
     require_custody()
     if connection.transaction_in_progress:
         raise CoreStorageUnavailable("Oracle DDL cannot run inside an application transaction.")
-    pending = require_migration_history(connection, complete=False)
+    pending = require_migration_history(connection, complete=False, migrations=migrations)
     for item in pending:
         require_custody()
         execute(
@@ -231,16 +235,20 @@ def run_forward_migrations(connection, *, require_custody) -> int:
         ):
             raise CoreStorageUnavailable("Oracle DDL receipt is unavailable.")
         connection.commit()
-    require_migration_history(connection, complete=True)
+    require_migration_history(connection, complete=True, migrations=migrations)
     require_readable_schema_after_ddl(connection, require_custody=require_custody)
     return len(pending)
 
 
-def require_readable_schema_after_ddl(connection, *, require_custody):
+def require_readable_schema_after_ddl(connection, *, require_custody, tables=None):
     """Settle fresh read snapshots after DDL, without replaying any mutation."""
+    from branespace.data_layer.oracle.database.catalog import identifier
     from branespace.data_layer.oracle.database.connection import _SUBSTRATE_TABLES
     from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 
+    table_names = tuple(
+        identifier(name) for name in sorted(_SUBSTRATE_TABLES if tables is None else tables)
+    )
     deadline = time.monotonic() + 5
     original_timeout = connection.call_timeout
     transactions = OracleUnitOfWork(connection, readonly=True)
@@ -249,7 +257,7 @@ def require_readable_schema_after_ddl(connection, *, require_custody):
             require_custody()
             try:
                 with transactions.read_snapshot():
-                    for table in sorted(_SUBSTRATE_TABLES):
+                    for table in table_names:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
                             raise CoreStorageUnavailable("Oracle schema read readiness timed out.")
@@ -314,3 +322,62 @@ def confirm_migration_repair(connection, version, checksum, verify, *, require_c
     ):
         raise CoreStorageUnavailable("Oracle repair receipt changed before publication.")
     connection.commit()
+
+
+@dataclass(frozen=True, slots=True)
+class OracleRecoverySource:
+    migration_digest: str
+    catalog_digest: str
+    tables: tuple[str, ...]
+    transformations: tuple[CoreStorageMigration, ...]
+
+    @property
+    def catalog_profile(self):
+        return dict(
+            schema_version=1,
+            oracle_major=23,
+            migration_digest=self.migration_digest,
+            catalog_digest=self.catalog_digest,
+            tables=list(self.tables),
+        )
+
+
+# Exact release-owned declarations; a prefix alone never authorizes recovery.
+APPROVED_RECOVERY_SOURCES: tuple[OracleRecoverySource, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class OracleRecoveryCatalog:
+    declaration: OracleRecoverySource
+    source: tuple[OracleMigration, ...]
+    target: tuple[OracleMigration, ...]
+
+    @property
+    def source_digest(self):
+        return manifest_digest(self.source)
+
+    @property
+    def target_digest(self):
+        return manifest_digest(self.target)
+
+    @property
+    def transformation_digest(self):
+        return storage_payload_digest([asdict(item) for item in self.declaration.transformations])
+
+
+def forward_recovery_catalog(source_digest):
+    sources = [item for item in APPROVED_RECOVERY_SOURCES if item.migration_digest == source_digest]
+    if len(sources) != 1 or not sources[0].transformations:
+        raise CoreStorageUnavailable("Oracle backup has no declared forward schema recovery route.")
+    source, target = sources[0], load_migrations()
+    count = len(target) - len(source.transformations)
+    if (
+        count < 1
+        or manifest_digest(target[:count]) != source_digest
+        or tuple(
+            CoreStorageMigration(item.version, item.name, item.checksum) for item in target[count:]
+        )
+        != source.transformations
+    ):
+        raise CoreStorageUnavailable("Oracle recovery declarations differ from trusted migrations.")
+    return OracleRecoveryCatalog(source, target[:count], target)

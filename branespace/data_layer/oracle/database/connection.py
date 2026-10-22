@@ -222,6 +222,7 @@ class OracleDestination:
     local_tcp: bool = False
     sid: str = ""
     backup_directory: str = ""
+    proxy_user: str = ""
 
     def __post_init__(self) -> None:
         if (
@@ -233,9 +234,13 @@ class OracleDestination:
         for value in (self.host, self.service_name or self.sid):
             if type(value) is not str or not value or value != value.strip() or "\x00" in value:
                 raise ValueError("Oracle destination is invalid.")
-        for value in (self.user, self.namespace):
+        for value in (self.user, self.namespace, *((self.proxy_user,) if self.proxy_user else ())):
             if type(value) is not str or not _NAME.fullmatch(value) or value in ("SYS", "SYSTEM"):
                 raise ValueError("A dedicated Oracle user and namespace are required.")
+        if type(self.proxy_user) is not str or (
+            self.proxy_user and (self.user != self.namespace or self.proxy_user == self.user)
+        ):
+            raise ValueError("Oracle recovery proxy must use a separate exact schema.")
         if type(self.backup_directory) is not str or (
             self.backup_directory and not _NAME.fullmatch(self.backup_directory)
         ):
@@ -479,7 +484,9 @@ def open_connection(
             port=destination.port,
             service_name=destination.service_name or None,
             sid=destination.sid or None,
-            user=destination.user,
+            user=(destination.proxy_user + "[" + destination.user + "]")
+            if destination.proxy_user
+            else destination.user,
             password=password,
             protocol="tcp" if destination.local_tcp else "tcps",
             ssl_context=context,
@@ -491,6 +498,12 @@ def open_connection(
             oracledb.connect(**parameters) if read_pool is None else read_pool.acquire(parameters)
         )
         connection.call_timeout = 5000
+        if destination.proxy_user and row(
+            connection,
+            "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
+            "SYS_CONTEXT('USERENV','PROXY_USER') AS proxy FROM dual",
+        ) != {"principal": destination.user, "proxy": destination.proxy_user}:
+            raise ConversationStorageError("Oracle recovery proxy identity differs.")
         connection.autocommit = False
         # No driver-global defaults, current-schema discovery or string DSNs.
         # Reset and verify these settings for every acquired native lease.

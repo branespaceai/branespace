@@ -141,7 +141,7 @@ def inspect_definition(
     _require(
         foreign["constraint_type"] == "R"
         and foreign["referenced_table"] == referenced_table
-        and foreign["referenced_owner"] == connection.username.upper()
+        and foreign["referenced_owner"] == row(connection, "SELECT USER AS name FROM dual")["name"]
         and foreign["delete_rule"] == "CASCADE"
     )
     for name in (table + "_P", table + "_F", foreign["referenced_constraint"]):

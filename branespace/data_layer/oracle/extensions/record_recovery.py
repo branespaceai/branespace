@@ -296,8 +296,9 @@ def type_key(layout):
 
 
 class SchemaCatalog:
-    def __init__(self, connection, transactions):
+    def __init__(self, connection, transactions, captured_grants=None):
         self.connection, self.transactions = connection, transactions
+        self.captured_grants = captured_grants
         self.events = OracleEventStore(connection, transactions)
         self.event_ids = set()
 
@@ -468,6 +469,9 @@ class SchemaCatalog:
                 if obj.kind == "table":
                     grant = self.step(layout, objects, ordinal, "grant", current)
                     granted = inspect_grants(self.connection, obj.name, runtime_user)
+                    if self.captured_grants is not None:
+                        require(not granted)
+                        granted = self.captured_grants.get((runtime_user, obj.name), False)
                     require(
                         (not granted)
                         if grant is None
@@ -510,13 +514,23 @@ class SchemaCatalog:
             return RecordSchemaReceipt(request.digest, current["completion_event_id"])
 
 
-def read_record_objects(connection, *, transactions=None):
+def read_record_objects(connection, *, transactions=None, captured_grants=None):
     """Authenticate current/partial native state without installed plugin files."""
     if transactions is None:
         transactions = OracleUnitOfWork(connection, readonly=True)
         with transactions.read_snapshot():
-            return read_record_objects(connection, transactions=transactions)
-    journal = SchemaCatalog(connection, transactions)
+            return read_record_objects(
+                connection, transactions=transactions, captured_grants=captured_grants
+            )
+    grants = (
+        None
+        if captured_grants is None
+        else {
+            (principal, obj.name): granted
+            for obj, principal, granted in manifest_objects(captured_grants)
+        }
+    )
+    journal = SchemaCatalog(connection, transactions, grants)
     transactions.require_readable(connection)
     preps = rows(
         connection, "SELECT * FROM plugin_record_schema_preparations ORDER BY request_digest"
@@ -559,6 +573,7 @@ def read_record_objects(connection, *, transactions=None):
             for value in rows(connection, "SELECT id FROM events WHERE source=:1", (EVENT_SOURCE,))
         }
     )
+    require(captured_grants is None or result == captured_grants)
     return validate_manifest(result)
 
 
