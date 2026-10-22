@@ -147,18 +147,29 @@ static int exchange(struct brane_owner_update *session, const char *request, siz
         (unsigned char)(length >> 8), (unsigned char)length};
     if (!transfer(session->socket, prefix, 4, 1, deadline) ||
         !transfer(session->socket, (void *)request, length, 1, deadline)) return 0;
-    char response[96], expected[96], pulse[96];
-    int size = snprintf(expected, sizeof(expected), "%s\n%s\n", expected_state, session->digest);
+    char response[96], expected[96], pulse[96], stopped[96];
+    int rejoining = !strcmp(expected_state, "rejoined");
+    int size = snprintf(expected, sizeof(expected), "%s\n%s\n",
+        rejoining ? "backed_up" : expected_state, session->digest);
+    int stopped_size = snprintf(stopped, sizeof(stopped), "stopped\n%s\n", session->digest);
     int pulse_size = snprintf(pulse, sizeof(pulse), "backing_up\n%s\n", session->digest);
     if (size <= 0 || (size_t)size >= sizeof(expected) || pulse_size <= 0 ||
-        (size_t)pulse_size >= sizeof(pulse)) return 0;
+        (size_t)pulse_size >= sizeof(pulse) || stopped_size <= 0 ||
+        (size_t)stopped_size >= sizeof(stopped)) return 0;
     for (;;) {
         if (!transfer(session->socket, prefix, 4, 0, deadline)) return 0;
         size_t received = ((size_t)prefix[0] << 24) | ((size_t)prefix[1] << 16) |
             ((size_t)prefix[2] << 8) | prefix[3];
         if (!received || received > sizeof(response) ||
             !transfer(session->socket, response, received, 0, deadline)) return 0;
-        if (received == (size_t)size && !memcmp(response, expected, received)) return 1;
+        if (received == (size_t)size && !memcmp(response, expected, received)) {
+            if (rejoining) session->phase = BRANE_OWNER_BACKED_UP;
+            return 1;
+        }
+        if (rejoining && received == (size_t)stopped_size && !memcmp(response, stopped, received)) {
+            session->phase = BRANE_OWNER_STOPPED;
+            return 1;
+        }
         // Only this exact backup may extend its idle wait. Never resend a command.
         if (strcmp(expected_state, "backed_up") || received != (size_t)pulse_size ||
             memcmp(response, pulse, received) ||
@@ -251,15 +262,16 @@ static int owner_start(const struct brane_package_update *update,
         (size_t)installed_length >= sizeof(installed)) return 0;
     /* The installer runs outside both trees; these are inert-byte leases, not
      * a claim that its own mapped executable is the installed application. */
-    int repair = guard != NULL;
+    int repair = guard != NULL, replaced = 0;
     if (!repair) session->installed_lease = branespace_candidate_application_lease(installed, update->application);
     session->candidate_lease = branespace_candidate_application_lease(executable, update->candidate);
     int success = 0, pair[2] = {-1, -1};
     char *request = NULL;
     if ((!repair && session->installed_lease < 0) || session->candidate_lease < 0 ||
         (repair && !branespace_application_update_guard_current(update->application, intent, strlen(intent), guard)) ||
-        !branespace_linux_fingerprint(update->application, digest) ||
-        strcmp(digest, repair ? update->candidate_sha256 : update->previous_sha256) ||
+        !branespace_linux_fingerprint(update->application, digest)) goto done;
+    replaced = repair && !strcmp(digest, update->candidate_sha256);
+    if ((!replaced && strcmp(digest, update->previous_sha256)) ||
         !branespace_linux_fingerprint(update->candidate, digest) || strcmp(digest, update->candidate_sha256)) goto done;
     request = calloc(REQUEST_LIMIT, 1);
     if (!request) goto done;
@@ -286,11 +298,11 @@ static int owner_start(const struct brane_package_update *update,
     close(pair[1]); pair[1] = -1;
     session->socket = pair[0]; pair[0] = -1;
     if (fcntl(session->socket, F_SETFL, O_NONBLOCK) ||
-        !exchange(session, request, size, repair ? "stopped" : "inspected", timeout_ms) ||
+        !exchange(session, request, size, repair ? "rejoined" : "inspected", timeout_ms) ||
         !branespace_consumer_registry_current(inventory) ||
         (repair && !branespace_application_update_guard_current(update->application, intent, strlen(intent), guard)) ||
         !branespace_linux_fingerprint(update->candidate, digest) || strcmp(digest, update->candidate_sha256)) goto done;
-    session->phase = repair ? BRANE_OWNER_BACKED_UP : BRANE_OWNER_INSPECTED;
+    if (!repair) session->phase = BRANE_OWNER_INSPECTED;
     success = 1;
 done:
     free(request);

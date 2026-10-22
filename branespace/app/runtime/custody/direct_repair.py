@@ -48,7 +48,7 @@ from branespace.bootstrap.storage.runtime import (
 from . import direct_update as update
 from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard
 from .handoff import InstanceUpdateObservation
-from .personal_backup import verify_update_backups
+from .personal_backup import inspect_update_backup, recover_update_backups
 from .receiver import (
     receive_native_update_custody,
     recover_native_update_custody,
@@ -239,8 +239,9 @@ def _plans(
                     raise DesktopServiceError("update_storage_recovery_required")
                 if scope.intent.migration_digest != entry["migration_digest"]:
                     raise DesktopServiceError("storage_selection_changed")
+            backup = None
             if backup_attempt is not None:
-                update.update_backup_arguments(
+                backup = inspect_update_backup(
                     backup_attempt,
                     plan,
                     scope=scope,
@@ -248,8 +249,11 @@ def _plans(
                     if prior == admitted
                     else CoreStorageMaintenance(prior, admitted, entry["migration_digest"]),
                 )
+                if exchanged and backup["backup_required"] and backup["manifest_digest"] is None:
+                    raise DesktopServiceError("update_storage_recovery_required")
             current.append(
                 {
+                    "backup": backup,
                     "selection": selected.payload(),
                     "storage": hashlib.sha256(binding.to_bytes()).hexdigest(),
                     "publication": None
@@ -460,7 +464,7 @@ def finish_pending(snapshot, pending):
                     scope.storage.require_compatible_forward()
                     if scope.intent.migration_digest != pending.migrations[index]:
                         raise DesktopServiceError("update_storage_recovery_required")
-                    update.update_backup_arguments(pending.attempt, plan, scope=scope)
+                    inspect_update_backup(pending.attempt, plan, scope=scope)
                     scopes[index] = scope
             with NativeApplicationGuard(
                 pending.attempt / "BranespacePackageGuard",
@@ -470,7 +474,9 @@ def finish_pending(snapshot, pending):
                 if not pending.exchanged:
                     if guard.state == "completed":
                         raise DesktopServiceError("application_guard_unconfirmed")
-                    verify_update_backups(pending.attempt, inspected.plans, scopes, storage)
+                    recover_update_backups(
+                        pending.attempt, snapshot.consumers, inspected.plans, scopes, storage
+                    )
                     phase = "replacing"
                     update._phase(pending.attempt, phase)
                     bundles.swap(inspected.intent.application, pending.attempt / "Retained.app")
@@ -573,7 +579,15 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
         not in (
             {"selected", "completing", "restarting", "repairing", "completed"}
             if completed
-            else {"backed_up", "admitting_storage", "registering", "selected"}
+            else {
+                "stopping",
+                "stopped",
+                "backing_up",
+                "backed_up",
+                "admitting_storage",
+                "registering",
+                "selected",
+            }
         )
         or not isinstance(value["private_registrations_sha256"], str)
         or re.fullmatch(r"[0-9a-f]{64}", value["private_registrations_sha256"]) is None
@@ -593,6 +607,11 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
         raise DesktopServiceError("invalid_application_update") from None
     resources = spec.compatibility_record_path.parent.parent
     target = resources if anchor.platform == "linux" else resources.parent.parent
+    installed = bundles.shared_fingerprint(intent.application)
+    exchanged = installed == intent.candidate_sha256 and (
+        intent.previous_sha256 != intent.candidate_sha256
+        or state["phase"] not in {"stopping", "stopped", "backing_up"}
+    )
     if (
         raw != intent.payload()
         or not intent.package_owned
@@ -601,7 +620,7 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
         or target.lstat().st_uid != 0
         or update.application.app_spec(resources, anchor.home) != spec
         or bundles.shared_fingerprint(target) != intent.candidate_sha256
-        or bundles.shared_fingerprint(intent.application) != intent.candidate_sha256
+        or (not exchanged and (completed or installed != intent.previous_sha256))
     ):
         raise DesktopServiceError("replacement_changed")
     update.verify_web_shell_release(
@@ -629,7 +648,7 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
             value["registrations"],
             intent,
             completed_application=completed,
-            exchanged=True,
+            exchanged=exchanged,
             private_registrations_sha256=value["private_registrations_sha256"],
             backup_attempt=attempt,
         )
@@ -654,7 +673,7 @@ def _package_recovery(anchor, spec, *, native_intent=None, package_records=None)
         pending = _Repair(
             update._Inspection(intent, plans, scopes, target),
             attempt,
-            True,
+            exchanged,
             digest,
             bindings,
             native,
@@ -679,7 +698,7 @@ class _PackageOwnerRepair(update._PackageOwnerUpdate):
         self.pending, self.attempt = pending, pending.attempt
         self.helper = self.attempt / "BranespacePackageGuard"
         self._owner = os.getpid(), threading.get_ident()
-        self._active, self.state = True, "backed_up"
+        self._active, self.state = True, "backed_up" if pending.exchanged else "stopped"
         self._custody = ExitStack()
         self._storage, self._runtimes, self._received, self._runner_gates = {}, {}, {}, {}
         self._observations, self._group = {}, None
@@ -714,10 +733,25 @@ class _PackageOwnerRepair(update._PackageOwnerUpdate):
                     self._storage[home] = self._custody.enter_context(
                         personal_storage_maintenance(home, require_existing=True)
                     )
-            self._unchanged(replaced=True)
+            self._unchanged(replaced=pending.exchanged)
         except BaseException:
             self.close()
             raise
+
+    def backup(self):
+        self._require("stopped")
+        self._unchanged()
+        self._phase("backing_up")
+        recover_update_backups(
+            self.attempt,
+            self.snapshot.consumers,
+            self.inspected.plans,
+            self.inspected.scopes,
+            self._storage,
+        )
+        self._unchanged()
+        self._phase("backed_up")
+        return "backed_up"
 
     def publish(self):
         self._require("backed_up")

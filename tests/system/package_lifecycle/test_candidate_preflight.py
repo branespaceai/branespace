@@ -229,39 +229,48 @@ def _candidate_fixture(bundle, operation):
             from .test_package_repair import repair_fixture
 
             return repair_fixture(resources, home, operation)
+        if operation in {"--package-owner-update", "--package-owner-repair"} and mode in {
+            "slow-backup",
+            "foreign-backup-pulse",
+        }:
+            from functools import partial
+
+            from branespace.app.runtime.custody.direct_repair import _PackageOwnerRepair
+            from branespace.app.runtime.custody.personal_backup import backup_liveness
+
+            participant_type = (
+                _PackageOwnerRepair
+                if operation == "--package-owner-repair"
+                else direct_update._PackageOwnerUpdate
+            )
+            original_backup, original_reply = (
+                participant_type.backup,
+                direct_update._owner_reply,
+            )
+
+            def delayed(participant):
+                time.sleep(0.35)
+                return original_backup(participant)
+
+            def reply(stream, state, digest):
+                if mode == "foreign-backup-pulse" and state == "backing_up":
+                    digest = b"0" * 64
+                return original_reply(stream, state, digest)
+
+            with (
+                patch.object(participant_type, "backup", delayed),
+                patch.object(
+                    direct_update, "backup_liveness", partial(backup_liveness, interval=0.02)
+                ),
+                patch.object(direct_update, "_owner_reply", reply),
+            ):
+                return direct_update._package_owner_update_main()
         if operation == "--package-owner-repair":
             from .test_transaction_repair import storage_fault
 
             with storage_fault(home, operation, mode):
                 return direct_update._package_owner_update_main()
         if operation == "--package-owner-update":
-            if mode in {"slow-backup", "foreign-backup-pulse"}:
-                from functools import partial
-
-                from branespace.app.runtime.custody.personal_backup import backup_liveness
-
-                original_backup, original_reply = (
-                    direct_update._PackageOwnerUpdate.backup,
-                    direct_update._owner_reply,
-                )
-
-                def delayed(participant):
-                    time.sleep(0.35)
-                    return original_backup(participant)
-
-                def reply(stream, state, digest):
-                    if mode == "foreign-backup-pulse" and state == "backing_up":
-                        digest = b"0" * 64
-                    return original_reply(stream, state, digest)
-
-                with (
-                    patch.object(direct_update._PackageOwnerUpdate, "backup", delayed),
-                    patch.object(
-                        direct_update, "backup_liveness", partial(backup_liveness, interval=0.02)
-                    ),
-                    patch.object(direct_update, "_owner_reply", reply),
-                ):
-                    return direct_update._package_owner_update_main()
             if mode == "storage-publication-error":
                 from .test_transaction_repair import storage_fault
 

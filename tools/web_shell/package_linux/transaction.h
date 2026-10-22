@@ -19,7 +19,7 @@ enum brane_package_phase {
  * Interrupted journals/holds are retained; start never replays an old attempt. */
 struct brane_package_transaction {
     pid_t process;
-    int phase, journal, installed_lease, candidate_lease, guard[4];
+    int phase, journal, installed_lease, candidate_lease, guard[4], backup_pending;
     int (*backup_liveness)(void);
     struct brane_consumer_snapshot inventory;
     struct brane_owner_update *participants;
@@ -31,13 +31,15 @@ struct brane_package_transaction {
 
 int branespace_package_transaction_start(const struct brane_package_update *update,
     struct brane_package_transaction *transaction, int timeout_ms);
-/* Explicit recovery at the same update identity, after the owning manager
- * verifies replacement. Rejoins only the exact retained journal, original
- * public inventory and candidate bytes under the existing pending hold. */
+/* Explicit recovery at the same update identity with verified old or new files.
+ * Rejoins only the exact retained journal, original public inventory and candidate
+ * under the existing pending hold. Old files require backup reconciliation first. */
 int branespace_package_transaction_resume(const struct brane_package_update *update,
     struct brane_package_transaction *transaction, int timeout_ms);
 /* Retain the exact existing hold while the manager restores interrupted files.
- * Private owners join only on publish, after the installed candidate verifies. */
+ * With intact old files, reconcile all private backups before returning custody.
+ * A partial replacement requires an already-held backup boundary; its private
+ * owners join on publish after the installed candidate verifies. */
 int branespace_package_transaction_restore(const struct brane_package_update *update,
     struct brane_package_transaction *transaction, int timeout_ms);
 /* Prepare all accounts before stop; capture required backups before HELD.

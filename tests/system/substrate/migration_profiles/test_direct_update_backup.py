@@ -15,9 +15,10 @@ from unittest.mock import patch
 
 from branespace.app.runtime.custody import direct_update, personal_backup, storage
 from branespace.app.runtime.desktop import bundles
-from branespace.app.runtime.desktop.files import DesktopServiceError, read_json
+from branespace.app.runtime.desktop.files import read_json
 from branespace.app.runtime.desktop.selection import load
 from branespace.app.runtime.storage import maintenance
+from branespace.bootstrap.storage.history import HistoryAnchorLease
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -38,7 +39,7 @@ def exercise(home, binary, mode):
         original = bundles.fingerprint(fixture.app)
         before = capture_settled_binding(home)
         reviewed = fixture.inspect()["expected_update"]
-        if mode == "capture_ack_lost":
+        if mode in {"capture_ack_lost", "before_capture", "unretained_backup", "incomplete_backup"}:
             write = personal_backup.write_bytes
 
             def lose_receipt(path, raw, **kwargs):
@@ -46,8 +47,17 @@ def exercise(home, binary, mode):
                     raise OSError("Disposable backup acknowledgement loss")
                 return write(path, raw, **kwargs)
 
+            def interrupt(*args, **kwargs):
+                raise OSError("Disposable interrupted backup")
+
+            owner, name, fault = {
+                "capture_ack_lost": (personal_backup, "write_bytes", lose_receipt),
+                "before_capture": (direct_update, "capture_update_backups", interrupt),
+                "unretained_backup": (HistoryAnchorLease, "retain_backup", interrupt),
+                "incomplete_backup": (personal_backup.personal, "publish_manifest", interrupt),
+            }[mode]
             with (
-                patch.object(personal_backup, "write_bytes", side_effect=lose_receipt),
+                patch.object(owner, name, side_effect=fault),
                 fixture.assertRaises(direct_update.DirectUpdateIncomplete) as failure,
             ):
                 fixture.apply(reviewed)
@@ -56,19 +66,34 @@ def exercise(home, binary, mode):
             fixture.assertEqual(capture_settled_binding(home), before)
             attempt = next(fixture.app.parent.glob(".branespace-app-updates/normal-*"))
             archive = attempt / ("backup-" + fixture.selected.installation_id)
-            fixture.assertTrue((archive / "manifest.json").is_file())
+            fixture.assertEqual(archive.exists(), mode != "before_capture")
             fixture.assertIsNone(read_json(archive.with_suffix(".json"))["manifest_digest"])
-            with (
-                patch.object(storage, "capture_selected_core_update_backup") as capture,
-                fixture.assertRaisesRegex(DesktopServiceError, "update_storage_recovery_required"),
-            ):
-                fixture.inspect()
-            capture.assert_not_called()
-            fixture.assertTrue(
-                (fixture.app.parent / f".{fixture.app.name}.branespace-update-pending").is_file()
-            )
-            return
-        if mode in {
+            repair = fixture.inspect()
+            fixture.assertEqual(repair["state"], "update_repair_ready")
+            if mode in {"unretained_backup", "incomplete_backup"}:
+                with (
+                    patch.object(storage, "capture_selected_core_update_backup") as capture,
+                    fixture.assertRaises(direct_update.DirectUpdateIncomplete) as failure,
+                ):
+                    fixture.apply(repair["expected_update"])
+                fixture.assertIsInstance(failure.exception.__cause__, CoreStorageUnavailable)
+                capture.assert_not_called()
+                fixture.assertEqual(bundles.fingerprint(fixture.app), original)
+                fixture.assertEqual(capture_settled_binding(home), before)
+                fixture.assertTrue(
+                    (
+                        fixture.app.parent / f".{fixture.app.name}.branespace-update-pending"
+                    ).is_file()
+                )
+                return
+            with patch.object(
+                storage,
+                "capture_selected_core_update_backup",
+                wraps=storage.capture_selected_core_update_backup,
+            ) as capture:
+                result = fixture.apply(repair["expected_update"])
+            fixture.assertEqual(capture.call_count, int(mode == "before_capture"))
+        elif mode in {
             "before_exchange",
             "after_exchange",
             "corrupt_before_exchange",
@@ -189,7 +214,7 @@ class DirectUpdateBackupTests(unittest.TestCase):
     def test_repair_after_exchange_never_repeats_swap_or_backup(self):
         self.check("after_exchange")
 
-    def test_uncertain_backup_keeps_old_application_and_refuses_recapture(self):
+    def test_completed_backup_with_lost_acknowledgement_recovers_without_recapture(self):
         self.check("capture_ack_lost")
 
     def test_damaged_saved_backup_prevents_repair_from_replacing_files(self):
@@ -197,3 +222,12 @@ class DirectUpdateBackupTests(unittest.TestCase):
 
     def test_repair_publishes_committed_schema_admission_without_replay(self):
         self.check("after_admission")
+
+    def test_pre_capture_interruption_starts_the_original_backup_once(self):
+        self.check("before_capture")
+
+    def test_archive_without_independent_completion_cannot_be_admitted_or_recaptured(self):
+        self.check("unretained_backup")
+
+    def test_incomplete_backup_preserves_files_and_cannot_be_recaptured(self):
+        self.check("incomplete_backup")

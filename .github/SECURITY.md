@@ -533,9 +533,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   instance remains refused because private records cannot recreate its listeners.
   Repair before native file completion and lost running-holder recovery remain
   separate unfinished implementation work.
-  Current admission supports code-only compatible updates;
-  backup-dependent schema work remains closed at preflight. A successful admission
-  reply grants no registration change, restart or native completion. Only after
+  The ordinary participant now composes required selected-adapter backups before
+  file replacement and schema admission; code-only updates need no database archive.
+  Missing recovery prerequisites still fail at preflight. This implementation has
+  focused evidence, not a qualified Windows schema-changing lifecycle. A successful
+  admission reply grants no registration change, restart or native completion. Only after
   every account confirms admission may the coordinator request private release
   selection publication. The ordinary participant retains its exact reservation
   and private locks, records the attempted phase, then uses the existing private
@@ -940,6 +942,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   and completion. Its journal reuses the already-validated parent descriptor;
   Darwin journal writes request a device flush after atomic publication. Explicit
   repair can rejoin only that retained request and pending replacement hold.
+  With intact old files, repair reconciles every private backup before returning
+  file-replacement custody. A completed archive needs its independent retained
+  receipt and fresh verification; a missing archive directory proves capture never
+  began, while partial or unconfirmed outputs remain held. Equal-byte reinstalls
+  use each participant's actual stopped/backed-up state. No backup acknowledgement
+  grants restoration, database downgrade or uncertain-effect replay.
   Registration retirement uses the same native peer checks and prepares every
   owner before any retirement. After work settlement and retained runtime custody,
   launchd unloads the exact saved job before its definition is removed; systemd

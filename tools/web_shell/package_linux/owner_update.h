@@ -40,6 +40,7 @@ int branespace_package_update_intent(const struct brane_package_update *update,
 int branespace_owner_update_start(const struct brane_package_update *update,
     const struct brane_consumer_snapshot *inventory, uid_t uid,
     struct brane_owner_update *session, int timeout_ms);
+/* Rejoin reports the private stopped/backed-up stage, including equal-byte reinstall. */
 int branespace_owner_update_resume(const struct brane_package_update *update,
     const struct brane_consumer_snapshot *inventory, uid_t uid, const int guard[4],
     struct brane_owner_update *session, int timeout_ms);

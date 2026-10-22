@@ -22,16 +22,18 @@ from branespace.app.runtime.desktop.runner import UPDATE_REVIEW_PENDING, read_st
 from branespace.app.runtime.desktop.selection import load, paths_for
 from branespace.app.runtime.storage.backup_archive import (
     CoreBackupManifest,
+    read_retained_manifest,
     validate_archive_destination,
 )
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.backups import personal
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.bootstrap.storage.history import read_history_binding
-from branespace.bootstrap.storage.maintenance import CoreStorageMaintenance
+from branespace.bootstrap.storage.history import exclusive_history, read_history_binding
+from branespace.bootstrap.storage.maintenance import CoreStorageMaintenance, capture_settled_binding
 from branespace.bootstrap.storage.runtime import (
     personal_storage_maintenance,
     personal_storage_runtime,
+    require_storage_maintenance,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
@@ -279,8 +281,8 @@ def capture_update_backups(attempt, consumers, plans, scopes, storage):
         )
 
 
-def update_backup_arguments(attempt, plan, *, scope=None, publication=None):
-    """Read the exact recorded backup; never infer code-only work from changed DDL."""
+def inspect_update_backup(attempt, plan, *, scope=None, publication=None):
+    """Read the bound capture journal without claiming that backup completed."""
     if publication is not None and type(publication) is not CoreStorageMaintenance:
         raise DesktopServiceError("storage_selection_changed")
     expected = publication if scope is None else scope.intent
@@ -292,9 +294,14 @@ def update_backup_arguments(attempt, plan, *, scope=None, publication=None):
         and value["source_migration_digest"] != scope.storage.applied_migration_digest
     ):
         raise DesktopServiceError("update_storage_recovery_required")
-    arguments = (
-        {} if expected is None else {"source_migration_digest": value["source_migration_digest"]}
-    )
+    return value
+
+
+def update_backup_arguments(attempt, plan, *, scope=None, publication=None):
+    """Read the exact recorded backup; never infer code-only work from changed DDL."""
+    value = inspect_update_backup(attempt, plan, scope=scope, publication=publication)
+    source = value["source_migration_digest"]
+    arguments = {} if source is None else {"source_migration_digest": source}
     if not value["backup_required"]:
         return arguments
     if value["manifest_digest"] is None:
@@ -305,6 +312,61 @@ def update_backup_arguments(attempt, plan, *, scope=None, publication=None):
         "backup_directory": destination,
         "backup_manifest_digest": value["manifest_digest"],
     }
+
+
+def recover_update_backups(attempt, consumers, plans, scopes, storage):
+    """Explicit pre-replacement recovery: prove completion or start an untouched capture.
+
+    A capture creates and flushes its unique destination before invoking native
+    backup. Existing partial outputs cannot be retried or overwritten. A lost
+    updater acknowledgement can be recovered only from independently retained
+    provenance and fresh verification of the original archive.
+    """
+    from .storage import (
+        inspect_selected_core_update_under_maintenance,
+        verify_selected_core_update_backup,
+    )
+
+    for consumer, plan, scope in zip(consumers, plans, scopes, strict=True):
+        home = plan.before.spec.app_home
+        require_storage_maintenance(storage[home], home)
+        if consumer.paths.home != home or capture_settled_binding(home) != plan.storage_before:
+            raise DesktopServiceError("storage_selection_changed")
+        if scope is None and plan.storage_before != plan.storage_after:
+            scope = inspect_selected_core_update_under_maintenance(
+                home, before=plan.storage_before, after=plan.storage_after, custody=storage[home]
+            )
+            scope.storage.require_compatible_forward()
+        value = inspect_update_backup(attempt, plan, scope=scope)
+        if not value["backup_required"]:
+            continue
+        if value["manifest_digest"] is not None:
+            verify_update_backups(attempt, (plan,), (scope,), storage)
+            continue
+        path, destination = _update_backup_paths(attempt, plan)
+        try:
+            destination.lstat()
+        except FileNotFoundError:
+            capture_update_backups(attempt, (consumer,), (plan,), (scope,), storage)
+            continue
+        binding = read_history_binding(home, plan.storage_before.identity)
+        if binding is None:
+            raise DesktopServiceError("update_storage_recovery_required")
+        with exclusive_history(home, custody=storage[home], binding=binding) as anchor:
+            manifest = read_retained_manifest(destination, anchor)
+        digest = manifest.receipt().manifest_digest
+        manifest = verify_selected_core_update_backup(
+            home,
+            custody=storage[home],
+            expected=scope.intent,
+            directory=destination,
+            manifest_digest=digest,
+        )
+        if manifest.fingerprint.migration_digest != value["source_migration_digest"]:
+            raise DesktopServiceError("update_storage_recovery_required")
+        if inspect_update_backup(attempt, plan, scope=scope) != value:
+            raise DesktopServiceError("storage_selection_changed")
+        write_bytes(path, json_bytes({**value, "manifest_digest": digest}), replace=True)
 
 
 def verify_update_backups(attempt, plans, scopes, storage):

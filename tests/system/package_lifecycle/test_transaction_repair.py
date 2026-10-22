@@ -225,6 +225,55 @@ class HeldPackageStorageRepairTests(transaction.PackageTransactionFixture):
 
 
 class PackageBackupBoundaryTests(transaction.PackageTransactionFixture):
+    resume = HeldPackageRepairTests.resume
+
+    def test_same_payload_reinstall_recovers_each_owners_original_backup_stage(self):
+        from .test_candidate_preflight import _resources
+
+        (self.application / "version").write_bytes((self.candidate / "version").read_bytes())
+        (_resources(self.application) / "fixture-mode").write_text("second-backup-error")
+        self.recover_original_backup_stage()
+        self.assertEqual(self.intent.previous_sha256, self.intent.candidate_sha256)
+
+    def test_repair_finishes_each_owners_backup_before_replacing_old_files(self):
+        self.recover_original_backup_stage()
+
+    def recover_original_backup_stage(self):
+        process = self.ready(mode="second-backup-error")
+        self.assertEqual(self.phase(process, "stop"), "0 -1")
+        self.end(process, successful=False)
+        request = (self.journal / "request").read_bytes()
+        process = self.resume(action="--branespace-package-restore")
+        self.assertEqual(self.line(process), "1 7")
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":backed_up", uid=uid)
+        self.assertEqual(self.phase(process, "hold"), "1 7")
+        self.application.rename(self.root / "previous")
+        shutil.copytree(self.candidate, self.application)
+        self.assertEqual(self.phase(process, "publish"), "1 4")
+        self.assertEqual(self.phase(process, "finish"), "1 5")
+        self.end(process)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.journal / "request").read_bytes(), request)
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":completed", uid=uid)
+
+    def test_unfinished_backup_cannot_authorize_restoring_partial_application_files(self):
+        process = self.ready(mode="second-backup-error")
+        self.assertEqual(self.phase(process, "stop"), "0 -1")
+        self.end(process, successful=False)
+        self.application.rename(self.root / "previous")
+        before = self.observed()
+        state = (self.journal / "state").read_bytes()
+        process = self.resume(action="--branespace-package-restore")
+        self.assertEqual(self.line(process), "0 -1")
+        stdout, stderr = process.communicate(timeout=5)
+        self.assertEqual((process.returncode, stdout, stderr), (75, b"", b""))
+        self.assertEqual(self.observed(), before)
+        self.assertEqual((self.journal / "state").read_bytes(), state)
+        self.assertFalse(self.application.exists())
+        self.assertTrue(self.pending.exists())
+
     def test_failed_backup_retains_hold_before_shared_files_are_replaced(self):
         process = self.ready(mode="second-backup-error")
         self.assertEqual(self.phase(process, "stop"), "0 -1")
@@ -237,6 +286,51 @@ class PackageBackupBoundaryTests(transaction.PackageTransactionFixture):
         self.end(process, successful=False)
         self.probe("verify:" + self.intent.update_id + ":backed_up", uid=10001)
         self.probe("verify:" + self.intent.update_id + ":stopped", uid=65534)
+
+    def test_native_manager_consumes_repair_backup_liveness_before_exposing_file_hold(self):
+        from uuid import uuid4
+
+        from .fixtures import compile_manager_client
+
+        executable = compile_manager_client(self.root)
+        update_id = str(uuid4())
+        candidates = self.root / "candidates"
+        retained = candidates / update_id
+        retained.mkdir(parents=True)
+        self.candidate.rename(retained / "application")
+        self.candidate = retained / "application"
+        self.intent_for(mode="slow-backup", update_id=update_id)
+        for operation in ("prepare", "restore"):
+            process = subprocess.Popen(
+                [
+                    str(executable),
+                    operation,
+                    str(self.application),
+                    str(self.candidate if operation == "prepare" else candidates),
+                    self.intent.owner,
+                    self.intent.update_id,
+                    self.intent.candidate_sha256,
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
+            )
+            self.addCleanup(self.close, process)
+            self.assertEqual(self.line(process), "held")
+            if operation == "prepare":
+                stdout, stderr = process.communicate(input=b"interrupt\n", timeout=10)
+                self.assertEqual((process.returncode, stdout, stderr), (75, b"", b""))
+            else:
+                self.assertEqual(self.phase(process, "hold"), "held")
+                self.application.rename(self.root / "previous")
+                shutil.copytree(self.candidate, self.application)
+                self.assertEqual(self.phase(process, "complete"), "completed")
+                stdout, stderr = process.communicate(timeout=10)
+                self.assertEqual((process.returncode, stdout, stderr), (0, b"", b""))
+        self.assertFalse(self.pending.exists())
+        for uid in (10001, 65534):
+            self.probe("verify:" + self.intent.update_id + ":completed", uid=uid)
 
     def test_native_manager_consumes_backup_liveness_then_completes_once(self):
         from .fixtures import compile_manager_client

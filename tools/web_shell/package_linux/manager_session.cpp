@@ -317,7 +317,7 @@ void ManagerSession::begin(
     int flags = fcntl(channel, F_GETFL);
     require(flags >= 0 && !fcntl(channel, F_SETFL, flags | O_NONBLOCK), "Branespace update channel could not be retained");
     restoring = pending != nullptr;
-    if (pending) reply("1 7");
+    if (pending) reply("1 7", true);
     else { reply("1 1"); step("prepare", "1 2"); step("stop", "1 3"); }
     held = true;
 }

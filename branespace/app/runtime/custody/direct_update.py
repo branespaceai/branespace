@@ -647,7 +647,7 @@ def _owner_update_session(stream, candidate, *, repair=False):
         with factory(
             anchor, application.app_spec(_resources(candidate), anchor.home), intent, records
         ) as participant:
-            _owner_reply(stream, "stopped" if repair else "inspected", digest)
+            _owner_reply(stream, participant.state if repair else "inspected", digest)
             while True:
                 command, separator, binding = _owner_frame(
                     stream, 96, retained=participant.state in {"stopped", "backed_up"}

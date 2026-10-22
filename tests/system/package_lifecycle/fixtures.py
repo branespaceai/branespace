@@ -28,7 +28,12 @@ int main(int argc, char **argv) {
             std::cout << (pending ? "pending" : "absent") << std::endl;
             return 0;
         }
-        auto session = ManagerSession::prepare(argv[2], argv[3], argv[4], argv[5], argv[6]);
+        std::unique_ptr<ManagerSession> session;
+        if (std::string(argv[1]) == "restore") {
+            auto pending = ManagerSession::pending(argv[2], argv[3], argv[4]);
+            if (!pending) throw std::runtime_error("missing fixture intent");
+            session = ManagerSession::restore(argv[2], *pending, argv[4]);
+        } else session = ManagerSession::prepare(argv[2], argv[3], argv[4], argv[5], argv[6]);
         std::cout << "held" << std::endl;
         std::string operation;
         while (std::getline(std::cin, operation)) {

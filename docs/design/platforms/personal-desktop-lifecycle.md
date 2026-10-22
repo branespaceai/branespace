@@ -24,7 +24,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct-update backup/repair checks pass | Native Windows schema-changing backup rehearsal; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass | Native Windows schema-changing backup rehearsal and interruption recovery; incomplete native-capture resolution; complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -54,9 +54,10 @@ creation or signing credential was performed or obtained by this work.
 The remaining completion checklist, in dependency order, is:
 
 1. Finish the native Windows schema-changing backup rehearsal and explicit
-   recovery for interruptions before owner/file settlement. POSIX packages,
-   Windows packages and direct updates now compose verified required backups;
-   direct repair after a completed capture reuses that exact recovery point.
+   recovery before owner/file settlement, plus resolution of incomplete native
+   captures. All installation-owner paths compose required backups. Direct and
+   POSIX package repair now recover a completed capture's lost acknowledgement
+   or begin a proven untouched capture before replacing files.
 2. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
    Windows desktop workflow with real Core, including removal and repair.
    The private Homebrew prototype is not an adopted upstream capability.
@@ -21379,3 +21380,84 @@ native Windows schema-changing rehearsal, integrated platform workflows and
 release qualification remain separate. Linux native execution, public signing,
 production delivery, main-checkout integration and dev-environment reset were
 not performed in this checkpoint.
+
+### Pre-replacement backup reconciliation — R&D, 2026-10-23
+
+Explicit repair now distinguishes an untouched capture from a completed capture
+whose updater acknowledgement was lost. The selected adapter creates and flushes
+its unique archive directory before native backup starts. If that directory was
+never created, the original update may begin capture once under renewed exclusive
+custody. If it exists, repair requires the independent recovery anchor's completed
+receipt and re-verifies the original database archive, configuration, physical
+files, source catalog and instance identity before recording the missing digest.
+A manifest alone is insufficient. Partial/unretained archives preserve the old
+application and update hold; they are neither overwritten nor captured again.
+
+The POSIX installation coordinator now rejoins the exact original private owners
+before granting replacement of intact old application files. Every account must
+finish or prove its original backup stage. A partially replaced application cannot
+use an unfinished backup phase as restoration authority. The native manager accepts
+only the bound backup liveness messages while waiting; these are not success proof.
+Private participants report their actual stopped/backed-up state, including a
+reinstall whose old and new application bytes are identical. After replacement,
+existing storage-admission and registration readback still prevent replay.
+
+The closest-interface reproduction used an offline Linux container and two ordinary
+UIDs. One owner's backup stage completed; the next failed before capture. Original
+repair refused the retained update, recorded at
+`/private/tmp/brane-package-backup-native-f1to6z4v/native.log`. The corrected scenario
+passed in 17.089 seconds. A separate equal-byte reinstall exposed the file-hash
+ambiguity; its retained failure is
+`/private/tmp/brane-package-backup-native-irgkfumi/native.log`, and the corrected
+case passed in 16.941 seconds. These are disposable R&D observations.
+
+The final native run passed **14 checks in 198.130 seconds** through
+`/private/tmp/brane-run-package-backup-recovery-final.py`, using the existing
+network-disabled Linux image, two disposable ordinary accounts, real native
+root-to-user coordination and real SQLite stores. The runner removed its container.
+Its retained log is `/private/tmp/brane-package-backup-native-xaeyfgyk/native.log`.
+The selected unittest inputs were:
+
+```text
+tests.system.package_lifecycle.test_transaction_repair.PackageBackupBoundaryTests
+tests.system.package_lifecycle.test_transaction_repair.HeldPackageRepairTests
+tests.system.package_lifecycle.test_transaction_repair.HeldPackageStorageRepairTests
+tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_backup_liveness_extends_only_its_exact_native_idle_deadline
+tests.system.package_lifecycle.test_candidate_preflight.PackageOwnerTransportTests.test_foreign_backup_pulse_cannot_extend_wait_or_authorize_replacement
+```
+
+These cover interrupted backup preparation, equal-byte reinstall, manager liveness,
+partial file refusal, unchanged original intent/inventory, private publication
+interruptions and canonical admission readback. The real schema-changing backup
+and lost-receipt behavior are exercised by the separate local tests below.
+
+Local verification used the shared project Python with `-B -m unittest -v`:
+
+```text
+tests.integration.substrate.restore.sqlite.test_personal_backup.SQLiteUpdateBackupAdmissionTests.test_package_repair_rechecks_native_custody_scope_and_recovers_lost_backup_ack
+tests.integration.substrate.restore.sqlite.test_personal_backup.SQLiteUpdateBackupAdmissionTests.test_package_participant_captures_before_admission_and_never_repeats_backup
+tests.system.substrate.migration_profiles.test_direct_update_backup.DirectUpdateBackupTests
+```
+
+Those **11 checks passed in 115.665 seconds**. They use real SQLite/native backup,
+independent receipts, retained application trees and the declared additive migration.
+Release authentication and native service registration use the documented disposable
+fixtures. The package participant's storage test substitutes only its registration
+and file observations; native root/UID separation is exercised independently below.
+After the final shared native changes, the direct lost-acknowledgement case passed
+again in 15.808 seconds, including compilation of the macOS C/C++ and Swift helper.
+
+The platform-resource session unit check and the full focused architecture modules
+`tests.architecture.application.test_backup_storage_boundary` and
+`tests.architecture.application.test_desktop_service_boundary` passed together:
+**one behavioral and 21 architecture checks**. Scoped Ruff, format and diff checks
+passed. `python -B tools/repository/architecture_guard.py --check` passed with
+7,387 source files, 1,363 Git-owned directories, 949 legacy packages and the same
+486 warning-threshold observations. Its output is retained at
+`/private/tmp/brane-backup-recovery-structure-20261023.log`; no limit changed.
+
+This checkpoint does not resolve an incomplete/unknown native capture by retrying
+it. That recovery route, Windows pre-replacement recovery and its schema-changing
+native rehearsal remain open. No privileged macOS package rehearsal, other-provider
+rerun, integrated lifecycle qualification, production delivery, dependent-repository
+repin, main-checkout integration or dev-environment reset was performed here.

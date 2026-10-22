@@ -697,6 +697,38 @@ with personal_storage_maintenance(home) as custody:
     assert capture_settled_binding(home) == after
 """)
 
+    def test_package_repair_rechecks_native_custody_scope_and_recovers_lost_backup_ack(self):
+        self.exercise("""
+import os, threading
+from branespace.app.runtime.custody.direct_repair import _PackageOwnerRepair
+write = personal_backup.write_bytes
+def lost(path, data, **kwargs):
+    if path == record_path and kwargs.get('replace'):
+        raise OSError('lost fixture receipt')
+    return write(path, data, **kwargs)
+with personal_storage_maintenance(home) as custody:
+    with patch.object(personal_backup, 'write_bytes', side_effect=lost):
+        try:
+            capture(custody)
+        except OSError:
+            pass
+        else:
+            raise AssertionError('Receipt was not interrupted')
+    participant = _PackageOwnerRepair.__new__(_PackageOwnerRepair)
+    participant._owner, participant._active = (os.getpid(), threading.get_ident()), True
+    participant.state, participant.attempt = 'stopped', attempt
+    participant.snapshot = SimpleNamespace(consumers=(consumer,), require_current=lambda: None)
+    # A running owner's initial inspection cannot open storage until native
+    # maintenance custody has been recovered; its scope is deliberately absent.
+    participant.inspected = SimpleNamespace(plans=(plan,), scopes=(None,))
+    participant._storage, participant._unchanged = {home: custody}, lambda **kw: None
+    with patch.object(storage, 'capture_selected_core_update_backup', side_effect=AssertionError('Recapture')):
+        assert participant.backup() == 'backed_up'
+    assert read_json(record_path)['manifest_digest']
+    assert capture_settled_binding(home) == before
+    refuse(participant.backup, 'Repeated repair backup command')
+""")
+
     def test_windows_participant_captures_before_schema_admission(self):
         self.exercise("""
 import os, threading
