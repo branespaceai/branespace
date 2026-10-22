@@ -1,6 +1,7 @@
 /* Authenticated native candidate custody, before any ordinary-user handoff. */
 #define _WIN32_WINNT 0x0A00
 #include "candidate.h"
+#include "consumer_registry.h"
 #include "extract.h"
 #include "application_files.h"
 #include <strsafe.h>
@@ -129,6 +130,49 @@ void bw_candidate_release(BwVerifiedCandidate *candidate) {
 
 int bw_candidate_selection_digests(BwVerifiedCandidate *c, char archive[65], char compatibility[65]) {
     return bw_candidate_current(c) && bw_payload_selection_digests(c->payload, archive, compatibility);
+}
+
+/* First installation needs no ordinary-account participant. Materialize inert
+ * files under a durable startup hold, with the empty shared inventory frozen.
+ * Candidate entrypoints are authenticated but never executed by this operation. */
+int bw_initial_install(BwVerifiedPayload *payload, const wchar_t *application,
+    const char *request_id, DWORD timeout_ms) {
+    char archive[65], compatibility[65], intent[192]; size_t id_length = 0;
+    if (!request_id || FAILED(StringCchLengthA(request_id, 37, &id_length)) || id_length != 36 ||
+        !timeout_ms || !bw_payload_selection_digests(payload, archive, compatibility)) return BRANESPACE_GUARD_INVALID;
+    for (unsigned i = 0; i < 36; ++i) {
+        char c = request_id[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) { if (c != '-') return BRANESPACE_GUARD_INVALID; }
+        else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return BRANESPACE_GUARD_INVALID;
+    }
+    if (FAILED(StringCchPrintfA(intent, sizeof(intent), "branespace.windows_initial_install.v1\n%s\n%s\n",
+        request_id, archive))) return BRANESPACE_GUARD_INVALID;
+    BranespaceWindowsUpdateGuard *guard = NULL;
+    BwConsumerSnapshot *inventory = NULL;
+    BwVerifiedCandidate *candidate = NULL;
+    HANDLE directory = INVALID_HANDLE_VALUE;
+    int result = branespace_windows_update_guard(application, intent, (DWORD)strlen(intent), BRANESPACE_GUARD_INITIAL, &guard);
+    if (result != BRANESPACE_GUARD_OK) return result;
+    result = BRANESPACE_GUARD_REVIEW;
+    REQUIRE(bw_consumers_initialize_guarded(guard, &inventory) == BW_CONSUMERS_OK);
+    const wchar_t *path = branespace_windows_update_stage_path(guard);
+    REQUIRE(path && (candidate = bw_candidate_prepare(payload, path, timeout_ms)) != NULL &&
+        bw_candidate_current(candidate) && bw_consumers_current(inventory));
+    directory = candidate->space.app; candidate->space.app = INVALID_HANDLE_VALUE;
+    bw_candidate_release(candidate); candidate = NULL;
+    REQUIRE(branespace_windows_update_stage_materialized(guard, &directory) == BRANESPACE_GUARD_OK &&
+        bw_payload_current(payload) && bw_consumers_current(inventory) &&
+        branespace_windows_initial_complete(guard) == BRANESPACE_GUARD_OK);
+    result = BRANESPACE_GUARD_OK;
+done:
+    if (directory != INVALID_HANDLE_VALUE && !CloseHandle(directory)) result = BRANESPACE_GUARD_REVIEW;
+    bw_candidate_release(candidate);
+    /* The inventory remains frozen until the entry-image gates close. Successful
+     * receipt publication is not successful installation if custody cannot close. */
+    if (branespace_windows_update_guard_close(guard) != BRANESPACE_GUARD_OK) result = BRANESPACE_GUARD_REVIEW;
+    if (result == BRANESPACE_GUARD_OK && bw_consumers_thaw(inventory) != BW_CONSUMERS_OK) result = BRANESPACE_GUARD_REVIEW;
+    bw_consumers_release(inventory);
+    return result;
 }
 
 enum publication_phase { PREPARED, PLACING, PLACED, COMPLETING, COMPLETED, RELEASING_IMAGES, RUNTIME_ALLOWED };

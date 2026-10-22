@@ -18,6 +18,14 @@ int bw_candidate_current(BwVerifiedCandidate *candidate);
 const wchar_t *bw_candidate_application(BwVerifiedCandidate *candidate);
 int bw_candidate_selection_digests(BwVerifiedCandidate *candidate, char archive[65], char compatibility[65]);
 void bw_candidate_release(BwVerifiedCandidate *candidate);
+/* One native first installation. The already verified payload stays borrowed.
+ * Reserve an absent protected destination, create/freeze an empty inventory,
+ * materialize and authenticate files, then archive the initial reservation.
+ * Returns BRANESPACE_GUARD_OK only after successful completion and closure.
+ * Existing or interrupted state is retained and refused. No instance, Python
+ * entrypoint, account task, database or browser authority is created. */
+int bw_initial_install(BwVerifiedPayload *payload, const wchar_t *application,
+    const char *request_id, DWORD timeout_ms);
 /* Data-only second materialization leaves the original candidate available to
  * ordinary update workers. Prepare it before stopping any installed instance.
  * The original candidate/payload stay borrowed and current until release.

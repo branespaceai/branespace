@@ -336,10 +336,9 @@ done:
 
 /* Fresh publication trees have their own pending record before materialization,
  * so ordinary launch never treats an inert staging tree as an installed app. */
-static int publication_identity(const void *raw, DWORD length, char id[37]) {
-    const char prefix[] = "branespace.windows_package_reservation.v1\n";
+static int operation_identity(const void *raw, DWORD length, const char *prefix, char id[37]) {
     const char *body = raw;
-    size_t start = sizeof(prefix)-1;
+    size_t start = strlen(prefix);
     if (!body || length != start + 36 + 1 + 64 + 1 || memcmp(body, prefix, start) ||
         body[start+36] != '\n' || body[length-1] != '\n') return 0;
     for (unsigned i = 0; i < 36; ++i) {
@@ -353,6 +352,10 @@ static int publication_identity(const void *raw, DWORD length, char id[37]) {
     }
     memcpy(id, body+start, 36); id[36] = '\0';
     return 1;
+}
+
+static int publication_identity(const void *raw, DWORD length, char id[37]) {
+    return operation_identity(raw, length, "branespace.windows_package_reservation.v1\n", id);
 }
 
 static int publication_path(const wchar_t *application, const char *id,
@@ -373,7 +376,12 @@ int branespace_windows_update_stage(const wchar_t *application, const void *inte
 }
 
 const wchar_t *branespace_windows_update_stage_path(BranespaceWindowsUpdateGuard *g) {
-    return g && g->mode == BRANESPACE_GUARD_INITIAL && !g->materialized ? g->space.application : NULL;
+    struct bw_principals p = {0};
+    int current = g && g->mode == BRANESPACE_GUARD_INITIAL && !g->materialized &&
+        !g->publishing && bw_principals(&p) && guard_record(g->record, &p, g->intent, g->length) &&
+        GetFileAttributesW(g->space.application) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
+    bw_free_principals(&p);
+    return current ? g->space.application : NULL;
 }
 
 static int same_object(const BY_HANDLE_FILE_INFORMATION *a, const BY_HANDLE_FILE_INFORMATION *b) {
@@ -560,6 +568,48 @@ static int completion_reopen(HANDLE *file, const wchar_t *path, const struct bw_
         bw_access_profile(*file, p, 2, 0) == 2 && GetFileInformationByHandle(*file, &after) &&
         same_object(&before, &after) && before.nFileSizeHigh == after.nFileSizeHigh &&
         before.nFileSizeLow == after.nFileSizeLow;
+}
+
+/* An initial installation has no old application or participant journal. Its
+ * exact pending record is the startup fence until authenticated files and the
+ * caller's freshly created empty inventory are complete. Archive, never delete
+ * or overwrite, that record while the application and image gates remain held. */
+int branespace_windows_initial_complete(BranespaceWindowsUpdateGuard *g) {
+    struct bw_principals p = {0}; BY_HANDLE_FILE_INFORMATION fact;
+    struct initial_paths { wchar_t receipt[PATH_CAPACITY], path[PATH_CAPACITY], actual[PATH_CAPACITY]; } *paths = NULL;
+    char id[37]; int result = BRANESPACE_GUARD_INVALID;
+    if (!g || g->mode != BRANESPACE_GUARD_INITIAL || g->materialized != 1 || g->publishing ||
+        !operation_identity(g->intent, g->length, "branespace.windows_initial_install.v1\n", id)) return result;
+    g->publishing = 1; /* Failure is terminal for this attempt, including reopen. */
+    result = BRANESPACE_GUARD_REVIEW;
+    paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*paths));
+    if (!paths || !bw_principals(&p) || !bw_facts(g->space.app, 1) ||
+        bw_access_profile(g->space.app, &p, 2, 1) != 2 ||
+        !bw_canonical(g->space.app, paths->actual) || wcscmp(paths->actual, g->space.application) ||
+        !GetFileInformationByHandle(g->space.app, &fact) || !same_object(&fact, &g->root) ||
+        !guard_record(g->record, &p, g->intent, g->length) ||
+        !publication_path(g->space.application, id, L"installed", paths->receipt)) goto done;
+    const wchar_t *names[] = {L"Branespace.exe", L"BranespaceService.exe"};
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!bw_facts(g->images[i], 0) || bw_access_profile(g->images[i], &p, 2, 0) != 2 ||
+            !GetFileInformationByHandle(g->images[i], &fact) || !same_object(&fact, &g->entries[i]) ||
+            fact.nFileSizeHigh != g->entries[i].nFileSizeHigh || fact.nFileSizeLow != g->entries[i].nFileSizeLow ||
+            CompareFileTime(&fact.ftLastWriteTime, &g->entries[i].ftLastWriteTime) ||
+            FAILED(StringCchPrintfW(paths->path, PATH_CAPACITY, L"%s\\bin\\%s", g->space.application, names[i])) ||
+            !bw_canonical(g->images[i], paths->actual) || wcscmp(paths->actual, paths->path)) goto done;
+    }
+    if (GetFileAttributesW(paths->receipt) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND ||
+        !completion_reopen(&g->record, g->space.marker, &p, GENERIC_READ | GENERIC_WRITE | DELETE) ||
+        !guard_record(g->record, &p, g->intent, g->length) ||
+        !publication_rename(g->record, paths->receipt) || !FlushFileBuffers(g->record) ||
+        !completion_reopen(&g->record, paths->receipt, &p, GENERIC_READ) ||
+        !guard_record(g->record, &p, g->intent, g->length)) goto done;
+    g->publishing = 4;
+    result = BRANESPACE_GUARD_OK;
+done:
+    if (paths) HeapFree(GetProcessHeap(), 0, paths);
+    bw_free_principals(&p);
+    return result;
 }
 
 static int completion_entries(BranespaceWindowsUpdateGuard *old,

@@ -156,18 +156,22 @@ done:
     return result;
 }
 #ifdef BRANESPACE_WINDOWS_INSTALLER
-int bw_consumer_initialize(const wchar_t *application) {
+static int initialize(const wchar_t *application, BranespaceWindowsUpdateGuard *guard) {
     BwConsumerSnapshot *s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*s));
     PSECURITY_DESCRIPTOR descriptor = NULL;
     HANDLE file = INVALID_HANDLE_VALUE;
     int result = BW_CONSUMERS_UNAVAILABLE;
     if (!s || !namespace_open(application, s, 1) || !administrator(&s->principals)) goto done;
-    if (file_exists(s->space.marker) != 0) { result = BW_CONSUMERS_UPDATE_PENDING; goto done; }
+    if (file_exists(s->space.marker) != (guard ? 1 : 0)) { result = BW_CONSUMERS_UPDATE_PENDING; goto done; }
+    if (guard) {
+        const wchar_t *reserved = branespace_windows_update_stage_path(guard);
+        if (!reserved || wcscmp(reserved, s->space.application)) goto done;
+    }
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
         L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200ab;;;BU)", SDDL_REVISION_1, &descriptor, NULL)) goto done;
     SECURITY_ATTRIBUTES security = {sizeof(security), descriptor, FALSE};
     int created = CreateDirectoryW(s->root, &security) != 0;
-    if (!created && GetLastError() != ERROR_ALREADY_EXISTS) goto done;
+    if (!created && (guard || GetLastError() != ERROR_ALREADY_EXISTS)) goto done;
     s->directory = bw_open_path(s->root, 1);
     if (s->directory == INVALID_HANDLE_VALUE || !registry_acl(s->directory, &s->principals, NULL)) goto done;
     if (!created) {
@@ -191,6 +195,24 @@ done:
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     if (descriptor) LocalFree(descriptor);
     bw_consumers_release(s);
+    return result;
+}
+int bw_consumer_initialize(const wchar_t *application) {
+    return initialize(application, NULL);
+}
+int bw_consumers_initialize_guarded(BranespaceWindowsUpdateGuard *guard, BwConsumerSnapshot **out) {
+    if (!out) return BW_CONSUMERS_UNAVAILABLE;
+    *out = NULL;
+    const wchar_t *path = branespace_windows_update_stage_path(guard);
+    if (!path) return BW_CONSUMERS_UNAVAILABLE;
+    int result = initialize(path, guard);
+    if (result != BW_CONSUMERS_OK) return result;
+    BwConsumerSnapshot *s = NULL;
+    result = bw_consumers_freeze(path, 1, &s);
+    if (result == BW_CONSUMERS_OK && (!branespace_windows_update_stage_path(guard) || s->count ||
+        !bw_consumers_current(s))) result = BW_CONSUMERS_CHANGED;
+    if (result == BW_CONSUMERS_OK) *out = s;
+    else bw_consumers_release(s);
     return result;
 }
 #endif

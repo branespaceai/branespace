@@ -27,7 +27,13 @@ int bw_consumer_change(const wchar_t *application,
 /* Explicit current-owner retry removes only a recognized unpublished prefix. */
 int bw_consumer_discard_pending(const wchar_t *application, const struct bw_consumer *facts);
 #ifdef BRANESPACE_WINDOWS_INSTALLER
+#include "application_guard.h"
 int bw_consumer_initialize(const wchar_t *application);
+/* Create and freeze a fresh empty inventory under a live absent-application
+ * reservation. Existing inventory is never adopted, even when empty. Failure
+ * retains both the reservation and any created files; no implicit retry. */
+int bw_consumers_initialize_guarded(BranespaceWindowsUpdateGuard *guard,
+    BwConsumerSnapshot **snapshot);
 /* Elevated installer freezes a bounded inventory. Hold it through native update
  * admission; a snapshot is not proof of settlement and never runs a command. */
 int bw_consumers_freeze(const wchar_t *application, int resume, BwConsumerSnapshot **snapshot);

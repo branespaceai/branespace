@@ -92,7 +92,7 @@ try {
     $build=Join-Path $work 'build.cmd'
     [IO.File]::WriteAllText($build,(@('@echo off',('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{0}\application_files.c" "{0}\application_lease.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{0}\application_files.c" "{0}\application_lease.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) {throw 'Extraction compilation failed.'}
     Inputs @(@{name='small.txt';bytes=32},@{name='nested/data.bin';bytes=8388608},@{name='empty/';bytes=0},@{name=('powers'+[char]0x00b2+'.txt');bytes=16})
@@ -169,6 +169,52 @@ try {
     $admitted=Join-Path $stage 'candidate-valid'
     Extract 'candidate-signatures-and-selected-compatibility' 0 $admitted 'candidate'
     Extract 'candidate-existing-output-not-readmitted' 75 $admitted 'candidate'
+    # First installation uses the same verified payload, with no Python/task or
+    # private-data substitutions. Only the executable/compatibility contents are
+    # inert signed fixtures. Public receipts and inventory are observed directly.
+    $initialId='de584783-0a80-4ac6-862f-dd6c9bd5825b'
+    $initial=Join-Path $stage 'initial-valid'
+    $initialIntent="branespace.windows_initial_install.v1`n$initialId`n$($chosen.ExpectedArchiveSha256)`n"
+    Extract 'initial-publishes-authenticated-app-and-empty-inventory' 0 $initial 'initial'
+    $receipt=$initial+'.branespace-installed.'+$initialId
+    $registry=Join-Path $stage '.initial-valid.branespace-consumers'
+    if ([IO.File]::Exists((Join-Path $stage '.initial-valid.branespace-update-pending')) -or
+        [IO.File]::ReadAllText($receipt,$utf8) -cne $initialIntent -or
+        [IO.Directory]::GetFileSystemEntries($registry).Length -ne 1 -or
+        [IO.File]::ReadAllText((Join-Path $registry 'registry.lock')) -cne '1') {throw 'Initial publication state differs.'}
+    foreach ($item in $candidateInputs) {
+        if ($item.ContainsKey('file') -and (Get-FileHash -LiteralPath (Join-Path $initial $item.name)).Hash -cne
+            (Get-FileHash -LiteralPath $item.file).Hash) {throw 'Published first-install bytes differ.'}
+    }
+    Extract 'initial-existing-application-refused' 71 $initial 'initial'
+    if ([IO.File]::ReadAllText($receipt,$utf8) -cne $initialIntent -or
+        [IO.File]::Exists((Join-Path $stage '.initial-valid.branespace-update-pending'))) {throw 'Existing installation changed.'}
+    $badId=Join-Path $stage 'initial-invalid-id'
+    Extract 'initial-invalid-id-has-no-effects' 71 $badId 'initial-bad-id'
+    if (@(Get-ChildItem -LiteralPath $stage -Force | Where-Object {$_.Name -like '*initial-invalid-id*'}).Count) {throw 'Invalid request changed files.'}
+    $interrupted=Join-Path $stage 'initial-interrupted'
+    Extract 'initial-incomplete-operation-cannot-complete' 0 $interrupted 'initial-interrupt'
+    $pending=Join-Path $stage '.initial-interrupted.branespace-update-pending'
+    if ([IO.Directory]::Exists($interrupted) -or [IO.File]::ReadAllText($pending,$utf8) -cne $initialIntent) {throw 'Interrupted initial state differs.'}
+    Extract 'initial-interruption-not-retried' 76 $interrupted 'initial'
+    if ([IO.Directory]::Exists($interrupted) -or [IO.File]::ReadAllText($pending,$utf8) -cne $initialIntent) {throw 'Interrupted state changed.'}
+    $prior=Join-Path $stage 'initial-prior-inventory'
+    Extract 'initial-orphan-inventory-fixture' 0 $prior 'initial-inventory'
+    $priorInventory=Join-Path $stage '.initial-prior-inventory.branespace-consumers'
+    $sentinel=Join-Path $priorInventory 'retained.txt'
+    [IO.File]::WriteAllText($sentinel,'prior inventory evidence',$utf8);Seal $sentinel $false
+    Extract 'initial-existing-inventory-not-adopted' 76 $prior 'initial'
+    if ([IO.Directory]::Exists($prior) -or [IO.File]::ReadAllText($sentinel,$utf8) -cne 'prior inventory evidence' -or
+        [IO.Directory]::GetFileSystemEntries($priorInventory).Length -ne 2) {throw 'Prior inventory changed.'}
+    $collision=Join-Path $stage 'initial-prior-receipt'
+    $priorReceipt=$collision+'.branespace-installed.'+$initialId
+    [IO.File]::WriteAllText($priorReceipt,'prior completion evidence',$utf8);Seal $priorReceipt $false
+    Extract 'initial-receipt-never-overwritten' 76 $collision 'initial'
+    if ([IO.File]::ReadAllText($priorReceipt,$utf8) -cne 'prior completion evidence' -or
+        [IO.File]::ReadAllText((Join-Path $stage '.initial-prior-receipt.branespace-update-pending'),$utf8) -cne $initialIntent) {throw 'Prior receipt or uncertain hold changed.'}
+    Extract 'update-staging-cannot-use-initial-completion' 0 (Join-Path $stage 'initial-wrong-operation') 'initial-stage'
+    if (-not [IO.File]::Exists((Join-Path $stage '.initial-wrong-operation.branespace-update-pending')) -or
+        [IO.File]::Exists((Join-Path $stage ('initial-wrong-operation.branespace-installed.'+$initialId)))) {throw 'Wrong operation cleared its hold.'}
     $heldPath=Join-Path $stage 'candidate-held'
     $held=StartExtract $heldPath 'candidate-hold' $true
     $errors=$held.StandardError.ReadToEndAsync()
@@ -212,6 +258,9 @@ try {
     Extract 'candidate-nonexecutable-runtime-refused' 75 (Join-Path $stage 'candidate-runtime') 'candidate'
     Inputs @($candidateInputs[0],$candidateInputs[2],$candidateInputs[3])
     Extract 'candidate-missing-service-entry-refused' 75 (Join-Path $stage 'candidate-missing') 'candidate'
+    Extract 'initial-incomplete-payload-retains-startup-hold' 76 (Join-Path $stage 'initial-incomplete') 'initial'
+    if (-not [IO.File]::Exists((Join-Path $stage '.initial-incomplete.branespace-update-pending')) -or
+        [IO.File]::Exists((Join-Path $stage ('initial-incomplete.branespace-installed.'+$initialId)))) {throw 'Incomplete initial app was completed.'}
     $foreign=$null;$trust=[Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
     $trust.Open('ReadWrite')
     try {
