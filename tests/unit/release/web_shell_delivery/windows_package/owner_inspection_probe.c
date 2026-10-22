@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <stdio.h>
+#include <strsafe.h>
+#include "application_files.h"
 #include <stdlib.h>
 #include <string.h>
 #include "owner_channel.h"

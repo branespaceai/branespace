@@ -32,7 +32,7 @@ static int discard(struct walk *w, int directory, const BY_HANDLE_FILE_INFORMATI
     HANDLE file = metadata(w, directory, DELETE | FILE_WRITE_ATTRIBUTES);
     if (file == INVALID_HANDLE_VALUE) return 0;
     BY_HANDLE_FILE_INFORMATION after;
-    FILE_BASIC_INFO basic;
+    FILE_BASIC_INFO basic = {0};
     FILE_DISPOSITION_INFO disposition = {TRUE};
     int ok = GetFileInformationByHandle(file, &after) && same(before, &after) &&
         GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic));
