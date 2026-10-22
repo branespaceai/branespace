@@ -21,6 +21,10 @@ BwOwnerLaunch *bw_owner_launch_preflight(const wchar_t *application,
  * The entry/protocol integration is separate from this scheduler adapter. */
 BwOwnerLaunch *bw_owner_launch_update(const wchar_t *application,
     const wchar_t *owner_sid, const wchar_t *request_id);
+/* Same non-terminating task profile, closed removal entry and distinct task
+ * namespace. It cannot be cleaned up through the read-only Stop path. */
+BwOwnerLaunch *bw_owner_launch_removal(const wchar_t *application,
+    const wchar_t *owner_sid, const wchar_t *request_id);
 /* Exactly one create/run attempt. Success means only that Windows accepted the
  * request. Only the independently verified owner-channel response proves that
  * inspection occurred. Missing interactive login is never update readiness. */
@@ -42,6 +46,8 @@ enum bw_owner_update_terminal {
     BW_OWNER_UPDATE_COMPLETED = 2
 };
 int bw_owner_launch_complete_update(BwOwnerLaunch *launch,
+    enum bw_owner_update_terminal terminal, DWORD timeout_ms);
+int bw_owner_launch_complete_removal(BwOwnerLaunch *launch,
     enum bw_owner_update_terminal terminal, DWORD timeout_ms);
 void bw_owner_launch_release(BwOwnerLaunch *launch);
 #endif

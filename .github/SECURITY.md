@@ -329,6 +329,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   releases admission before reopening Core intake; an uncertain stop retains the
   private journal and native hold without replay. Final cross-owner installer
   orchestration and application-file removal remain separate.
+  The native removal participant uses its own fixed task action and account-scoped
+  task name, with the same no-hard-termination lifetime as update participants.
+  The installer sends only the removal prefix and that account's public records;
+  private homes are resolved by their ordinary owner. Both native and Python
+  boundaries validate purpose, application, operation and closed phase ordering.
+  The exact full-request digest binds prepare/cancel/retire replies. A terminal
+  acknowledgement requires private scope and child-process exit before exact
+  temporary-task cleanup; unavailable or lost replies preserve that task and any
+  native hold. This protocol does not remove application files or clear the hold.
   The read-only Windows owner inspection entry derives the application from its
   own native image and the account from the current ordinary OS identity. Only
   an administrator-owned, verified local channel supplies the bounded public

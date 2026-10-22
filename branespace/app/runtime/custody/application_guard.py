@@ -380,3 +380,22 @@ def windows_retirement_prefix(raw: bytes, application: Path) -> tuple[str, str]:
     ):
         raise DesktopServiceError("invalid_application_retirement")
     return operation, hashlib.sha256(raw).hexdigest()
+
+
+def windows_retirement_request(raw, operation, application):
+    """Closed installer request; private homes are resolved only by their owner."""
+    from .registrations import _package_owner_records
+
+    if type(raw) is not bytes or not 0 < len(raw) <= 64 * 1024:
+        raise DesktopServiceError("invalid_application_retirement")
+    fields = raw.split(b"\n", 4)
+    if len(fields) != 5:
+        raise DesktopServiceError("invalid_application_retirement")
+    prefix = b"\n".join(fields[:4]) + b"\n"
+    expected, selection = windows_retirement_prefix(prefix, application)
+    if type(operation) is not str or operation != expected:
+        raise DesktopServiceError("invalid_application_retirement")
+    anchor, records = _package_owner_records(fields[4])
+    if not 1 <= len(records) <= 64:
+        raise DesktopServiceError("invalid_application_retirement")
+    return anchor, records, prefix, selection

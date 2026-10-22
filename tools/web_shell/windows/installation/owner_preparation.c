@@ -257,3 +257,152 @@ void bw_owner_preparation_release(BwOwnerPreparation *owner) {
     bw_owner_launch_release(owner->launch);
     HeapFree(GetProcessHeap(), 0, owner);
 }
+
+/* Removal has its own closed request and terminal phases; no candidate, storage
+ * admission, release selection or restart operation can be requested here. */
+struct bw_owner_removal {
+    const BwConsumerSnapshot *inventory;
+    BwOwnerLaunch *launch;
+    BwOwnerChannel *channel;
+    DWORD thread;
+    char digest[65], selection[65], operation[37];
+    int state; /* 1 inspected; 2 dispatched/unknown; 3 prepared; 4 terminal. */
+};
+
+static size_t removal_prefix(const BwConsumerSnapshot *snapshot, const char *id,
+    char *body, char selection[65]) {
+    const wchar_t *app = bw_consumers_application(snapshot);
+    const char *inventory = bw_consumers_digest(snapshot);
+    char path[BW_OWNER_APPLICATION_LIMIT+1];
+    size_t count = 0;
+    const struct bw_consumer *records = bw_consumers_records(snapshot, &count);
+    if (!identifier(id) || !app || !inventory || strlen(inventory) != 64 ||
+        !records || count > BW_CONSUMER_LIMIT || !bw_consumers_current(snapshot)) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        char raw[BW_CONSUMER_RECORD_LIMIT];
+        if (!bw_consumer_encode(&records[i], raw) || strcmp(records[i].state, "active")) return 0;
+    }
+    int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, app, -1,
+        path, sizeof(path), NULL, NULL);
+    if (bytes <= 1 || (unsigned)bytes > BW_OWNER_APPLICATION_LIMIT) return 0;
+    for (int i = 0; i < bytes-1; ++i)
+        if ((unsigned char)path[i] < 32 || path[i] == 127) return 0;
+    if (FAILED(StringCchPrintfA(body, BW_OWNER_PREPARATION_LIMIT, "%s%s\n%s\n%s\n",
+        BW_CONSUMER_RETIREMENT_SCHEMA, id, inventory, path))) return 0;
+    size_t length = strlen(body);
+    return sha256_text(body, length, selection) ? length : 0;
+}
+
+int bw_owner_removal_intent(const BwConsumerSnapshot *snapshot, const char *id,
+    char body[192], DWORD *length) {
+    if (!body || !length) return 0;
+    char *prefix = HeapAlloc(GetProcessHeap(), 0, BW_OWNER_PREPARATION_LIMIT), selection[65];
+    int ok = prefix && removal_prefix(snapshot, id, prefix, selection) &&
+        SUCCEEDED(StringCchPrintfA(body, 192, "branespace.windows_package_reservation.v1\n%s\n%s\n", id, selection)) &&
+        bw_consumers_current(snapshot);
+    if (prefix) HeapFree(GetProcessHeap(), 0, prefix);
+    if (ok) *length = (DWORD)strlen(body);
+    return ok;
+}
+
+static int removal_current(BwOwnerRemoval *owner, int thawed) {
+    return owner && owner->thread == GetCurrentThreadId() &&
+        (thawed ? bw_consumers_thawed(owner->inventory) : bw_consumers_current(owner->inventory));
+}
+
+static size_t removal_frame(BwOwnerRemoval *owner, const char *phase, char body[96]) {
+    if (FAILED(StringCchPrintfA(body, 96, "%s\n%s\n", phase, owner->digest))) return 0;
+    return strlen(body);
+}
+
+static int removal_received(BwOwnerRemoval *owner, const char *phase, ULONGLONG until) {
+    char expected[96], actual[96]; size_t length = removal_frame(owner, phase, expected), count = 0;
+    return length && bw_owner_receive(owner->channel, actual, sizeof(actual), &count, remaining(until, 120000)) &&
+        count == length && !memcmp(actual, expected, length);
+}
+
+BwOwnerRemoval *bw_owner_removal_open(const BwConsumerSnapshot *snapshot,
+    const char *sid, const char *id, DWORD timeout) {
+    const wchar_t *app = bw_consumers_application(snapshot);
+    wchar_t account[184], identity[37];
+    char *body = NULL; size_t used = 0, count = 0, own = 0;
+    const struct bw_consumer *records = bw_consumers_records(snapshot, &count);
+    BwOwnerRemoval *owner = NULL; int ok = 0;
+    if (!timeout || timeout > 120000 || !app || !records || !sid || !identifier(id) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, sid, -1, account, 184) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, id, -1, identity, 37)) return NULL;
+    ULONGLONG until = GetTickCount64()+timeout;
+    owner = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*owner));
+    if (owner) owner->thread = GetCurrentThreadId();
+    body = HeapAlloc(GetProcessHeap(), 0, BW_OWNER_PREPARATION_LIMIT);
+    if (!owner || !body) goto done;
+    owner->inventory = snapshot;
+    memcpy(owner->operation, id, 37);
+    used = removal_prefix(snapshot, id, body, owner->selection);
+    if (!used) goto done;
+    for (size_t i = 0; i < count; ++i) if (!strcmp(records[i].sid, sid)) {
+        char raw[BW_CONSUMER_RECORD_LIMIT]; int size = bw_consumer_encode(&records[i], raw);
+        if (size <= 0 || ++own > 64 || (size_t)size > BW_OWNER_PREPARATION_LIMIT-used) goto done;
+        memcpy(body+used, raw, (size_t)size); used += (size_t)size;
+    }
+    if (!own || !sha256_text(body, used, owner->digest) || !removal_current(owner, 0) ||
+        !(owner->launch = bw_owner_launch_removal(app, account, identity)) ||
+        !(owner->channel = bw_owner_listen(sid, id)) || !bw_owner_launch_start(owner->launch) ||
+        !bw_owner_accept(owner->channel, remaining(until, 10000)) ||
+        !bw_owner_send(owner->channel, body, used, remaining(until, 10000)) ||
+        !removal_received(owner, "inspected", until) || !removal_current(owner, 0)) goto done;
+    owner->state = 1; ok = 1;
+done:
+    if (body) HeapFree(GetProcessHeap(), 0, body);
+    if (!ok) { bw_owner_removal_release(owner); return NULL; }
+    return owner;
+}
+
+int bw_owner_removal_prepare(BwOwnerRemoval *owner, DWORD timeout) {
+    if (!timeout || timeout > 120000 || !owner || owner->state != 1 || !removal_current(owner, 0)) return 0;
+    char body[96]; size_t length = removal_frame(owner, "prepare", body);
+    ULONGLONG until = GetTickCount64()+timeout;
+    owner->state = 2;
+    if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
+        !removal_received(owner, "ready", until) || !removal_current(owner, 0)) return 0;
+    owner->state = 3; return 1;
+}
+
+int bw_owner_removal_reservation(BwOwnerRemoval *owner, char body[192], DWORD *length) {
+    if (!owner || !body || !length || owner->state != 3 || !removal_current(owner, 0) ||
+        FAILED(StringCchPrintfA(body, 192, "branespace.windows_package_reservation.v1\n%s\n%s\n",
+            owner->operation, owner->selection))) return 0;
+    *length = (DWORD)strlen(body); return 1;
+}
+
+int bw_owner_removal_retire(BwOwnerRemoval *owner, DWORD timeout) {
+    if (!timeout || timeout > 120000 || !owner || owner->state != 3 || !removal_current(owner, 1)) return 0;
+    char body[96]; size_t length = removal_frame(owner, "retire", body);
+    ULONGLONG until = GetTickCount64()+timeout;
+    owner->state = 2;
+    if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
+        !removal_received(owner, "completed", until)) return 0;
+    bw_owner_close(owner->channel); owner->channel = NULL;
+    if (!bw_owner_launch_complete_removal(owner->launch, BW_OWNER_UPDATE_COMPLETED, remaining(until, 5000))) return 0;
+    owner->state = 4; return 1;
+}
+
+int bw_owner_removal_cancel(BwOwnerRemoval *owner, DWORD timeout) {
+    if (!timeout || timeout > 120000 || !owner || owner->thread != GetCurrentThreadId() ||
+        (owner->state != 1 && owner->state != 3)) return 0;
+    char body[96]; size_t length = removal_frame(owner, "cancel", body);
+    ULONGLONG until = GetTickCount64()+timeout;
+    owner->state = 2;
+    if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
+        !removal_received(owner, "cancelled", until)) return 0;
+    bw_owner_close(owner->channel); owner->channel = NULL;
+    if (!bw_owner_launch_complete_removal(owner->launch, BW_OWNER_UPDATE_CANCELLED, remaining(until, 5000))) return 0;
+    owner->state = 4; return 1;
+}
+
+void bw_owner_removal_release(BwOwnerRemoval *owner) {
+    if (!owner || owner->thread != GetCurrentThreadId()) return;
+    bw_owner_close(owner->channel);
+    bw_owner_launch_release(owner->launch);
+    HeapFree(GetProcessHeap(), 0, owner);
+}

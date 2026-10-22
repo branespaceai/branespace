@@ -59,6 +59,14 @@ try:
         command = json.loads(input())
         if command["operation"] == "finish":
             break
+        if command["operation"] == "native-removal":
+            from tests.unit.release.web_shell_delivery.windows_removal.native_owner_client import (
+                exercise,
+            )
+
+            if exercise(paths, app, selected, client, command):
+                published = False
+            continue
         if command["operation"] == "prepare-storage":
             from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import (
                 prepare_storage,
@@ -393,7 +401,7 @@ try:
 finally:
     if published:
         agent.remove()
-    client.retire()
-    client.remove_retired()
-    windows.remove_file(paths.selection)
+        client.retire()
+        client.remove_retired()
+        windows.remove_file(paths.selection)
 print("ordinary-owner-cleanup-complete", flush=True)

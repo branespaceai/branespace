@@ -22,7 +22,8 @@
 
 #define TASK_XML_LIMIT 65536U
 #define INSTANCES_CHANGED (-2)
-enum purpose { INSPECTION, PREFLIGHT, UPDATE };
+enum purpose { INSPECTION, PREFLIGHT, UPDATE, REMOVAL };
+static int mutating(enum purpose purpose) { return purpose == UPDATE || purpose == REMOVAL; }
 static const wchar_t task_security[] = L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
 
 struct bw_owner_launch {
@@ -72,7 +73,7 @@ static int canonical_owner(const wchar_t *value) {
  * still establish identity. Names contain no private instance coordinates. */
 static int task_path(enum purpose purpose, const wchar_t *owner, const wchar_t *id,
                      wchar_t path[160]) {
-    if (purpose != UPDATE)
+    if (!mutating(purpose))
         return SUCCEEDED(StringCchPrintfW(path, 160, L"\\ai.branespace.package-inspect.%s", id));
     char sid[184]; BYTE digest[32]; wchar_t suffix[65];
     BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
@@ -88,7 +89,7 @@ static int task_path(enum purpose purpose, const wchar_t *owner, const wchar_t *
         suffix[i*2] = digits[digest[i] >> 4]; suffix[i*2+1] = digits[digest[i] & 15];
     }
     suffix[64] = L'\0';
-    ok = SUCCEEDED(StringCchPrintfW(path, 160, L"\\ai.branespace.package-update.%s.%s", id, suffix));
+    ok = SUCCEEDED(StringCchPrintfW(path, 160, L"\\ai.branespace.package-%s.%s.%s", purpose == REMOVAL ? L"remove" : L"update", id, suffix));
 done:
     if (hash) BCryptDestroyHash(hash);
     if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
@@ -178,11 +179,12 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     IAction *action = NULL;
     IExecAction *exec = NULL;
     BSTR author = SysAllocString(L"Branespace installation owner");
-    BSTR description = SysAllocString(l->purpose == UPDATE ? L"Temporary Branespace update participant" :
+    BSTR description = SysAllocString(l->purpose == REMOVAL ? L"Temporary Branespace removal participant" :
+        l->purpose == UPDATE ? L"Temporary Branespace update participant" :
         l->purpose == PREFLIGHT ? L"Temporary read-only Branespace candidate preflight" :
         L"Temporary read-only Branespace registration inspection");
-    BSTR context = SysAllocString(l->purpose == UPDATE ? L"UpdateOwner" : L"InspectionOwner");
-    BSTR duration = SysAllocString(l->purpose == UPDATE ? L"PT0S" : L"PT2M");
+    BSTR context = SysAllocString(l->purpose == REMOVAL ? L"RemovalOwner" : l->purpose == UPDATE ? L"UpdateOwner" : L"InspectionOwner");
+    BSTR duration = SysAllocString(mutating(l->purpose) ? L"PT0S" : L"PT2M");
     BSTR image = SysAllocString(executable);
     BSTR directory = SysAllocString(l->space.application);
     BSTR security = SysAllocString(task_security), arguments = NULL;
@@ -190,7 +192,8 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     int ok = 0;
     VARIANT sddl; VariantInit(&sddl); V_VT(&sddl) = VT_BSTR; V_BSTR(&sddl) = security;
     REQUIRE(author && description && context && duration && image && directory && security &&
-        SUCCEEDED(StringCchPrintfW(command, 128, L"%s %s", l->purpose == UPDATE ? L"--branespace-package-update" :
+        SUCCEEDED(StringCchPrintfW(command, 128, L"%s %s", l->purpose == REMOVAL ? L"--branespace-package-retire" :
+            l->purpose == UPDATE ? L"--branespace-package-update" :
             l->purpose == PREFLIGHT ? L"--branespace-package-preflight" : L"--branespace-package-inspect", id)) &&
         (arguments = SysAllocString(command)));
     CALL_OK(ITaskService_NewTask(l->service, 0, &l->definition));
@@ -208,7 +211,7 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     CALL_OK(ITaskSettings_put_Enabled(settings, VARIANT_TRUE));
     CALL_OK(ITaskSettings_put_Hidden(settings, VARIANT_TRUE));
     CALL_OK(ITaskSettings_put_AllowDemandStart(settings, VARIANT_TRUE));
-    CALL_OK(ITaskSettings_put_AllowHardTerminate(settings, l->purpose == UPDATE ? VARIANT_FALSE : VARIANT_TRUE));
+    CALL_OK(ITaskSettings_put_AllowHardTerminate(settings, mutating(l->purpose) ? VARIANT_FALSE : VARIANT_TRUE));
     CALL_OK(ITaskSettings_put_DisallowStartIfOnBatteries(settings, VARIANT_FALSE));
     CALL_OK(ITaskSettings_put_StopIfGoingOnBatteries(settings, VARIANT_FALSE));
     CALL_OK(ITaskSettings_put_StartWhenAvailable(settings, VARIANT_FALSE));
@@ -281,6 +284,10 @@ BwOwnerLaunch *bw_owner_launch_update(const wchar_t *application, const wchar_t 
     return prepare(application, owner_sid, id, UPDATE);
 }
 
+BwOwnerLaunch *bw_owner_launch_removal(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
+    return prepare(application, owner_sid, id, REMOVAL);
+}
+
 /* Hidden tasks are missing from GetInstances(0) on supported Windows hosts.
  * Enumerate including hidden tasks and count only the exact registered path. */
 static int instances(BwOwnerLaunch *l) {
@@ -343,7 +350,7 @@ static int settle(BwOwnerLaunch *l, DWORD timeout_ms, int stop_read_only) {
     /* An update participant is never stopped here, including on timeout or a
      * lost response. Only its protocol can release private update custody. */
     if (stop_read_only) {
-        REQUIRE(l->purpose != UPDATE);
+        REQUIRE(!mutating(l->purpose));
         CALL_OK(IRegisteredTask_Stop(task, 0));
     }
     RELEASE(task);
@@ -370,7 +377,7 @@ done:
 }
 
 int bw_owner_launch_finish(BwOwnerLaunch *l, DWORD timeout_ms) {
-    if (!l || l->purpose == UPDATE) return 0;
+    if (!l || mutating(l->purpose)) return 0;
     return settle(l, timeout_ms, 1);
 }
 
@@ -378,6 +385,12 @@ int bw_owner_launch_complete_update(BwOwnerLaunch *l, enum bw_owner_update_termi
     /* The trusted coordinator supplies this only after the exact authenticated
      * owner-channel terminal reply. Scheduler state alone is not completion. */
     if (!l || l->purpose != UPDATE || !l->attempted ||
+        (terminal != BW_OWNER_UPDATE_CANCELLED && terminal != BW_OWNER_UPDATE_COMPLETED)) return 0;
+    return settle(l, timeout_ms, 0);
+}
+
+int bw_owner_launch_complete_removal(BwOwnerLaunch *l, enum bw_owner_update_terminal terminal, DWORD timeout_ms) {
+    if (!l || l->purpose != REMOVAL || !l->attempted ||
         (terminal != BW_OWNER_UPDATE_CANCELLED && terminal != BW_OWNER_UPDATE_COMPLETED)) return 0;
     return settle(l, timeout_ms, 0);
 }

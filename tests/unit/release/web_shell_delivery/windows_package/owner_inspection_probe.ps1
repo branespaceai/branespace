@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 # Disposable installer/ordinary-owner integration, including retained application replacement.
-param([ValidateSet('all','files','inspection','completion','continuation')][string]$Scope='all')
+param([ValidateSet('all','files','inspection','completion','continuation','removal')][string]$Scope='all')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
@@ -300,18 +300,23 @@ try {
             Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $runtime $file.Name)
         }
     }
-    $pth = @((Join-Path $env:pythonLocation 'Lib'),(Join-Path $env:pythonLocation 'DLLs'),(Get-Location).Path) -join "`r`n"
+    $pth = @((Join-Path $env:pythonLocation 'Lib'),(Join-Path $env:pythonLocation 'DLLs'),(Join-Path $env:pythonLocation 'Lib/site-packages'),(Get-Location).Path) -join "`r`n"
     [IO.File]::WriteAllText((Join-Path $runtime 'python314._pth'),$pth+"`r`n",[Text.UTF8Encoding]::new($false))
     foreach ($file in Get-ChildItem -LiteralPath $shared -File -Recurse) { Seal $file.FullName $false }
     Seal $bin $true; Seal $runtime $true; Seal $shared $true; Seal $candidate $true
     & $probe initialize $shared
     if ($LASTEXITCODE -ne 0) { throw 'Shared registration setup failed.' }
-    if ($Scope -notin @('completion','continuation')) { ProbeCurrentInteractiveOwner }
+    if ($Scope -notin @('completion','continuation','removal')) { ProbeCurrentInteractiveOwner }
     CreateOrdinaryAccount
     $arguments = '-I -S -B "{0}" "{1}" "{2}"' -f (Join-Path $bin 'client.py'),(Get-Location).Path,$shared
     $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-owner'
     Line $client 'ready'
     Record 'ordinary-owner-published-real-private-selection-and-task'
+    if ($Scope -ceq 'removal') {
+        . (Join-Path $fixtures '..\windows_removal\native_owner.ps1')
+        $result.passed=$true
+        return
+    }
     . (Join-Path $fixtures '..\windows_tasks\task_controls.ps1')
     if ($Scope -cne 'completion') {
         ProbeInteractiveInspection

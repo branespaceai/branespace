@@ -231,7 +231,57 @@ done:
     return code;
 }
 
+/* Exact product owner protocol with real private task/record cleanup. The
+ * hosted parent manually starts the native peer because it has no GUI login. */
+static int removal(const wchar_t *app, const wchar_t *owner_sid,
+    const wchar_t *operation, const wchar_t *scenario) {
+    char sid[184], id[37], intent[192], observed[192]; DWORD length = 0, observed_size = 0;
+    BwConsumerSnapshot *snapshot = NULL, *empty = NULL;
+    BwOwnerRemoval *owner = NULL;
+    BranespaceWindowsUpdateGuard *guard = NULL;
+    int code = 4, stage = 0;
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, owner_sid, -1, sid, sizeof(sid), NULL, NULL) ||
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, operation, -1, id, sizeof(id), NULL, NULL) ||
+        (wcscmp(scenario, L"cancel") && wcscmp(scenario, L"unreserved") && wcscmp(scenario, L"retire"))) return 2;
+    if (bw_consumers_freeze(app, 0, &snapshot) != BW_CONSUMERS_OK ||
+        !bw_owner_removal_intent(snapshot, id, intent, &length)) goto done;
+    stage = 1; puts("ready"); fflush(stdout);
+    owner = bw_owner_removal_open(snapshot, sid, id, 120000);
+    if (!owner || !bw_owner_removal_prepare(owner, 120000) ||
+        !bw_owner_removal_reservation(owner, observed, &observed_size) ||
+        length != observed_size || memcmp(intent, observed, length)) goto done;
+    stage = 2;
+    if (!wcscmp(scenario, L"cancel")) {
+        if (!bw_owner_removal_cancel(owner, 30000) || bw_owner_removal_cancel(owner, 1000) ||
+            !bw_consumers_current(snapshot)) goto done;
+    } else {
+        if (!wcscmp(scenario, L"retire") &&
+            branespace_windows_update_guard(app, intent, length, BRANESPACE_GUARD_RESERVE, &guard) != BRANESPACE_GUARD_OK) goto done;
+        stage = 3;
+        if (bw_consumers_thaw(snapshot) != BW_CONSUMERS_OK) goto done;
+        int retired = bw_owner_removal_retire(owner, 120000);
+        if (!wcscmp(scenario, L"unreserved")) {
+            if (retired || bw_owner_removal_retire(owner, 1000) || bw_owner_removal_cancel(owner, 1000)) goto done;
+        } else {
+            size_t count = 1;
+            if (!retired || bw_owner_removal_retire(owner, 1000) || bw_owner_removal_cancel(owner, 1000) ||
+                bw_consumers_freeze(app, 1, &empty) != BW_CONSUMERS_OK ||
+                !bw_consumers_records(empty, &count) || count || !bw_consumers_current(empty)) goto done;
+        }
+    }
+    stage = 4; code = 0;
+done:
+    bw_consumers_release(empty);
+    bw_owner_removal_release(owner);
+    bw_consumers_release(snapshot);
+    if (guard) branespace_windows_update_guard_close(guard); /* Keep the durable hold. */
+    fprintf(stderr, "native-removal-stage=%d result=%d\n", stage, code);
+    if (!code) puts("native-removal-coordinator-settled");
+    return code;
+}
+
 int wmain(int argc,wchar_t **argv) {
+    if (argc==6 && !wcscmp(argv[1],L"remove")) return removal(argv[2],argv[3],argv[4],argv[5]);
     if (argc == 3 && !wcscmp(argv[1], L"lease")) {
         HANDLE lease = INVALID_HANDLE_VALUE;
         int result = branespace_windows_application_lease(argv[2], &lease);

@@ -309,6 +309,42 @@ static int preparation_request(const char *body, size_t length, const char *id,
     return ok;
 }
 
+/* Removal has no candidate path or private coordinates. Its common prefix
+ * binds purpose, request, original inventory and this native application's path. */
+static int removal_request(const char *body, size_t length, const char *id,
+    const struct bw_principals *p, const wchar_t *application) {
+    size_t offset = strlen(BW_CONSUMER_RETIREMENT_SCHEMA), lines = 0;
+    char path[BW_OWNER_APPLICATION_LIMIT+1], *inspection = NULL;
+    struct bw_namespace unused = {0};
+    int ok = 0;
+    if (length > BW_OWNER_PREPARATION_LIMIT || length <= offset+37+65 ||
+        memcmp(body, BW_CONSUMER_RETIREMENT_SCHEMA, offset) ||
+        memcmp(body+offset, id, 36) || body[offset+36] != '\n') return 0;
+    offset += 37;
+    for (unsigned i = 0; i < 64; ++i) {
+        char c = body[offset+i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+    }
+    if (body[offset+64] != '\n') return 0;
+    offset += 65;
+    const char *end = memchr(body+offset, '\n', length-offset);
+    int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, application, -1,
+        path, sizeof(path), NULL, NULL);
+    if (!end || bytes <= 1 || (size_t)(end-(body+offset)) != (size_t)bytes-1 ||
+        memcmp(body+offset, path, (size_t)bytes-1)) return 0;
+    offset = (size_t)(end-body)+1;
+    for (size_t i = offset; i < length; ++i) if (body[i] == '\n') ++lines;
+    if (!lines || lines % 7 || lines > 64*7) return 0;
+    size_t header = strlen(BW_OWNER_INSPECTION_SCHEMA), total = header+length-offset;
+    inspection = HeapAlloc(GetProcessHeap(), 0, total);
+    if (!inspection) return 0;
+    memcpy(inspection, BW_OWNER_INSPECTION_SCHEMA, header);
+    memcpy(inspection+header, body+offset, length-offset);
+    ok = request_ok(inspection, total, p, application, 0, &unused);
+    HeapFree(GetProcessHeap(), 0, inspection);
+    return ok;
+}
+
 static size_t preparation_reply(char out[96], const char *state, const char *digest) {
     size_t size = strlen(state);
     if (size > 28) return 0;
@@ -365,7 +401,7 @@ static int preparation_write(HANDLE input, const char *body, size_t length) {
 
 static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE input,
     HANDLE process, HANDLE initial_writer, const struct writer *initial, const char *digest,
-    struct bw_namespace *installed) {
+    struct bw_namespace *installed, int retirement) {
     char expected[96], response[96], command[96]; size_t size, received = 0;
     size = preparation_reply(expected, "inspected", digest);
     if (!preparation_read(output, response, &received) || received != size ||
@@ -375,16 +411,23 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
     static const struct transition {
         int before, after;
         const char *command, *reply;
-    } transitions[] = {
+    } update_transitions[] = {
         {0, 1, "prepare", "ready"}, {1, 2, "stop", "stopped"},
         {3, 4, "admit", "admitted"}, {4, 5, "select", "selected"},
         {5, 7, "publish", "published"}, {7, 8, "complete", "completed"},
         {0, 6, "cancel", "cancelled"}, {1, 6, "cancel", "cancelled"}
     };
+    static const struct transition removal_transitions[] = {
+        {0, 1, "prepare", "ready"}, {1, 8, "retire", "completed"},
+        {0, 6, "cancel", "cancelled"}, {1, 6, "cancel", "cancelled"}
+    };
+    const struct transition *transitions = retirement ? removal_transitions : update_transitions;
+    size_t transition_count = retirement ? sizeof(removal_transitions)/sizeof(*removal_transitions) :
+        sizeof(update_transitions)/sizeof(*update_transitions);
     for (;;) {
         if (!bw_owner_receive(channel, command, sizeof(command), &received, 120000)) return 0;
         const struct transition *transition = NULL;
-        for (size_t i = 0; i < sizeof(transitions)/sizeof(transitions[0]); ++i) {
+        for (size_t i = 0; i < transition_count; ++i) {
             if (transitions[i].before != state) continue;
             size = preparation_reply(expected, transitions[i].command, digest);
             if (received == size && !memcmp(command, expected, size)) {
@@ -423,7 +466,7 @@ static int preparation_relay(BwOwnerChannel *channel, HANDLE output, HANDLE inpu
 
 static int preparation_child(const wchar_t *application, HANDLE lease,
     const char *body, size_t length, BwOwnerChannel *channel, const wchar_t *id, const char *digest,
-    struct bw_namespace *installed) {
+    struct bw_namespace *installed, int retirement) {
     wchar_t python[COMMAND_LIMIT], command[COMMAND_LIMIT] = {0};
     wchar_t env[PATH_CAPACITY * 2 + 256] = {0};
     struct bw_principals principals = {0};
@@ -441,7 +484,7 @@ static int preparation_child(const wchar_t *application, HANDLE lease,
         bw_access_profile(image, &principals, 2, 0) != 2 || !environment(env, sizeof(env)/sizeof(*env), lease)) goto done;
     const wchar_t *arguments[] = {python, L"-I", L"-B", L"-m",
         L"branespace.app.runtime.custody.updates",
-        L"--package-owner-prepare", application, id};
+        retirement ? L"--package-owner-retire" : L"--package-owner-prepare", application, id};
     size_t used = 0;
     for (unsigned i = 0; i < sizeof(arguments)/sizeof(*arguments); ++i)
         if (!append_argument(command, &used, arguments[i])) goto done;
@@ -487,7 +530,7 @@ static int preparation_child(const wchar_t *application, HANDLE lease,
     thread = CreateThread(NULL, 0, write_request, &writer, 0, NULL);
     if (!thread) goto done;
     writer_pipe = NULL; /* Writer owns this handle until its confirmed exit. */
-    ok = preparation_relay(channel, output, writer.pipe, child.hProcess, thread, &writer, digest, installed);
+    ok = preparation_relay(channel, output, writer.pipe, child.hProcess, thread, &writer, digest, installed, retirement);
 done:
     if (thread) {
         CancelSynchronousIo(thread);
@@ -524,7 +567,9 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
     char *body = NULL; size_t length = 0;
     int result = 75;
     if (argc != 3 || !argv || !argv[1] || !argv[2] || wcslen(argv[2]) != 36 ||
-        wcscmp(argv[1], L"--branespace-package-update")) goto done;
+        (wcscmp(argv[1], L"--branespace-package-update") &&
+         wcscmp(argv[1], L"--branespace-package-retire"))) goto done;
+    int retirement = !wcscmp(argv[1], L"--branespace-package-retire");
     for (unsigned i = 0; i < 36; ++i) { if (argv[2][i] > 127) goto done; id[i] = (char)argv[2][i]; }
     if (!bw_principals(&principals) ||
         (directory = bw_open_path(application, 1)) == INVALID_HANDLE_VALUE ||
@@ -534,8 +579,10 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
     body = HeapAlloc(GetProcessHeap(), 0, BW_OWNER_PREPARATION_LIMIT);
     if (!body || !bw_owner_receive(channel, body, BW_OWNER_PREPARATION_LIMIT, &length, 10000) ||
         !preparation_hash(body, length, digest)) goto done;
-    if (preparation_request(body, length, id, &principals, application, &installed) &&
-        preparation_child(application, lease, body, length, channel, argv[2], digest, &installed)) result = 0;
+    int valid = retirement ? removal_request(body, length, id, &principals, application) :
+        preparation_request(body, length, id, &principals, application, &installed);
+    if (valid && preparation_child(application, lease, body, length, channel, argv[2], digest,
+        &installed, retirement)) result = 0;
     else {
         char reply[96]; size_t size = preparation_reply(reply, "unavailable", digest);
         bw_owner_send(channel, reply, size, 5000);

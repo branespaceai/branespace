@@ -60,4 +60,20 @@ int bw_owner_group_complete(BwOwnerGroup *group);
 int bw_owner_group_cancel(BwOwnerGroup *group);
 int bw_owner_group_ready(BwOwnerGroup *group);
 void bw_owner_group_release(BwOwnerGroup *group);
+/* One ordinary account's removal, using the installed native entry. All
+ * accounts must prepare before the caller reserves removal and thaws inventory.
+ * Retire requires thawed records so exact ordinary-account CAS can proceed;
+ * the child independently requires the protected intent. It removes only that
+ * account's startup records, never application or instance files. Terminal
+ * confirmation includes private-child exit and exact temporary-task cleanup. */
+typedef struct bw_owner_removal BwOwnerRemoval;
+int bw_owner_removal_intent(const BwConsumerSnapshot *snapshot, const char *operation,
+    char body[192], DWORD *length);
+BwOwnerRemoval *bw_owner_removal_open(const BwConsumerSnapshot *snapshot,
+    const char *owner_sid, const char *operation, DWORD timeout_ms);
+int bw_owner_removal_prepare(BwOwnerRemoval *owner, DWORD timeout_ms);
+int bw_owner_removal_reservation(BwOwnerRemoval *owner, char body[192], DWORD *length);
+int bw_owner_removal_retire(BwOwnerRemoval *owner, DWORD timeout_ms);
+int bw_owner_removal_cancel(BwOwnerRemoval *owner, DWORD timeout_ms);
+void bw_owner_removal_release(BwOwnerRemoval *owner);
 #endif

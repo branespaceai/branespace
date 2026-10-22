@@ -31,7 +31,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR tail, int show
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD result = LAUNCH_FAILED;
-    int preparation = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-update");
+    int preparation = argv && argc >= 2 && (!wcscmp(argv[1], L"--branespace-package-update") ||
+        !wcscmp(argv[1], L"--branespace-package-retire"));
     int inventory = argv && argc >= 2 && !wcscmp(argv[1], L"--branespace-package-consumers");
     int inspection = argv && argc >= 2 && (!wcscmp(argv[1], L"--branespace-package-inspect") ||
         !wcscmp(argv[1], L"--branespace-package-preflight"));

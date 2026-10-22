@@ -454,22 +454,7 @@ class _WindowsPackagePreparation:
             self.custody.close()
 
 
-def _windows_preparation_session(source, destination, candidate, update_id):
-    """Closed framed protocol behind the native installer/account peer checks.
-
-    The native entry owns deadlines and EOF. It never kills this mutating child;
-    disconnect closes stdin. Pre-stop preparation cancels cooperatively; after
-    stop dispatch, the journal and native hold require explicit reconciliation.
-    Private handles close only as that participant exits, never as proof of
-    completion. Native file completion precedes public publication; restart remains separate.
-    """
-    import hashlib
-
-    from branespace.app.runtime.desktop import application, windows
-
-    from .application_guard import windows_package_request
-    from .direct_update import inspect_package_update
-
+def _windows_owner_io(source, destination):
     def frame(limit):
         def receive(size):
             value = bytearray()
@@ -489,6 +474,27 @@ def _windows_preparation_session(source, destination, candidate, update_id):
         body = state.encode("ascii") + b"\n" + digest + b"\n"
         destination.write(len(body).to_bytes(4, "big") + body)
         destination.flush()
+
+    return frame, reply
+
+
+def _windows_preparation_session(source, destination, candidate, update_id):
+    """Closed framed protocol behind the native installer/account peer checks.
+
+    The native entry owns deadlines and EOF. It never kills this mutating child;
+    disconnect closes stdin. Pre-stop preparation cancels cooperatively; after
+    stop dispatch, the journal and native hold require explicit reconciliation.
+    Private handles close only as that participant exits, never as proof of
+    completion. Native file completion precedes public publication; restart remains separate.
+    """
+    import hashlib
+
+    from branespace.app.runtime.desktop import application, windows
+
+    from .application_guard import windows_package_request
+    from .direct_update import inspect_package_update
+
+    frame, reply = _windows_owner_io(source, destination)
 
     digest = b"0" * 64
     try:
@@ -553,13 +559,15 @@ def _windows_package_preparation_main():
         if (
             sys.platform != "win32"
             or len(sys.argv) != 4
-            or sys.argv[1] != "--package-owner-prepare"
+            or sys.argv[1] not in {"--package-owner-prepare", "--package-owner-retire"}
         ):
             return 1
-        with _owner_preflight_temporary(purpose="package-update"):
-            return _windows_preparation_session(
-                sys.stdin.buffer, sys.stdout.buffer, Path(sys.argv[2]), sys.argv[3]
-            )
+        retiring = sys.argv[1] == "--package-owner-retire"
+        with _owner_preflight_temporary(
+            purpose="package-removal" if retiring else "package-update"
+        ):
+            operation = _windows_retirement_session if retiring else _windows_preparation_session
+            return operation(sys.stdin.buffer, sys.stdout.buffer, Path(sys.argv[2]), sys.argv[3])
     except Exception:
         return 1
 
@@ -802,6 +810,52 @@ class _PackageOwnerRetirement:
             self.custody.close()
 
 
+def _windows_retirement_session(source, destination, application, operation):
+    """Same-user removal behind the native peer, frame and phase checks."""
+    import hashlib
+
+    from branespace.app.runtime.desktop import windows
+
+    from .application_guard import windows_retirement_request
+    from .registrations import registered_package_consumers
+
+    frame, reply = _windows_owner_io(source, destination)
+    digest = b"0" * 64
+    try:
+        windows.user_sid()
+        raw = frame(64 * 1024)
+        digest = hashlib.sha256(raw).hexdigest().encode("ascii")
+        anchor, records, prefix, selection = windows_retirement_request(raw, operation, application)
+        with registered_package_consumers(anchor, application, records) as snapshot:
+            participant = _PackageOwnerRetirement(anchor, snapshot, operation, selection)
+            try:
+                reply("inspected", digest)
+                while True:
+                    command, separator, binding = frame(96).partition(b"\n")
+                    if not separator or binding != digest + b"\n":
+                        raise DesktopServiceError("invalid_application_retirement")
+                    if command == b"prepare":
+                        reply(participant.prepare(), digest)
+                    elif command == b"retire":
+                        participant.retire(retirement_prefix=prefix)
+                        terminal = "completed"
+                        break
+                    elif command == b"cancel" and participant.state in {"inspected", "prepared"}:
+                        participant.close()
+                        terminal = "cancelled"
+                        break
+                    else:
+                        raise DesktopServiceError("invalid_application_retirement")
+            finally:
+                participant.close()
+        reply(terminal, digest)  # Only after private resources and inventory settle.
+        return 0
+    except Exception:
+        with suppress(OSError, DesktopServiceError):
+            reply("unavailable", digest)
+        return 1
+
+
 def _owner_retirement_session(stream, application):
     import hashlib
     import re
@@ -878,6 +932,7 @@ if __name__ == "__main__":
 
     raise SystemExit(
         _windows_package_preparation_main()
-        if len(sys.argv) > 1 and sys.argv[1] == "--package-owner-prepare"
+        if len(sys.argv) > 1
+        and sys.argv[1] in {"--package-owner-prepare", "--package-owner-retire"}
         else _package_owner_retirement_main()
     )

@@ -924,7 +924,7 @@ def _owner_preflight_temporary(*, purpose="package-preflight"):
 
     windows.user_sid()
     _user, local = windows.user_paths()
-    if purpose not in {"package-preflight", "package-update"}:
+    if purpose not in {"package-preflight", "package-update", "package-removal"}:
         raise DesktopServiceError("invalid_application_update")
     scratch = local / "branespace/temporary" / (purpose + "-" + uuid4().hex)
     windows.private_directory(scratch, create=True)
