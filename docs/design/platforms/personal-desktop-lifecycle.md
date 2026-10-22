@@ -19834,5 +19834,18 @@ The native completion fixture additionally seeds the selected private journal
 and completing owner phase after real native/public completion, then invokes the
 new repair with real Windows locks, task, receipt and selected SQLite. This is a
 controlled retained-state simulation, not a killed-process or running-Core repair
-rehearsal. Its hosted result is pending. Earlier owner/file phases, running-instance
+rehearsal. Native Windows run [39761367745](https://github.com/branespaceai/branespace/actions/runs/39761367745),
+job `119766091412`, passed in 3m26s at source `ebe7696e7`. Its log contains
+`native-private-completion-repair-checked` and confirms disposable cleanup.
+The log is retained at `/private/tmp/brane-windows-private-repair-119766091412.log`.
+The architecture check passed with 7,376 source files, 1,363 Git-owned directories,
+949 legacy Python packages and the unchanged 480 warnings; no exceptions were added.
+
+Review then found that a CLI caller could select a different affected home from
+the first native account record. Inspection now retains the original account
+anchor while validating the caller's membership and rereading unchanged retained
+records under the private inventory lock. A two-instance regression repairs both
+from the non-first home. All 11 completion-repair checks passed in 8.407 seconds.
+The discovery-only inventory is now 22,207 IDs/1,808 modules. Native confirmation
+of this final anchor adjustment is pending. Earlier owner/file phases, running-instance
 recovery, whole-workflow integration and qualification remain open.

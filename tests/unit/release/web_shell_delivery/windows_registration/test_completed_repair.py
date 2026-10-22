@@ -138,6 +138,7 @@ class CompletedWindowsRepairTests(unittest.TestCase):
             )
         )
         self.public = self.shared(self.paths, self.before)._record("active")
+        self.other_public = {}
         self.original_public = self.public
         self.changes, self.lose_change_reply = 0, False
         with registrations.registered_consumers(self.paths, self.app) as snapshot:
@@ -155,7 +156,7 @@ class CompletedWindowsRepairTests(unittest.TestCase):
             + str(self.app)
             + "\n"
         ).encode()
-        self.enterContext(
+        self.parse_records = self.enterContext(
             patch.object(
                 registrations, "_package_owner_records", return_value=(self.paths, (self.public,))
             )
@@ -199,11 +200,15 @@ class CompletedWindowsRepairTests(unittest.TestCase):
 
     def native_request(self, client, operation, *args, payload=b""):
         if operation == "observe":
-            return 1, self.public
+            return 1, self.other_public.get(client._registration, self.public)
         self.assertEqual(operation, "change")
         old, new = payload[: int(args[0])], payload[int(args[0]) :]
-        self.assertEqual(old, self.public)
-        self.public = new
+        current = self.other_public.get(client._registration, self.public)
+        self.assertEqual(old, current)
+        if client._registration in self.other_public:
+            self.other_public[client._registration] = new
+        else:
+            self.public = new
         self.changes += 1
         if self.lose_change_reply:
             self.lose_change_reply = False
@@ -351,3 +356,68 @@ class CompletedWindowsRepairTests(unittest.TestCase):
         with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
             self.repair()
         self.assertEqual(self.changes, 0)
+
+    def test_either_home_can_finish_two_stopped_instances_from_original_account_inventory(self):
+        other_home = self.root / "other-instance"
+        initialize_selected_core(other_home)
+        metadata = persist_installed_runtime_metadata(
+            other_home,
+            InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued(),
+        )
+        other = replace(self.paths, home=other_home)
+        other.directory.mkdir(mode=0o700)
+        before = replace(
+            self.before,
+            spec=replace(self.before.spec, app_home=other_home),
+            installation_id=metadata.installation_id,
+        )
+        after = replace(
+            before,
+            spec=replace(before.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64),
+        )
+        binding = capture_settled_binding(other_home)
+        other_plan = registration_update.RegistrationUpdatePlan(
+            self.update_id, before, after, binding, binding, False
+        )
+        save(other, before)
+        write_bytes(self.paths.selection, json_bytes(self.before.payload()), replace=True)
+        with registrations.registered_consumers(self.paths, self.app) as snapshot:
+            consumers = snapshot.consumers
+            self.intent["private_registrations_sha256"] = snapshot.sha256
+            self.intent["registrations"] = [
+                (self.plan if item.paths == self.paths else other_plan).recovery_record()
+                for item in consumers
+            ]
+            self.intent["storage_intents"] = [None, None]
+        records = tuple(
+            self.shared(item.paths, item.selection)._record("active") for item in consumers
+        )
+        original, caller = consumers[0].paths, consumers[1].paths
+        self.parse_records.return_value = (original, records)
+        self.other_public[other.label] = self.shared(other, before)._record("active")
+        request = (self.attempt / "request").read_bytes().split(b"\n", 6)
+        write_bytes(
+            self.attempt / "request",
+            b"\n".join(request[:6]) + b"\n" + b"".join(records),
+            replace=True,
+        )
+        write_bytes(self.attempt / "intent.json", json_bytes(self.intent), replace=True)
+        write_bytes(self.paths.selection, json_bytes(self.after.payload()), replace=True)
+        write_bytes(other.selection, json_bytes(after.payload()), replace=True)
+        write_bytes(
+            other.directory / "registration-update.json",
+            json_bytes({**other_plan.evidence(), "phase": "selected"}),
+        )
+        spec = replace(self.after.spec, app_home=caller.home)
+        with patch.object(application, "app_spec", return_value=spec):
+            observation = direct_repair.repair_completed_package_update(caller, spec)
+            self.assertEqual(observation["instances"], 2)
+            result = direct_repair.repair_completed_package_update(
+                caller, spec, expected_update=observation["expected_update"], apply=True
+            )
+        self.assertEqual(result["state"], "updated")
+        self.assertEqual(self.changes, 2)
+        for paths in (self.paths, other):
+            registration_update.require_no_registration_update(paths)
+        self.admit.assert_not_called()
+        self.start.assert_not_called()

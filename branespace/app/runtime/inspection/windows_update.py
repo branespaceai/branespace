@@ -99,9 +99,13 @@ def _retained(anchor):
         )
     except ValueError, UnicodeError:
         raise DesktopServiceError("invalid_application_update") from None
-    if original != anchor or digest != value["selection_sha256"]:
+    if (original.user_home, original.local_state_home, original.platform) != (
+        anchor.user_home,
+        anchor.local_state_home,
+        anchor.platform,
+    ) or digest != value["selection_sha256"]:
         raise DesktopServiceError("update_selection_changed")
-    return attempt, value, state, request, installed, compatibility
+    return attempt, value, state, request, installed, compatibility, original
 
 
 def _plan(consumer, entry, storage_intent, spec, update_id):
@@ -156,8 +160,15 @@ def completed_package_recovery(anchor, spec):
     if sys.platform != "win32" or anchor.platform != "win32":
         raise DesktopServiceError("desktop_user_required")
     windows.user_sid()
-    with registered_consumers(anchor, spec.compatibility_record_path.parent.parent) as snapshot:
-        attempt, value, state, request, installed, compatibility = _retained(anchor)
+    retained = _retained(anchor)
+    attempt, value, state, request, installed, compatibility, original = retained
+    # The CLI may name any affected home. Native completion binds the original
+    # first account record, so retain that anchor while proving caller membership.
+    with registered_consumers(original, spec.compatibility_record_path.parent.parent) as snapshot:
+        if _retained(anchor) != retained or not any(
+            consumer.paths == anchor for consumer in snapshot.consumers
+        ):
+            raise DesktopServiceError("update_registration_changed")
         if (
             application.app_spec(installed, anchor.home) != spec
             or spec.expected_compatibility_record_sha256 != "sha256:" + compatibility
