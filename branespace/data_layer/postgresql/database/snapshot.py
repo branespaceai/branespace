@@ -59,12 +59,26 @@ def _value(value):
 class PostgreSQLSnapshot:
     """Lifetime-bound view; the owner retains all native exclusion locks."""
 
-    def __init__(self, owner, connection, history, revision, deadline, *, profile="managed"):
+    def __init__(
+        self,
+        owner,
+        connection,
+        history,
+        revision,
+        deadline,
+        *,
+        profile="managed",
+        migrations=None,
+        expected_profile=None,
+        admission_migration_digest=None,
+    ):
         self._owner, self._connection = owner, connection
         self.history, self.revision = history, revision
         self._deadline, self._thread = deadline, get_ident()
         self._closed = False
         self.profile = profile
+        self.migrations, self.expected_profile = migrations, expected_profile
+        self._admission_migration_digest = admission_migration_digest
 
     def require_open(self):
         self._owner._require_open()
@@ -105,8 +119,18 @@ class PostgreSQLSnapshot:
             self._connection, PostgreSQLUnitOfWork(self._connection)
         ).require_current(self.history)
         if self.revision is not None:
-            require_selected_revision(self._connection, self.revision)
-        catalog = require_catalog(self._connection, profile=self.profile)
+            require_selected_revision(
+                self._connection,
+                self.revision,
+                migrations=self.migrations,
+                admission_migration_digest=self._admission_migration_digest,
+            )
+        catalog = require_catalog(
+            self._connection,
+            profile=self.profile,
+            migrations=self.migrations,
+            expected_profile=self.expected_profile,
+        )
         sequences = self._sequence_states(catalog)
         tables = sorted(row["name"] for row in catalog["relations"] if row["kind"] == "r")
         rows_digest = hashlib.sha256()
@@ -170,7 +194,7 @@ class PostgreSQLSnapshot:
         self.require_open()
         return CoreStorageFingerprint(
             self.history,
-            manifest_digest(),
+            manifest_digest(self.migrations),
             storage_payload_digest(catalog),
             rows_digest.hexdigest(),
             storage_payload_digest(sequences),
@@ -184,7 +208,18 @@ class PostgreSQLSnapshot:
 
 
 @contextmanager
-def native_snapshot(owner, connection, history, revision, *, timeout=60, profile="managed"):
+def native_snapshot(
+    owner,
+    connection,
+    history,
+    revision,
+    *,
+    timeout=60,
+    profile="managed",
+    migrations=None,
+    expected_profile=None,
+    admission_migration_digest=None,
+):
     if type(timeout) is not int or not 1 <= timeout <= 300:
         raise CoreStorageUnavailable("Native snapshot deadline is invalid.")
     owner._require_open()
@@ -199,7 +234,15 @@ def native_snapshot(owner, connection, history, revision, *, timeout=60, profile
             )
         )
         snapshot = PostgreSQLSnapshot(
-            owner, connection, history, revision, deadline, profile=profile
+            owner,
+            connection,
+            history,
+            revision,
+            deadline,
+            profile=profile,
+            migrations=migrations,
+            expected_profile=expected_profile,
+            admission_migration_digest=admission_migration_digest,
         )
         try:
             yield snapshot

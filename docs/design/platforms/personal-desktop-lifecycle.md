@@ -20278,3 +20278,75 @@ MySQL, Oracle and SQL Server, and automatic pre-update backup orchestration, rem
 open. Normal updates still refuse schema work without their complete backup/recovery
 prerequisite. No release qualification, public deployment, final artifact build or
 compatibility repinning ran.
+
+### PostgreSQL prepared recovery connected to explicit restore — R&D, 2026-10-22
+
+PostgreSQL now implements the same typed forward-recovery path as SQLite. The
+adapter declares exact historical migration/catalog/archive identities and an exact
+reviewed migration tail. It verifies the original native archive against that
+historical profile, restores it into a new temporary database, checks the complete
+source fingerprint, and applies only the declared trusted migrations. It exports a
+separate archive at the current schema, with an inert prepared fingerprint bound by
+its archive hash and the existing recovery intent. The original archive is not
+modified. No host SQL, provider branch or new ordinary runtime authority was added.
+
+The native workspace uses the selected server and maintenance credentials. Its
+random database is created from `template0` with connections initially disabled;
+PUBLIC access is revoked before enabling connections. Encoding, locale provider,
+collation, character classification and associated locale options reproduce the
+selected database and are read back before use. The operator must already have
+`CREATEDB`; no privilege is granted automatically. Vector-bearing archives also
+require the operator's ability to install the already supported pgvector version
+inside that workspace. The exact extension/schema/Core ownership relationship is
+preserved, including the `public` schema in a fresh database. These are native
+maintenance privileges, not a sandbox against the database administrator.
+
+Successful preparation removes its workspace after checking its retained native
+identity. A partial transformation retains the workspace and a private locator beside
+the safety archive; it cannot be adopted or retried implicitly. The selected database
+and admission remain unchanged. A later apply uses the fixed prepared bytes, verifies
+the resulting database, and publishes the canonical restoration at the retained
+current revision. Lost acknowledgement can settle through readback without preparing
+again or replacing twice. Original/current history, event boundaries, object data and
+runtime grants remain separately checked.
+
+The initial real-interface run exposed that filtered `pg_restore` does not create its
+namespace in a blank database. The adapter now explicitly creates only the exact
+namespace inside its newly owned workspace before restoration. The vector rehearsal
+also verifies the owner-controlled extension profile in this fresh database. Native
+connection arguments use libpq-quoted database values. Relevant PostgreSQL mechanics:
+[database creation](https://www.postgresql.org/docs/17/sql-createdatabase.html),
+[native restore](https://www.postgresql.org/docs/17/app-pgrestore.html), and
+[database removal](https://www.postgresql.org/docs/17/sql-dropdatabase.html).
+
+Focused evidence used two owned, loopback-only containers limited to two CPUs and
+768 MiB. Existing services were untouched. The pinned images were
+`sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24`
+(PostgreSQL 17.11) and
+`sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d`
+(PostgreSQL 17.11 with pgvector 0.8.7). Private test runners substitute only Docker
+native-tool transport and the image's exact tool-version spelling; restoration,
+archive comparison, migrations, admission and reconciliation run through real code.
+
+- `tests.integration.substrate.restore.postgresql.test_schema_recovery.PostgreSQLSchemaRecoveryTests`
+  passed eight tests in 41.889s. They cover a real additive DDL/data transformation,
+  current revision and fresh writes, native vector search, lost acknowledgement,
+  altered prepared bytes rejected before entry, unknown routes, retained partial
+  preparation, runtime-role refusal, and an explicit database locale. The partial
+  preparation check also confirms the runtime role has no workspace CONNECT grant.
+- The three existing PostgreSQL native database/files, code-only forward restore and
+  lost-acknowledgement regressions passed again on the final code in 21.027s.
+- `python -B -m unittest -v tests.architecture.governance.test_policy_storage_composition.StartupStorageFactoryTests`
+  passed six tests in 0.424s. Its obsolete raw-line/date assertion was aligned with
+  the current ADR register and normalized text; all authority assertions remain.
+- Ruff, formatting, diff checks and the architecture guard passed. New native code
+  remains in the existing PostgreSQL leaf modules; no structural exception was added.
+
+Logs and runners are retained under `/private/tmp/brane-schema-postgres-20261022`
+and `/private/tmp/brane-schema-pgvector-20261022`. The production recovery declaration
+list remains empty: tests use a precisely declared synthetic transition and temporary
+trusted profiles, not a release admission. MySQL, Oracle and SQL Server still need
+schema preparation, followed by automatic pre-update backup orchestration and the
+remaining installation/release work. The normal-update schema prerequisite remains
+closed. This was not qualification, a benchmark, a public deployment, a final artifact
+build or a compatibility repin.

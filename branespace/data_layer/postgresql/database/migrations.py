@@ -5,11 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from functools import lru_cache
 
 from branespace.data_layer.native_files import resources
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageUnavailable,
+    storage_payload_digest,
+)
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,10 +202,10 @@ def require_migration_history(
     return expected[len(rows) :]
 
 
-def run_forward_migrations(connection) -> int:
+def run_forward_migrations(connection, *, migrations=None) -> int:
     from psycopg.pq import TransactionStatus
 
-    pending = require_migration_history(connection, complete=False)
+    pending = require_migration_history(connection, complete=False, migrations=migrations)
     for item in pending:
         with connection.transaction():
             connection.execute(item.source)
@@ -210,5 +215,85 @@ def run_forward_migrations(connection) -> int:
                 "INSERT INTO core_schema_migrations (version, name, checksum) VALUES (%s, %s, %s)",
                 (item.version, item.name, item.checksum),
             )
-    require_migration_history(connection, complete=True)
+    require_migration_history(connection, complete=True, migrations=migrations)
     return len(pending)
+
+
+@dataclass(frozen=True, slots=True)
+class PostgreSQLRecoverySource:
+    migration_digest: str
+    catalog_digest: str
+    tables: tuple[str, ...]
+    sequences: tuple[str, ...]
+    archive_roster_digest: str
+    archive_object_count: int
+    transformations: tuple[CoreStorageMigration, ...]
+
+    @property
+    def catalog_profile(self):
+        return dict(
+            schema_version=1,
+            postgres_major=17,
+            migration_digest=self.migration_digest,
+            catalog_digest=self.catalog_digest,
+            tables=list(self.tables),
+            sequences=list(self.sequences),
+        )
+
+    @property
+    def archive_profile(self):
+        from branespace.data_layer.postgresql.database.native_tools import TOOL_VERSION
+
+        return dict(
+            schema_version=1,
+            tool_version=TOOL_VERSION,
+            object_count=self.archive_object_count,
+            roster_digest=self.archive_roster_digest,
+        )
+
+
+# Release-owned declarations only. No prior migration becomes supported merely
+# because it is a prefix. Tests declare one additive transition in disposable code.
+APPROVED_RECOVERY_SOURCES: tuple[PostgreSQLRecoverySource, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PostgreSQLRecoveryCatalog:
+    declaration: PostgreSQLRecoverySource
+    source: tuple[PostgreSQLMigration, ...]
+    target: tuple[PostgreSQLMigration, ...]
+
+    @property
+    def source_digest(self):
+        return manifest_digest(self.source)
+
+    @property
+    def target_digest(self):
+        return manifest_digest(self.target)
+
+    @property
+    def transformation_digest(self):
+        return storage_payload_digest([asdict(item) for item in self.declaration.transformations])
+
+
+def forward_recovery_catalog(source_digest):
+    sources = [item for item in APPROVED_RECOVERY_SOURCES if item.migration_digest == source_digest]
+    if len(sources) != 1 or not sources[0].transformations:
+        raise CoreStorageUnavailable(
+            "PostgreSQL backup has no declared forward schema recovery route."
+        )
+    source = sources[0]
+    target = load_migrations()
+    count = len(target) - len(source.transformations)
+    if (
+        count < 1
+        or manifest_digest(target[:count]) != source_digest
+        or tuple(
+            CoreStorageMigration(item.version, item.name, item.checksum) for item in target[count:]
+        )
+        != source.transformations
+    ):
+        raise CoreStorageUnavailable(
+            "PostgreSQL recovery declarations differ from trusted migrations."
+        )
+    return PostgreSQLRecoveryCatalog(source, target[:count], target)

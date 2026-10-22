@@ -384,14 +384,17 @@ class StartupStorageFactoryTests(unittest.TestCase):
 
         storage = next(text for number, _, text in adr_records() if number == "175")
         self.assertIn("Status\n\nAccepted", storage)
-        self.assertIn("2026-10-10", storage)
+        storage = " ".join(storage.split())
+        self.assertIn(
+            "startup factories receive admitted inputs, not bootstrap/discovery authority", storage
+        )
         self.assertIn("It does not consume private host", storage)
         self.assertIn("Exposing its types grants no", storage)
         self.assertIn("Setup selects an exact provider artifact", storage)
         self.assertIn("Credential references and custody remain host-owned", storage)
-        self.assertIn(
-            "does not itself admit an external package", (ADR_DIRECTORY / "README.md").read_text()
-        )
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        self.assertIn("2026-10-10 factory clarification", register)
+        self.assertIn("does not itself admit an external package", register)
 
     def test_setup_uses_public_inert_fields_and_requires_the_adapter_credential_probe(self):
         from branespace.plugin_api.infrastructure.core_storage_v1 import CoreStorageServices

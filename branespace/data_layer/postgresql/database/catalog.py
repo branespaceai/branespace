@@ -191,23 +191,23 @@ def _read_catalog(connection, *, verify_record_fields):
     return result
 
 
-def catalog_profile(catalog):
+def catalog_profile(catalog, *, migrations=None):
     """Used only by the explicit disposable regeneration test/tooling."""
     catalog = fixed_record_catalog(fixed_catalog(catalog))
     return {
         "schema_version": 1,
         "postgres_major": 17,
-        "migration_digest": manifest_digest(),
+        "migration_digest": manifest_digest(migrations),
         "catalog_digest": storage_payload_digest(catalog),
         "tables": sorted(row["name"] for row in catalog["relations"] if row["kind"] == "r"),
         "sequences": sorted(row["name"] for row in catalog["sequences"]),
     }
 
 
-def require_catalog(connection, *, profile="managed"):
+def require_catalog(connection, *, profile="managed", migrations=None, expected_profile=None):
     if profile not in {"managed", "personal"}:
         raise CoreStorageUnavailable("Native snapshot ownership profile is invalid.")
-    require_migration_history(connection, complete=True)
+    require_migration_history(connection, complete=True, migrations=migrations)
     catalog = read_catalog(connection)
     try:
         expected = json.loads(
@@ -221,6 +221,8 @@ def require_catalog(connection, *, profile="managed"):
         expected = expected.get("personal")
     else:
         expected.pop("personal", None)
-    if catalog_profile(catalog) != expected:
+    if expected_profile is not None:
+        expected = expected_profile
+    if catalog_profile(catalog, migrations=migrations) != expected:
         raise CoreStorageUnavailable("Native schema differs from the admitted snapshot profile.")
     return catalog

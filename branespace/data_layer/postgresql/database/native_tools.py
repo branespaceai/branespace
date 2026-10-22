@@ -10,28 +10,47 @@ import sys
 import tempfile
 import time
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from uuid import uuid4
+
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
 from branespace.data_layer.native_files import resources
 from branespace.data_layer.native_files.archive import private_archive as _archive
-from branespace.data_layer.postgresql.database.archive_envelope import MAGIC, pack, unpack
+from branespace.data_layer.postgresql.database.archive_envelope import (
+    MAGIC,
+    PREPARED_MAGIC,
+    pack,
+    prepared_fingerprint,
+    unpack,
+)
 from branespace.data_layer.postgresql.database.catalog import require_catalog
 from branespace.data_layer.postgresql.database.connection import (
     _report_custody_failure,
     _verified_tls_root,
+    open_connection,
+)
+from branespace.data_layer.postgresql.database.migrations import (
+    forward_recovery_catalog,
+    run_forward_migrations,
 )
 from branespace.data_layer.postgresql.database.native_catalog import (
     archive_entries,
     require_archive_environment,
     validate_manifest,
 )
+from branespace.data_layer.postgresql.database.schema import _initialization_lock
+from branespace.data_layer.postgresql.database.snapshot import native_snapshot
 from branespace.data_layer.postgresql.extensions.record_recovery import (
     archive_entries as record_archive_entries,
 )
 from branespace.data_layer.postgresql.extensions.record_recovery import (
     validate_manifest as validate_record_manifest,
 )
+from branespace.data_layer.postgresql.runtime.history import inspect_current_history
+from branespace.data_layer.postgresql.runtime.privileges import require_maintenance_privileges
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageFingerprint,
@@ -188,7 +207,7 @@ def _hash(stream, deadline):
         digest.update(chunk)
         size += len(chunk)
     stream.seek(0)
-    if size < len(MAGIC) or stream.read(len(MAGIC)) != MAGIC:
+    if size < len(MAGIC) or stream.read(len(MAGIC)) not in {MAGIC, PREPARED_MAGIC}:
         raise CoreStorageUnavailable("Native archive format is unsupported.")
     stream.seek(0)
     return digest.hexdigest(), size
@@ -252,7 +271,17 @@ def normalized_archive_roster(raw, namespace):
     return ordered
 
 
-def _require_roster(tools, stream, namespace, deadline, objects, records, *, profile="managed"):
+def _require_roster(
+    tools,
+    stream,
+    namespace,
+    deadline,
+    objects,
+    records,
+    *,
+    profile="managed",
+    expected_profile=None,
+):
     if profile not in {"managed", "personal"}:
         raise CoreStorageUnavailable("Native archive ownership profile is invalid.")
     stream.seek(0)
@@ -272,6 +301,8 @@ def _require_roster(tools, stream, namespace, deadline, objects, records, *, pro
         expected = expected.get("personal")
     else:
         expected.pop("personal", None)
+    if expected_profile is not None:
+        expected = expected_profile
     if expected != {
         "schema_version": 1,
         "tool_version": TOOL_VERSION,
@@ -282,14 +313,19 @@ def _require_roster(tools, stream, namespace, deadline, objects, records, *, pro
     stream.seek(0)
 
 
-def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
+def export_core(snapshot, tools, destination, archive_path, *, timeout=60, prepared=False):
     """Export one exact native snapshot; caller retains external and native exclusion."""
     snapshot.require_active()
     _target(snapshot._owner, destination)
     deadline = min(_deadline(timeout), snapshot._deadline)
     tools.qualify(deadline=deadline)
     fingerprint = snapshot.fingerprint()
-    catalog = require_catalog(snapshot._connection, profile=snapshot.profile)
+    catalog = require_catalog(
+        snapshot._connection,
+        profile=snapshot.profile,
+        migrations=snapshot.migrations,
+        expected_profile=snapshot.expected_profile,
+    )
     objects, records = catalog.get("native_vectors", []), catalog.get("record_fields", [])
     with (
         _archive(archive_path, create=True) as archive,
@@ -300,6 +336,7 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
             "pg_dump",
             [
                 "--format=custom",
+                "--dbname=" + make_conninfo(dbname=destination.database),
                 "--no-owner",
                 "--no-acl",
                 "--schema=" + destination.namespace,
@@ -318,7 +355,14 @@ def export_core(snapshot, tools, destination, archive_path, *, timeout=60):
             records,
             profile=snapshot.profile,
         )
-        pack(native, archive, objects, deadline, records=records)
+        pack(
+            native,
+            archive,
+            objects,
+            deadline,
+            records=records,
+            fingerprint=fingerprint if prepared else None,
+        )
         archive.flush()
         os.fsync(archive.fileno())
         digest, size = _hash(archive, deadline)
@@ -460,6 +504,7 @@ def _verified_archive(
     runtime_user,
     deadline,
     profile,
+    expected_profile=None,
 ):
     if type(expected_fingerprint) is not CoreStorageFingerprint:
         raise CoreStorageUnavailable("Native archive requires its admitted fingerprint.")
@@ -473,6 +518,8 @@ def _verified_archive(
         if type(expected_archive_digest) is not str or digest != expected_archive_digest:
             raise CoreStorageUnavailable("Native archive differs from retained provenance.")
         metadata = unpack(envelope, archive, deadline)
+        if "fingerprint" in metadata and prepared_fingerprint(metadata) != expected_fingerprint:
+            raise CoreStorageUnavailable("Prepared archive fingerprint differs from fixed custody.")
         objects, records = metadata["native_vectors"], metadata["record_fields"]
         validate_manifest(
             objects,
@@ -485,7 +532,14 @@ def _verified_archive(
             runtime_user=runtime_user,
         )
         _require_roster(
-            tools, archive, destination.namespace, deadline, objects, records, profile=profile
+            tools,
+            archive,
+            destination.namespace,
+            deadline,
+            objects,
+            records,
+            profile=profile,
+            expected_profile=expected_profile,
         )
         yield archive, objects, records
 
@@ -500,6 +554,7 @@ def verify_core_archive(
     runtime_user,
     profile="managed",
     timeout=60,
+    expected_profile=None,
 ):
     """Check authenticated archive bytes and native objects without changing the target.
 
@@ -517,6 +572,7 @@ def verify_core_archive(
         runtime_user=runtime_user,
         deadline=deadline,
         profile=profile,
+        expected_profile=expected_profile,
     ):
         return expected_fingerprint
 
@@ -587,3 +643,299 @@ def replace_core(prepared):
     if type(prepared) is not PreparedNativeReplacement:
         raise CoreStorageUnavailable("Replacement requires its exact prepared native custody.")
     return prepared.replace()
+
+
+def _database(connection, name):
+    return connection.execute(
+        "SELECT oid, datname, datdba, encoding, datcollate, datctype, datlocprovider, "
+        "datlocale, daticurules, datcollversion FROM pg_database WHERE datname=%s",
+        (name,),
+    ).fetchone()
+
+
+class RecoveryWorkspace:
+    def __init__(self, destination, connection, control, identity, deadline):
+        self._namespace = self
+        self._operator, self._connection = destination, connection
+        self._control, self._identity, self._deadline = control, identity, deadline
+
+    def _require_open(self):
+        if self._connection.closed or self._control.closed or time.monotonic() >= self._deadline:
+            raise CoreStorageUnavailable("PostgreSQL recovery workspace custody is unavailable.")
+        if _database(self._control, self._operator.database) != self._identity:
+            raise CoreStorageUnavailable("PostgreSQL recovery workspace identity changed.")
+
+
+@contextmanager
+def native_workspace(operator, control, *, deadline, record_path):
+    """Never reuse a name, adopt partial output, or force-drop an uncertain database.
+
+    The operator must already have CREATEDB. Create with connections disabled,
+    revoke PUBLIC before enabling access, and compare the source locale. A failed
+    operation retains its protected workspace and content-free locator for review.
+    """
+    facts = control.execute(
+        "SELECT rolsuper OR rolcreatedb AS allowed FROM pg_roles WHERE rolname=current_user"
+    ).fetchone()
+    if not facts or not facts["allowed"]:
+        raise CoreStorageUnavailable(
+            "PostgreSQL forward recovery requires operator CREATEDB authority."
+        )
+    source = _database(control, operator.database)
+    destination = replace(operator, database="brane_recovery_" + uuid4().hex)
+    # This locator cannot authorize resumption or cleanup; only this live owner
+    # retains the verified OID and operator identity used below.
+    with _archive(record_path, create=True) as record:
+        record.write(
+            json.dumps(
+                dict(
+                    schema="branespace.postgresql_recovery_workspace.v1",
+                    database=destination.database,
+                    source_database=operator.database,
+                    namespace=operator.namespace,
+                ),
+                sort_keys=True,
+            ).encode()
+        )
+        record.flush()
+        os.fsync(record.fileno())
+    provider = {"c": "libc", "i": "icu", "b": "builtin"}.get(
+        source["datlocprovider"] if source else None
+    )
+    if provider is None:
+        raise CoreStorageUnavailable("PostgreSQL recovery locale provider is unsupported.")
+    options = [sql.SQL("TEMPLATE template0 ALLOW_CONNECTIONS false")]
+    values = {
+        "ENCODING": source["encoding"],
+        "LOCALE_PROVIDER": provider,
+        "LC_COLLATE": source["datcollate"],
+        "LC_CTYPE": source["datctype"],
+    }
+    if provider in {"icu", "builtin"}:
+        values["ICU_LOCALE" if provider == "icu" else "BUILTIN_LOCALE"] = source["datlocale"]
+    if source["daticurules"] is not None:
+        values["ICU_RULES"] = source["daticurules"]
+    if source["datcollversion"] is not None:
+        values["COLLATION_VERSION"] = source["datcollversion"]
+    options.extend(
+        sql.SQL("{} {}").format(sql.SQL(key), sql.Literal(value)) for key, value in values.items()
+    )
+    control.execute(
+        sql.SQL("CREATE DATABASE {} {}").format(
+            sql.Identifier(destination.database), sql.SQL(" ").join(options)
+        )
+    )
+    identity = _database(control, destination.database)
+    try:
+        if identity is None or source is None or identity["oid"] == source["oid"]:
+            raise CoreStorageUnavailable("PostgreSQL recovery workspace creation is unconfirmed.")
+        control.execute(
+            sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(
+                sql.Identifier(destination.database)
+            )
+        )
+        if any(
+            identity[key] != source[key]
+            for key in identity
+            if key not in {"oid", "datname", "datdba"}
+        ):
+            raise CoreStorageUnavailable(
+                "PostgreSQL recovery workspace locale differs from the source."
+            )
+        control.execute(
+            sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS true").format(
+                sql.Identifier(destination.database)
+            )
+        )
+        with open_connection(destination, namespace_required=False) as connection:
+            workspace = RecoveryWorkspace(destination, connection, control, identity, deadline)
+            workspace._require_open()
+            yield workspace
+            workspace._require_open()
+        if _database(control, destination.database) != identity:
+            raise CoreStorageUnavailable(
+                "PostgreSQL recovery workspace identity changed before cleanup."
+            )
+        # No FORCE: an unexpected participant preserves the workspace for review.
+        control.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(destination.database)))
+        if _database(control, destination.database) is not None:
+            raise CoreStorageUnavailable("PostgreSQL recovery workspace cleanup is unconfirmed.")
+    except BaseException as error:
+        error.add_note(
+            f"Recovery workspace locator retained at {record_path}; no operation was retried."
+        )
+        raise
+
+
+def _restore_workspace(workspace, tools, archive, objects, records):
+    destination, connection = workspace._operator, workspace._connection
+    # pg_restore's schema filter selects contained objects, not creation of the
+    # namespace itself. Only this newly owned database receives this DDL.
+    connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(destination.namespace)))
+    if objects:
+        extensions = {(obj["extension_schema"], obj["extension_version"]) for obj in objects}
+        if len(extensions) != 1:
+            raise CoreStorageUnavailable("Native vector archive has ambiguous extension custody.")
+        schema, version = next(iter(extensions))
+        if schema == destination.namespace:
+            raise CoreStorageUnavailable("Native vector extension cannot own the Core namespace.")
+        if schema == "public":
+            # template0 assigns public to pg_database_owner. The admitted vector
+            # profile requires the extension and its schema to have the same
+            # exact operator owner as Core, including in this disposable database.
+            connection.execute(
+                sql.SQL("ALTER SCHEMA public OWNER TO {}").format(sql.Identifier(destination.user))
+            )
+        else:
+            connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        connection.execute(
+            sql.SQL("CREATE EXTENSION vector WITH SCHEMA {} VERSION {}").format(
+                sql.Identifier(schema), sql.Literal(version)
+            )
+        )
+        require_archive_environment(connection, objects)
+    with _environment(destination) as environment:
+        tools._run(
+            "pg_restore",
+            [
+                "--single-transaction",
+                "--exit-on-error",
+                "--no-owner",
+                "--no-acl",
+                "--schema=" + destination.namespace,
+                "--dbname=" + make_conninfo(dbname=destination.database),
+            ],
+            environment=environment,
+            source=archive,
+            deadline=workspace._deadline,
+        )
+    with connection.transaction():
+        for obj in objects:
+            if obj["granted"]:
+                connection.execute(
+                    sql.SQL("GRANT SELECT,INSERT,DELETE ON {} TO {}").format(
+                        sql.Identifier(obj["table"]), sql.Identifier(obj["runtime_user"])
+                    )
+                )
+        for obj in records:
+            connection.execute(
+                sql.SQL("GRANT SELECT,INSERT ON {} TO {}").format(
+                    sql.SQL(",").join(map(sql.Identifier, obj["tables"])),
+                    sql.Identifier(obj["runtime_user"]),
+                )
+            )
+
+
+def prepare_archive(
+    owner, tools, archive_path, archive_digest, fingerprint, recovery, prepared_path
+):
+    catalog = forward_recovery_catalog(recovery.source_migration_digest)
+    deadline = time.monotonic() + 300
+    tools.qualify(deadline=deadline)
+    # The exclusive locator below reserves this attempt before native mutation.
+    # export_core later creates a new archive; partial output is never adopted.
+    locator = Path(str(prepared_path) + ".workspace.json")
+    if prepared_path.exists() or locator.exists():
+        raise CoreStorageUnavailable("PostgreSQL recovery preparation output already exists.")
+    with (
+        _verified_archive(
+            tools,
+            owner._operator,
+            archive_path,
+            archive_digest,
+            fingerprint,
+            runtime_user=owner._runtime.user,
+            deadline=deadline,
+            profile="personal",
+            expected_profile=catalog.declaration.archive_profile,
+        ) as (archive, objects, records),
+        open_connection(owner._operator) as control,
+        _initialization_lock(control, owner._operator.namespace),
+    ):
+        current = inspect_current_history(
+            control, expected_store_id=owner._revision.identity.store_id
+        )
+        owner._selection(control, current)
+        require_maintenance_privileges(control, owner._runtime)
+        with native_workspace(
+            owner._operator, control, deadline=deadline, record_path=locator
+        ) as workspace:
+            _restore_workspace(workspace, tools, archive, objects, records)
+            with native_snapshot(
+                workspace,
+                workspace._connection,
+                fingerprint.history,
+                recovery.source,
+                timeout=max(1, int(deadline - time.monotonic())),
+                profile="personal",
+                migrations=catalog.source,
+                expected_profile=catalog.declaration.catalog_profile,
+            ) as snapshot:
+                if snapshot.fingerprint() != fingerprint:
+                    raise CoreStorageUnavailable(
+                        "Restored recovery source differs from its fixed fingerprint."
+                    )
+            workspace._require_open()
+            run_forward_migrations(workspace._connection, migrations=catalog.target)
+            with native_snapshot(
+                workspace,
+                workspace._connection,
+                fingerprint.history,
+                recovery.source,
+                timeout=max(1, int(deadline - time.monotonic())),
+                profile="personal",
+                migrations=catalog.target,
+                admission_migration_digest=catalog.source_digest,
+            ) as snapshot:
+                prepared = export_core(
+                    snapshot,
+                    tools,
+                    workspace._operator,
+                    prepared_path,
+                    timeout=max(1, int(deadline - time.monotonic())),
+                    prepared=True,
+                )
+                actual = prepared.fingerprint
+                if (actual.history, actual.event_id, actual.event_sequence) != (
+                    fingerprint.history,
+                    fingerprint.event_id,
+                    fingerprint.event_sequence,
+                ):
+                    raise CoreStorageUnavailable(
+                        "Recovery transformation changed canonical history."
+                    )
+    return prepared
+
+
+def read_prepared_archive(tools, destination, archive_path, digest, runtime_user):
+    """Read exact inert facts from an archive bound by the independent restore intent."""
+    deadline = time.monotonic() + 60
+    tools.qualify(deadline=deadline)
+    with (
+        _archive(archive_path) as source,
+        tempfile.TemporaryFile(buffering=0) as envelope,
+        tempfile.TemporaryFile(buffering=0) as native,
+    ):
+        _copy_archive(source, envelope, deadline)
+        if _hash(envelope, deadline)[0] != digest:
+            raise CoreStorageUnavailable("Prepared PostgreSQL archive differs from fixed custody.")
+        metadata = unpack(envelope, native, deadline)
+        fingerprint = prepared_fingerprint(metadata)
+        from branespace.data_layer.postgresql.database.native_catalog import validate_manifest
+        from branespace.data_layer.postgresql.extensions.record_recovery import (
+            validate_manifest as validate_records,
+        )
+
+        names = [name for name, _count in fingerprint.table_counts]
+        validate_manifest(metadata["native_vectors"], table_names=names, runtime_user=runtime_user)
+        validate_records(metadata["record_fields"], table_names=names, runtime_user=runtime_user)
+        _require_roster(
+            tools,
+            native,
+            destination.namespace,
+            deadline,
+            metadata["native_vectors"],
+            metadata["record_fields"],
+            profile="personal",
+        )
+        return fingerprint
