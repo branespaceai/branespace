@@ -20047,3 +20047,21 @@ this unfinished cross-provider recovery work. Its transfer verifies 59 members a
 compiled fixture. PowerShell parsing passes. The Prepare script is
 `/private/tmp/brane-running-package-vm-20261022/listener-fixed/prepare.txt`; execution
 waits for closure of the earlier fixture's task and temporary signing identity.
+
+
+### PostgreSQL unchanged-schema recovery — focused R&D, 2026-10-22
+
+The PostgreSQL adapter now implements the same explicit code-only recovery contract.
+Native `pg_dump`/`pg_restore` validates and replaces the original database contents;
+publication then verifies the retained current revision in the same transaction as
+the new canonical history. Reconciliation reads an older revision only under the
+fixed restore intent, and cannot replay an uncertain native replacement.
+
+Five focused real-native checks passed in a fresh loopback-only PostgreSQL 17 container:
+the two new earlier-backup/current-revision and lost-acknowledgement cases (14.395s),
+plus ordinary database/file restoration, writer exclusion and retained deletion
+exclusions (20.760s). The disposable transport wrapper used the product's strict
+`17.11` native-tool verifier instead of a test-only Debian packaging suffix; it did
+not relax product verification. Ruff and diff checks pass. Schema-changing recovery,
+remaining adapter paths and automatic pre-update backup composition remain open.
+No database benchmark, exhaustive suite or release qualification ran.

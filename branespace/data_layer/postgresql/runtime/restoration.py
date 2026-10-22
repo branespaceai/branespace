@@ -9,6 +9,7 @@ from branespace.data_layer.postgresql.agents.composition.session import (
     PostgreSQLConversationSession,
 )
 from branespace.data_layer.postgresql.database.connection import open_connection
+from branespace.data_layer.postgresql.database.migrations import manifest_digest
 from branespace.data_layer.postgresql.database.native_tools import (
     TOOL_VERSION,
     PostgreSQLTools,
@@ -46,6 +47,8 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryTransition,
     CoreStorageFingerprint,
+    CoreStorageRecovery,
+    CoreStorageRevision,
     CoreStorageUnavailable,
 )
 from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
@@ -184,22 +187,48 @@ class PostgreSQLPersonalCoreRestoration:
 
     _tools = staticmethod(PostgreSQLPersonalCoreBackup._tools)
 
-    def _selection(self, connection, history):
+    def _selection(self, connection, history, *, revision=None):
+        revision = self._revision if revision is None else revision
         _require_personal_namespace(connection)
         require_session_admission(
             connection,
             expected_store_id=self._revision.identity.store_id,
-            expected_revision=self._revision,
+            expected_revision=revision,
             expected_history=history,
         )
 
     def recovery_plan(self, *, source_revision, fingerprint):
         if (
-            source_revision != self._revision
+            type(source_revision) is not CoreStorageRevision
+            or type(fingerprint) is not CoreStorageFingerprint
+            or source_revision.identity != self._revision.identity
             or fingerprint.history.identity != self._revision.identity
+            or fingerprint.migration_digest != manifest_digest()
         ):
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
-        return None
+            raise CoreStorageUnavailable(
+                "PostgreSQL recovery has no supported unchanged-schema route."
+            )
+        if source_revision == self._revision:
+            return None
+        return CoreStorageRecovery(
+            source_revision, self._revision, fingerprint.digest, fingerprint.migration_digest
+        )
+
+    def _recovery(self, recovery, fingerprint=None):
+        if recovery is None:
+            return self._revision
+        if (
+            type(recovery) is not CoreStorageRecovery
+            or recovery.target != self._revision
+            or recovery.migration_digest != manifest_digest()
+            or fingerprint is not None
+            and self.recovery_plan(source_revision=recovery.source, fingerprint=fingerprint)
+            != recovery
+        ):
+            raise CoreStorageUnavailable(
+                "PostgreSQL forward recovery differs from its fixed route."
+            )
+        return recovery.source
 
     def verify_backup(
         self,
@@ -211,8 +240,7 @@ class PostgreSQLPersonalCoreRestoration:
         tool_version,
         recovery=None,
     ):
-        if recovery is not None:
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
+        self._recovery(recovery, fingerprint)
         if (
             tool_version != TOOL_VERSION
             or type(fingerprint) is not CoreStorageFingerprint
@@ -230,8 +258,6 @@ class PostgreSQLPersonalCoreRestoration:
         )
 
     def current_history(self, *, transition=None):
-        if transition is not None and transition.recovery is not None:
-            raise CoreStorageUnavailable("This adapter has no verified forward recovery route yet.")
         with (
             open_connection(self._operator, readonly=True) as connection,
             postgresql_read_snapshot(connection),
@@ -239,7 +265,10 @@ class PostgreSQLPersonalCoreRestoration:
             history = inspect_current_history(
                 connection, expected_store_id=self._revision.identity.store_id
             )
-            self._selection(connection, history)
+            revision = self._revision
+            if transition is not None and history.transition_digest != transition.digest:
+                revision = self._recovery(transition.recovery)
+            self._selection(connection, history, revision=revision)
             return history
 
     def verify_publication(self, admission, retention):
@@ -270,17 +299,23 @@ class PostgreSQLPersonalCoreRestoration:
             or transition.departed_generation != 0
         ):
             raise CoreStorageUnavailable("Personal restoration requires its exact fixed intent.")
+        source_revision = self._recovery(transition.recovery)
+        revision = (
+            source_revision
+            if expected_fingerprint.digest == transition.fingerprint_digest
+            else self._revision
+        )
         with (
             open_connection(self._operator) as connection,
             _initialization_lock(connection, self._operator.namespace),
         ):
             # Ordinary transactions take the shared side of this same lock.
             # Session custody survives pg_restore's replacement of every table.
-            self._selection(connection, expected)
+            self._selection(connection, expected, revision=revision)
             require_maintenance_privileges(connection, self._runtime)
             lease = PostgreSQLPersonalRestoreLease(self, connection, expected, transition)
             try:
-                with lease.snapshot(expected) as snapshot:
+                with lease.snapshot(expected, revision=revision) as snapshot:
                     if snapshot.fingerprint() != expected_fingerprint:
                         raise CoreStorageUnavailable(
                             "Personal database changed after restore preparation."
@@ -295,6 +330,7 @@ class PostgreSQLPersonalRestoreLease:
     def __init__(self, owner, connection, history, transition):
         self._namespace, self._connection, self._candidate_history = owner, connection, history
         self._transition = transition
+        self._source_revision = owner._recovery(transition.recovery)
         self._thread, self._deadline = get_ident(), time.monotonic() + 300
         self._closed, self._unknown, self._confirmed = False, False, None
 
@@ -309,14 +345,14 @@ class PostgreSQLPersonalRestoreLease:
             raise CoreStorageUnavailable("Personal PostgreSQL restoration custody is unavailable.")
         self._connection.execute("SELECT 1")
 
-    def snapshot(self, history, *, timeout=60):
+    def snapshot(self, history, *, timeout=60, revision=None):
         self._require_open()
         remaining = min(timeout, int(self._deadline - time.monotonic()))
         return native_snapshot(
             self,
             self._connection,
             history,
-            self._namespace._revision,
+            self._namespace._revision if revision is None else revision,
             timeout=remaining,
             profile="personal",
         )
@@ -353,7 +389,9 @@ class PostgreSQLPersonalRestoreLease:
     def confirm_replacement(self, expected, *, timeout=60):
         self._require_open()
         self._require_fingerprint(expected)
-        with self.snapshot(expected.history, timeout=timeout) as snapshot:
+        with self.snapshot(
+            expected.history, timeout=timeout, revision=self._source_revision
+        ) as snapshot:
             actual = snapshot.fingerprint()
         if actual != expected:
             raise CoreStorageUnavailable("PostgreSQL replacement differs from the fixed backup.")
@@ -369,7 +407,7 @@ class PostgreSQLPersonalRestoreLease:
         session = PostgreSQLConversationSession(
             self._connection,
             self._namespace._revision.identity.store_id,
-            expected_revision=self._namespace._revision,
+            expected_revision=self._source_revision,
             expected_history=self._candidate_history,
         )
         try:
@@ -384,6 +422,7 @@ class PostgreSQLPersonalRestoreLease:
                 session._expected_history = admission
                 publish_exclusions(session, scope, transition=transition, retention=retention)
                 session.require_participants(scope)
+                self._namespace._selection(self._connection, admission)
                 self._require_open()
             self._candidate_history = admission
             return admission
