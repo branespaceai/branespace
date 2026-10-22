@@ -98,9 +98,27 @@ def table_rows(connection, catalog, table):
 
 
 class MySQLSnapshot:
-    def __init__(self, owner, connection, transactions, history, revision, deadline):
+    def __init__(
+        self,
+        owner,
+        connection,
+        transactions,
+        history,
+        revision,
+        deadline,
+        *,
+        migrations=None,
+        expected_profile=None,
+        admission_migration_digest=None,
+        captured_grants=None,
+    ):
         self._owner, self._connection, self._transactions = owner, connection, transactions
         self.history, self.revision = history, revision
+        self._migrations, self._expected_profile = migrations, expected_profile
+        self._admission_migration_digest, self._captured_grants = (
+            admission_migration_digest,
+            captured_grants,
+        )
         self._deadline, self._thread, self._closed = deadline, get_ident(), False
 
     def require_open(self):
@@ -112,18 +130,28 @@ class MySQLSnapshot:
     def require_active(self):
         self.require_open()
 
+    def catalog(self):
+        return require_catalog(
+            self._connection,
+            transactions=self._transactions,
+            runtime=self._owner._namespace._runtime,
+            migrations=self._migrations,
+            expected_profile=self._expected_profile,
+            captured_grants=self._captured_grants,
+        )
+
     def fingerprint(self):
         self.require_open()
         MySQLHistoryReader(self._connection, self._transactions).require_current(self.history)
         if self.revision is not None:
             require_selected_revision(
-                self._connection, self.revision, transactions=self._transactions
+                self._connection,
+                self.revision,
+                transactions=self._transactions,
+                migrations=self._migrations,
+                admission_migration_digest=self._admission_migration_digest,
             )
-        catalog = require_catalog(
-            self._connection,
-            transactions=self._transactions,
-            runtime=self._owner._namespace._runtime,
-        )
+        catalog = self.catalog()
         sequences = sequence_states(self._connection)
         digest, counts = hashlib.sha256(), []
         for table in sorted(item["table_name"] for item in catalog["tables"]):
@@ -156,7 +184,7 @@ class MySQLSnapshot:
         self.require_open()
         return CoreStorageFingerprint(
             self.history,
-            manifest_digest(),
+            manifest_digest(self._migrations),
             storage_payload_digest(catalog),
             digest.hexdigest(),
             storage_payload_digest(sequences),
@@ -179,14 +207,34 @@ def context_rows(connection, catalog, table):
 
 
 @contextmanager
-def native_snapshot(owner, connection, history, revision, *, timeout=60):
+def native_snapshot(
+    owner,
+    connection,
+    history,
+    revision,
+    *,
+    timeout=60,
+    migrations=None,
+    expected_profile=None,
+    admission_migration_digest=None,
+    captured_grants=None,
+):
     if type(timeout) is not int or not 1 <= timeout <= 300:
         raise CoreStorageUnavailable("MySQL snapshot deadline is invalid.")
     owner._require_open()
     transactions = MySQLUnitOfWork(connection, readonly=True)
     with transactions.read_snapshot():
         snapshot = MySQLSnapshot(
-            owner, connection, transactions, history, revision, time.monotonic() + timeout
+            owner,
+            connection,
+            transactions,
+            history,
+            revision,
+            time.monotonic() + timeout,
+            migrations=migrations,
+            expected_profile=expected_profile,
+            admission_migration_digest=admission_migration_digest,
+            captured_grants=captured_grants,
         )
         try:
             yield snapshot

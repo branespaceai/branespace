@@ -1,7 +1,7 @@
 """Checksummed MySQL DDL with retained started receipts, never blind replay."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 
 from branespace.data_layer.mysql.database.connection import (
@@ -14,7 +14,11 @@ from branespace.data_layer.mysql.database.connection import (
 from branespace.data_layer.mysql.database.statements import execute, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.data_layer.native_files import resources
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageUnavailable,
+    storage_payload_digest,
+)
+from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
 
 _SOURCES = (
     "substrate/substrate",
@@ -198,9 +202,9 @@ def _require_operator_scope(connection, require_custody):
     require_custody()
 
 
-def run_forward_migrations(connection, *, require_custody):
+def run_forward_migrations(connection, *, require_custody, migrations=None):
     _require_operator_scope(connection, require_custody)
-    pending = require_migration_history(connection, complete=False)
+    pending = require_migration_history(connection, complete=False, migrations=migrations)
     for item in pending:
         _require_operator_scope(connection, require_custody)
         execute(
@@ -225,7 +229,7 @@ def run_forward_migrations(connection, *, require_custody):
             != 1
         ):
             raise CoreStorageUnavailable("MySQL DDL receipt is unavailable.")
-    require_migration_history(connection, complete=True)
+    require_migration_history(connection, complete=True, migrations=migrations)
     return len(pending)
 
 
@@ -277,3 +281,62 @@ def require_valid_objects(connection):
     )
     if invalid:
         raise CoreStorageUnavailable("MySQL schema constraint enforcement is unavailable.")
+
+
+@dataclass(frozen=True, slots=True)
+class MySQLRecoverySource:
+    migration_digest: str
+    catalog_digest: str
+    tables: tuple[str, ...]
+    transformations: tuple[CoreStorageMigration, ...]
+
+    @property
+    def catalog_profile(self):
+        return dict(
+            schema_version=1,
+            mysql_series="8.4",
+            migration_digest=self.migration_digest,
+            catalog_digest=self.catalog_digest,
+            tables=list(self.tables),
+        )
+
+
+# Exact release-owned declarations; a prefix alone never authorizes recovery.
+APPROVED_RECOVERY_SOURCES: tuple[MySQLRecoverySource, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class MySQLRecoveryCatalog:
+    declaration: MySQLRecoverySource
+    source: tuple[MySQLMigration, ...]
+    target: tuple[MySQLMigration, ...]
+
+    @property
+    def source_digest(self):
+        return manifest_digest(self.source)
+
+    @property
+    def target_digest(self):
+        return manifest_digest(self.target)
+
+    @property
+    def transformation_digest(self):
+        return storage_payload_digest([asdict(item) for item in self.declaration.transformations])
+
+
+def forward_recovery_catalog(source_digest):
+    sources = [item for item in APPROVED_RECOVERY_SOURCES if item.migration_digest == source_digest]
+    if len(sources) != 1 or not sources[0].transformations:
+        raise CoreStorageUnavailable("MySQL backup has no declared forward schema recovery route.")
+    source, target = sources[0], load_migrations()
+    count = len(target) - len(source.transformations)
+    if (
+        count < 1
+        or manifest_digest(target[:count]) != source_digest
+        or tuple(
+            CoreStorageMigration(item.version, item.name, item.checksum) for item in target[count:]
+        )
+        != source.transformations
+    ):
+        raise CoreStorageUnavailable("MySQL recovery declarations differ from trusted migrations.")
+    return MySQLRecoveryCatalog(source, target[:count], target)

@@ -20350,3 +20350,97 @@ schema preparation, followed by automatic pre-update backup orchestration and th
 remaining installation/release work. The normal-update schema prerequisite remains
 closed. This was not qualification, a benchmark, a public deployment, a final artifact
 build or a compatibility repin.
+
+### MySQL prepared recovery at the selected schema — R&D, 2026-10-22
+
+MySQL now implements the approved forward-recovery preparation port. A source
+schema must match one exact adapter-owned historical catalog and a declared,
+checksummed forward migration tail. Preparation verifies the original archive,
+restores a private copy through MySQL 8.4 native tools, compares the full source
+fingerprint, applies only that trusted tail, and exports separate prepared bytes.
+The existing host restore intent binds the original and prepared archive identities.
+The original backup, selected destination, current revision and canonical source
+history are preserved. Successful restoration appends the ordinary canonical
+history transition; it does not manufacture intervening provider admissions.
+
+The maintenance account remains confined to the selected database, plus an optional
+exact recovery workspace named `brane_recovery_` followed by the first 32 hexadecimal
+characters of SHA-256 of the selected database name. A DBA must provision
+`ALL PRIVILEGES` on that exact escaped database name **without GRANT OPTION** before
+schema recovery. The selected database retains its existing independent grant.
+Global grants, wildcard workspace grants and delegated workspace grants are refused;
+Branespace does not create accounts or grant the workspace authority itself. Missing
+workspace authority is reported before the host captures its safety backup. MySQL
+supports grants for a database that does not yet exist; this allows native creation
+with scope restricted to one name. See the
+[MySQL 8.4 grant reference](https://dev.mysql.com/doc/refman/8.4/en/grant.html).
+
+The workspace uses the selected server, exact operator, UTF-8 binary collation and
+existing maintenance exclusion. Preparation refuses an existing workspace. It writes
+a private locator before creation, retains partial preparation for inspection, and
+drops only its newly created workspace after successful export. This is temporary
+native recovery storage, not a second instance database or an isolation claim against
+the database administrator. Ordinary runtime grants stay restricted to the selected
+database; the runtime receives no access to the workspace.
+
+Native dump data remains streamed. Only the exact authenticated grant footer is
+removed from the private copied input before workspace restoration. No arbitrary SQL
+or data text is rewritten. The dump omits `--databases`, so it does not select or
+create the original database during import; this follows the
+[native MySQL dump format](https://dev.mysql.com/doc/refman/8.4/en/mysqldump-sql-format.html).
+Plugin record tables, relationships and preparation events undergo the same native
+checks. Captured runtime grants are inert historical facts inside the workspace;
+its catalog must reproduce those exact facts without granting workspace access.
+The final archive restores actual grants only in the selected database through the
+existing native replacement path. Reconciliation checks the fixed prepared bytes
+and resulting state without repeating preparation or replacement.
+
+The focused native rehearsal uses one owned TLS-only MySQL 8.4 container at a time,
+limited to two CPUs and 2 GiB, with a loopback-only port and private temporary
+credentials. Image:
+`sha256:6ea90827b1100f8f2ae306a539f86d2c264a26ed435a2a9f75551dd5c3aeb242`.
+Runner: `/private/tmp/brane-run-mysql-forward-recovery.py`. Existing databases and
+services are untouched. Tests declare a synthetic additive column migration and
+temporary trusted profiles; `APPROVED_RECOVERY_SOURCES` remains empty in production.
+
+The initial run found an invalid combination of connection options for a blank
+workspace; removing the populated-maintenance option fixed the native rehearsal.
+The wider run's only failure was a percent-sign escape in test SQL used to provision
+an intentionally excessive grant. That test input was corrected without changing
+product grant enforcement. Logs retain both failures:
+`/private/tmp/brane-mysql-schema-first.log` and
+`/private/tmp/brane-mysql-schema-recovery-all.log`.
+
+Oracle and SQL Server schema preparation, automatic pre-update backup composition,
+and the remaining distribution work are still outstanding. The normal-update schema
+prerequisite remains closed. This work is not release qualification, a performance
+benchmark, a compatibility repin or public distribution.
+
+MySQL verification for this slice:
+
+- `python -B /private/tmp/brane-run-mysql-forward-recovery.py tests.integration.substrate.restore.mysql.test_personal_restore.MySQLSchemaRecoveryTests`
+  exercised eight cases in 161.227s. Seven passed; the excessive-grant test's SQL
+  escape error is the retained test-only failure described above. Its corrected
+  exact case subsequently passed. Together these cover schema preparation,
+  unchanged original bytes/current binding, native plugin records and grants,
+  lost acknowledgement without replay, altered prepared bytes, unknown routes,
+  missing workspace authority, preserved foreign workspace, restricted runtime
+  access, and retained partial transformation.
+- The corrected refusal case plus the existing code-only forward restore,
+  code-only lost-acknowledgement, native database/physical-file restore, and
+  managed restore preserving another database passed **five tests in 86.472s**.
+  Their exact names and output are retained in
+  `/private/tmp/brane-mysql-schema-final-regressions.log`.
+- `python -B -m unittest -v tests.architecture.governance.test_policy_storage_composition.StartupStorageFactoryTests`
+  passed **six tests in 0.531s**. Log:
+  `/private/tmp/brane-mysql-schema-provider-boundaries.log`.
+- Scoped `ruff check --no-cache`, `ruff format --no-cache --check`, and
+  `git diff --check` passed. `python -B tools/repository/architecture_guard.py --check`
+  passed with 482 warnings and no structural violations. The native archive module
+  is 806 lines; directory entry counts did not grow. An AST comparison confirms
+  the four managed-restoration classes are unchanged. The shared snapshot/archive
+  routines are covered by the managed native regression above.
+
+All four MySQL containers created during this slice were removed by their bounded
+runner. No user instance, development checkout, release artifact, database
+benchmark or public deployment was used or changed.

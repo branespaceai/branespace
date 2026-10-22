@@ -234,8 +234,9 @@ def type_key(layout):
 
 
 class SchemaCatalog:
-    def __init__(self, connection, transactions, grant_connection=None):
+    def __init__(self, connection, transactions, grant_connection=None, captured_grants=None):
         self.grant_connection = grant_connection or connection
+        self.captured_grants = captured_grants
         self.connection, self.transactions = connection, transactions
         self.events = MySQLEventStore(connection, transactions)
         self.event_ids = set()
@@ -406,7 +407,11 @@ class SchemaCatalog:
                 grant_state = "absent"
                 if obj.kind == "table":
                     grant = self.step(layout, objects, ordinal, "grant", current)
-                    granted = inspect_grants(self.grant_connection, obj.name, runtime_account)
+                    granted = (
+                        inspect_grants(self.grant_connection, obj.name, runtime_account)
+                        if self.captured_grants is None
+                        else self.captured_grants.get((runtime_account, obj.name), False)
+                    )
                     require(
                         (not granted)
                         if grant is None
@@ -449,9 +454,11 @@ class SchemaCatalog:
             return RecordSchemaReceipt(request.digest, current["completion_event_id"])
 
 
-def read_record_objects(connection, *, transactions=None, runtime=None, grant_connection=None):
+def read_record_objects(
+    connection, *, transactions=None, runtime=None, grant_connection=None, captured_grants=None
+):
     """Authenticate current/partial native state without installed plugin files."""
-    if runtime is not None:
+    if runtime is not None and captured_grants is None:
         with open_connection(runtime) as observer:
             require(
                 row(connection, "SELECT DATABASE() AS db")
@@ -464,9 +471,25 @@ def read_record_objects(connection, *, transactions=None, runtime=None, grant_co
         transactions = MySQLUnitOfWork(connection, readonly=True)
         with transactions.read_snapshot():
             return read_record_objects(
-                connection, transactions=transactions, grant_connection=grant_connection
+                connection,
+                transactions=transactions,
+                grant_connection=grant_connection,
+                captured_grants=captured_grants,
             )
-    journal = SchemaCatalog(connection, transactions, grant_connection)
+    # Only native recovery workspace passes these independently authenticated
+    # historical facts. Do not grant the runtime access to the scratch database.
+    # Object definitions, canonical preparation events and the complete result
+    # still have to match; ordinary reads always inspect actual account grants.
+    grants = (
+        None
+        if captured_grants is None
+        else {
+            (principal, obj.name): granted
+            for obj, principal, granted in manifest_objects(captured_grants)
+            if obj.kind == "table"
+        }
+    )
+    journal = SchemaCatalog(connection, transactions, grant_connection, grants)
     transactions.require_readable(connection)
     preps = rows(
         connection, "SELECT * FROM plugin_record_schema_preparations ORDER BY request_digest"
@@ -511,7 +534,10 @@ def read_record_objects(connection, *, transactions=None, runtime=None, grant_co
             )
         }
     )
-    return validate_manifest(result)
+    result = validate_manifest(result)
+    if captured_grants is not None:
+        require(result == captured_grants)
+    return result
 
 
 def validate_manifest(values, *, runtime_account=None):

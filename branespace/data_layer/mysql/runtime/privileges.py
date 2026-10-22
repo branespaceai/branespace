@@ -1,6 +1,7 @@
 """Dedicated MySQL accounts with closed per-table runtime authority."""
 
 import re
+from hashlib import sha256
 
 from branespace.data_layer.mysql.database.connection import (
     _RECORD_FIELD_TABLES,
@@ -95,14 +96,21 @@ def runtime_routine_grant(privileges, target, database):
     )
 
 
-def _require_operator(connection, database):
-    # The dedicated operator may grant the one database's object rights. Its
-    # credentials are never delivered to a teammate or the ordinary runtime.
-    found = False
+def recovery_database(database):
+    return "brane_recovery_" + sha256(database.encode("utf-8")).hexdigest()[:32]
+
+
+def _require_operator(connection, database, *, recovery=False):
+    # The operator may grant only the selected database's object rights.
+    # Recovery optionally admits one exact separate workspace WITHOUT delegation.
+    # Credentials never reach a teammate or the ordinary runtime.
+    found = workspace = False
     partial = row(connection, "SELECT @@GLOBAL.partial_revokes AS enabled")["enabled"]
     # Database grants use SQL wildcard semantics unless partial revocation is
     # enabled. A literal underscore in the selected name must not authorize peers.
     expected = database if partial else database.replace("_", r"\_")
+    workspace_name = recovery_database(database)
+    workspace_target = workspace_name if partial else workspace_name.replace("_", r"\_")
     for record in rows(connection, "SHOW GRANTS FOR CURRENT_USER"):
         value = next(iter(record.values()))
         if value.startswith("GRANT USAGE ON *.* TO "):
@@ -111,13 +119,24 @@ def _require_operator(connection, database):
             r'GRANT ALL PRIVILEGES ON [`"]([^`"]+)[`"]\.\* TO [`"][^`"]+[`"]@[`"][^`"]+[`"] WITH GRANT OPTION',
             value,
         )
-        if match is None or match[1] != expected:
-            raise CoreStorageUnavailable(
-                "MySQL operator requires authority confined to its dedicated database."
-            )
-        found = True
+        if match is not None and match[1] == expected:
+            found = True
+            continue
+        workspace_match = re.fullmatch(
+            r'GRANT ALL PRIVILEGES ON [`"]([^`"]+)[`"]\.\* TO [`"][^`"]+[`"]@[`"][^`"]+[`"]', value
+        )
+        if workspace_match is not None and workspace_match[1] == workspace_target:
+            workspace = True
+            continue
+        raise CoreStorageUnavailable(
+            "MySQL operator authority must be confined to its database and exact recovery workspace."
+        )
     if not found:
         raise CoreStorageUnavailable("MySQL operator lacks its dedicated database grant.")
+    if recovery and not workspace:
+        raise CoreStorageUnavailable(
+            f"MySQL recovery needs administrator-provisioned ALL PRIVILEGES without GRANT OPTION on {workspace_name}."
+        )
 
 
 def probe_initialization_credentials(operator, runtime):

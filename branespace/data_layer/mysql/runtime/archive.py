@@ -11,15 +11,29 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 from branespace.data_layer.mysql.database.catalog import (
+    catalog_profile,
+    identifier,
     require_catalog,
     sequence_states,
     validate_foreign_references,
 )
-from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES, _tls_context
+from branespace.data_layer.mysql.database.connection import (
+    _SUBSTRATE_TABLES,
+    _tls_context,
+    open_connection,
+)
+from branespace.data_layer.mysql.database.migrations import (
+    forward_recovery_catalog,
+    run_forward_migrations,
+)
+from branespace.data_layer.mysql.database.schema import _initialization_lock
+from branespace.data_layer.mysql.database.snapshot import native_snapshot
+from branespace.data_layer.mysql.database.statements import execute, row
 from branespace.data_layer.mysql.extensions.record_recovery import (
     account,
     drop_record_tables,
@@ -27,13 +41,22 @@ from branespace.data_layer.mysql.extensions.record_recovery import (
     record_grant_statements,
     validate_record_catalog,
 )
-from branespace.data_layer.mysql.runtime.privileges import RUNTIME_ROUTINES
-from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
+from branespace.data_layer.mysql.runtime.history import inspect_current_history
+from branespace.data_layer.mysql.runtime.privileges import (
+    RUNTIME_ROUTINES,
+    _require_operator,
+    recovery_database,
+    require_maintenance_privileges,
+    require_runtime_privileges,
+)
+from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork, in_transaction
 from branespace.data_layer.native_files.archive import private_archive as _archive
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
     CoreStorageFingerprint,
     CoreStorageUnavailable,
+    CoreStoreIdentity,
     storage_payload_digest,
 )
 
@@ -226,11 +249,7 @@ def export_core(snapshot, archive_path, *, native_tool_directory=None):
     tools = _tools(native_tool_directory)
     version = tools.version(deadline=snapshot._deadline)
     fingerprint = snapshot.fingerprint()
-    catalog = require_catalog(
-        snapshot._connection,
-        transactions=snapshot._transactions,
-        runtime=snapshot._owner._namespace._runtime,
-    )
+    catalog = snapshot.catalog()
     sequences = sequence_states(snapshot._connection)
     header = {
         "format": TOOL_VERSION,
@@ -280,17 +299,7 @@ def export_core(snapshot, archive_path, *, native_tool_directory=None):
         # Include exact captured rights in this same native import, so completed
         # replacement with lost acknowledgement can be inspected without replay.
         runtime = snapshot._owner._namespace._runtime
-        statements = [
-            *record_grant_statements(catalog.get("record_fields", [])),
-            *(
-                f"GRANT EXECUTE ON PROCEDURE `{runtime.database}`.`{routine}` "
-                f"TO {account(runtime.user + '@' + runtime.account_host)}"
-                for routine in sorted(RUNTIME_ROUTINES)
-            ),
-        ]
-        footer = (
-            "\n-- Branespace scoped runtime grants\n" + ";\n".join(statements) + ";\n"
-        ).encode("ascii")
+        footer = _grant_footer(catalog, runtime)
         if stream.write(footer) != len(footer):
             raise CoreStorageUnavailable("Native MySQL grant write was incomplete.")
         os.fsync(stream.fileno())
@@ -331,13 +340,22 @@ def _header(stream, fingerprint, deadline):
     return header, stream.tell()
 
 
-def _archive_catalog(header, current, runtime_account):
+def _archive_catalog(header, current, runtime_account, *, expected_profile=None, migrations=None):
     catalog = header["catalog"]
-    if type(catalog) is not dict or set(catalog) != set(current):
+    if type(catalog) is not dict or (current is not None and set(catalog) != set(current)):
         raise CoreStorageUnavailable("MySQL archive catalog shape is invalid.")
     try:
-        validate_record_catalog(catalog, _SUBSTRATE_TABLES, runtime_account=runtime_account)
-        if fixed_record_catalog(catalog) != fixed_record_catalog(current):
+        tables = (
+            _SUBSTRATE_TABLES if expected_profile is None else frozenset(expected_profile["tables"])
+        )
+        validate_record_catalog(catalog, tables, runtime_account=runtime_account)
+        if (
+            expected_profile is None
+            and fixed_record_catalog(catalog) != fixed_record_catalog(current)
+        ) or (
+            expected_profile is not None
+            and catalog_profile(catalog, migrations=migrations) != expected_profile
+        ):
             raise CoreStorageUnavailable(
                 "MySQL backup fixed schema differs from its admitted profile."
             )
@@ -435,6 +453,8 @@ def _verified_archive(
     runtime_account,
     version,
     deadline,
+    expected_profile=None,
+    migrations=None,
 ):
     with _archive(archive_path) as source, tempfile.TemporaryFile(buffering=0) as archive:
         # Retain private verified bytes: the original archive path may change later.
@@ -448,7 +468,13 @@ def _verified_archive(
         header, sql_offset = _header(archive, expected_fingerprint, deadline)
         if header["native_version"] != version:
             raise CoreStorageUnavailable("MySQL restore tools differ from the captured version.")
-        catalog = _archive_catalog(header, current_catalog, runtime_account)
+        catalog = _archive_catalog(
+            header,
+            current_catalog,
+            runtime_account,
+            expected_profile=expected_profile,
+            migrations=migrations,
+        )
         yield archive, catalog, sql_offset
 
 
@@ -460,6 +486,8 @@ def verify_core_archive(
     current_catalog,
     runtime,
     native_tool_directory=None,
+    expected_profile=None,
+    migrations=None,
 ):
     """Verify retained native bytes/header/schema without entering replacement."""
     if type(fingerprint) is not CoreStorageFingerprint:
@@ -474,6 +502,8 @@ def verify_core_archive(
         runtime_account=runtime.user + "@" + runtime.account_host,
         version=version,
         deadline=deadline,
+        expected_profile=expected_profile,
+        migrations=migrations,
     ):
         return fingerprint
 
@@ -534,3 +564,243 @@ def prepare_replacement(
             yield prepared
         finally:
             prepared.close()
+
+
+def _grant_footer(catalog, runtime):
+    statements = [
+        *record_grant_statements(catalog.get("record_fields", [])),
+        *(
+            f"GRANT EXECUTE ON PROCEDURE `{runtime.database}`.`{routine}` "
+            f"TO {account(runtime.user + '@' + runtime.account_host)}"
+            for routine in sorted(RUNTIME_ROUTINES)
+        ),
+    ]
+    return ("\n-- Branespace scoped runtime grants\n" + ";\n".join(statements) + ";\n").encode(
+        "ascii"
+    )
+
+
+def read_prepared_archive(*, archive_path, archive_digest, runtime, native_tool_directory=None):
+    deadline = time.monotonic() + 300
+    # Decode only inert bounded facts. Independent intent/hash comparison below
+    # is required before these facts can authorize replacement.
+    with _archive(archive_path) as stream:
+        raw = stream.readline(_MAX_METADATA + 1)
+        try:
+            if len(raw) > _MAX_METADATA or not raw.startswith(_HEADER):
+                raise ValueError
+            metadata = json.loads(
+                raw[len(_HEADER) :], object_pairs_hook=json_object_without_duplicate_keys
+            )
+            value = dict(metadata["fingerprint"])
+            history = dict(value["history"])
+            history["identity"] = CoreStoreIdentity(**history["identity"])
+            value["history"] = CoreHistoryAdmission(**history)
+            value["table_counts"] = tuple(tuple(pair) for pair in value["table_counts"])
+            fingerprint = CoreStorageFingerprint(**value)
+            if fingerprint.digest != storage_payload_digest(metadata["fingerprint"]):
+                raise ValueError
+        except ValueError, TypeError, KeyError:
+            raise CoreStorageUnavailable("Prepared MySQL fingerprint is invalid.") from None
+    expected = json.loads(resources_profile())
+    version = _tools(native_tool_directory).version(deadline=deadline)
+    with _verified_archive(
+        archive_path=archive_path,
+        expected_archive_digest=archive_digest,
+        expected_fingerprint=fingerprint,
+        current_catalog=None,
+        runtime_account=runtime.user + "@" + runtime.account_host,
+        expected_profile=expected,
+        version=version,
+        deadline=deadline,
+    ):
+        return fingerprint
+
+
+def resources_profile():
+    from branespace.data_layer.native_files import resources
+
+    return (
+        resources.files("branespace.data_layer.mysql.database")
+        .joinpath("fingerprint_profile.json")
+        .read_text()
+    )
+
+
+@contextmanager
+def native_workspace(operator, runtime, control, *, record_path, deadline):
+    """One exact DBA-provisioned workspace; no account creation or privilege grant."""
+    _require_operator(control, operator.database, recovery=True)
+    with open_connection(runtime) as observer:
+        require_runtime_privileges(observer, runtime)
+    name = recovery_database(operator.database)
+    if row(
+        control, "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s", (name,)
+    ):
+        raise CoreStorageUnavailable(
+            "MySQL recovery workspace already exists; inspect retained state."
+        )
+    charset = row(
+        control,
+        "SELECT DEFAULT_CHARACTER_SET_NAME AS charset,DEFAULT_COLLATION_NAME AS collation "
+        "FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=DATABASE()",
+    )
+    if charset != {"charset": "utf8mb4", "collation": "utf8mb4_0900_bin"}:
+        raise CoreStorageUnavailable("MySQL recovery source database collation is unsupported.")
+    server = row(control, "SELECT @@server_uuid AS identity")["identity"]
+    with _archive(record_path, create=True) as record:
+        record.write(
+            json.dumps(
+                {"database": name, "source": operator.database, "server": server}, sort_keys=True
+            ).encode()
+        )
+        os.fsync(record.fileno())
+    # A partial CREATE/restore/migration is retained. Never adopt an existing DB.
+    execute(
+        control,
+        "CREATE DATABASE " + identifier(name) + " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin",
+    )
+    destination = replace(operator, database=name)
+    with open_connection(destination, namespace_required=False) as connection:
+
+        def require_current():
+            _deadline(deadline)
+            observed = row(
+                connection,
+                "SELECT DATABASE() AS db,@@server_uuid AS server,CURRENT_USER() AS principal",
+            )
+            if observed != {
+                "db": name,
+                "server": server,
+                "principal": operator.user + "@" + operator.account_host,
+            }:
+                raise CoreStorageUnavailable("MySQL recovery workspace custody changed.")
+
+        require_current()
+        yield destination, connection, require_current
+        require_current()
+    # Success only. A failure retains the exact workspace and private locator.
+    execute(control, "DROP DATABASE " + identifier(name))
+
+
+def prepare_archive(
+    owner,
+    *,
+    native_tool_directory,
+    archive_path,
+    archive_digest,
+    fingerprint,
+    recovery,
+    prepared_archive_path,
+):
+    plan = forward_recovery_catalog(recovery.source_migration_digest)
+    deadline = time.monotonic() + 300
+    tools = _tools(native_tool_directory)
+    version = tools.version(deadline=deadline)
+    with (
+        _verified_archive(
+            archive_path=archive_path,
+            expected_archive_digest=archive_digest,
+            expected_fingerprint=fingerprint,
+            current_catalog=None,
+            runtime_account=owner._runtime.user + "@" + owner._runtime.account_host,
+            expected_profile=plan.declaration.catalog_profile,
+            migrations=plan.source,
+            version=version,
+            deadline=deadline,
+        ) as (archive, catalog, offset),
+        open_connection(owner._operator, maintenance=True) as control,
+        _initialization_lock(control, owner._operator.database) as lock,
+    ):
+        transactions = MySQLUnitOfWork(control)
+        with transactions.transaction(defer_unstarted=True):
+            current = inspect_current_history(control, transactions)
+            owner._selection(control, current, transactions)
+            require_maintenance_privileges(control, owner._runtime)
+        footer = _grant_footer(catalog, owner._runtime)
+        archive.seek(-len(footer), os.SEEK_END)
+        end = archive.tell()
+        if archive.read() != footer or end <= offset:
+            raise CoreStorageUnavailable("MySQL native backup grant footer differs.")
+        # Strip only the exact authenticated footer from the PRIVATE copied stream.
+        # The selected runtime receives no access to the recovery workspace.
+        archive.truncate(end)
+        archive.seek(offset)
+        with native_workspace(
+            owner._operator,
+            owner._runtime,
+            control,
+            record_path=prepared_archive_path.with_name(
+                prepared_archive_path.name + ".workspace.json"
+            ),
+            deadline=deadline,
+        ) as (destination, connection, require_workspace):
+
+            def require_current():
+                lock.require_held()
+                require_workspace()
+
+            with _configuration(destination) as arguments:
+                tools._run(
+                    "mysql",
+                    [
+                        *arguments,
+                        "--binary-mode",
+                        "--batch",
+                        "--skip-reconnect",
+                        "--local-infile=0",
+                        "--skip-auto-rehash",
+                        "--database=" + destination.database,
+                    ],
+                    source=archive,
+                    deadline=deadline,
+                )
+            workspace = SimpleNamespace(_operator=destination, _runtime=owner._runtime)
+            lease = SimpleNamespace(_namespace=workspace, _require_open=require_current)
+
+            def remaining():
+                _deadline(deadline)
+                return max(1, min(300, int(deadline - time.monotonic())))
+
+            with native_snapshot(
+                lease,
+                connection,
+                fingerprint.history,
+                recovery.source,
+                timeout=remaining(),
+                migrations=plan.source,
+                expected_profile=plan.declaration.catalog_profile,
+                captured_grants=catalog["record_fields"],
+            ) as snapshot:
+                if snapshot.fingerprint() != fingerprint:
+                    raise CoreStorageUnavailable(
+                        "MySQL recovery workspace differs from original backup."
+                    )
+            validate_foreign_references(connection, catalog)
+            run_forward_migrations(
+                connection, require_custody=require_current, migrations=plan.target
+            )
+            with native_snapshot(
+                lease,
+                connection,
+                fingerprint.history,
+                recovery.source,
+                timeout=remaining(),
+                migrations=plan.target,
+                admission_migration_digest=plan.source_digest,
+                captured_grants=catalog["record_fields"],
+            ) as snapshot:
+                prepared = export_core(
+                    snapshot, prepared_archive_path, native_tool_directory=native_tool_directory
+                )
+                if (
+                    prepared.fingerprint.history,
+                    prepared.fingerprint.event_id,
+                    prepared.fingerprint.event_sequence,
+                ) != (fingerprint.history, fingerprint.event_id, fingerprint.event_sequence):
+                    raise CoreStorageUnavailable(
+                        "MySQL preparation changed canonical source history."
+                    )
+                validate_foreign_references(connection, snapshot.catalog())
+            require_current()
+        return prepared

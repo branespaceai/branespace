@@ -346,3 +346,334 @@ class MySQLPersonalRestoreTests(unittest.TestCase):
             scope = PrincipalScope(identity.principal_id, identity.private_space_id)
             self.assertIsNone(session.conversations.get_private_session(doomed, scope))
             self.assertIsNone(session.ownership.get_owned(doomed, scope))
+
+
+@unittest.skipUnless(fixture.NATIVE_AVAILABLE, "Requires disposable TLS MySQL and native utilities")
+class MySQLSchemaRecoveryTests(unittest.TestCase):
+    setUp = MySQLPersonalRestoreTests.setUp
+    create = MySQLPersonalRestoreTests.create
+    later_message = MySQLPersonalRestoreTests.later_message
+    prepare = MySQLPersonalRestoreTests.prepare
+    apply = MySQLPersonalRestoreTests.apply
+
+    def reconcile(self, record):
+        return reconcile_personal_restore(
+            home=self.home,
+            restore_id=record.intent.restore_id,
+            native_tool_directory=Path("/native/tools"),
+            vault=self.vault,
+        )
+
+    def admin(self):
+        import json
+        import os
+        import ssl
+
+        import pymysql
+
+        stage = Path(os.environ["BRANESPACE_TEST_MYSQL_FIXTURE"])
+        ready = json.loads((stage / "ready.json").read_text())
+        return pymysql.connect(
+            host="127.0.0.1",
+            port=ready["port"],
+            user="root",
+            password=(stage / "root-password").read_text(),
+            ssl=ssl.create_default_context(cafile=ready["tls_root_certificate"]),
+            autocommit=True,
+            read_timeout=10,
+            write_timeout=10,
+        )
+
+    def workspace(self):
+        from branespace.data_layer.mysql.runtime.privileges import recovery_database
+
+        return recovery_database(self.operator.database)
+
+    def workspace_grant(self):
+        with self.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "GRANT ALL PRIVILEGES ON `"
+                + self.workspace().replace("_", r"\_")
+                + "`.* TO %s@'%%'",
+                (self.operator.user,),
+            )
+        self.addCleanup(self.remove_workspace)
+
+    def remove_workspace(self):
+        with self.admin() as connection, connection.cursor() as cursor:
+            cursor.execute("DROP DATABASE IF EXISTS `" + self.workspace() + "`")
+
+    def schema_update(self):
+        import json
+        from dataclasses import replace
+
+        from branespace.app.runtime.storage.maintenance import (
+            maintain_selected_core_under_maintenance,
+        )
+        from branespace.app.runtime.storage.selection import admitted_provider
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.data_layer.mysql.database import catalog, migrations, schema
+        from branespace.data_layer.mysql.runtime import personal, provider_selection
+        from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+
+        original_files = catalog.resources.files
+        source_profile = json.loads(
+            original_files("branespace.data_layer.mysql.database")
+            .joinpath("fingerprint_profile.json")
+            .read_text()
+        )
+        source = migrations.load_migrations()
+        added = migrations.MySQLMigration(
+            "9999.0001",
+            "recovery-marker",
+            "ALTER TABLE branes ADD COLUMN recovery_marker VARCHAR(16) NOT NULL DEFAULT 'prepared'",
+        )
+        target = (*source, added)
+        for module in (migrations, schema, personal, provider_selection):
+            self.enterContext(patch.object(module, "load_migrations", return_value=target))
+        candidate = replace(admitted_provider(engine="mysql"), artifact_digest="4" * 64)
+
+        def provider(*, engine):
+            self.assertEqual(engine, "mysql")
+            return candidate
+
+        provider.__wrapped__ = provider
+        self.enterContext(
+            patch("branespace.app.runtime.storage.selection.admitted_provider", new=provider)
+        )
+        with personal_storage_maintenance(self.home) as custody:
+            updated = maintain_selected_core_under_maintenance(
+                self.home, custody=custody, vault=self.vault
+            )
+        self.assertEqual(updated.applied_count, 1)
+        from tests.integration.substrate.restore.mysql.test_record_lifecycle import (
+            disposable_profile,
+        )
+
+        disposable_profile(self)
+        declaration = migrations.MySQLRecoverySource(
+            source_profile["migration_digest"],
+            source_profile["catalog_digest"],
+            tuple(source_profile["tables"]),
+            (CoreStorageMigration(added.version, added.name, added.checksum),),
+        )
+        self.enterContext(patch.object(migrations, "APPROVED_RECOVERY_SOURCES", (declaration,)))
+        return select_core_storage(self.home, vault=self.vault).binding
+
+    def _roundtrip(self, *, lost_ack=False):
+        import hashlib
+
+        from branespace.data_layer.mysql.runtime.restoration import MySQLPersonalCoreRestoration
+
+        backup = self.create()
+        before = hashlib.sha256((self.directory / "core.dump").read_bytes()).hexdigest()
+        current = self.schema_update()
+        self.workspace_grant()
+        later = self.later_message()
+        record = self.prepare()
+        self.assertTrue(record.intent.recovery.prepared)
+        self.assertEqual(record.intent.recovery.source, backup.revision)
+        self.assertEqual(record.intent.recovery.target, current.admitted_revision)
+        self.assertNotEqual(
+            record.intent.recovery.prepared_fingerprint_digest, backup.fingerprint.digest
+        )
+        with self.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s",
+                (self.workspace(),),
+            )
+            self.assertIsNone(cursor.fetchone())
+        if lost_ack:
+            original = archive.PreparedNativeReplacement.replace
+
+            def lost(prepared):
+                original(prepared)
+                raise RuntimeError("Synthetic lost native acknowledgement")
+
+            with (
+                patch.object(archive.PreparedNativeReplacement, "replace", lost),
+                self.assertRaisesRegex(RuntimeError, "Synthetic lost"),
+            ):
+                self.apply(record)
+            with (
+                patch.object(
+                    archive.PreparedNativeReplacement,
+                    "replace",
+                    side_effect=AssertionError("Replay"),
+                ),
+                patch.object(
+                    MySQLPersonalCoreRestoration,
+                    "prepare_recovery",
+                    side_effect=AssertionError("Prepare replay"),
+                ),
+            ):
+                finished = self.reconcile(record)
+        else:
+            finished = self.apply(record)
+        self.assertEqual(finished.phase, "settled")
+        selected = select_core_storage(self.home, vault=self.vault)
+        self.assertEqual(selected.binding, current)
+        with (
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.history.current(), finished.admission)
+            self.assertIsNotNone(session.branes.get_brane(self.message.message_id))
+            self.assertIsNone(session.branes.get_brane(later.message_id))
+        with open_connection(self.runtime) as connection:
+            require_runtime_privileges(connection, self.runtime)
+            self.assertEqual(
+                row(connection, "SELECT recovery_marker FROM branes LIMIT 1")["recovery_marker"],
+                "prepared",
+            )
+        self.assertEqual(
+            hashlib.sha256((self.directory / "core.dump").read_bytes()).hexdigest(), before
+        )
+        self.later_message()
+        self.assertEqual(self.reconcile(record), finished)
+
+    def test_older_native_archive_prepares_at_current_schema_and_revision(self):
+        self._roundtrip()
+
+    def test_prepared_restore_reconciles_lost_ack_without_repeating_native_work(self):
+        self._roundtrip(lost_ack=True)
+
+    def test_schema_recovery_preserves_native_plugin_records_and_grants(self):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.mysql.extensions.record_preparation import (
+            MySQLRecordSchemaMaintenance,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from tests.integration.substrate.restore.mysql import test_record_fields as records
+        from tests.unit.extensions.test_native_record_fields import (
+            PLUGIN,
+            record_declaration,
+            sample_document,
+        )
+
+        self.layout = compile_record_layout(PLUGIN, record_declaration())
+        self.request = RecordSchemaRequest(
+            PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (self.layout.declaration,)
+        )
+        MySQLRecordSchemaMaintenance(
+            self.operator, self.runtime, self.selected.binding.admitted_revision
+        ).prepare(self.request)
+        self.storage = self.selected.conversation_storage()
+        with self.storage.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+            self.principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+        document = sample_document()
+        version = records.MySQLNativeRecordFieldFixture.publish(self, document)
+        self._roundtrip()
+        self.storage = select_core_storage(self.home, vault=self.vault).conversation_storage()
+        self.assertEqual(dict(records.MySQLNativeRecordFieldFixture.read(self, version)), document)
+
+    def test_missing_workspace_authority_refuses_before_safety_capture(self):
+        self.create()
+        current = self.schema_update()
+        with self.assertRaisesRegex(CoreStorageUnavailable, "administrator-provisioned"):
+            self.prepare()
+        self.assertFalse((self.root / "safety").exists())
+        self.assertEqual(select_core_storage(self.home, vault=self.vault).binding, current)
+        self.later_message()
+
+    def test_unknown_route_refuses_before_safety_capture(self):
+        from branespace.data_layer.mysql.database import migrations
+
+        self.create()
+        self.schema_update()
+        self.workspace_grant()
+        with (
+            patch.object(migrations, "APPROVED_RECOVERY_SOURCES", ()),
+            self.assertRaisesRegex(CoreStorageUnavailable, "no declared"),
+        ):
+            self.prepare()
+        self.assertFalse((self.root / "safety").exists())
+        self.later_message()
+
+    def test_partial_transformation_retains_workspace_without_runtime_access_or_replay(self):
+        import hashlib
+        from dataclasses import replace
+
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        self.create()
+        before = hashlib.sha256((self.directory / "core.dump").read_bytes()).hexdigest()
+        current = self.schema_update()
+        self.workspace_grant()
+
+        def interrupted(*args, **kwargs):
+            raise RuntimeError("Synthetic interrupted transformation")
+
+        with (
+            patch.object(archive, "run_forward_migrations", interrupted),
+            self.assertRaisesRegex(RuntimeError, "Synthetic interrupted"),
+        ):
+            self.prepare()
+        locator = self.root / "safety" / "prepared-core.dump.workspace.json"
+        self.assertTrue(locator.exists())
+        self.assertFalse((self.root / "safety" / "prepared-core.dump").exists())
+        with self.admin() as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM `" + self.workspace() + "`.events")
+            self.assertGreater(cursor.fetchone()[0], 0)
+        with (
+            self.assertRaises(ConversationStorageError),
+            open_connection(
+                replace(self.runtime, database=self.workspace()), namespace_required=False
+            ),
+        ):
+            self.fail("Ordinary runtime opened recovery workspace")
+        self.assertEqual(select_core_storage(self.home, vault=self.vault).binding, current)
+        with self.assertRaises(CoreStorageUnavailable):
+            self.prepare()
+        self.assertEqual(
+            hashlib.sha256((self.directory / "core.dump").read_bytes()).hexdigest(), before
+        )
+        self.later_message()
+
+    def test_changed_prepared_bytes_refuse_before_native_replacement(self):
+        self.create()
+        self.schema_update()
+        self.workspace_grant()
+        record = self.prepare()
+        with (self.root / "safety" / "prepared-core.dump").open("ab") as stream:
+            stream.write(b"\n-- changed\n")
+        with (
+            patch.object(
+                archive.PreparedNativeReplacement,
+                "replace",
+                side_effect=AssertionError("Replacement entered"),
+            ),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            self.apply(record)
+
+    def test_existing_workspace_is_preserved_and_privilege_wildcards_are_refused(self):
+        from branespace.data_layer.mysql.runtime.privileges import _require_operator
+
+        self.create()
+        current = self.schema_update()
+        self.workspace_grant()
+        with self.admin() as connection, connection.cursor() as cursor:
+            cursor.execute("CREATE DATABASE `" + self.workspace() + "`")
+            cursor.execute(
+                "CREATE TABLE `" + self.workspace() + "`.sentinel (id BIGINT PRIMARY KEY)"
+            )
+            cursor.execute("INSERT INTO `" + self.workspace() + "`.sentinel VALUES (9)")
+        with self.assertRaisesRegex(CoreStorageUnavailable, "already exists"):
+            self.prepare()
+        with self.admin() as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM `" + self.workspace() + "`.sentinel")
+            self.assertEqual(cursor.fetchone()[0], 9)
+            cursor.execute(
+                "GRANT ALL PRIVILEGES ON `brane_recovery_%%`.* TO %s@'%%'", (self.operator.user,)
+            )
+        with (
+            open_connection(self.operator) as connection,
+            self.assertRaisesRegex(CoreStorageUnavailable, "confined"),
+        ):
+            _require_operator(connection, self.operator.database, recovery=True)
+        self.assertEqual(select_core_storage(self.home, vault=self.vault).binding, current)

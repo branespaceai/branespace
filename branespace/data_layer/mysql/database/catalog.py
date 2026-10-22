@@ -72,15 +72,17 @@ def _definition(connection, kind, name):
     return value
 
 
-def read_catalog(connection, *, transactions=None, runtime=None):
+def read_catalog(connection, *, transactions=None, runtime=None, tables=None, captured_grants=None):
     from branespace.data_layer.mysql.extensions.record_recovery import (
         manifest_objects,
         read_record_objects,
     )
 
-    records = read_record_objects(connection, transactions=transactions, runtime=runtime)
+    records = read_record_objects(
+        connection, transactions=transactions, runtime=runtime, captured_grants=captured_grants
+    )
     record_tables = {obj.name for obj, _, _ in manifest_objects(records) if obj.kind == "table"}
-    admitted_tables = _SUBSTRATE_TABLES | record_tables
+    admitted_tables = (_SUBSTRATE_TABLES if tables is None else frozenset(tables)) | record_tables
     version = row(connection, "SELECT VERSION() AS version")["version"]
     if not version.startswith("8.4.") or "mariadb" in version.lower():
         raise CoreStorageUnavailable("MySQL recovery requires its admitted 8.4 profile.")
@@ -239,28 +241,46 @@ def validate_foreign_references(connection, catalog):
     MySQLUnitOfWork(connection)._validate_deferred_references()
 
 
-def catalog_profile(catalog):
+def catalog_profile(catalog, *, migrations=None):
     from branespace.data_layer.mysql.extensions.record_recovery import fixed_record_catalog
 
     catalog = fixed_record_catalog(catalog)
     return {
         "schema_version": 1,
         "mysql_series": "8.4",
-        "migration_digest": manifest_digest(),
+        "migration_digest": manifest_digest(migrations),
         "catalog_digest": storage_payload_digest(catalog),
         "tables": sorted(item["table_name"] for item in catalog["tables"]),
     }
 
 
-def require_catalog(connection, *, transactions=None, runtime=None):
-    require_migration_history(connection, complete=True)
-    catalog = read_catalog(connection, transactions=transactions, runtime=runtime)
+def require_catalog(
+    connection,
+    *,
+    transactions=None,
+    runtime=None,
+    migrations=None,
+    expected_profile=None,
+    captured_grants=None,
+):
+    require_migration_history(connection, complete=True, migrations=migrations)
     try:
-        expected = json.loads(
-            resources.files(__package__).joinpath("fingerprint_profile.json").read_text()
+        expected = (
+            expected_profile
+            if expected_profile is not None
+            else json.loads(
+                resources.files(__package__).joinpath("fingerprint_profile.json").read_text()
+            )
         )
     except OSError, ValueError:
         raise CoreStorageUnavailable("MySQL recovery catalog profile is unavailable.") from None
-    if catalog_profile(catalog) != expected:
+    catalog = read_catalog(
+        connection,
+        transactions=transactions,
+        runtime=runtime,
+        tables=expected["tables"],
+        captured_grants=captured_grants,
+    )
+    if catalog_profile(catalog, migrations=migrations) != expected:
         raise CoreStorageUnavailable("MySQL schema differs from its admitted recovery profile.")
     return catalog
