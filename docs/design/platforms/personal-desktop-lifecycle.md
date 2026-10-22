@@ -17,7 +17,7 @@ They do not qualify a distributable release.
 | Onboarding and browser continuity | Focused installed macOS/Linux setup, storage selection, pairing, conversations and reconnection | Consolidated fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
-| Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
+| Package managers | Disposable native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration and Chocolatey composition with running Core |
 | Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two-account stopped registration retirement and native removal preserve instance data; inert signed-package install/remove/reinstall and explicit file-phase repair pass; native running-supervisor resource handoff passes separately | Windows running update through its original Task Scheduler entry, running-Core removal composition, cold first-registration timeout investigation, recovery before owner settlement, and combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
@@ -19616,3 +19616,66 @@ real Windows sign-in evidence is separate. Running-Core update/removal compositi
 pre-owner-settlement recovery and Chocolatey integration remain open. No main
 checkout integration, dependency repin, final release artifact or public
 publication occurred.
+
+### Chocolatey and default Windows installation path — R&D, 2026-10-22
+
+Chocolatey recipes now embed the same explicit-release bootstrap used by direct
+PowerShell installation. Install and upgrade call its native coordinator;
+uninstall calls the native removal owner. The application lives in Program Files,
+outside Chocolatey's recipe directory. Recipes retain exact owner-selected release
+coordinates and certificate pins instead of deriving them from package-manager
+environment variables. Core prerelease spelling maps to padded Chocolatey labels,
+for example `0.1.0rc2` to `0.1.0-rc0002`.
+
+Removal authenticates and holds the selected manifest, catalog and installer
+without acquiring the application archive. The verifier reports an explicit
+installer-only scope, while installation/update still require full payload
+verification. Failed downloads or unconfirmed native operations retain their
+diagnostics and are not automatically replayed.
+
+The actual Chocolatey 2.7.4 local-feed rehearsal passed in 2 minutes 52 seconds:
+[39745922047](https://github.com/branespaceai/branespace/actions/runs/39745922047),
+job `119714223598`, source `0cba8ac0cdef6611a56ffc1adb9685d4737135cc`.
+It proves real package construction and version ordering, first installation at
+the default Program Files path, a deliberately truncated upgrade download retaining
+both the old application and Chocolatey's old package version, normal upgrade,
+explicit uninstall, fresh reinstall and a second clean uninstall. Uninstall makes
+three release requests and does not fetch the archive. Downloads send no cookies
+or credentials. Native operations create no Core instance in this rehearsal.
+
+The first attempts exposed two issues, retained in logs under `/private/tmp`:
+the fixture's framework ZIP builder emitted backslashes, and the bootstrap's
+ancestor handles denied child publication directly under Program Files. The
+fixture now authors canonical ZIP paths. Both bootstrap directory holders now
+allow child writes while retaining the no-delete/no-relocation hold on ancestors;
+payload file handles still deny write/delete sharing. This matches the existing
+native namespace owner's sharing mode. A native regression reproduces the old
+sharing error, permits child rename with the correction, and confirms that a
+delete-access open of the held parent remains denied in both cases. Installer
+trace macros in this disposable build report only native source lines and errors.
+
+The independent Windows signature, PowerShell bootstrap, image-custody and startup
+job also passed in 3 minutes 45 seconds on that same source:
+[39745959357](https://github.com/branespaceai/branespace/actions/runs/39745959357),
+job `119714352069`. Its added cases verify removal without the archive, retained
+installer custody, rejection of an unpinned signer and continued rejection of a
+missing archive by the full-payload verifier. The preceding bootstrap run
+`39743890948` also passed before the ancestor-sharing correction.
+
+Local verification: seven focused renderer tests passed; scoped Ruff and formatting,
+whitespace and affected directory checks passed. The repository architecture guard
+passed with its existing 480 warnings. Test inventory validation discovered 22,183
+tests across 1,806 modules without executing them; it now registers 16 previously
+pending lifecycle R&D modules, including the new Chocolatey tests. No exhaustive
+suite, final artifact or compatibility repin was performed.
+
+Logs: `/private/tmp/brane-chocolatey-119714223598.log` and
+`/private/tmp/brane-chocolatey-download-119714352069.log`. Failed runs
+`119707379334`, `119709499416` and `119711734075` remain recorded under the same
+Chocolatey log naming convention.
+
+These applications are inert signed fixtures with disposable trust; their binaries
+are never launched as Core. Production signing, installed desktop entry/setup,
+running-Core update/removal and interrupted recovery composition still need their
+own combined checks. Nothing was published to Chocolatey's public repository,
+production Workers or public GitHub. The overall goal remains active in R&D.

@@ -44,3 +44,9 @@ are inert fixtures; it does not open a user's database.
 
 References: [script packages](https://docs.chocolatey.org/en-us/guides/create/create-script-package/),
 [version normalization](https://docs.chocolatey.org/en-us/choco/features/version-number-normalization/).
+
+The focused rehearsal passed on 2026-10-22 with Chocolatey 2.7.4: two locally
+packed versions, installation, rejected truncated upgrade with the old package
+preserved, successful upgrade, uninstall, reinstall and another uninstall.
+See [the lifecycle checkpoint](../../../../docs/design/platforms/personal-desktop-lifecycle.md)
+for exact source/run coordinates and the remaining running-Core checks.
