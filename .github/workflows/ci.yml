@@ -244,7 +244,6 @@ jobs:
           try {
             $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
             $identity = @{fixture_id=$id;owner_sid=$sid;signer_owner_sid=$sid}
-            $identity | ConvertTo-Json | Set-Content (Join-Path $work 'fixture-identity.json')
             Write-Host 'fixture-check:load-functions'
             $path = (Resolve-Path './tests/unit/release/web_shell_delivery/windows_tasks/running_package_vm.ps1').Path
             $tokens = $null; $errors = $null
@@ -255,6 +254,7 @@ jobs:
             . ([scriptblock]::Create(($functions | ForEach-Object { $_.Extent.Text }) -join "`n"))
             $utf8 = [Text.UTF8Encoding]::new($false)
             Seal $work $true
+            $identity | ConvertTo-Json | Set-Content (Join-Path $work 'fixture-identity.json')
             Write-Host 'fixture-check:compile-inert-image'
             $source = Join-Path $work 'Inert.cs'; $installer = Join-Path $work 'Inert.exe'
             [IO.File]::WriteAllText($source, 'public class Inert { public static int Main() { return 91; } }', $utf8)
@@ -297,6 +297,9 @@ jobs:
             if (Test-Path ('Cert:\CurrentUser\My\' + $certificate.Thumbprint)) { throw 'Fixture certificate was not removed.' }
             if (Test-Path (Join-Path $work 'selection.json')) { throw 'Cleanup unexpectedly needed prepared selection.' }
             Write-Host 'INTERRUPTED_FIXTURE_CERTIFICATE_CLEANUP_PASSED'
+          } catch {
+            Write-Host ('fixture-check:failure '+$_.Exception.Message)
+            throw
           } finally {
             if ($null -ne $certificate -and (Test-Path ('Cert:\LocalMachine\Root\' + $certificate.Thumbprint))) {
               Remove-Item ('Cert:\LocalMachine\Root\' + $certificate.Thumbprint) -Force -Confirm:$false
