@@ -19801,3 +19801,38 @@ Affected structural checks pass without new exceptions; the architecture guard
 passes with its existing 480 warnings. Full Windows interrupted repair and the
 running-instance VM rehearsal remain open, as do the remaining five-part goal
 items in the current-status table.
+
+
+## Windows stopped private-completion repair — R&D, 2026-10-22
+
+The existing `package-repair-plan`/`package-repair` path now consumes the Windows
+v2 preparation record after protected native file completion. It binds the
+original private/public registration inventory, selected release, settled database
+binding and current progress. Apply acquires the stopped instance's actual runner,
+runtime and storage custody, finishes public selection by exact compare-and-swap
+or readback, then completes the private registration. It performs no file
+replacement, database admission or task start. A completed running registration
+is read back; an unfinished running registration still requires its original
+runtime resources and is refused by this stopped path.
+
+Focused local command:
+
+```sh
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_registration.test_completed_repair tests.unit.release.web_shell_delivery.windows_registration.test_recovery_coordinates tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_partial_publication_repair_does_not_repeat_database_admission
+```
+
+All 19 checks passed in 18.034 seconds. The ten new tests use actual private
+registration/storage/runtime custody and SQLite; Windows identity, native receipt,
+Task Scheduler, shared-registration transport and synthetic release assembly are
+substituted. They cover lost public/private acknowledgements, stale observations,
+missing receipts, busy runtimes, changed records and running-state preservation.
+After moving release verification inside retained completion custody, all ten
+new tests passed again in 6.329 seconds. Discovery-only inventory now contains
+22,206 test IDs across 1,808 modules; no exhaustive suite was run.
+
+The native completion fixture additionally seeds the selected private journal
+and completing owner phase after real native/public completion, then invokes the
+new repair with real Windows locks, task, receipt and selected SQLite. This is a
+controlled retained-state simulation, not a killed-process or running-Core repair
+rehearsal. Its hosted result is pending. Earlier owner/file phases, running-instance
+recovery, whole-workflow integration and qualification remain open.

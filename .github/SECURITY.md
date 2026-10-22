@@ -519,8 +519,17 @@ Branespace is currently a local-first, same-user, trusted-host system:
   release digest, storage artifact/revision delta and migration digest alongside
   registration evidence before disruption. Its shared reconstruction code admits
   only the recorded before/after selection and binding, preserving paths, database
-  destination and identity. This supplies recovery coordinates, not native receipt,
-  resource custody, permission to replay, or an implemented Windows repair command.
+  destination and identity. The explicit same-user package repair can now finish
+  a stopped instance's private tail after native file completion. It reconstructs
+  the original inventory, holds the exact protected receipt, verifies the selected
+  release and settled storage, and binds the inspection to private/public progress.
+  Apply obtains runtime, runner and storage custody before publishing any unfinished
+  public record or private completion. An already committed publication is read
+  back; database admission and file replacement are never repeated. A completed
+  running instance is read back without starting it again. An unfinished running
+  instance remains refused because private records cannot recreate its listeners.
+  Repair before native file completion and lost running-holder recovery remain
+  separate unfinished implementation work.
   Current admission supports code-only compatible updates;
   backup-dependent schema work remains closed at preflight. A successful admission
   reply grants no registration change, restart or native completion. Only after

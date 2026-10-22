@@ -358,6 +358,15 @@ try:
                         assert recovered.storage_after == read_bindings(home)[1]
                         assert not recovered.was_running
 
+                        from tests.unit.release.web_shell_delivery.windows_registration.recovery_rehearsal import (
+                            exercise_completed_repair,
+                        )
+
+                        exercise_completed_repair(paths, recovered, attempt)
+                        print(
+                            "native-private-completion-repair-checked", file=sys.stderr, flush=True
+                        )
+
                         for identity, selection_digest in (
                             (str(uuid4()), intent["selection_sha256"]),
                             (command["id"], "0" * 64),

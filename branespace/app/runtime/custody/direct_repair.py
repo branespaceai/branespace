@@ -1,8 +1,9 @@
-"""Exact continuation of an interrupted direct macOS/Linux application update.
+"""Exact continuation of interrupted direct and native-package updates.
 
 Recognize the two exact sides of the atomic exchange without reversing it.
 Running consumers require their existing native holder's recovered descriptors;
 private records never reconstruct those handles or authorize a replacement PID.
+Windows admits only the stopped private tail after native file completion.
 """
 
 from __future__ import annotations
@@ -772,6 +773,10 @@ def repair_completed_package_update(anchor, spec, *, expected_update=None, apply
     unfinished private publications, and resumes only retained running holders.
     Completed consumers are read back, never restarted a second time.
     """
+    if anchor.platform == "win32":
+        return _repair_completed_windows_package(
+            anchor, spec, expected_update=expected_update, apply=apply
+        )
     with _package_recovery(anchor, spec) as (snapshot, pending, records, guard):
         inspected = pending.inspection
         unfinished = tuple(
@@ -865,3 +870,73 @@ def repair_completed_package_update(anchor, spec, *, expected_update=None, apply
             return {**observation, "state": "updated", "restarted_instances": len(received)}
         except BaseException as error:
             raise update.DirectUpdateIncomplete(inspected.intent.update_id, "repairing") from error
+
+
+def _repair_completed_windows_package(anchor, spec, *, expected_update, apply):
+    """Finish only the stopped private tail after verified Windows file completion."""
+    from branespace.app.runtime.inspection.windows_update import completed_package_recovery
+
+    from .registration_update import (
+        complete_windows_stopped_registration_update,
+        publish_windows_package_registration_update,
+    )
+
+    with completed_package_recovery(anchor, spec) as pending:
+        snapshot, plans = pending.snapshot, pending.plans
+        observation = {
+            "state": "package_update_repair_ready" if any(pending.unfinished) else "updated",
+            "expected_update": pending.digest,
+            "update_id": plans[0].update_id,
+            "instances": len(plans),
+            "running_instances": sum(plan.was_running for plan in plans),
+        }
+        if not apply:
+            return observation
+        if expected_update != pending.digest:
+            raise DesktopServiceError("update_selection_changed")
+        try:
+            with ExitStack() as stack:
+                custody, runtimes = {}, {}
+                for consumer, needed in zip(snapshot.consumers, pending.unfinished, strict=True):
+                    if not needed:
+                        continue
+                    home = consumer.paths.home
+                    stack.enter_context(locked(consumer.paths.directory / "runner.lock"))
+                    runtimes[home] = stack.enter_context(_acquire_installed_runtime_lock(home))
+                    custody[home] = stack.enter_context(
+                        personal_storage_maintenance(home, require_existing=True)
+                    )
+                snapshot.require_current()
+                pending.require_completed()
+                if any(pending.unfinished):
+                    _package_phase(pending.attempt, "repairing")
+                for plan, needed in zip(plans, pending.unfinished, strict=True):
+                    if not needed:
+                        continue
+                    home = plan.after.spec.app_home
+                    if _storage_state(home) != (plan.storage_after, None):
+                        raise DesktopServiceError("storage_selection_changed")
+                    publish_windows_package_registration_update(
+                        snapshot,
+                        plan,
+                        custody=custody[home],
+                        request=pending.request,
+                    )
+                    complete_windows_stopped_registration_update(
+                        snapshot,
+                        plan,
+                        custody=custody[home],
+                        runtime_custody=runtimes[home],
+                        request=pending.request,
+                    )
+                snapshot.require_current()
+                pending.require_completed()
+                if any(
+                    _read(consumer.paths) != {**plan.evidence(), "phase": "completed"}
+                    for consumer, plan in zip(snapshot.consumers, plans, strict=True)
+                ):
+                    raise DesktopServiceError("update_incomplete")
+                _package_phase(pending.attempt, "completed")
+            return {**observation, "state": "updated", "restarted_instances": 0}
+        except BaseException as error:
+            raise update.DirectUpdateIncomplete(plans[0].update_id, "repairing") from error
