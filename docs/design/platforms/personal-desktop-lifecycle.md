@@ -19706,3 +19706,23 @@ Two focused diagnostic regressions, Ruff check/format, Python/workflow parsing,
 whitespace and affected structural checks passed. The full native log is retained
 at `/private/tmp/brane-windows-cold-registration-119722724165.log`. This is focused
 R&D evidence, not Windows release qualification or a running-update result.
+
+
+The original package-owner inspection context also passed: run
+[39749194655](https://github.com/branespaceai/branespace/actions/runs/39749194655),
+job `119725185153`, source `209fc1faf`. Its first publication completed in
+0.983 seconds, with 31 milliseconds inside Task Scheduler registration. Existing
+native inspection, owner preparation/cancellation, resource transfer,
+interrupted-stop preservation and exact registration cleanup checks passed.
+The hosted runner still has no usable ordinary interactive login; it manually
+starts the fixture peer and does not establish the pending VM's original-task
+running update. The complete log is retained at
+`/private/tmp/brane-windows-cold-owner-119725185153.log`.
+
+The earlier timeout remains an unreproduced observation with its original log
+retained. Both the minimal fresh-account scope and the original package context
+now capture phases if it recurs. No deadline increase, speculative product fix,
+automatic retry, release qualification or main-checkout integration followed.
+The next running-update check remains the separately prepared administrator/
+CodexBuddy VM rehearsal. A final affected-tree check reports nine directories,
+78 source files, no structural violations and a maximum of 988 source lines.
