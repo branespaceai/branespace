@@ -16,7 +16,7 @@ They do not qualify a distributable release.
 | --- | --- | --- |
 | Onboarding and browser continuity | Focused installed macOS/Linux setup, storage selection, pairing, conversations and reconnection | Consolidated fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature and protected-payload checks | Complete Windows installation orchestration and application-release automation |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and native install/update command checks | PowerShell/Chocolatey orchestration and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
 | Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update reaches protected file completion, public/private registration completion and participant cleanup | Running-instance Windows package update through its original Task Scheduler entry, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
 
@@ -19128,3 +19128,71 @@ orchestration, explicit interrupted repair, the combined running-task VM update,
 and production signing. Homebrew's supported upgrade/removal integration,
 final signing automation and combined private-repository integration also remain
 open in the full five-part goal.
+
+
+### Native Windows installer command — R&D, 2026-10-22
+
+`BranespaceInstaller.exe` now composes the existing authenticated initial-install
+and normal-update engines. Its closed command accepts an operation, protected
+application path, request UUID, exact release coordinates and explicit certificate
+pins. It derives the payload directory from its own native image and verifies the
+adjacent catalog, manifest, archive and installer before mutation. First
+installation creates no instance or database. Update uses a request-specific
+worker directory and the existing ordinary-account participants; the elevated
+installer never receives a private home, database coordinate or arbitrary command.
+Failures identify a fixed phase and retain the existing recovery evidence.
+Only failed pre-reservation preparation can request cooperative cancellation.
+
+A Windows Visual C build script embeds the administrator manifest and fixed
+extraction worker, compiles the product sources with warnings treated as errors,
+checks x64 console-image protections, and records before/after source digests.
+It does not download, sign, install or construct qualification artifacts. The
+runtime launchers retain their separate ordinary-account build profiles.
+
+Source `949e9575ee9a5a88137d9f1275244a702bbdfd00` passed both focused hosted jobs:
+
+- [Native delivery run 39716448626](https://github.com/branespaceai/branespace/actions/runs/39716448626),
+  job `119619594960`, built and executed the actual command. First installation,
+  refusal of an existing installation, an empty-inventory update, malformed
+  operation/UUID, overflowing archive size, duplicate signer pins, an untrusted
+  payload and refusal to replay an interrupted initial installation all passed.
+  Assertions inspected exact published bytes, public inventory and retained
+  receipts/holds. Existing acquisition, extraction, relocation and startup
+  checks passed too; startup discovered 34 Python tests, with 33 passing and one
+  expected platform skip. Its retained log is
+  `/private/tmp/brane-windows-installer-command-119619594960.log`.
+- [Stopped-update run 39716467333](https://github.com/branespaceai/branespace/actions/runs/39716467333),
+  job `119619657121`, used the product command for authenticated replacement,
+  ordinary-owner selected-storage admission, private/public registration
+  completion and native participant-task settlement. Exact old/new file
+  inventories and private-state observations passed. Its retained log is
+  `/private/tmp/brane-windows-installer-update-119619657121.log`.
+
+These are disposable R&D results. The certificate is generated and removed on
+the hosted VM. Initial-install entries and compatibility content are inert
+fixtures; the stopped-update fixture retains synthetic release admission and
+manually launches the ordinary participant because the hosted account lacks an
+interactive desktop. Neither run establishes the pending real running-task VM
+update, production signing, PowerShell/Chocolatey distribution or qualification.
+
+Local verification discovered 18 authority/inspection tests: ten passed and eight
+native-only cases were skipped. The three affected code/test directories pass
+the 15-entry/1,000-line structure policy without exceptions; XML/resource inputs
+were inspected separately. Whitespace and documentation-link checks pass.
+Focused commands:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows.test_windows_application_lease tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root tools/web_shell/windows/launchers --json
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root tools/web_shell/windows/preparation --json
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root tests/unit/release/web_shell_delivery/windows_package --json
+git diff --check
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-download
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-completion
+```
+
+PowerShell/Chocolatey orchestration, explicit interrupted repair and uninstall,
+production signing, the running-task VM update and cold-registration timeout
+remain Windows follow-ups. Homebrew's supported upgrade/removal integration,
+final release automation and combined private-repository integration remain
+open in the full goal. The developer home and main checkout were not changed.

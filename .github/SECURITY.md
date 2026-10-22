@@ -511,8 +511,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   retain files and pending or completion evidence for inspection without replay;
   interrupted materialization remains blocked from ordinary native startup.
   No candidate entrypoint, private database, user task or browser authority is
-  opened or created. Native CLI/bootstrap/Chocolatey integration and explicit
-  interrupted repair remain separate implementation work.
+  opened or created. The native installer command derives its adjacent payload
+  from its own image and consumes only explicit release coordinates, signer pins,
+  application path and request ID. It composes those same native owners for first
+  installation and normal update, with no arbitrary command or private database
+  argument. It requests cooperative cancellation only before reservation; later
+  uncertainty retains evidence without replay or forceful termination. Bootstrap/
+  Chocolatey integration, interrupted repair and uninstall remain separate work.
   Native certificate validation may use OS network retrieval and has no application
   hard deadline. A separate installer-only materializer consumes that held archive
   through a fixed embedded worker and the Windows framework ZIP reader. It creates

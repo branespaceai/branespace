@@ -41,15 +41,16 @@ it does not reopen an application by pathname. Closing the parent's temporary
 handle leaves the child's copy in force. Failed launch cleanup retains the
 existing exact process receipt. The HTTPS child's Windows system directory
 comes from the OS rather than copying the ambient environment. The complete
-native replacement coordinator remains open; this does not yet enable Windows
-package updates.
+native command is described below; package-manager integration and interrupted
+repair remain open.
 
 The installer-only [native guard](../custody/application_guard.h) now acquires exclusive
 write custody of both entry images before creating a protected pending record.
 Initial installation reserves an absent application path before publication.
 Explicit recovery can rejoin only the exact retained request, including the gap
 where application files are absent. Normal close or controller loss leaves the
-record in place; no current guard operation removes it or claims completion.
+record in place. Separate admitted initial/update completion operations archive
+that exact record only after their file and owner requirements are met.
 Malformed records, additional streams, reparse paths and ordinary-user-owned
 application paths are rejected. This code is excluded from ordinary runtime builds.
 
@@ -57,9 +58,50 @@ The [focused Windows run](https://github.com/branespaceai/branespace/actions/run
 passed these guard scenarios and the existing acquisition, relocation and
 launcher checks. It exercised disposable hosted fixtures, not a complete signed
 application update. The shared consumer inventory below is now implemented. The native installer
-still needs same-user coordination, verified file replacement/completion/repair,
-PowerShell/Chocolatey integration and application assembly/signing. Those components must pass an
+still needs PowerShell/Chocolatey integration, interrupted repair, uninstall and
+application assembly/signing. The running-instance workflow must also pass its
 integrated rehearsal before qualification.
+
+## Native installation command
+
+`BranespaceInstaller.exe` composes the existing native first-install and normal
+update owners. Build its unsigned x64 image on a Windows machine with Visual C:
+
+```powershell
+& ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory C:\absolute\fresh-build
+```
+
+The build records its source hashes and executable digest, requests administrator
+execution and embeds the fixed extraction worker. It downloads, signs and installs
+nothing. Signing and the adjacent authenticated payload must be prepared before
+this command can install an application. This remains R&D tooling.
+
+The trusted bootstrap calls the following closed interface after verifying the
+installer. The interface accepts up to eight separate certificate-pin arguments:
+
+```text
+BranespaceInstaller.exe install|update APPLICATION REQUEST_ID VERSION ARCHITECTURE COMPATIBILITY_SHA256 ARCHIVE_SHA256 ARCHIVE_BYTES SIGNER_SHA256 [SIGNER_SHA256 ...]
+```
+
+The installer derives its payload directory from its own executable; callers
+cannot substitute another payload path or supply a command to execute. It verifies
+and retains the adjacent signed catalog, manifest and complete payload using the
+explicit selection and pins. The application must have the appropriate protected
+absent/installed state and be separate from that payload directory. `install`
+creates application files and an empty public startup inventory only. `update`
+derives a fresh worker tree from the application path and request ID, then runs
+the existing all-account preparation, settled stop, file publication, selected
+storage admission, registration and completion sequence. Ordinary participants
+retain authority over their own instances and databases.
+
+Exit zero follows `installation-complete` or `update-complete`. Invalid arguments
+return 64; rejected input locations or authentication return 65; an incomplete
+operation returns 75 with its request ID and fixed phase name. Pre-reservation
+preparation can request cooperative cancellation. Later uncertainty retains the
+existing native/private evidence and never automatically replays, reverses or
+kills the operation. Worker and previous application trees remain available for
+inspection; this command does not implement interrupted repair or uninstall.
+PowerShell/Chocolatey orchestration and final release assembly remain separate.
 
 ## Shared startup registrations
 
@@ -85,8 +127,8 @@ The [native client rehearsal](https://github.com/branespaceai/branespace/actions
 passed with two disposable ordinary accounts. It exercised the actual launcher
 and Python adapter, owner isolation, exact transitions, malformed/truncated/extra
 pipe bytes, pending-update refusal and retained partial records. It created no
-instance or database. This closes the registration component; a complete Windows
-package update remains unimplemented.
+instance or database. This covers the registration component; the native command
+composes its subsequent update phases. Full Windows delivery remains open.
 
 Private inspection now checks saved selections against native Task Scheduler
 XML/security and includes hidden and disabled registrations when finding orphans.
@@ -101,7 +143,8 @@ registry and both application entry images. Changed owner/selection/state and
 duplicate or missing records were refused; private drift, orphan and missing-task
 checks passed too. Explicit loading of the OS PowerShell utility module avoids a
 cold-account command-discovery stall seen before Task Scheduler was contacted.
-The full Windows update coordinator and replacement/repair remain unfinished.
+The complete Windows workflow still needs its running-task update rehearsal and
+explicit interrupted repair.
 
 ## Personal-service entry
 
