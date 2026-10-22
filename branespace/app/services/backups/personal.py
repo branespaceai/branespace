@@ -68,14 +68,34 @@ def create_personal_backup_under_maintenance(
     been exercised. Schema-changing updates must separately require that route.
     """
     require_storage_maintenance(custody, home)
-    if os.name not in {"posix", "nt"}:
-        raise CoreStorageUnavailable("Personal backup archive custody is unsupported on this host.")
     selected = capture_settled_binding(home)
     provider = _selected_provider(selected, home, fresh=True)
     services = provider.compose(home, selected, vault)
     backup = services.backup
     if backup is None:
         raise CoreStorageUnavailable("Selected storage does not yet support personal backup.")
+    return _create_selected_backup_under_maintenance(
+        home=home,
+        custody=custody,
+        selected=selected,
+        backup=backup,
+        directory=directory,
+        admission_directory=admission_directory,
+        native_tool_directory=native_tool_directory,
+    )
+
+
+def _create_selected_backup_under_maintenance(
+    *, home, custody, selected, backup, directory, admission_directory, native_tool_directory
+):
+    """Compose a checked adapter capture with private files/configuration and anchor.
+
+    Ordinary capture uses the selected artifact. An exact update may instead use
+    the candidate's declared prior-schema capture port; callers verify that route.
+    """
+    require_storage_maintenance(custody, home)
+    if os.name not in {"posix", "nt"}:
+        raise CoreStorageUnavailable("Personal backup archive custody is unsupported on this host.")
     # Constructing a selected factory validates its non-secret boot coordinates.
     # No directory walk copies arbitrary configuration, secrets or trust records.
     current_configuration(home, selected)

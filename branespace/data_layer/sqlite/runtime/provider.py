@@ -16,7 +16,10 @@ from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import
     SQLiteLocalShellBrowserBindingStore,
 )
 from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
-from branespace.data_layer.sqlite.runtime.personal_backup import SQLitePersonalCoreBackup
+from branespace.data_layer.sqlite.runtime.personal_backup import (
+    SQLitePersonalCoreBackup,
+    backup_for_update,
+)
 from branespace.data_layer.sqlite.runtime.personal_restore import SQLitePersonalCoreRestoration
 from branespace.data_layer.sqlite.runtime.provider_selection import (
     inspect_personal_maintenance,
@@ -72,6 +75,9 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         location=str(path),
         backup=SQLitePersonalCoreBackup(path, revision),
         restoration=SQLitePersonalCoreRestoration(path, revision),
+        backup_for_update=partial(
+            backup_for_update, path, revision, expected_history=context.history
+        ),
         record_schemas=SQLiteRecordSchemaMaintenance(
             path, revision, expected_history=context.history
         ),

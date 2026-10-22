@@ -83,6 +83,13 @@ class CoreStorageServices:
     ) = None
     backup: PersonalCoreStorageBackup | None = None
     restoration: PersonalCoreStorageRestoration | None = None
+    # Read-only candidate inspection returns capture for the exact prior revision
+    # only when its schema and forward recovery route are declared by this adapter.
+    # The host must retain exclusive maintenance throughout enrollment/capture;
+    # this factory cannot admit the candidate, perform DDL or restore anything.
+    backup_for_update: Callable[[CoreStorageMaintenanceScope], PersonalCoreStorageBackup] | None = (
+        None
+    )
 
 
 CoreStorageFactory = Callable[[CoreStorageContext], CoreStorageServices]

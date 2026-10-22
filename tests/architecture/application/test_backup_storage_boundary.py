@@ -33,6 +33,7 @@ class BackupStorageBoundaryTests(unittest.TestCase):
         paths = (
             PACKAGE_ROOT / "app/cli/main/backups.py",
             PACKAGE_ROOT / "app/services/backups/personal.py",
+            PACKAGE_ROOT / "app/runtime/custody/storage.py",
             PACKAGE_ROOT / "app/services/backups/personal_restore.py",
             PACKAGE_ROOT / "app/services/backups/restore_evidence.py",
             PACKAGE_ROOT / "app/runtime/storage/backup_configuration.py",

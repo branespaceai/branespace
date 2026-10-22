@@ -405,3 +405,209 @@ class SQLitePersonalBackupTests(unittest.TestCase):
                 self.assertRaisesRegex(CoreStorageUnavailable, "inventory"),
             ):
                 current_exclusions(connection, transactions)
+
+
+@unittest.skipUnless(os.name == "posix" and os.geteuid() != 0, "ordinary native owner")
+class SQLitePreUpdateBackupTests(unittest.TestCase):
+    """The candidate captures the old schema before its admission or file replacement."""
+
+    def setUp(self):
+        from tests.integration.substrate.restore.custody.test_update_inspection import (
+            SQLiteUpdateInspectionTests,
+        )
+        from tests.integration.substrate.restore.sqlite.test_personal_restore import (
+            SQLiteForwardRecoveryTests,
+        )
+        from tests.integration.substrate.runtime.test_core_storage_maintenance import (
+            CoreStorageMaintenanceTests,
+        )
+
+        for name in ("cli", "python", "upgrade"):
+            setattr(self, name, getattr(CoreStorageMaintenanceTests, name).__get__(self))
+        self.approve_probe = SQLiteUpdateInspectionTests.approve_probe.__get__(self)
+        self.declare_recovery = SQLiteForwardRecoveryTests.declare_schema_recovery.__get__(self)
+        self.restore = SQLiteForwardRecoveryTests.restore.__get__(self)
+        CoreStorageMaintenanceTests.setUp(self)
+
+    def candidate(self, body, *, expected=0):
+        from tests.integration.substrate.restore.custody.test_update_inspection import PRELUDE
+
+        return self.python(
+            PRELUDE
+            + """
+from branespace.app.runtime.custody.storage import capture_selected_core_update_backup
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
+expected = inspect_selected_core_update(home, before=before, after=after)
+arguments = dict(home=home, expected=expected, directory=home.parent/'backup',
+                 admission_directory=home.parent/'anchor')
+"""
+            + body,
+            expected=expected,
+        )
+
+    def prepare_candidate(self, *, recovery=True):
+        self.upgrade()
+        self.approve_probe()
+        if recovery:
+            self.declare_recovery()
+
+    def test_candidate_native_capture_restores_at_new_schema_and_keeps_files(self):
+        self.python(
+            """
+import sys
+from pathlib import Path
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.artifacts import import_artifact
+home = Path(sys.argv[1]).resolve()
+selected = select_core_storage(home)
+import_artifact(home=home, content=b'Synthetic pre-update file', display_name='before.bin',
+                media_type='application/octet-stream', command_origin='local.cli',
+                storage_provider=selected.conversation_storage(), plugin_source_roots=(Path("""
+            + repr(str(CONVERSATION_PLUGIN_SOURCE_ROOT))
+            + "),))\n"
+        )
+        self.prepare_candidate()
+        self.candidate("""
+from contextlib import closing
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.app.services.backups.personal import create_personal_backup_under_maintenance
+from branespace.app.runtime.storage.backup_objects import verify_objects
+with personal_storage_maintenance(home) as custody:
+    # Ordinary capture cannot silently adopt the candidate artifact.
+    try:
+        create_personal_backup_under_maintenance(home=home, custody=custody,
+            directory=home.parent/'ordinary', admission_directory=home.parent/'anchor')
+    except CoreStorageUnavailable as error:
+        assert 'Selected storage artifact changed' in str(error), str(error)
+    else:
+        raise AssertionError('Ordinary admission accepted an uninstalled candidate')
+    manifest = capture_selected_core_update_backup(custody=custody, **arguments)
+    assert manifest.revision == before.admitted_revision
+    assert manifest.objects.object_count == 1
+    assert verify_objects(home.parent/'backup', manifest.objects)[0] == 1
+    assert capture_settled_binding(home) == before
+with closing(connect_readonly_database(database_path(home))) as connection:
+    assert connection.execute("SELECT name FROM sqlite_schema WHERE name='maintenance_probe'").fetchone() is None
+with closing(connect_readonly_database(home.parent/'backup'/'core.dump')) as connection:
+    assert connection.execute("SELECT name FROM sqlite_schema WHERE name='maintenance_probe'").fetchone() is None
+print('OLD_SCHEMA_CAPTURED_BY_CANDIDATE_WITHOUT_EARLY_ADMISSION')
+""")
+        self.cli("storage-maintain")
+        self.restore(schema=True)
+        self.python("""
+import sys
+from pathlib import Path
+from branespace.app.services.backups.personal_restore import verify_personal_backup
+home = Path(sys.argv[1]).resolve()
+verify_personal_backup(home=home, backup_directory=home.parent/'backup')
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.kernel.domain.substrate.objects import ObjectId
+content = b'Synthetic pre-update file'
+assert LocalObjectStore(root=home/'objects').get(ObjectId.from_bytes(content)) == content
+""")
+
+    def test_undeclared_recovery_refuses_before_enrollment_or_output(self):
+        self.prepare_candidate(recovery=False)
+        self.candidate("""
+from branespace.bootstrap.storage.history import read_history_binding
+with personal_storage_maintenance(home) as custody:
+    try:
+        capture_selected_core_update_backup(custody=custody, **arguments)
+    except CoreStorageUnavailable as error:
+        assert 'no declared forward schema recovery route' in str(error), str(error)
+    else:
+        raise AssertionError('Undemonstrated route produced an update backup')
+assert not (home.parent/'backup').exists()
+assert not (home.parent/'anchor').exists()
+assert read_history_binding(home, before.identity) is None
+assert capture_settled_binding(home) == before
+""")
+
+    def test_changed_scope_and_missing_custody_cannot_capture(self):
+        self.prepare_candidate()
+        self.candidate("""
+with personal_storage_maintenance(home) as custody:
+    pass
+try:
+    capture_selected_core_update_backup(custody=custody, **arguments)
+except CoreStorageUnavailable:
+    pass
+else:
+    raise AssertionError('Expired custody captured a backup')
+wrong = replace(expected, storage=replace(expected.storage, applied_count=expected.storage.applied_count-1))
+with personal_storage_maintenance(home) as custody:
+    try:
+        capture_selected_core_update_backup(custody=custody, **dict(arguments, expected=wrong))
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError('Changed update scope captured a backup')
+assert not (home.parent/'backup').exists()
+assert not (home.parent/'anchor').exists()
+""")
+
+    def test_update_capture_reuses_anchor_without_replaying_an_archive(self):
+        self.python("""
+import sys
+from pathlib import Path
+from branespace.app.services.backups.personal import create_personal_backup
+home = Path(sys.argv[1]).resolve()
+create_personal_backup(home=home, directory=home.parent/'earlier',
+                       admission_directory=home.parent/'anchor')
+""")
+        self.prepare_candidate()
+        self.candidate("""
+from branespace.bootstrap.storage.history import read_history_binding
+from branespace.app.runtime.storage.backup_archive import read_retained_manifest
+from branespace.bootstrap.storage.history import exclusive_history
+binding = read_history_binding(home, before.identity)
+with personal_storage_maintenance(home) as custody:
+    manifest = capture_selected_core_update_backup(custody=custody, **dict(arguments, admission_directory=None))
+    assert manifest.fingerprint.history == binding.admission
+    with exclusive_history(home, custody=custody, binding=binding) as anchor:
+        assert read_retained_manifest(home.parent/'backup', anchor) == manifest
+    try:
+        capture_selected_core_update_backup(custody=custody, **arguments)
+    except CoreStorageUnavailable as error:
+        assert 'new archive directory' in str(error), str(error)
+    else:
+        raise AssertionError('Existing archive was overwritten')
+    with exclusive_history(home, custody=custody, binding=binding) as anchor:
+        assert read_retained_manifest(home.parent/'backup', anchor) == manifest
+assert capture_settled_binding(home) == before
+""")
+
+    def test_damaged_capture_cannot_satisfy_the_update_prerequisite(self):
+        self.prepare_candidate()
+        self.candidate("""
+from contextlib import closing
+from unittest.mock import patch
+from branespace.app.runtime.custody import storage
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+original = storage._create_selected_backup_under_maintenance
+def damaged(**options):
+    result = original(**options)
+    with (options['directory']/'core.dump').open('r+b') as stream:
+        stream.write(b'invalid native database')
+    return result
+with personal_storage_maintenance(home) as custody:
+    with patch.object(storage, '_create_selected_backup_under_maintenance', side_effect=damaged):
+        try:
+            capture_selected_core_update_backup(custody=custody, **arguments)
+        except CoreStorageUnavailable:
+            pass
+        else:
+            raise AssertionError('Damaged native archive passed update capture')
+    try:
+        storage.admit_selected_core_update(home, custody=custody, expected=expected)
+    except CoreStorageUnavailable as error:
+        assert 'backup/recovery route' in str(error), str(error)
+    else:
+        raise AssertionError('Incomplete backup integration admitted schema work')
+assert (home.parent/'backup'/'core.dump').exists()
+assert capture_settled_binding(home) == before
+with closing(connect_readonly_database(database_path(home))) as connection:
+    assert connection.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
+    assert connection.execute("SELECT name FROM sqlite_schema WHERE name='maintenance_probe'").fetchone() is None
+""")

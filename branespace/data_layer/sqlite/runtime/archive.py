@@ -164,7 +164,11 @@ def export_core(snapshot, archive_path, *, native_tool_directory=None):
                 require_active()
             before = os.fstat(descriptor)
             actual = _inspect(
-                archive_path, snapshot.revision, snapshot.history, require_active=require_active
+                archive_path,
+                snapshot.revision,
+                snapshot.history,
+                require_active=require_active,
+                migrations=snapshot.migrations,
             )
             if actual != expected:
                 raise CoreStorageUnavailable("SQLite native copy differs from its source snapshot.")

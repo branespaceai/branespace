@@ -220,11 +220,22 @@ def file_identity(path):
 
 class SQLiteSnapshot:
     def __init__(
-        self, path, identity, connection, transactions, scope, revision, history, deadline
+        self,
+        path,
+        identity,
+        connection,
+        transactions,
+        scope,
+        revision,
+        history,
+        deadline,
+        *,
+        migrations=None,
     ):
         self._path, self._identity, self._connection = path, identity, connection
         self._transactions, self._scope = transactions, scope
         self.revision, self.history, self._deadline = revision, history, deadline
+        self.migrations = load_migrations() if migrations is None else migrations
         self._thread, self._closed = get_ident(), False
 
     def require_active(self):
@@ -239,7 +250,11 @@ class SQLiteSnapshot:
 
     def fingerprint(self):
         return fingerprint(
-            self._connection, self.revision, self.history, require_active=self.require_active
+            self._connection,
+            self.revision,
+            self.history,
+            require_active=self.require_active,
+            migrations=self.migrations,
         )
 
     def progress(self):
@@ -250,7 +265,7 @@ class SQLiteSnapshot:
 
 
 @contextmanager
-def native_snapshot(path, revision, history, *, timeout=300):
+def native_snapshot(path, revision, history, *, timeout=300, migrations=None):
     """Caller retains personal process maintenance; this owns native write exclusion."""
     if type(timeout) is not int or not 1 <= timeout <= 300:
         raise CoreStorageUnavailable("SQLite snapshot deadline is invalid.")
@@ -280,7 +295,15 @@ def native_snapshot(path, revision, history, *, timeout=300):
                 sqlite_read_snapshot(source),
             ):
                 snapshot = SQLiteSnapshot(
-                    path, identity, source, transactions, scope, revision, history, deadline
+                    path,
+                    identity,
+                    source,
+                    transactions,
+                    scope,
+                    revision,
+                    history,
+                    deadline,
+                    migrations=migrations,
                 )
                 source.set_progress_handler(snapshot.progress, 1000)
                 try:
@@ -289,7 +312,7 @@ def native_snapshot(path, revision, history, *, timeout=300):
                     require_selected_revision(
                         source,
                         revision,
-                        migration_digest=migration_manifest_digest(),
+                        migration_digest=migration_manifest_digest(snapshot.migrations),
                         expected_history=history,
                     )
                     yield snapshot

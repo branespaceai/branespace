@@ -8,6 +8,12 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from branespace.app.runtime.storage.backup_archive import CoreBackupManifest, read_retention
+from branespace.app.runtime.storage.backup_configuration import (
+    current_configuration,
+    verify_configuration,
+)
+from branespace.app.runtime.storage.backup_objects import verify_objects
 from branespace.app.runtime.storage.maintenance import maintain_selected_core_under_maintenance
 from branespace.app.runtime.storage.providers import CoreStorageOperationResult
 from branespace.app.runtime.storage.selection import (
@@ -15,6 +21,7 @@ from branespace.app.runtime.storage.selection import (
     _selected_provider,
     select_core_storage,
 )
+from branespace.app.services.backups.personal import _create_selected_backup_under_maintenance
 from branespace.bootstrap.storage.binding import CoreStorageBinding
 from branespace.bootstrap.storage.credential_resolver import BootCredentialResolver
 from branespace.bootstrap.storage.maintenance import (
@@ -28,7 +35,7 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
     require_storage_maintenance,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import CoreStorageRecovery, CoreStorageUnavailable
 from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMaintenanceScope
 
 
@@ -79,6 +86,82 @@ def inspect_selected_core_update_under_maintenance(
     _require_update_boundary(home, before, after)
     require_storage_maintenance(custody, home)
     return _inspect(home, before, after, vault)
+
+
+def capture_selected_core_update_backup(
+    *,
+    home: Path,
+    custody: StorageMaintenanceCustody,
+    expected: SelectedStorageUpdateScope,
+    directory: Path,
+    admission_directory: Path | None = None,
+    native_tool_directory: Path | None = None,
+    vault: BootCredentialResolver | None = None,
+) -> CoreBackupManifest:
+    """Capture the exact old store before file replacement or candidate admission.
+
+    The native owner already settled the instance and keeps exclusion throughout.
+    Candidate code uses its declared historical catalog through the adapter port;
+    ordinary runtime admission is never relaxed. Publication retains a backup,
+    not permission to restore or proceed with an unbound update.
+    """
+    if type(expected) is not SelectedStorageUpdateScope:
+        raise CoreStorageUnavailable("Update backup requires its exact inspected scope.")
+    before, after = expected.intent.before, expected.intent.after
+    _require_update_boundary(home, before, after)
+    require_storage_maintenance(custody, home)
+    expected.storage.require_compatible_forward()
+    if not expected.storage.database_backup_required:
+        raise CoreStorageUnavailable("Update backup requires pending reviewed schema work.")
+    if _inspect(home, before, after, vault) != expected:
+        raise CoreStorageUnavailable("Storage update scope changed before backup.")
+    services = _selected_provider(after, home, fresh=True).compose(home, after, vault)
+    if services.backup_for_update is None or services.restoration is None:
+        raise CoreStorageUnavailable("Selected adapter has no pre-update backup/recovery route.")
+    backup = services.backup_for_update(expected.storage)
+    manifest = _create_selected_backup_under_maintenance(
+        home=home,
+        custody=custody,
+        selected=before,
+        backup=backup,
+        directory=directory,
+        admission_directory=admission_directory,
+        native_tool_directory=native_tool_directory,
+    )
+    restoration = services.restoration
+    recovery = restoration.recovery_plan(
+        source_revision=manifest.revision, fingerprint=manifest.fingerprint
+    )
+    if (
+        type(recovery) is not CoreStorageRecovery
+        or recovery.source != before.admitted_revision
+        or recovery.target != after.admitted_revision
+        or recovery.fingerprint_digest != manifest.fingerprint.digest
+        or recovery.migration_digest != expected.storage.migration_digest
+    ):
+        raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
+    if (
+        restoration.verify_backup(
+            native_tool_directory=native_tool_directory,
+            archive_path=directory / "core.dump",
+            archive_digest=manifest.archive_digest,
+            fingerprint=manifest.fingerprint,
+            tool_version=manifest.tool_version,
+            recovery=recovery,
+        )
+        != manifest.fingerprint
+    ):
+        raise CoreStorageUnavailable("Update backup verification differs from its manifest.")
+    read_retention(directory, manifest.retention)
+    verify_objects(directory, manifest.objects)
+    if verify_configuration(
+        directory, manifest.configuration, before.admitted_revision
+    ) != current_configuration(home, before):
+        raise CoreStorageUnavailable("Update backup configuration changed during capture.")
+    require_storage_maintenance(custody, home)
+    if _inspect(home, before, after, vault) != expected:
+        raise CoreStorageUnavailable("Storage update scope changed during backup.")
+    return manifest
 
 
 def admit_selected_core_update(

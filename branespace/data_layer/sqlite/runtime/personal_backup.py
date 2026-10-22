@@ -4,12 +4,14 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from branespace.data_layer.sqlite.database.native_snapshot import native_snapshot
+from branespace.data_layer.sqlite.database.recovery_catalog import forward_recovery_catalog
 from branespace.data_layer.sqlite.runtime.archive import export_core
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader, SQLiteHistoryStore
 from branespace.data_layer.sqlite.runtime.objects import capture_object_roster
 from branespace.data_layer.sqlite.runtime.provider_selection import (
     _require_personal_namespace,
     _require_target_file,
+    inspect_personal_maintenance,
     migration_manifest_digest,
     require_selected_revision,
 )
@@ -21,11 +23,37 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
 )
 from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
+from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMaintenanceScope
+
+
+def backup_for_update(path, revision, scope, *, expected_history=None):
+    """Use trusted historical SQL definitions to capture the still-installed schema.
+
+    This is read-only inspection, not candidate admission or schema maintenance.
+    The ordinary backup port continues to require its current selected revision.
+    """
+    if type(scope) is not CoreStorageMaintenanceScope or scope.after != revision:
+        raise CoreStorageUnavailable("Update backup differs from its candidate revision.")
+    scope.require_compatible_forward()
+    if not scope.database_backup_required:
+        raise CoreStorageUnavailable("Update backup requires pending reviewed schema work.")
+    if (
+        inspect_personal_maintenance(
+            path, scope.before, revision, expected_history=expected_history
+        )
+        != scope
+    ):
+        raise CoreStorageUnavailable("Update backup scope changed before capture.")
+    source_digest = migration_manifest_digest(scope.migrations[: scope.applied_count])
+    catalog = forward_recovery_catalog(source_digest)
+    if catalog.target_digest != scope.migration_digest or catalog.transformations != scope.pending:
+        raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
+    return SQLitePersonalCoreBackup(path, scope.before, migrations=catalog.source)
 
 
 class SQLitePersonalCoreBackup:
-    def __init__(self, path, revision):
-        self._path, self._revision = path, revision
+    def __init__(self, path, revision, *, migrations=None):
+        self._path, self._revision, self._migrations = path, revision, migrations
 
     def enroll_anchor(self, enrollment):
         if (
@@ -57,7 +85,7 @@ class SQLitePersonalCoreBackup:
                     require_selected_revision(
                         connection,
                         self._revision,
-                        migration_digest=migration_manifest_digest(),
+                        migration_digest=migration_manifest_digest(self._migrations),
                         expected_history=history,
                     )
                     return SQLiteHistoryStore(connection, transactions).enroll_anchor(
@@ -76,7 +104,9 @@ class SQLitePersonalCoreBackup:
             or expected_history.anchor_id is None
         ):
             raise CoreStorageUnavailable("Personal backup requires its exact enrolled history.")
-        with native_snapshot(self._path, self._revision, expected_history) as snapshot:
+        with native_snapshot(
+            self._path, self._revision, expected_history, migrations=self._migrations
+        ) as snapshot:
             artifact = export_core(
                 snapshot, archive_path, native_tool_directory=native_tool_directory
             )
