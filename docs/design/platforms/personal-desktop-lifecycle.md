@@ -18,7 +18,7 @@ They do not qualify a distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two ordinary Windows accounts cancel or retire stopped startup registrations while preserving existing database/file bytes; retirement also passes under the protected native startup hold | Running-instance Windows package update through its original Task Scheduler entry, complete native uninstall, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two ordinary Windows accounts cancel or retire stopped startup registrations while preserving existing database/file bytes; retirement also passes under the protected native startup hold; native running-supervisor resource handoff passes for removal | Running-instance Windows package update through its original Task Scheduler entry, complete native uninstall, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
 provider evidence. This does not substitute for the combined fresh-environment
@@ -19345,3 +19345,69 @@ complete installer command. Running-owner retirement, native cross-user removal
 orchestration, final application-file removal and interrupted repair remain open.
 No development home, main checkout, release artifact or production service was
 changed. This is R&D evidence, not release qualification.
+
+
+### Windows running-owner retirement — R&D, 2026-10-22
+
+Source `636199a7846aa413b12865cc9345041e43c7fd69` joins the ordinary-account
+removal participant to the existing native Windows supervisor-retirement
+exchange. Preparation reserves storage admission for each running home. The
+exact protected removal reservation must be present before stop dispatch. The
+participant checks the complete stopped generation/update inventory, retains
+each listener receipt before acknowledgement, waits for the verified native
+process to exit, and acquires private storage, runner and runtime locks before
+registration cleanup. The Scheduler may briefly retain its finishing wrapper;
+only that already-verified running owner's `service_stop_unverified` observation
+is polled for at most five seconds. Changed definitions fail immediately.
+
+Cancellation releases storage admission before reopening Core intake. After
+stop dispatch, an uncertain reply retains the private phase and native startup
+hold and cannot turn into cancellation or replay. The POSIX handoff remains on
+its existing descriptor-transfer path.
+
+Private native run
+[39727781185](https://github.com/branespaceai/branespace/actions/runs/39727781185),
+job `119655587495`, passed in 5 minutes 28 seconds on Windows Server 2025. Its
+retained log is `/private/tmp/brane-windows-running-removal-119655587495.log`.
+All three new ordinary-account checks passed:
+
+- confirmed native supervisor exit retains exclusive storage/runtime/runner
+  access and both local ports through the registration-cleanup boundary, with
+  persisted installation metadata and a physical-file sentinel unchanged;
+- cancellation reopens storage admission before the intake-cancellation callback,
+  with the original supervisor and listeners still present; and
+- a different protected removal selection refuses stop before dispatch and
+  preserves the supervisor and registration.
+
+The four existing native supervisor-retirement cases also passed. This fixture
+uses a real supervisor process, local control pipe, native peer verification,
+protected reservation, sockets, Windows locks and private journal. Its Core/Shell
+children are inert and already settled, and its inventory/task-cleanup calls are
+substituted. Actual stopped-account task/public/private registration removal is
+covered by the preceding two-account rehearsal. These results do not establish
+complete running-Core uninstall, native cross-account orchestration or final
+application-file removal.
+
+The local focused group collected 33 tests: 26 passed and seven native cases
+were skipped on macOS; those seven then passed in the Windows run. The existing
+POSIX running-retirement regression passed separately on macOS in 13.5 seconds,
+using disposable Core/Shell processes and instance data, with the service-manager
+readback explicitly substituted. Scoped Ruff, formatting, whitespace and the
+four affected directory structure checks passed. The repository architecture
+guard passed with 480 source-size warnings; no structural exceptions were added.
+
+Focused commands:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_removal.test_running_retirement tests.unit.release.web_shell_delivery.windows_removal.test_reserved_client tests.unit.release.web_shell_delivery.windows_tasks.test_update_retirement tests.unit.release.web_shell_delivery.windows_removal.test_native_running
+BRANESPACE_DISPOSABLE_PACKAGE_TEST=1 python -B -m unittest -v tests.unit.app.desktop.test_systemd.RunningRetirementTests
+python -B tools/repository/architecture_guard.py --check
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-inspection
+```
+
+Next is the native installer-to-owner removal protocol, all-account coordination
+and application-file removal, followed by the interrupted-repair workflow. The
+pending real running-update VM rehearsal, Chocolatey, supported Homebrew
+integration and signed release automation remain open. No main checkout, owner
+instance, production service, release artifact or compatibility pin changed.
+This remains R&D; no release qualification was performed.
