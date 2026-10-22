@@ -37,6 +37,7 @@ from branespace.app.runtime.custody.handoff import WindowsListenerCustody
 from branespace.app.runtime.desktop import runner, windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
+    directory,
     json_bytes,
     locked,
     write_bytes,
@@ -478,7 +479,11 @@ def native_child(root, mode):
 @unittest.skipUnless(os.name == "nt", "Native ordinary Windows account required")
 class WindowsServiceResumeNativeFixture(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        temporary = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        # tempfile inherits the Windows profile ACL; operational fixture files
+        # require a newly created private directory, like the installed runtime.
+        self.root = temporary / "continuation"
+        directory(self.root, private=True, create=True)
         self.paths = native_paths(self.root)
         ensure_home(self.paths.home)
         self.prepare_home()

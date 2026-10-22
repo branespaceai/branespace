@@ -18917,3 +18917,14 @@ fixture now enters the existing native owner's private temporary-directory
 context before initialization and retains it through child shutdown. No database
 adapter or normal service behavior was changed. Its failed log is retained at
 `/private/tmp/brane-windows-real-continuation-119574431931.log`; native rerun is pending.
+
+
+Inspection run `39703352961` at `cc007ca133b68467cd7340ff6e712f66f112279f`
+passed job `119577516343` with per-case progress reporting. The same revision's
+real continuation run `39703330087` failed job `119577445122` before child startup:
+private operational-file publication correctly rejected the fixture's ordinary
+`TemporaryDirectory` ACL. The fixture now creates a private child directory
+through the existing desktop directory helper before preparing release inputs.
+No product ACL validation is relaxed. The original failure log remains at
+`/private/tmp/brane-windows-real-continuation-119577445122.log`. The real-child
+Windows continuation rerun remains pending.
