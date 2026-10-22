@@ -493,7 +493,7 @@ class WindowsTaskRetirementReadinessTests(unittest.TestCase):
                 return_value={"registered": True, "state": state, "instances": 0}
             )
             selected = object()
-            agent.require_retirement_ready(selected)
+            agent.settle_retirement(selected)
             agent._request.assert_called_once_with("inspect", selected)
 
     def test_busy_unknown_or_missing_task_is_refused_without_signalling(self):
@@ -510,7 +510,7 @@ class WindowsTaskRetirementReadinessTests(unittest.TestCase):
             )
             selected = object()
             with self.assertRaises(DesktopServiceError):
-                agent.require_retirement_ready(selected)
+                agent.settle_retirement(selected)
             agent._request.assert_called_once_with("inspect", selected)
 
 

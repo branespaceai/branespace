@@ -575,6 +575,14 @@ class WindowsUserTask:
         if result["state"] not in {1, 3} or result["instances"] != 0:
             raise DesktopServiceError("service_stop_unverified")
 
+    def settle_retirement(self, selection) -> None:
+        """Prove the exact task is idle; never stop a task to manufacture readiness.
+
+        Ordinary registration removal owns deletion after every consumer settles.
+        The caller already retains the private runner/runtime locks.
+        """
+        self.require_retirement_ready(selection)
+
     def registered(self) -> bool:
         return self._request("inspect")["registered"]
 

@@ -727,7 +727,8 @@ assert not home.exists() and not paths.directory.exists()
 print("ACTUAL_WINDOWS_REGISTRATION_CLIENT_PASSED_NO_INSTANCE_CREATED", flush=True)
 
 # Private inventory uses real bootstrap identity, files, locks and native tasks.
-# No database, Core, Shell or selected runtime is opened by this fixture.
+# Inventory inspection opens no database, Core, Shell or selected runtime.
+# The separate retirement probe below creates its own unrelated SQLite fixture.
 from contextlib import contextmanager
 from dataclasses import replace
 from branespace.app.runtime.custody.registrations import registered_consumers, registered_package_consumers
@@ -814,6 +815,8 @@ with registered_consumers(paths, application) as snapshot:
     assert not snapshot.consumers
 assert paths.label not in windows.task_names(paths)
 print("PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME")
+from tests.unit.release.web_shell_delivery.windows_removal.owner_retirement import exercise
+exercise(paths, application, selection)
 '@
     $clientScript = Join-Path $guardShared 'bin\inventory-client.py'
     [IO.File]::WriteAllText($clientScript, $clientSource, [Text.UTF8Encoding]::new($false))
@@ -872,7 +875,10 @@ print("PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME")
             if (-not $client.WaitForExit(30000)) { throw 'Native Python inventory client exceeded its wait.' }
             if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) { throw 'Python inventory client output did not settle.' }
             [IO.File]::WriteAllText((Join-Path $work ('python-client-'+$i+'.err')), $errors.Result)
-            if ($client.ExitCode -ne 0 -or ($output.Result -replace "`r",'').Trim() -cne "PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME") {
+            $expected=@('PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME',
+                'WINDOWS_REMOVAL_CANCELLED_WITH_REAL_TASK_AND_DATA_PRESERVED',
+                'WINDOWS_STOPPED_OWNER_RETIRED_REAL_TASK_DATABASE_AND_FILES_PRESERVED') -join "`n"
+            if ($client.ExitCode -ne 0 -or ($output.Result -replace "`r",'').Trim() -cne $expected) {
                 throw ('Python inventory client {0}: exit={1}; diagnostics={2}' -f $i,$client.ExitCode,$errors.Result)
             }
         } finally {
@@ -886,6 +892,7 @@ print("PRIVATE_WINDOWS_INVENTORY_PASSED_REAL_TASKS_NO_DATABASE_OR_RUNTIME")
     }
     $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
     Record 'actual-python-registration-adapter-rehearsed-under-both-ordinary-accounts'
+    Record 'two-ordinary-accounts-cancel-and-retire-real-tasks-with-database-and-physical-files-preserved'
     Record 'private-windows-inventory-detects-drift-orphan-and-missing-native-tasks'
     Record 'private-registration-matches-native-inventory-while-registry-and-images-are-held'
 

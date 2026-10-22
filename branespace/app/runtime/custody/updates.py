@@ -584,7 +584,12 @@ class _PackageOwnerRetirement:
         workspace = anchor.directory.parent.parent / "package-removals"
         directory(workspace, private=True, create=True)
         self.attempt = workspace / operation
-        self.attempt.mkdir(mode=0o700)
+        if os.name == "nt":
+            from branespace.bootstrap.windows.custody import create_private_directory
+
+            create_private_directory(self.attempt)
+        else:
+            self.attempt.mkdir(mode=0o700)
         write_bytes(
             self.attempt / "intent.json",
             json_bytes(
