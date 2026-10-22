@@ -18,7 +18,7 @@ They do not qualify a distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update reaches protected file completion, public/private registration completion and participant cleanup | Running-instance Windows package update through its original Task Scheduler entry, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two ordinary Windows accounts cancel or retire stopped startup registrations while preserving existing database/file bytes | Running-instance Windows package update through its original Task Scheduler entry, complete native uninstall, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
 provider evidence. This does not substitute for the combined fresh-environment
@@ -19265,3 +19265,24 @@ uninstall, production signing and final application assembly remain open.
 The owner VM preparation is still pending; no unconfirmed VM operation was
 replayed. Main checkout, development home, public services and final release
 artifacts were not changed.
+
+
+### Windows stopped-registration removal — 2026-10-22
+
+Private run [39722428609](https://github.com/branespaceai/branespace/actions/runs/39722428609),
+job `119638719618`, passed at source
+`1058845a9a02e1b5688d453146b63a84238c2f6f`. Each of two fresh ordinary
+accounts used a real Task Scheduler registration. Cancellation preserved that
+task and both registration records; completed retirement removed the exact task
+and public/private registration while preserving the existing home-file hashes
+and a readable SQLite test row. Application files remained present. The existing
+startup regressions also completed: 34 collected, 33 passed and one expected skip.
+
+The earlier failures are retained in runs `39721148863` and `39721715292`:
+a POSIX-only directory flush in the Windows retirement path, then the fixture's
+missing/disabled cryptography dependency. Native directory publication supplies
+the Windows flush; the isolated test interpreter now loads the pinned dependency.
+No production credential, running Core or selected user database was used.
+This is stopped-registration R&D evidence, not a complete uninstall or release
+qualification. Running-owner retirement, installer coordination and application
+file removal still require their integrated checks.

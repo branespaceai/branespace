@@ -24,6 +24,16 @@ int bw_consumer_name(const struct bw_consumer *record, wchar_t name[256]);
 int bw_consumer_observe(const wchar_t *application, const char *registration, struct bw_consumer *record);
 int bw_consumer_change(const wchar_t *application,
     const struct bw_consumer *before, const struct bw_consumer *after);
+/* Under an exact installer removal reservation, an ordinary account may only
+ * retire an unchanged active record or remove that same retired record. The
+ * bounded common prefix binds the operation, original inventory and application;
+ * its digest must match the protected pending record. No hold is cleared and no
+ * new registration or release selection can be published through this entry. */
+#define BW_CONSUMER_RETIREMENT_SCHEMA "branespace.windows_package_retirement.v1\n"
+#define BW_CONSUMER_RETIREMENT_LIMIT 8192U
+int bw_consumer_retire_reserved(const wchar_t *application, const char *prefix, size_t length,
+    const struct bw_consumer *before, const struct bw_consumer *after);
+
 /* Explicit current-owner retry removes only a recognized unpublished prefix. */
 int bw_consumer_discard_pending(const wchar_t *application, const struct bw_consumer *facts);
 #ifdef BRANESPACE_WINDOWS_INSTALLER

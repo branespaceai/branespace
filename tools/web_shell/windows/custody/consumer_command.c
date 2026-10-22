@@ -26,15 +26,15 @@ static int reply(int result, const char *body, size_t length) {
     return GetFileType(output) == FILE_TYPE_PIPE &&
         WriteFile(output, raw, total, &written, NULL) && written == total ? 0 : 75;
 }
-static int length(const wchar_t *text, size_t *value) {
+static int length(const wchar_t *text, size_t *value, size_t limit) {
     *value = 0;
     if (!text || !*text || (text[0] == L'0' && text[1])) return 0;
     for (; *text; ++text) {
         if (*text < L'0' || *text > L'9' ||
-            *value > (BW_CONSUMER_RECORD_LIMIT - 1 - (unsigned)(*text - L'0')) / 10) return 0;
+            *value > (limit - 1 - (unsigned)(*text - L'0')) / 10) return 0;
         *value = *value * 10 + (unsigned)(*text - L'0');
     }
-    return *value < BW_CONSUMER_RECORD_LIMIT;
+    return *value < limit;
 }
 /* Anonymous stdin is a local pipe. Check its available bytes before each read;
  * exact EOF is required before any mutation, including for empty requests. */
@@ -103,8 +103,8 @@ static int execute(const wchar_t *application, int argc, wchar_t **argv) {
         return reply(result, raw, (size_t)size);
     }
     size_t before_size = 0, after_size = 0;
-    if ((!discard && !length(argv[3], &before_size)) ||
-        !length(argv[discard ? 3 : 4], &after_size) || (!before_size && !after_size) ||
+    if ((!discard && !length(argv[3], &before_size, BW_CONSUMER_RECORD_LIMIT)) ||
+        !length(argv[discard ? 3 : 4], &after_size, BW_CONSUMER_RECORD_LIMIT) || (!before_size && !after_size) ||
         !payload(raw, before_size + after_size)) return reply(BW_CONSUMERS_UNAVAILABLE, NULL, 0);
     struct bw_consumer before = {0}, after = {0};
     if ((before_size && !bw_consumer_decode(raw, before_size, &before)) ||
@@ -115,7 +115,29 @@ static int execute(const wchar_t *application, int argc, wchar_t **argv) {
     return reply(result, NULL, 0);
 }
 
+static int retire_reserved(const wchar_t *application, int argc, wchar_t **argv) {
+    size_t prefix_size = 0, before_size = 0, after_size = 0;
+    char sid[184], *raw = NULL;
+    int result = BW_CONSUMERS_UNAVAILABLE;
+    if (argc != 6 || !length(argv[3], &prefix_size, BW_CONSUMER_RETIREMENT_LIMIT) ||
+        !length(argv[4], &before_size, BW_CONSUMER_RECORD_LIMIT) ||
+        !length(argv[5], &after_size, BW_CONSUMER_RECORD_LIMIT) || !prefix_size || !before_size ||
+        owner(application, sid) != BW_CONSUMERS_OK) return reply(result, NULL, 0);
+    size_t size = prefix_size + before_size + after_size;
+    raw = HeapAlloc(GetProcessHeap(), 0, size + 1);
+    struct bw_consumer before = {0}, after = {0};
+    if (raw && payload(raw, size) && bw_consumer_decode(raw + prefix_size, before_size, &before) &&
+        (!after_size || bw_consumer_decode(raw + prefix_size + before_size, after_size, &after)))
+        result = bw_consumer_retire_reserved(application, raw, prefix_size, &before, after_size ? &after : NULL);
+    if (raw) HeapFree(GetProcessHeap(), 0, raw);
+    return reply(result, NULL, 0);
+}
+
 int bw_consumer_command(const wchar_t *application, int argc, wchar_t **argv) {
+    /* The dedicated removal operation proves its exact protected reservation.
+     * Every ordinary inventory operation still refuses the pending hold. */
+    if (argv && argc >= 3 && argv[2] && !wcscmp(argv[2], L"retire-reserved"))
+        return retire_reserved(application, argc, argv);
     HANDLE lease = INVALID_HANDLE_VALUE;
     int custody = branespace_windows_application_lease(application, &lease);
     if (custody != BRANESPACE_LEASE_OK)

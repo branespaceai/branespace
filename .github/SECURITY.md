@@ -306,6 +306,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   replaceable recipe directory, retaining normal-update settlement and recovery.
   This approved boundary requires native implementation evidence; it is not a
   claim of release readiness, SmartScreen reputation or hostile-host containment.
+  The dedicated native registration-retirement entry admits only an ordinary
+  account's unchanged active-to-retiring or retiring-to-absent record transition
+  under the exact protected removal reservation. Its bounded common prefix binds
+  removal purpose, operation, original inventory and canonical application; its
+  digest must match the installer-held pending record. Normal update prefixes,
+  another account, new registrations and changed selections are refused. The
+  pending record remains held and ordinary inventory/startup operations stay
+  blocked. This entry changes only public operational records; owner settlement,
+  private startup removal and final application-file removal remain separate.
   The read-only Windows owner inspection entry derives the application from its
   own native image and the account from the current ordinary OS identity. Only
   an administrator-owned, verified local channel supplies the bounded public

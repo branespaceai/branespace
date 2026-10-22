@@ -677,6 +677,13 @@ try {
     $null = RunConsumer 'freeze' '^1 0 [0-9a-f]{64}$'
     Record 'real-native-entry-enforces-owner-framing-and-holds-without-loading-python'
 
+    & (Join-Path $PSScriptRoot '..\windows_removal\reserved_registration.ps1') -Application $guardShared -Marker $guardMarker -Accounts $consumerAccounts `
+        -Native {param($operation,$expected,$account,$payload) RunConsumer $operation $expected $account '' $true $payload} `
+        -Freeze {RunConsumer 'freeze' '^1 [0-9]+ [0-9a-f]{64}$'} `
+        -Reserve {param($intent) StartGuard $guardShared $intent 'reserve'; GuardHeld} `
+        -Release {$guardProcess.StandardInput.WriteLine('close'); $guardProcess.StandardInput.Flush(); GuardExit 0}
+    Record 'reserved-retirement-binds-removal-intent-and-own-records-without-clearing-startup-hold'
+
     # Run the actual Python adapter as each ordinary account against that native
     # entry. The selected runtime below is only an inert MZ fixture, never run.
     $runtime = Join-Path $guardShared 'runtime'

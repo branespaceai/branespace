@@ -11,9 +11,7 @@
 #include "consumer_registry.h"
 #include "application_files.h"
 #include <aclapi.h>
-#ifdef BRANESPACE_WINDOWS_INSTALLER
 #include <bcrypt.h>
-#endif
 #include <sddl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -303,13 +301,10 @@ static int rename_record(HANDLE file, const wchar_t *path, int replace) {
 #endif
     HeapFree(GetProcessHeap(), 0, rename); return result;
 }
-int bw_consumer_change(const wchar_t *application, const struct bw_consumer *before, const struct bw_consumer *after) {
-    BwConsumerSnapshot *s = NULL;
-    int result = acquire(application, 0, 0, &s);
+static int change_owned(BwConsumerSnapshot *s, const struct bw_consumer *before, const struct bw_consumer *after) {
+    int result = BW_CONSUMERS_UNAVAILABLE;
     HANDLE original = INVALID_HANDLE_VALUE, next = INVALID_HANDLE_VALUE;
     PSECURITY_DESCRIPTOR descriptor = NULL;
-    if (result != BW_CONSUMERS_OK) return result;
-    result = BW_CONSUMERS_UNAVAILABLE;
     wchar_t name[256], path[PATH_CAPACITY], pending[PATH_CAPACITY];
     const struct bw_consumer *facts = before ? before : after;
     if (!transition(&s->principals, before, after) || !bw_consumer_name(facts, name) ||
@@ -352,6 +347,89 @@ done:
     if (next != INVALID_HANDLE_VALUE) CloseHandle(next);
     if (original != INVALID_HANDLE_VALUE) CloseHandle(original);
     if (descriptor) LocalFree(descriptor);
+    return result;
+}
+int bw_consumer_change(const wchar_t *application, const struct bw_consumer *before, const struct bw_consumer *after) {
+    BwConsumerSnapshot *s = NULL;
+    int result = acquire(application, 0, 0, &s);
+    if (result == BW_CONSUMERS_OK) result = change_owned(s, before, after);
+    bw_consumers_release(s); return result;
+}
+
+static int lower_hex(char value) {
+    return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f');
+}
+/* This is a closed removal prefix, not an arbitrary digest supplied by a caller.
+ * A normal-update prefix cannot authorize registration retirement under its hold. */
+static int removal_intent(const BwConsumerSnapshot *s, const char *prefix, size_t length, char intent[192]) {
+    const size_t head = sizeof(BW_CONSUMER_RETIREMENT_SCHEMA) - 1;
+    const size_t fixed = head + 37 + 65;
+    char application[4097], id[37], digest[65];
+    BCRYPT_ALG_HANDLE algorithm = NULL; BCRYPT_HASH_HANDLE hash = NULL;
+    BYTE bytes[32]; int ok = 0;
+    if (!prefix || length <= fixed + 1 || length >= BW_CONSUMER_RETIREMENT_LIMIT ||
+        memchr(prefix, '\0', length) || memcmp(prefix, BW_CONSUMER_RETIREMENT_SCHEMA, head) ||
+        prefix[head + 36] != '\n' || prefix[fixed - 1] != '\n' || prefix[length - 1] != '\n') return 0;
+    for (size_t i = 0; i < 36; ++i) {
+        char c = prefix[head + i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) { if (c != '-') return 0; }
+        else if (!lower_hex(c)) return 0;
+    }
+    for (size_t i = head + 37; i < fixed - 1; ++i) if (!lower_hex(prefix[i])) return 0;
+    for (size_t i = fixed; i < length - 1; ++i)
+        if ((unsigned char)prefix[i] < 32 || prefix[i] == 127) return 0;
+    int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s->space.application, -1,
+        application, sizeof(application), NULL, NULL);
+    if (count <= 1 || (size_t)count != length - fixed || memcmp(application, prefix + fixed, (size_t)count - 1)) return 0;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0 ||
+        BCryptCreateHash(algorithm, &hash, NULL, 0, NULL, 0, 0) < 0 ||
+        BCryptHashData(hash, (PUCHAR)prefix, (ULONG)length, 0) < 0 ||
+        BCryptFinishHash(hash, bytes, sizeof(bytes), 0) < 0) goto done;
+    const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < 32; ++i) { digest[i*2] = digits[bytes[i] >> 4]; digest[i*2+1] = digits[bytes[i] & 15]; }
+    digest[64] = '\0'; memcpy(id, prefix + head, 36); id[36] = '\0';
+    ok = SUCCEEDED(StringCchPrintfA(intent, 192, "branespace.windows_package_reservation.v1\n%s\n%s\n", id, digest));
+done:
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    return ok;
+}
+static int removal_record(HANDLE file, const BwConsumerSnapshot *s, const char *intent) {
+    BY_HANDLE_FILE_INFORMATION info;
+    LARGE_INTEGER zero = {0};
+    char raw[192]; DWORD received = 0;
+    size_t length = strlen(intent);
+    return length < sizeof(raw) && bw_facts(file, 0) &&
+        bw_access_profile(file, &s->principals, 2, 0) == 2 &&
+        GetFileInformationByHandle(file, &info) && !info.nFileSizeHigh && info.nFileSizeLow == length &&
+        SetFilePointerEx(file, zero, NULL, FILE_BEGIN) &&
+        ReadFile(file, raw, (DWORD)length, &received, NULL) && received == length && !memcmp(raw, intent, length);
+}
+int bw_consumer_retire_reserved(const wchar_t *application, const char *prefix, size_t length,
+    const struct bw_consumer *before, const struct bw_consumer *after) {
+    BwConsumerSnapshot *s = NULL;
+    HANDLE record = INVALID_HANDLE_VALUE;
+    int result = acquire(application, 1, 0, &s);
+    if (result != BW_CONSUMERS_OK) return result;
+    result = BW_CONSUMERS_UNAVAILABLE;
+    BOOL elevated = FALSE;
+    char intent[192];
+    if (!before || !owner_record(&s->principals, before) ||
+        !CheckTokenMembership(NULL, s->principals.administrators, &elevated) || elevated ||
+        !removal_intent(s, prefix, length, intent)) goto done;
+    if (after) {
+        struct bw_consumer expected = *before;
+        memcpy(expected.state, "retiring", 9);
+        if (strcmp(before->state, "active") || !equal(&expected, after)) goto done;
+    } else if (strcmp(before->state, "retiring")) goto done;
+    /* The installer retains its writable record. This reader shares that
+     * access, grants none, and prevents renaming the record during this CAS. */
+    record = open_file(s->space.marker, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, NULL);
+    if (record == INVALID_HANDLE_VALUE || !removal_record(record, s, intent)) goto done;
+    result = change_owned(s, before, after);
+    if (!removal_record(record, s, intent)) result = BW_CONSUMERS_UNAVAILABLE;
+done:
+    if (record != INVALID_HANDLE_VALUE) CloseHandle(record);
     bw_consumers_release(s); return result;
 }
 /* Explicit same-owner retry may discard a recognized unpublished prefix. It
