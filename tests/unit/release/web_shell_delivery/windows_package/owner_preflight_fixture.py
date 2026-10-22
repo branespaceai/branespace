@@ -62,9 +62,11 @@ def prepare_storage(paths, shared):
     )
     # Synthetic old code digest; the old schema, database and admission receipt
     # are real. No old release artifact or compatibility lock is manufactured.
+    print("preflight-fixture-initialize-selected-storage", file=sys.stderr, flush=True)
     with patch.object(selection, "_artifact_digest", return_value="0" * 64):
         selection.initialize_selected_core(paths.home)
     runner.record(paths, "stopped", attempts=[])
+    print("preflight-fixture-selected-storage-ready", file=sys.stderr, flush=True)
 
 
 def exercise(installed, candidate, paths, selected, shared):

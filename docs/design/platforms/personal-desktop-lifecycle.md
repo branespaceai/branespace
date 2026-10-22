@@ -18859,3 +18859,14 @@ public record is unchanged. This changes no product admission or recovery rule.
 Both original job logs remain under `/private/tmp` with their job IDs. The focused
 native rerun remains pending; complete running-Core/Shell composition and explicit
 interrupted repair remain outstanding.
+
+
+Run `39700951427` at `bb955146a` again passed stopped completion (job
+`119569767967`). Inspection `119569768301` timed out earlier, during the ordinary
+selected-storage preflight, before reaching the corrected stopped-hold assertion.
+Its 90-second bound was retained. The failure log is
+`/private/tmp/brane-windows-resume-inspection-119569768301.log`. The fixture now
+records initialization phase markers and a bounded stack dump at 60 seconds,
+before its external deadline, to distinguish storage initialization from later
+native inspection. No timeout increase or product relaxation is inferred from
+this observation.

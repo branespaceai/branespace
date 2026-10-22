@@ -100,12 +100,20 @@ try:
             print("ordinary-process-storage-transfer-checks-passed", flush=True)
             continue
         if command["operation"] == "preflight":
+            import faulthandler
+
             from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import (
                 exercise,
             )
 
-            for check in exercise(app, Path(command["candidate"]), paths, selected, client):
-                print(check, flush=True)
+            # Capture the exact blocked frame before the external 90-second
+            # fixture deadline. This ordinary account owns only synthetic data.
+            faulthandler.dump_traceback_later(60, file=sys.stderr)
+            try:
+                for check in exercise(app, Path(command["candidate"]), paths, selected, client):
+                    print(check, flush=True)
+            finally:
+                faulthandler.cancel_dump_traceback_later()
             print("preflight-checked", flush=True)
             continue
         if command["operation"] in {"native-preflight", "native-prepare"}:
