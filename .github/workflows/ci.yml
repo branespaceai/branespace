@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-download, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-vm-fixture, windows-storage, linux-dnf, application-updates]
+        options: [all, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-vm-fixture, windows-storage, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -101,8 +101,8 @@ jobs:
         run: npm run test:interaction -- --maxWorkers=2 --shard=${{ matrix.shard }}/4
 
   windows-download:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' }}
-    name: Windows / native acquisition verification (unqualified)
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' || inputs.focused_check == 'windows-startup' }}
+    name: Windows / native application delivery (unqualified)
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
@@ -112,6 +112,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify signatures and exact payloads
+        if: ${{ inputs.focused_check != 'windows-startup' }}
         shell: powershell
         timeout-minutes: 4
         env:
@@ -123,6 +124,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
       - name: Inspect native image custody across file relocation
+        if: ${{ inputs.focused_check != 'windows-startup' }}
         shell: powershell
         timeout-minutes: 2
         env:

@@ -503,6 +503,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   an earlier verification observation does not authorize a reopened download path.
   Hashing streams the archive with bounded memory. The borrowed archive handle
   conveys no extraction, candidate execution, replacement or private-data authority.
+  The first-install operation reserves an absent application before materializing
+  any files, creates and freezes a fresh empty consumer inventory, and authenticates
+  the candidate before archiving its initial reservation. Existing applications,
+  inventories, pending attempts and completion receipts are never overwritten or
+  adopted. Initial completion rejects an update/staging reservation. Failures
+  retain files and pending or completion evidence for inspection without replay;
+  interrupted materialization remains blocked from ordinary native startup.
+  No candidate entrypoint, private database, user task or browser authority is
+  opened or created. Native CLI/bootstrap/Chocolatey integration and explicit
+  interrupted repair remain separate implementation work.
   Native certificate validation may use OS network retrieval and has no application
   hard deadline. A separate installer-only materializer consumes that held archive
   through a fixed embedded worker and the Windows framework ZIP reader. It creates

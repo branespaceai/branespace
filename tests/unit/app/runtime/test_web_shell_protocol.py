@@ -309,7 +309,7 @@ from types import SimpleNamespace
 sys.path.insert(0,sys.argv[1])
 from branespace.app.runtime.web_shell.processes import _adopt_windows_child_pipes
 from branespace.app.runtime.web_shell.protocol import send_shell_ready_frame,start_parent_death_watcher
-listen,ready,death,control,extra=map(int,sys.argv[2:])
+listen,ready,death,control,extra,extra_device,extra_inode,expect_extra=map(int,sys.argv[2:])
 args=SimpleNamespace(ready_fd=ready,parent_death_fd=death)
 if os.name=='nt':
     _adopt_windows_child_pipes(args,sockets=(listen,control))
@@ -317,13 +317,33 @@ listener=socket.socket(fileno=listen)
 channel=socket.socket(fileno=control)
 listener.set_inheritable(False);channel.set_inheritable(False)
 for fd in (args.ready_fd,args.parent_death_fd): os.set_inheritable(fd,False)
+# A numeric handle may be reused by child initialization. Compare the original
+# temporary file's identity, never mere handle validity. Duplicate an observed
+# Windows handle before CRT adoption so the probe cannot close a different role.
 inherited=False
 try:
-    if os.name=='nt': os.get_handle_inheritable(extra)
-    else: os.fstat(extra)
-    inherited=True
+    if os.name=='nt':
+        import ctypes,msvcrt
+        from ctypes import wintypes
+        native=ctypes.WinDLL('kernel32',use_last_error=True)
+        native.GetCurrentProcess.restype=wintypes.HANDLE
+        native.DuplicateHandle.argtypes=[wintypes.HANDLE,wintypes.HANDLE,wintypes.HANDLE,
+            ctypes.POINTER(wintypes.HANDLE),wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+        native.DuplicateHandle.restype=wintypes.BOOL
+        native.CloseHandle.argtypes=[wintypes.HANDLE]
+        native.CloseHandle.restype=wintypes.BOOL
+        current=native.GetCurrentProcess();duplicate=wintypes.HANDLE()
+        if not native.DuplicateHandle(current,extra,current,ctypes.byref(duplicate),0,False,2):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try: descriptor=msvcrt.open_osfhandle(duplicate.value,os.O_RDONLY|os.O_BINARY)
+        except BaseException:
+            native.CloseHandle(duplicate);raise
+        try: facts=os.fstat(descriptor)
+        finally: os.close(descriptor)
+    else: facts=os.fstat(extra)
+    inherited=(facts.st_dev,facts.st_ino)==(extra_device,extra_inode)
 except OSError: pass
-assert not inherited,'unrelated handle was inherited'
+assert inherited==bool(expect_extra),'unrelated file inheritance differs'
 assert not listener.get_inheritable() and not channel.get_inheritable()
 listener.listen(1)
 send_shell_ready_frame(args.ready_fd,shell_origin='http://127.0.0.1:'+str(listener.getsockname()[1]))
@@ -336,7 +356,7 @@ watcher=start_parent_death_watcher(args.parent_death_fd,request_shutdown=stopped
 assert stopped.wait(3),'parent EOF not observed'
 watcher.join(1);assert not watcher.is_alive()
 listener.close();channel.close()
-print(json.dumps({'parent_eof':True,'unrelated_handle':False}),flush=True)
+print(json.dumps({'parent_eof':True,'unrelated_handle':inherited}),flush=True)
 """
 
 
@@ -440,68 +460,94 @@ class InheritedChildHandoffTests(unittest.TestCase):
                 with self.subTest(generation=generation):
                     self.exchange(listener, address)
 
-    def exchange(self, listener, address):
-        ready_r, ready_w = os.pipe()
-        death_r, death_w = os.pipe()
-        extra_r, extra_w = os.pipe()
-        parent, peer = socket.socketpair()
-        process = None
-        os.set_inheritable(extra_r, True)
-        try:
-            process = _popen(
-                [
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    "-c",
-                    _INHERITED_CHILD,
-                    str(Path(__file__).resolve().parents[4]),
-                    str(listener.fileno()),
-                    str(_pipe_argument(ready_w)),
-                    str(_pipe_argument(death_r)),
-                    str(peer.fileno()),
-                    str(_pipe_argument(extra_r)),
-                ],
-                pass_fds=(ready_w, death_r),
-                pass_sockets=(listener, peer),
-                environment=dict(os.environ),
-            )
-            self.assertFalse(listener.get_inheritable())
-            self.assertFalse(peer.get_inheritable())
-            self.assertFalse(os.get_inheritable(ready_w))
-            self.assertFalse(os.get_inheritable(death_r))
-            os.close(ready_w)
-            ready_w = None
-            os.close(death_r)
-            death_r = None
-            peer.close()
-            receive_fd, ready_r = ready_r, None
-            receive_shell_ready_frame(
-                receive_fd,
-                expected_shell_origin=f"http://127.0.0.1:{address[1]}",
-                timeout_seconds=3.0,
-            )
-            parent.settimeout(2)
-            parent.sendall(b"ping")
-            self.assertEqual(parent.recv(4), b"pong")
-            with socket.create_connection(address, timeout=2) as client:
-                client.sendall(b"test")
-                self.assertEqual(client.recv(4), b"done")
-            os.close(death_w)
-            death_w = None
-            stdout, stderr = process.communicate(timeout=4)
-            self.assertEqual(process.returncode, 0, stderr.decode())
-            self.assertEqual(json.loads(stdout), {"parent_eof": True, "unrelated_handle": False})
-        finally:
-            if process is not None:
-                if process.poll() is None:
-                    process.kill()
-                process.communicate(timeout=3)
-            for fd in (ready_r, ready_w, death_r, death_w, extra_r, extra_w):
-                if fd is not None:
-                    os.close(fd)
-            parent.close()
-            peer.close()
+    def test_handle_identity_probe_distinguishes_reuse_from_real_inheritance(self):
+        for scenario in ({"include_extra": True}, {"report_ready_as_extra": True}):
+            with self.subTest(scenario=scenario), socket.socket() as listener:
+                if os.name == "nt":
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                listener.bind(("127.0.0.1", 0))
+                self.exchange(listener, listener.getsockname(), **scenario)
+
+    def exchange(self, listener, address, *, include_extra=False, report_ready_as_extra=False):
+        with tempfile.TemporaryFile() as extra:
+            ready_r, ready_w = os.pipe()
+            death_r, death_w = os.pipe()
+            extra_info = os.fstat(extra.fileno())
+            self.assertGreater(extra_info.st_ino, 0)
+            parent, peer = socket.socketpair()
+            process = None
+            failure = None
+            os.set_inheritable(extra.fileno(), not include_extra)
+            try:
+                process = _popen(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        _INHERITED_CHILD,
+                        str(Path(__file__).resolve().parents[4]),
+                        str(listener.fileno()),
+                        str(_pipe_argument(ready_w)),
+                        str(_pipe_argument(death_r)),
+                        str(peer.fileno()),
+                        str(_pipe_argument(ready_w if report_ready_as_extra else extra.fileno())),
+                        str(extra_info.st_dev),
+                        str(extra_info.st_ino),
+                        str(int(include_extra)),
+                    ],
+                    pass_fds=(ready_w, death_r, extra.fileno())
+                    if include_extra
+                    else (ready_w, death_r),
+                    pass_sockets=(listener, peer),
+                    environment=dict(os.environ),
+                )
+                self.assertFalse(listener.get_inheritable())
+                self.assertFalse(peer.get_inheritable())
+                self.assertFalse(os.get_inheritable(ready_w))
+                self.assertFalse(os.get_inheritable(death_r))
+                os.close(ready_w)
+                ready_w = None
+                os.close(death_r)
+                death_r = None
+                peer.close()
+                receive_fd, ready_r = ready_r, None
+                receive_shell_ready_frame(
+                    receive_fd,
+                    expected_shell_origin=f"http://127.0.0.1:{address[1]}",
+                    timeout_seconds=3.0,
+                )
+                parent.settimeout(2)
+                parent.sendall(b"ping")
+                self.assertEqual(parent.recv(4), b"pong")
+                with socket.create_connection(address, timeout=2) as client:
+                    client.sendall(b"test")
+                    self.assertEqual(client.recv(4), b"done")
+                os.close(death_w)
+                death_w = None
+                stdout, stderr = process.communicate(timeout=4)
+                self.assertEqual(process.returncode, 0, stderr.decode())
+                self.assertEqual(
+                    json.loads(stdout), {"parent_eof": True, "unrelated_handle": include_extra}
+                )
+            except BaseException as error:
+                failure = error
+                raise
+            finally:
+                if process is not None:
+                    if process.poll() is None:
+                        process.kill()
+                    _, diagnostic = process.communicate(timeout=3)
+                    if failure is not None:
+                        failure.add_note(
+                            f"Disposable handoff child exit={process.returncode}; "
+                            + diagnostic[-4000:].decode("utf-8", errors="replace")
+                        )
+                for fd in (ready_r, ready_w, death_r, death_w):
+                    if fd is not None:
+                        os.close(fd)
+                parent.close()
+                peer.close()
 
     @unittest.skipUnless(os.name == "nt", "Windows handle identity and inheritance")
     def test_windows_duplicate_native_role_is_rejected_before_adoption(self):

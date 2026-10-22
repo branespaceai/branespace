@@ -39,7 +39,8 @@ int branespace_windows_update_stage_materialized(BranespaceWindowsUpdateGuard *g
 /* Fresh installation only: the caller retains its newly created empty consumer
  * inventory and authenticated candidate custody. One successful materialization
  * may archive its exact initial-install hold. An update/resume/staging request
- * cannot use this completion path; failure keeps the hold for explicit repair. */
+ * cannot use this completion path. Failure retains pending/completion evidence
+ * for explicit inspection; no failed or uncertain operation is replayed. */
 int branespace_windows_initial_complete(BranespaceWindowsUpdateGuard *guard);
 int branespace_windows_update_guard_publish(BranespaceWindowsUpdateGuard *installed,
     BranespaceWindowsUpdateGuard *staged);
