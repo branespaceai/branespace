@@ -31,7 +31,7 @@ path, subject to the native installer's protected-path checks. `-PayloadDirector
 selects an already acquired directory containing `payload.json`, `payload.cat`,
 `application.zip` and `BranespaceInstaller.exe`; it copies and verifies those four
 inputs through the same path used for downloads. This is the integration point
-for offline preparation and a future Chocolatey recipe.
+for offline preparation and the Chocolatey recipe.
 
 HTTPS acquisition streams bounded chunks into a fresh protected Program Files
 workspace. Redirects, incomplete or oversized inputs fail before installer
@@ -46,7 +46,13 @@ actual application state, pending operations, account participants and database
 admission. First installation creates application files and an empty startup
 inventory. It creates no instance, database or startup task.
 
-Confirmed success removes the bootstrap's four acquisition files and empty
+`-Action Uninstall` explicitly invokes the native removal coordinator. It acquires
+and authenticates the same manifest, catalog and installer, retaining those inputs
+while removal runs. It does not download or claim to verify the application
+archive. Only the native removal owner can settle accounts and remove application
+files; instance data is retained.
+
+Confirmed success removes the bootstrap's acquired files and empty
 workspace. Failures preserve that attempt's files and request ID. A timed-out
 native process may still be running: observation does not kill it, repeat the
 operation or undo its effects. Inspect that attempt before deciding what to do
@@ -54,6 +60,6 @@ next. Native worker and previous-application trees have their own lifecycle and
 are not removed by this bootstrap.
 
 This remains R&D. Automatic elevation, desktop entry integration, the complete
-Chocolatey recipe, interrupted repair, native uninstall and production release
+Chocolatey running-instance workflow, interrupted repair and production release
 assembly/signing remain separate work. Focused Windows checks use disposable
 certificates and inert application entries; they are not a qualified distribution.

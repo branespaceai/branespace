@@ -107,6 +107,19 @@ try {
         throw 'Verified observation differs from the selected fixture.'
     }
     Record 'native-catalog-and-installer-signatures-verified-with-complete-hashes'
+    $parked=$archive+'.retained'
+    [IO.File]::Move($archive,$parked)
+    try {
+        $only=& $verify @selected -InstallerOnly -RetainInputs
+        try {
+            if (-not $only.verified -or $only.scope -cne 'installer') {throw 'Installer-only observation lost its scope.'}
+            Reject 'removal-verification-retains-installer-custody' {[IO.File]::Delete($installer)} 'being used by another process'
+        } finally {$only.custody.Dispose()}
+        Reject 'full-payload-verification-still-requires-archive' {& $verify @selected} 'Acquisition input is unavailable'
+        $changed=$selected.Clone();$changed.AllowedSignerSha256=@('b'*64)
+        Reject 'removal-verification-still-requires-pinned-signer' {& $verify @changed -InstallerOnly} 'signing certificate is not allowed'
+    } finally {[IO.File]::Move($parked,$archive)}
+    Record 'installer-only-verification-never-claims-payload-verification'
     Stage 'reject-signed-invalid-manifests'
     $canonicalManifest = [IO.File]::ReadAllText($manifest, $utf8)
     $invalidManifests = [ordered]@{

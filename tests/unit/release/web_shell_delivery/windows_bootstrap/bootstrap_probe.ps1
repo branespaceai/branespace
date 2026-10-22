@@ -14,10 +14,11 @@ $baseline=@([IO.Directory]::GetDirectories($env:ProgramFiles,'BranespaceInstalle
 $certificate=$null;$server=$null;$store=$null
 $bootstrap=Join-Path $work 'install.ps1'
 $result=[ordered]@{qualified=$false;passed=$false;checks=@();candidate_executed=$false;instance_opened=$false}
-function InvokeBootstrap([string]$name,[string]$application,[bool]$offline,[bool]$success,[string]$required='') {
+function InvokeBootstrap([string]$name,[string]$application,[bool]$offline,[bool]$success,[string]$required='', [string]$action='Install') {
     $start=[Diagnostics.ProcessStartInfo]::new()
     $start.FileName=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -ApplicationDirectory "{1}"' -f $bootstrap,$application
+    $start.Arguments+=' -Action '+$action
     if ($offline) {$start.Arguments+=' -PayloadDirectory "'+$Directory+'"'}
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     $process=[Diagnostics.Process]::Start($start)
@@ -58,6 +59,10 @@ try {
     if ($server.Requests -ne 4 -or @(Get-ChildItem -LiteralPath $parent -Filter 'Branespace.branespace-completed.*' | Where-Object {$_.Name -notlike '*.files'}).Count -ne 1 -or
         [IO.File]::Exists((Join-Path $parent '.Branespace.branespace-update-pending'))) {throw 'Local-payload update did not complete.'}
     if (@([IO.Directory]::GetDirectories($env:ProgramFiles,'BranespaceInstaller-*') | Where-Object {$_ -notin $baseline}).Count) {throw 'Successful bootstrap left its acquisition workspace.'}
+    $beforeRemoval=$server.Requests
+    InvokeBootstrap 'https-uninstall-without-archive' $application $false $true 'removed; instance data retained.' 'Uninstall'
+    if ($server.Requests-$beforeRemoval -ne 3 -or [IO.Directory]::Exists($application) -or
+        [IO.Directory]::Exists((Join-Path $parent '.Branespace.branespace-consumers'))) {throw 'Uninstall fetched the archive or left application state.'}
     $server.Mode='redirect'
     InvokeBootstrap 'https-redirect-refused-before-execution' (Join-Path $parent 'Redirect') $false $false 'redirects are not accepted'
     $server.Mode='truncate'

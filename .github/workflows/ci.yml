@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-removal, windows-vm-fixture, windows-storage, linux-dnf, application-updates]
+        options: [all, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-removal, windows-vm-fixture, windows-storage, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -164,6 +164,31 @@ jobs:
           BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST: "1"
         run: |
           & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
+
+  windows-chocolatey:
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-chocolatey' }}
+    name: Windows / Chocolatey lifecycle (unqualified)
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install recipe-rendering Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+          architecture: x64
+
+      - name: Exercise a private Chocolatey feed with signed inert applications
+        shell: powershell
+        timeout-minutes: 6
+        env:
+          BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST: "1"
+        run: >-
+          & ./tests/unit/release/web_shell_delivery/windows_bootstrap/chocolatey_probe.ps1
 
   windows-owner:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-inspection' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' || inputs.focused_check == 'windows-removal' }}

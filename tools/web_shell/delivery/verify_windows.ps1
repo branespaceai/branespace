@@ -3,6 +3,8 @@
 Read-only Windows acquisition verification. Call only from trusted bootstrap code.
 RetainInputs returns live native custody for an in-process trusted bootstrap;
 that caller must dispose it. The default result retains no handles.
+InstallerOnly authenticates the native installer for removal; it does not verify
+the archive and its observation cannot authorize installation or candidate use.
 The caller supplies its selected release and signer policy; payloads cannot supply
 trust roots. This script downloads, extracts, installs and executes nothing.
 A returned observation does not authorize later use of reopened paths: the native
@@ -17,7 +19,8 @@ param(
     [Parameter(Mandatory=$true)][string]$ExpectedArchiveSha256,
     [Parameter(Mandatory=$true)][long]$ExpectedArchiveBytes,
     [Parameter(Mandatory=$true)][string[]]$AllowedSignerSha256,
-    [switch]$RetainInputs
+    [switch]$RetainInputs,
+    [switch]$InstallerOnly
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -152,7 +155,8 @@ $inputs = New-Object Branespace.WindowsDownloadInputs($Directory)
 $retained = $false
 try {
     $catalogStream = $inputs.Open('payload.cat', 16777216)
-    $archiveStream = $inputs.Open('application.zip', $ExpectedArchiveBytes)
+    $archiveStream = $null
+    if (-not $InstallerOnly) {$archiveStream = $inputs.Open('application.zip', $ExpectedArchiveBytes)}
     $installerStream = $inputs.Open('BranespaceInstaller.exe', 67108864)
     $manifestPath = Join-Path $inputs.Root 'payload.json'
     $catalogPath = Join-Path $inputs.Root 'payload.cat'
@@ -193,8 +197,8 @@ try {
         $fields['compatibility'].Value -cne $ExpectedCompatibilitySha256 -or
         $fields['archive'].Value -cne $ExpectedArchiveSha256 -or
         [long]$fields['archiveBytes'].Value -ne $ExpectedArchiveBytes -or
-        $archiveStream.Length -ne $ExpectedArchiveBytes -or
-        (Get-StreamDigest $archiveStream) -cne $ExpectedArchiveSha256 -or
+        (-not $InstallerOnly -and ($archiveStream.Length -ne $ExpectedArchiveBytes -or
+            (Get-StreamDigest $archiveStream) -cne $ExpectedArchiveSha256)) -or
         [long]$fields['installerBytes'].Value -ne $installerStream.Length -or
         (Get-StreamDigest $installerStream) -cne $fields['installer'].Value) {
         throw 'The payload differs from the selected release.'
@@ -204,6 +208,7 @@ try {
         schema = 'branespace.windows_download_observation.v1'
         qualified = $false
         verified = $true
+        scope = $(if ($InstallerOnly) {'installer'} else {'payload'})
         version = $ExpectedVersion
         architecture = $ExpectedArchitecture
         compatibility_sha256 = $ExpectedCompatibilitySha256

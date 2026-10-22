@@ -2,9 +2,11 @@
 <# Generated explicit-release Windows bootstrap. The initial script/source is a
 trust input; downloading a feed cannot select a signer or a command to execute. #>
 [CmdletBinding()]
-param([string]$ApplicationDirectory='', [string]$PayloadDirectory='')
+param([string]$ApplicationDirectory='', [string]$PayloadDirectory='',
+    [ValidateSet('Install','Uninstall')][string]$Action='Install')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+$uninstall=$Action -eq 'Uninstall'
 # RELEASE_PINS
 function Get-BranespaceVerifiedPayload {
 # EMBEDDED_VERIFIER
@@ -75,15 +77,17 @@ try {
     Copy-BranespaceInput 'payload.json' 4096
     Copy-BranespaceInput 'payload.cat' 16777216
     Copy-BranespaceInput 'BranespaceInstaller.exe' 67108864
-    Copy-BranespaceInput 'application.zip' $ExpectedArchiveBytes $ExpectedArchiveBytes
+    if (-not $uninstall) {Copy-BranespaceInput 'application.zip' $ExpectedArchiveBytes $ExpectedArchiveBytes}
     $selection=@{Directory=$workspace;ExpectedVersion=$ExpectedVersion;ExpectedArchitecture=$ExpectedArchitecture
         ExpectedCompatibilitySha256=$ExpectedCompatibilitySha256;ExpectedArchiveSha256=$ExpectedArchiveSha256
-        ExpectedArchiveBytes=$ExpectedArchiveBytes;AllowedSignerSha256=$AllowedSignerSha256;RetainInputs=$true}
+        ExpectedArchiveBytes=$ExpectedArchiveBytes;AllowedSignerSha256=$AllowedSignerSha256;RetainInputs=$true;InstallerOnly=$uninstall}
     $verified=Get-BranespaceVerifiedPayload @selection
-    if (-not $verified.verified -or $null -eq $verified.custody) {throw 'Native verification did not retain the installer inputs.'}
-    $operation=if ([IO.Directory]::Exists($ApplicationDirectory)) {'update'} else {'install'}
-    $arguments=@($operation,$ApplicationDirectory,$request,$ExpectedVersion,$ExpectedArchitecture,
-        $ExpectedCompatibilitySha256,$ExpectedArchiveSha256,[string]$ExpectedArchiveBytes)+$AllowedSignerSha256
+    $scope=if ($uninstall) {'installer'} else {'payload'}
+    if (-not $verified.verified -or $verified.scope -cne $scope -or $null -eq $verified.custody) {throw 'Native verification did not retain the selected inputs.'}
+    $operation=if ($uninstall) {'remove'} elseif ([IO.Directory]::Exists($ApplicationDirectory)) {'update'} else {'install'}
+    $arguments=@($operation,$ApplicationDirectory,$request)
+    if (-not $uninstall) {$arguments+=@($ExpectedVersion,$ExpectedArchitecture,
+        $ExpectedCompatibilitySha256,$ExpectedArchiveSha256,[string]$ExpectedArchiveBytes)+$AllowedSignerSha256}
     # Only the application path needs quoting beyond inert ASCII coordinates;
     # its trailing slash and quote/control characters were rejected above.
     $start=[Diagnostics.ProcessStartInfo]::new()
@@ -102,10 +106,10 @@ try {
     }
     if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) {throw 'Installer output did not settle; retain this attempt for inspection.'}
     if ($process.ExitCode -ne 0) {throw ('Native installer exit '+$process.ExitCode+': '+$errors.Result.Trim())}
-    $expected=if ($operation -ceq 'install') {'installation-complete'} else {'update-complete'}
+    $expected=if ($uninstall) {'removal-complete-instance-data-retained'} elseif ($operation -ceq 'install') {'installation-complete'} else {'update-complete'}
     if (($output.Result -split '\r?\n') -cnotcontains $expected) {throw 'Installer did not confirm completion; retain this attempt for inspection.'}
     $nativeCompleted=$true
-    Write-Host ('Branespace '+$ExpectedVersion+' '+$(if ($operation -ceq 'install') {'installed.'} else {'updated.'}))
+    Write-Host ('Branespace '+$ExpectedVersion+' '+$(if ($uninstall) {'removed; instance data retained.'} elseif ($operation -ceq 'install') {'installed.'} else {'updated.'}))
     [pscustomobject]@{completed=$true;operation=$operation;version=$ExpectedVersion;architecture=$ExpectedArchitecture;application=$ApplicationDirectory}
 } catch {
     if ($workspace) {Write-Warning ('Installer files retained at '+$workspace+'. Request '+$request+'.')}

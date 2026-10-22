@@ -582,7 +582,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   a trust input; downloaded metadata cannot supply a command or signing policy.
   An observation deadline does not terminate or retry the native process. Only
   confirmed native completion permits cleanup of the bootstrap's acquisition
-  files. Chocolatey integration, interrupted repair and uninstall remain open.
+  files. Explicit removal authenticates and holds the selected manifest, catalog
+  and installer without acquiring the archive. Its observation is scoped to the
+  installer and cannot authorize candidate installation or payload use. The
+  bootstrap requires the full payload scope for install/update and the installer
+  scope for removal. Chocolatey recipes embed these same pinned inputs and invoke
+  the bootstrap for each lifecycle action; application files remain outside the
+  package recipe directory. No before-modify script deletes the installed app.
+  Running-instance composition and interrupted repair remain integration work.
   Native certificate validation may use OS network retrieval and has no application
   hard deadline. A separate installer-only materializer consumes that held archive
   through a fixed embedded worker and the Windows framework ZIP reader. It creates
