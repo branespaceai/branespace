@@ -16,7 +16,7 @@ They do not qualify a distributable release.
 | --- | --- | --- |
 | Onboarding and browser continuity | Focused installed macOS/Linux setup, storage selection, pairing, conversations and reconnection | Consolidated fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and native install/update command checks | PowerShell/Chocolatey orchestration and application-release automation |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
 | Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update reaches protected file completion, public/private registration completion and participant cleanup | Running-instance Windows package update through its original Task Scheduler entry, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
 
@@ -19196,3 +19196,72 @@ production signing, the running-task VM update and cold-registration timeout
 remain Windows follow-ups. Homebrew's supported upgrade/removal integration,
 final release automation and combined private-repository integration remain
 open in the full goal. The developer home and main checkout were not changed.
+
+
+### Windows PowerShell bootstrap — R&D, 2026-10-22
+
+Source `3f410399353e7ded7dbff5bfcb50e5e1ba29afb7` adds an explicit-release
+PowerShell renderer and a self-contained bootstrap. The release owner supplies
+channel, HTTPS directory, exact version/architecture, compatibility and archive
+hashes, archive size and certificate pins. Rendering does not acquire or publish
+a release. The destination machine uses 64-bit Windows PowerShell 5.1 and the
+native installer; Python is used only to generate the script at preparation time.
+The application retains its bundled runtime.
+
+The bootstrap requires administrator execution and creates a fresh protected
+Program Files acquisition directory. HTTPS and supplied local payloads use the
+same bounded streaming and exact verification path. Redirects, oversized and
+incomplete files are rejected. The verifier can return retained native custody;
+its default observation still closes all handles. The bootstrap retains those
+handles across native dispatch, while the native command independently admits
+its adjacent payload. It selects first installation or normal update from the
+application's presence, with the native coordinator retaining final authority.
+Only confirmed completion permits acquisition-file cleanup. An observation
+failure preserves files and the request ID without killing or replaying an
+uncertain installer operation.
+
+[Native run 39719456690](https://github.com/branespaceai/branespace/actions/runs/39719456690),
+job `119629300607`, passed in four minutes and two seconds on Windows Server 2025.
+Its retained log is `/private/tmp/brane-windows-bootstrap-119629300607.log`.
+The actual generated PowerShell script and native installer passed:
+
+- HTTPS first installation through a real loopback TLS server, with exactly four
+  downloads and the initial-install receipt;
+- a normal update using the supplied local payload, with no additional HTTP
+  acquisition, a completion receipt and no pending update hold;
+- redirect rejection before installer execution;
+- truncated-archive rejection before installer execution;
+- separate failed-acquisition evidence retained without retry, and confirmed
+  successful acquisition workspaces removed;
+- no Authorization or Cookie headers sent to the fixture server; and
+- verification handles preventing installer deletion and directory replacement,
+  followed by explicit release of those handles.
+
+The existing signature, extraction, native command, relocation and startup
+regressions passed in the same job. The startup Python group discovered 34 tests:
+33 passed and one expected platform case was skipped. Four local renderer tests
+passed. Scoped Ruff, formatting, workflow parsing, documentation links and diff
+whitespace checks passed. The repository architecture guard passed with its
+479 existing size warnings; the new source/test directories have no structural
+exceptions.
+
+Focused commands for this slice:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_bootstrap.test_render
+ruff check tools/web_shell/windows/delivery/render.py tests/unit/release/web_shell_delivery/windows_bootstrap/test_render.py --no-cache
+ruff format --check tools/web_shell/windows/delivery/render.py tests/unit/release/web_shell_delivery/windows_bootstrap/test_render.py --no-cache
+python -B tools/repository/architecture_guard.py --check
+git diff --check
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-download
+```
+
+The native test creates and removes disposable signing/TLS certificates. Its
+application entries and compatibility contents are inert fixtures; it opens no
+instance or database and does not execute the candidate application. This is
+not the pending real running-task update or release qualification. The complete
+Chocolatey path, automatic elevation/desktop integration, interrupted repair,
+uninstall, production signing and final application assembly remain open.
+The owner VM preparation is still pending; no unconfirmed VM operation was
+replayed. Main checkout, development home, public services and final release
+artifacts were not changed.

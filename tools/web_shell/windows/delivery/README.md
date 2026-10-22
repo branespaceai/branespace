@@ -1,0 +1,59 @@
+# Windows PowerShell delivery — R&D
+
+The renderer produces a self-contained Windows PowerShell 5.1 script for one
+explicit release. Python runs during release preparation; the destination machine
+uses PowerShell and the signed native installer. The application carries its own
+Python runtime.
+
+Inspect the required release-preparation arguments with:
+
+```text
+python -B -m tools.web_shell.windows.delivery.render --help
+```
+
+Supply the staging or production channel, canonical HTTPS release directory,
+exact version, `x86_64` architecture, compatibility SHA-256, archive SHA-256 and
+byte count, and one or more allowed signing-certificate SHA-256 fingerprints.
+The output path must be new. The renderer does not build, sign, publish or execute
+a payload. These coordinates and signing pins come from the release owner;
+a downloaded manifest or update index cannot select them.
+
+Once the generated script and its release source have been authenticated, run it
+from an administrator, 64-bit Windows PowerShell window:
+
+```powershell
+& .\install.ps1
+```
+
+The default application path is the operating system's Program Files directory
+plus `Branespace`. `-ApplicationDirectory` selects another absolute application
+path, subject to the native installer's protected-path checks. `-PayloadDirectory`
+selects an already acquired directory containing `payload.json`, `payload.cat`,
+`application.zip` and `BranespaceInstaller.exe`; it copies and verifies those four
+inputs through the same path used for downloads. This is the integration point
+for offline preparation and a future Chocolatey recipe.
+
+HTTPS acquisition streams bounded chunks into a fresh protected Program Files
+workspace. Redirects, incomplete or oversized inputs fail before installer
+execution. The bootstrap sends no application credentials or cookies. It verifies
+the signed catalog, installer, complete file hashes and exact release selection,
+then retains native read handles while the native installer runs. The existing
+native command independently verifies and retains its own payload inputs.
+
+An absent application selects first installation; an existing application selects
+the normal update coordinator. The native command remains responsible for the
+actual application state, pending operations, account participants and database
+admission. First installation creates application files and an empty startup
+inventory. It creates no instance, database or startup task.
+
+Confirmed success removes the bootstrap's four acquisition files and empty
+workspace. Failures preserve that attempt's files and request ID. A timed-out
+native process may still be running: observation does not kill it, repeat the
+operation or undo its effects. Inspect that attempt before deciding what to do
+next. Native worker and previous-application trees have their own lifecycle and
+are not removed by this bootstrap.
+
+This remains R&D. Automatic elevation, desktop entry integration, the complete
+Chocolatey recipe, interrupted repair, native uninstall and production release
+assembly/signing remain separate work. Focused Windows checks use disposable
+certificates and inert application entries; they are not a qualified distribution.

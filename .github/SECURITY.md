@@ -516,8 +516,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   application path and request ID. It composes those same native owners for first
   installation and normal update, with no arbitrary command or private database
   argument. It requests cooperative cancellation only before reservation; later
-  uncertainty retains evidence without replay or forceful termination. Bootstrap/
-  Chocolatey integration, interrupted repair and uninstall remain separate work.
+  uncertainty retains evidence without replay or forceful termination. The generated
+  PowerShell bootstrap embeds owner-selected release coordinates and certificate
+  pins. It streams HTTPS or supplied local inputs into a fresh protected Program
+  Files workspace, refuses redirects and incomplete/oversized files, and retains
+  verifier handles through native installer execution. The initial script remains
+  a trust input; downloaded metadata cannot supply a command or signing policy.
+  An observation deadline does not terminate or retry the native process. Only
+  confirmed native completion permits cleanup of the bootstrap's acquisition
+  files. Chocolatey integration, interrupted repair and uninstall remain open.
   Native certificate validation may use OS network retrieval and has no application
   hard deadline. A separate installer-only materializer consumes that held archive
   through a fixed embedded worker and the Windows framework ZIP reader. It creates
@@ -537,8 +544,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   interpreter image and compatibility record through use. Editing caller selection
   buffers cannot replace the captured policy. A live candidate conveys no private
   instance, storage-admission or file-replacement authority, and does not qualify
-  the runtime or release. Complete PowerShell/Chocolatey acquisition-and-update
-  workflows remain integration work; these components are not release qualification.
+  the runtime or release. Complete Chocolatey and running-instance installation/
+  update workflows remain integration work; these components are not release
+  qualification.
 - ADR-162's accepted application update discovery boundary admits explicit native
   checks of an installation-owner-configured HTTPS advisory index. The index
   supplies no commands, alternate origin, signer policy or installation ownership.

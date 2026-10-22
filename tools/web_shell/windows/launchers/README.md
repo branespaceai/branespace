@@ -2,7 +2,9 @@
 
 ## Download verification and shared application files
 
-These are R&D components, not a complete PowerShell or Chocolatey installer.
+These are R&D components. The [PowerShell bootstrap](../delivery/README.md)
+composes acquisition and the native command; the complete Chocolatey path remains
+unfinished.
 [Download verification](../../delivery/verify_windows.ps1) accepts an explicit
 version, architecture, compatibility digest, archive digest/size and allowed
 certificate fingerprints supplied by the trusted caller. Its four inputs are
@@ -10,8 +12,10 @@ certificate fingerprints supplied by the trusted caller. Its four inputs are
 Windows must validate the catalog and installer signatures. The catalog binds a
 closed manifest, which binds the complete archive and installer hashes. A valid
 signature alone cannot authorize different payload bytes or ambiguous metadata.
-The verifier executes no payload and returns an observation, not a reusable
-permission to install files later reopened by name.
+The verifier executes no payload. Its default result is an observation, not a
+reusable permission to install files later reopened by name. The trusted
+bootstrap uses `-RetainInputs` to keep native input handles live through dispatch
+and must dispose that returned custody explicitly.
 
 The application reader now also accepts a protected Administrators/SYSTEM-owned
 tree with read/execute access for Users. It checks parent ownership and access,
@@ -58,7 +62,7 @@ The [focused Windows run](https://github.com/branespaceai/branespace/actions/run
 passed these guard scenarios and the existing acquisition, relocation and
 launcher checks. It exercised disposable hosted fixtures, not a complete signed
 application update. The shared consumer inventory below is now implemented. The native installer
-still needs PowerShell/Chocolatey integration, interrupted repair, uninstall and
+still needs complete Chocolatey integration, interrupted repair, uninstall and
 application assembly/signing. The running-instance workflow must also pass its
 integrated rehearsal before qualification.
 
@@ -101,7 +105,8 @@ preparation can request cooperative cancellation. Later uncertainty retains the
 existing native/private evidence and never automatically replays, reverses or
 kills the operation. Worker and previous application trees remain available for
 inspection; this command does not implement interrupted repair or uninstall.
-PowerShell/Chocolatey orchestration and final release assembly remain separate.
+The [PowerShell bootstrap](../delivery/README.md) calls this command with retained
+verified inputs. Chocolatey orchestration and final release assembly remain separate.
 
 ## Shared startup registrations
 
