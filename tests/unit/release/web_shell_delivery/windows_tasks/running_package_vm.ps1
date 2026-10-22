@@ -72,7 +72,7 @@ function Package($content,$payload,$probe,$certificate) {
         archive_sha256=(Get-FileHash $zip).Hash.ToLowerInvariant();archive_bytes=(Get-Item $zip).Length
         installer_sha256=(Get-FileHash $installer).Hash.ToLowerInvariant();installer_bytes=(Get-Item $installer).Length}
     JsonFile (Join-Path $payload 'payload.json') $doc
-    $null=New-FileCatalog -Path $payload -CatalogFilePath (Join-Path $payload 'payload.cat') -CatalogVersion 2.0
+    $null=New-FileCatalog -Path (Join-Path $payload 'payload.json') -CatalogFilePath (Join-Path $payload 'payload.cat') -CatalogVersion 2.0
     SignFixture (Join-Path $payload 'payload.cat') $certificate
     SealTree $payload
     return $doc

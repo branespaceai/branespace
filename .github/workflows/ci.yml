@@ -245,6 +245,7 @@ jobs:
             $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
             $identity = @{fixture_id=$id;owner_sid=$sid;signer_owner_sid=$sid}
             $identity | ConvertTo-Json | Set-Content (Join-Path $work 'fixture-identity.json')
+            Write-Host 'fixture-check:load-functions'
             $path = (Resolve-Path './tests/unit/release/web_shell_delivery/windows_tasks/running_package_vm.ps1').Path
             $tokens = $null; $errors = $null
             $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
@@ -254,16 +255,20 @@ jobs:
             . ([scriptblock]::Create(($functions | ForEach-Object { $_.Extent.Text }) -join "`n"))
             $utf8 = [Text.UTF8Encoding]::new($false)
             Seal $work $true
+            Write-Host 'fixture-check:compile-inert-image'
             $source = Join-Path $work 'Inert.cs'; $installer = Join-Path $work 'Inert.exe'
             [IO.File]::WriteAllText($source, 'public class Inert { public static int Main() { return 91; } }', $utf8)
             $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
             & $compiler /nologo /target:exe /platform:x64 "/out:$installer" $source
             if ($LASTEXITCODE -ne 0) { throw 'Inert fixture compilation failed.' }
+            Write-Host 'fixture-check:create-signing-key'
             $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=Branespace running-update RnD ' + $id) -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddMinutes(10)
             @{thumbprint=$certificate.Thumbprint} | ConvertTo-Json | Set-Content (Join-Path $work 'certificate.json')
-            # Trust is confined to this disposable hosted runner and removed below.
-            $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
+            # The unattended runner uses its machine test store; the real VM fixture remains CurrentUser-only.
+            Write-Host 'fixture-check:trust-on-disposable-runner'
+            $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
             try { $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite); $store.Add($certificate) } finally { $store.Close() }
+            Write-Host 'fixture-check:sign-and-package'
             SignFixture $installer $certificate
             $content = Join-Path $work 'content'; $payload = Join-Path $work 'payload'
             $null = New-Item -ItemType Directory -Path (Join-Path $content 'release')
@@ -272,16 +277,29 @@ jobs:
             $sha = [Security.Cryptography.SHA256]::Create()
             try { $pin = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
             $selected = @{Directory=$payload;ExpectedVersion=$document.version;ExpectedArchitecture=$document.architecture;ExpectedCompatibilitySha256=$document.compatibility_sha256;ExpectedArchiveSha256=$document.archive_sha256;ExpectedArchiveBytes=$document.archive_bytes;AllowedSignerSha256=@($pin)}
+            Write-Host 'fixture-check:verify-package'
             $observed = & ./tools/web_shell/delivery/verify_windows.ps1 @selected
             if ($observed.verified -ne $true -or $observed.qualified -ne $false) { throw 'The actual acquisition verifier refused the fixture package.' }
             Write-Host 'FIXTURE_PACKAGE_ACQUISITION_VERIFIED'
+            # Reproduce the prior malformed catalogue, without executing any payload.
+            Remove-Item -LiteralPath (Join-Path $payload 'payload.cat') -Force
+            $null = New-FileCatalog -Path $payload -CatalogFilePath (Join-Path $payload 'payload.cat') -CatalogVersion 2
+            SignFixture (Join-Path $payload 'payload.cat') $certificate
+            $refused = $false
+            try { $null = & ./tools/web_shell/delivery/verify_windows.ps1 @selected }
+            catch { if ($_.Exception.Message -cne 'The signed catalog does not authenticate exactly the payload manifest.') { throw }; $refused = $true }
+            if (-not $refused) { throw 'The earlier broad catalogue was not refused.' }
+            Write-Host 'PRIOR_BROAD_FIXTURE_CATALOG_REFUSED'
+            Write-Host 'fixture-check:remove-hosted-trust'
+            try { $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite); $store.Remove($certificate) } finally { $store.Close() }
+            Write-Host 'fixture-check:interrupted-preparation-cleanup'
             & ./tests/unit/release/web_shell_delivery/windows_tasks/running_package_vm.ps1 -Mode Finish -Work $work
             if (Test-Path ('Cert:\CurrentUser\My\' + $certificate.Thumbprint)) { throw 'Fixture certificate was not removed.' }
             if (Test-Path (Join-Path $work 'selection.json')) { throw 'Cleanup unexpectedly needed prepared selection.' }
             Write-Host 'INTERRUPTED_FIXTURE_CERTIFICATE_CLEANUP_PASSED'
           } finally {
-            if ($null -ne $certificate -and (Test-Path ('Cert:\CurrentUser\Root\' + $certificate.Thumbprint))) {
-              Remove-Item ('Cert:\CurrentUser\Root\' + $certificate.Thumbprint) -Force
+            if ($null -ne $certificate -and (Test-Path ('Cert:\LocalMachine\Root\' + $certificate.Thumbprint))) {
+              Remove-Item ('Cert:\LocalMachine\Root\' + $certificate.Thumbprint) -Force -Confirm:$false
             }
             if ($null -ne $certificate -and (Test-Path ('Cert:\CurrentUser\My\' + $certificate.Thumbprint))) {
               Remove-Item ('Cert:\CurrentUser\My\' + $certificate.Thumbprint) -DeleteKey -Force
