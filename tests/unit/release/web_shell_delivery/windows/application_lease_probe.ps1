@@ -824,7 +824,9 @@ exercise(paths, application, selection)
     for ($i = 0; $i -lt 2; $i++) {
         $start = New-Object Diagnostics.ProcessStartInfo
         $start.FileName = Join-Path $env:pythonLocation 'python.exe'
-        $start.Arguments = '-I -S -B "{0}" "{1}" "{2}"' -f $clientScript,(Get-Location).Path,$guardShared
+        # Isolated mode excludes user site/environment; the owner coordinator
+        # also imports cryptography from this hosted fixture's pinned site packages.
+        $start.Arguments = '-I -B "{0}" "{1}" "{2}"' -f $clientScript,(Get-Location).Path,$guardShared
         $start.WorkingDirectory = [Environment]::SystemDirectory
         $start.EnvironmentVariables.Clear()
         $start.EnvironmentVariables['SYSTEMROOT'] = [IO.Directory]::GetParent([Environment]::SystemDirectory).FullName

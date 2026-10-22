@@ -117,6 +117,20 @@ jobs:
           python-version: "3.14.5"
           architecture: x64
 
+      - name: Install the pinned owner-retirement fixture dependency
+        shell: bash
+        run: |
+          python - <<'PYTHON'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          lock = tomllib.loads(Path("docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text())
+          constraints = Path(os.environ["RUNNER_TEMP"]) / "owner-retirement-constraints.txt"
+          constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
+          PYTHON
+          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-retirement-constraints.txt" cryptography
+
       - name: Verify signatures and exact payloads
         if: ${{ inputs.focused_check != 'windows-startup' }}
         shell: powershell
