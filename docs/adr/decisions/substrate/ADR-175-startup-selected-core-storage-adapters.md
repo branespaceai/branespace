@@ -20,6 +20,8 @@ Owner-approved 2026-10-18: personal backup and explicit recovery need no managed
 updates delegate capture, never restore. Selected sessions expose caller-captured history only.
 ADR-162 retains fresh native pairing; ADR-134/171/172 retain historical work without replay.
 Owner-approved 2026-10-22: forward recovery retains admission; SQL Server uses dedicated databases.
+Owner-approved 2026-10-22: SQL Server native media uses explicit DBA-provisioned shared custody;
+final archives and recovery anchors remain private to Core ownership.
 Implementation authorized; acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162, ADR-171, ADR-172
 Builds on ADR-003, ADR-173 and ADR-174.
@@ -273,6 +275,23 @@ no server-wide create/restore privileges. Other engines may cohost ID/Core only 
 namespaces, credentials, privileges and migration histories; table prefixes alone are not isolation.
 ID retains its own adapter; Core support does not prove ID engine support. OIDC remains the boundary,
 without cross-owner SQL joins, foreign keys or transactions.
+
+SQL Server native media uses a DBA-provisioned directory shared by the Core OS account and
+SQL Server service, plus their existing system administrators. Explicit host-local and server-local
+paths bind the same directory; admitted group/SID metadata is non-secret configuration. Branespace
+creates no sharing service, mount, login or broad SQL privilege. The adapter verifies the configured
+access profile and exact operation-file custody; it refuses links, unexpected objects or broader
+access rather than repairing an existing directory. Missing admission blocks required backup before
+update replacement; row-by-row reconstruction is not a fallback.
+
+Native media is temporary recovery material, not a second instance store. Stream it in bounded chunks
+into the owner's private archive, with no whole-file memory load or arbitrary file-size ceiling.
+The final archive and independent recovery anchor retain Core-only custody. Native checksums and
+instance/history/schema validation remain necessary; file access alone is not recovery proof.
+Unknown native outcomes retain their exact media and operation records without automatic replay.
+The tradeoff is administrator-provisioned shared storage for native whole-database recovery; custom
+row reconstruction and a Core-created transfer service are rejected. This bounded exception changes
+only native-media custody, not runtime SQL privileges, restoration authority or release qualification.
 
 ### One instance database and a separate file store
 

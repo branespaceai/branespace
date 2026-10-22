@@ -20919,3 +20919,45 @@ Original failure logs remain, including the corrected import-cycle failure at
 The repository structure check also passed: 7,382 source files and 1,363
 Git-owned directories, with 485 warning-level size reports and no policy failure.
 Log: `/private/tmp/brane-sqlserver-native-media-structure.log`.
+
+
+### SQL Server native backup media — bounded proposal, 2026-10-22
+
+Status: owner approved the bounded shared-media route on 2026-10-22. ADR-175
+and the Current Decision Spine record its authority. Implementation and native
+platform qualification remain separate; this design note is non-authoritative.
+
+SQL Server's native backup command writes on its server. To include the resulting
+`.bak` in the owner's complete Branespace backup, use one explicitly configured,
+DBA-provisioned directory visible to both SQL Server and Core. The database host
+and Core host may see different absolute paths to that same directory. Neither
+path is inferred from a database name or an archive. A local container can use a
+volume mapping; a remote deployment requires an administrator-provided mount.
+No network file-sharing service, mount, SQL login or server-wide privilege is
+created by Branespace. Missing configuration makes backup unavailable before
+starting a required update. There is no fallback to row-by-row reconstruction.
+
+The directory's approved readers/writers are the Core OS account and the database
+service, plus their existing system administrators. The configured native identity
+(group/SID where needed) is non-secret destination metadata. The adapter verifies
+the admitted access profile and retains exact file/directory custody. It must
+refuse an unsupported or broader profile rather than repair permissions on an
+existing directory. Operation-specific files use unpredictable names and exclusive
+creation; links, changed identities and unexpected file types are refused.
+
+The shared area contains only temporary native backup media. Final archives and
+independent recovery anchors retain their existing private custody. Core streams
+bytes into the private archive without a file-size cap or whole-file memory load.
+Verification binds both native bytes and the existing exact instance/history/schema
+fingerprint. Restore stages an authenticated copy for SQL Server, uses native
+checksum verification and the existing explicit owner restore workflow, and keeps
+runtime closed until exact publication succeeds. Unconfirmed operations retain
+their media and state for inspection; they are never automatically replayed.
+
+This proposes a bounded amendment to ADR-175's native backup-media custody, not a
+new datastore, upload service, remote file-store integration or general file-access
+capability. The Linux native rehearsal has already proved separate OS users,
+streamed private ZIP transfer, unrelated-user refusal, native view/vector recovery
+and original-database lock survival. Windows access validation and integrated
+product capture/restore still require focused tests. Public release and
+qualification remain separate.

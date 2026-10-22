@@ -43,3 +43,21 @@ class ForwardStorageRecoveryAdrTests(unittest.TestCase):
         self.assertIn(
             "2026-10-22 SQL Server scope amendment", (ADR_DIRECTORY / "README.md").read_text()
         )
+
+    def test_sql_server_media_custody_does_not_expand_final_archive_or_sql_authority(self):
+        records = {number: text for number, _, text in adr_records()}
+        text = " ".join(records["175"].split())
+        for clause in (
+            "DBA-provisioned directory shared by the Core OS account and SQL Server service",
+            "Explicit host-local and server-local paths bind the same directory",
+            "creates no sharing service, mount, login or broad SQL privilege",
+            "refuses links, unexpected objects or broader access",
+            "row-by-row reconstruction is not a fallback",
+            "bounded chunks into the owner's private archive",
+            "final archive and independent recovery anchor retain Core-only custody",
+            "Unknown native outcomes retain their exact media and operation records",
+        ):
+            self.assertIn(clause, text)
+        self.assertIn(
+            "2026-10-22 SQL Server media amendment", (ADR_DIRECTORY / "README.md").read_text()
+        )

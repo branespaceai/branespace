@@ -1364,6 +1364,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   database and its explicit recovery workspace; ordinary runtime gains no DDL or
   backup authority, and Branespace grants no server-wide create/restore privileges.
   The schema-scoped bulk-copy implementation is not evidence for this native route.
+  Native media may use an explicitly admitted, DBA-provisioned directory shared
+  by Core and the SQL Server service, with existing system administrators inside
+  that trust boundary. The adapter verifies access and exact operation-file custody;
+  Branespace creates no sharing service/mount or broad SQL grants and does not repair
+  existing directory permissions. Stream bounded chunks into the private final
+  archive; recovery anchors remain private. Missing custody refuses backup, and
+  uncertain native operations retain media/records without automatic replay.
 - The approved forward-recovery boundary (ADR-175, 2026-10-22) permits an earlier
   backup only through a trusted adapter's exact supported route to the selected
   artifact/schema. Original archives remain immutable; historical catalogs and

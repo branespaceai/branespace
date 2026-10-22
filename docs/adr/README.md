@@ -308,6 +308,16 @@ The tradeoff is separate database provisioning in exchange for native backup/res
 workspace and permission checks remain implementation work. No new companion or retired identity
 is introduced; existing normal-update capture authority and release qualification are unchanged.
 
+The owner-approved 2026-10-22 SQL Server media amendment admits a DBA-provisioned folder
+shared only by Core, SQL Server and their existing administrators. Explicit paths and access
+metadata bind temporary native media; bounded streaming produces the private final archive.
+A server-written native backup is the concrete pressure. File custody is durable; custom row
+reconstruction, a new transfer service and deferral are the alternatives. ADR-175 owns the
+existing recovery boundary, so this is an in-place amendment with no new number, companion,
+retired identity or second store. Provisioning cost buys a native route without broad SQL
+privileges. Normal-update capture and explicit-restoration authority remain unchanged;
+implementation and native-platform qualification remain separate.
+
 The owner-approved 2026-10-18 amendment extends same-instance backup and explicit
 restoration to personal native ownership without managed enrollment. The selected
 adapter captures the database; file/configuration archives remain separate and bound
