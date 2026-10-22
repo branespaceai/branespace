@@ -2,7 +2,9 @@
 
 import json
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
+from branespace.data_layer.native_files.sqlserver import SQLServerMediaLocation
 from branespace.data_layer.transport.security import native_host, validate_transport
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -102,10 +104,55 @@ _CONNECTION_FIELDS = (
 )
 
 
+_MEDIA_FIELDS = tuple(
+    StorageSetupField(
+        key, label, "text", "", limit=limit, optional=True, section="security", help=help
+    )
+    for key, label, limit, help in (
+        (
+            "backup_local_directory",
+            "Backup media folder on this computer (optional)",
+            1024,
+            (
+                "Absolute path to a protected folder provisioned by your administrator and "
+                "shared only with SQL Server. Required for native backups; leave all backup "
+                "fields blank if not configured yet."
+            ),
+        ),
+        (
+            "backup_server_directory",
+            "Same backup folder on SQL Server",
+            1024,
+            (
+                "The SQL Server service's absolute path to that same shared folder. "
+                "Branespace does not create a file share or mount."
+            ),
+        ),
+        (
+            "backup_service_identity",
+            "SQL Server file identity",
+            256,
+            "The SQL Server service UID as seen by this computer on macOS/Linux, or its service SID on Windows.",
+        ),
+        (
+            "backup_group_identity",
+            "Dedicated backup group GID (macOS/Linux)",
+            64,
+            (
+                "Numeric GID of the administrator-provisioned group containing only Core and "
+                "SQL Server. Leave blank on Windows."
+            ),
+        ),
+    )
+)
+
+
 def setup_fields(*, personal=False):
     from branespace.data_layer.transport.security import setup_fields as security_fields
 
-    return _CONNECTION_FIELDS + security_fields(personal=personal, certificate=False)
+    return (
+        _CONNECTION_FIELDS + _MEDIA_FIELDS + security_fields(personal=personal, certificate=False)
+    )
 
 
 SETUP_FIELDS = setup_fields()
@@ -125,6 +172,10 @@ class SQLServerCoreDestination:
     tls_trust: str = "system"
     tls_server_name: str = ""
     schema: str = "branespace.managed_sqlserver_destination.v1"
+    backup_local_directory: str = ""
+    backup_server_directory: str = ""
+    backup_service_identity: str = ""
+    backup_group_identity: str = ""
 
     def __post_init__(self):
         from branespace.data_layer.sqlserver.database.connection import SQLServerDestination
@@ -135,6 +186,7 @@ class SQLServerCoreDestination:
                 or self.runtime_user == self.operator_user
             ):
                 raise ValueError
+            self.media_location()
             for ref in (self.runtime_secret_ref, self.operator_secret_ref):
                 SecretRef.parse(ref)
             if self.runtime_secret_ref == self.operator_secret_ref:
@@ -156,6 +208,24 @@ class SQLServerCoreDestination:
                 )
         except ValueError, TypeError:
             raise CoreStorageUnavailable("SQL Server destination is invalid.") from None
+
+    def media_location(self):
+        values = (
+            self.backup_local_directory,
+            self.backup_server_directory,
+            self.backup_service_identity,
+            self.backup_group_identity,
+        )
+        if any(type(value) is not str for value in values):
+            raise CoreStorageUnavailable("SQL Server backup media mapping is invalid.")
+        if not any(values):
+            return None
+        return SQLServerMediaLocation(
+            Path(self.backup_local_directory),
+            self.backup_server_directory,
+            self.backup_service_identity,
+            self.backup_group_identity,
+        )
 
     def to_bytes(self):
         return (json.dumps(asdict(self), sort_keys=True, separators=(",", ":")) + "\n").encode()
@@ -187,6 +257,7 @@ class SQLServerCoreDestination:
             tls_trust=self.tls_trust,
             tls_server_name=self.tls_server_name,
             local_tcp=self.transport == "local-tcp",
+            backup_media=self.media_location() if operator else None,
         )
 
     def runtime(self, vault):

@@ -84,6 +84,13 @@ def initialize_fixture(test, *, initialize=True):
         cursor.execute(
             "CREATE USER " + runtime + " FOR LOGIN " + runtime + " WITH DEFAULT_SCHEMA=dbo"
         )
+    media = None
+    if {"client_media_root", "server_media_root"} <= ready.keys():
+        from branespace.data_layer.native_files.sqlserver import SQLServerMediaLocation
+
+        media = SQLServerMediaLocation(
+            Path(ready["client_media_root"]), ready["server_media_root"], "10001", "10002"
+        )
     owner = SQLServerDestination(
         "127.0.0.1",
         ready["port"],
@@ -92,6 +99,7 @@ def initialize_fixture(test, *, initialize=True):
         operator,
         lambda: passwords[operator],
         tls_server_name="localhost",
+        backup_media=media,
     )
     member = replace(owner, user=runtime, password=lambda: passwords[runtime])
     identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "1" * 64)
@@ -100,3 +108,24 @@ def initialize_fixture(test, *, initialize=True):
         with open_connection(owner) as connection:
             grant_runtime_access(connection, member)
     return SQLServerFixture(owner, member, identity, admin)
+
+
+def provision_recovery_workspace(test, native):
+    from branespace.data_layer.sqlserver.database.statements import identifier
+    from branespace.data_layer.sqlserver.runtime.privileges import recovery_database
+
+    name = identifier(recovery_database(native.owner.database))
+    with closing(native.admin()) as connection, closing(connection.cursor()) as cursor:
+        cursor.execute("CREATE DATABASE " + name)
+        cursor.execute("ALTER DATABASE " + name + " SET ALLOW_SNAPSHOT_ISOLATION ON")
+        cursor.execute(
+            "ALTER AUTHORIZATION ON DATABASE::" + name + " TO " + identifier(native.owner.user)
+        )
+        cursor.execute("ALTER DATABASE " + name + " SET RESTRICTED_USER")
+
+    def cleanup():
+        with closing(native.admin()) as connection, closing(connection.cursor()) as cursor:
+            cursor.execute("ALTER DATABASE " + name + " SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
+            cursor.execute("DROP DATABASE " + name)
+
+    test.addCleanup(cleanup)

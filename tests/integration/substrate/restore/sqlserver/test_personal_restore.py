@@ -1,4 +1,4 @@
-"""Personal SQL Server recovery through the host coordinator and native BCP."""
+"""Personal SQL Server recovery through the host coordinator and native database media."""
 
 import unittest
 from unittest.mock import patch
@@ -29,7 +29,9 @@ from tests.integration.substrate.restore.sqlserver import test_personal_backup a
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 
 
-@unittest.skipUnless(fixture.NATIVE_AVAILABLE, "Requires disposable TLS SQLServer and BCP")
+@unittest.skipUnless(
+    fixture.NATIVE_AVAILABLE, "Requires disposable TLS SQLServer and shared native media"
+)
 class SQLServerPersonalRestoreTests(unittest.TestCase):
     setUp = fixture.SQLServerPersonalBackupTests.setUp
     select = fixture.SQLServerPersonalBackupTests.select
@@ -182,41 +184,54 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
     def test_code_only_recovery_reconciles_lost_native_ack_without_replay(self):
         self._restore_after_code_update(lost_ack=True)
 
-    def test_writer_exclusion_survives_native_table_replacement(self):
+    def test_writer_exclusion_survives_native_database_replacement(self):
         self.create()
         self.later_message()
         record = self.prepare()
-        replace = archive.PreparedNativeReplacement.replace
-        transfer = archive.SQLServerTools.transfer
+        finish = archive.finish_native_restoration
         observations = []
 
-        def excluded():
+        def before_history(connection):
+            finish(connection)
             with (
                 open_connection(self.runtime) as other,
                 self.assertRaises(TransactionAdmissionBusy),
                 SQLServerUnitOfWork(other).transaction(defer_unstarted=True),
             ):
-                self.fail("Writer entered while personal replacement owns exclusion")
+                self.fail("Writer entered before canonical history publication")
             observations.append(1)
 
-        def observed(prepared):
-            excluded()
-            result = replace(prepared)
-            excluded()
-            return result
+        with patch.object(archive, "finish_native_restoration", before_history):
+            self.assertEqual(self.apply(record).phase, "settled")
+        self.assertEqual(observations, [1])
+        self.later_message()
 
-        def between_imports(tools, direction, destination, table, path, **kwargs):
-            result = transfer(tools, direction, destination, table, path, **kwargs)
-            if direction == "in" and table == "core_write_serialization":
-                excluded()
-            return result
+    def test_lost_history_ack_reconciles_without_replacement_or_access_replay(self):
+        self.create()
+        self.later_message()
+        record = self.prepare()
+        publish = SQLServerPersonalRestoreLease.publish_history
+        observed = []
+
+        def lose_ack(lease, transition, retention):
+            publish(lease, transition, retention)
+            observed.append(1)
+            raise OSError("Synthetic lost history publication acknowledgment")
 
         with (
-            patch.object(archive.PreparedNativeReplacement, "replace", observed),
-            patch.object(archive.SQLServerTools, "transfer", between_imports),
+            patch.object(SQLServerPersonalRestoreLease, "publish_history", lose_ack),
+            self.assertRaises(CoreStorageUnavailable),
         ):
-            self.assertEqual(self.apply(record).phase, "settled")
-        self.assertEqual(observations, [1, 1, 1])
+            self.apply(record)
+        self.assertEqual(observed, [1])
+        self.assert_phase(record, "entered")
+        with (
+            patch.object(archive, "_restore", side_effect=AssertionError("native replay")),
+            patch.object(
+                archive, "finish_native_restoration", side_effect=AssertionError("access replay")
+            ),
+        ):
+            self.assertEqual(self.reconcile(record).phase, "settled")
         self.later_message()
 
     def prepare_record_schema(self, declarations):
@@ -331,7 +346,7 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
             archive_record_catalog(current, before, runtime_user=self.runtime.user), current
         )
 
-    def test_later_backup_reconstructs_missing_plugin_tables_and_native_values(self):
+    def test_later_native_backup_restores_missing_plugin_tables_and_native_values(self):
         from branespace.data_layer.sqlserver.database.catalog import require_catalog
         from branespace.data_layer.sqlserver.substrate.content import (
             SQLServerStructuredContentStore,
@@ -408,142 +423,73 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
         publish_native_record(selected.conversation_storage(), request, target, {"label": "Fresh"})
         self.later_message()
 
-    def test_interrupted_table_reconstruction_rolls_back_without_import_or_replay(self):
-        from branespace.data_layer.sqlserver.database.catalog import require_catalog
-        from branespace.data_layer.sqlserver.extensions import record_recovery
-        from tests.unit.extensions.test_native_record_fields import record_declaration
-
-        early = self.directory
-        self.create()
-        self.prepare_record_schema((record_declaration(),))
-        later = self.root / "later-archive"
-        self.directory = later
-        self.create()
-        self.directory = early
-        self.assertEqual(self.apply(self.prepare()).phase, "settled")
-        record = prepare_personal_restore(
-            home=self.home,
-            backup_directory=later,
-            safety_directory=self.root / "second-safety",
-            vault=self.vault,
-            clock=lambda: 1792363001,
-        )
-        with open_connection(self.operator) as connection:
-            before = require_catalog(connection)
-        execute, created, excluded = record_recovery.execute, [], []
-
-        def interrupted(connection, statement, *args, **kwargs):
-            result = execute(connection, statement, *args, **kwargs)
-            if statement.startswith("CREATE TABLE "):
-                created.append(statement)
-                with (
-                    self.assertRaises(TransactionAdmissionBusy),
-                    SQLServerUnitOfWork(competing).transaction(defer_unstarted=True),
-                ):
-                    self.fail("Writer entered during native table reconstruction")
-                excluded.append(True)
-                raise OSError("Synthetic interruption after native table creation.")
-            return result
-
-        with (
-            # Establish and validate the independent connection before DDL;
-            # opening one inside uncommitted DDL can wait on the catalog itself.
-            open_connection(self.runtime) as competing,
-            patch.object(record_recovery, "execute", side_effect=interrupted),
-            patch.object(archive.SQLServerTools, "transfer", side_effect=AssertionError("import")),
-            self.assertRaises(archive.NativeRestoreOutcomeUnknown),
-        ):
-            self.apply(record)
-        self.assertEqual(len(created), 1)
-        self.assertEqual(excluded, [True])
-        with open_connection(self.operator) as connection:
-            self.assertEqual(require_catalog(connection), before)
-            self.assertEqual(before["record_fields"], [])
-        with open_connection(self.runtime) as connection:
-            require_runtime_privileges(connection, self.runtime)
-        self.assert_phase(record, "entered")
-        with patch.object(
-            archive.PreparedNativeReplacement, "replace", side_effect=AssertionError("replay")
-        ):
-            with self.assertRaises(CoreStorageUnavailable):
-                self.apply(record)
-            with self.assertRaises(CoreStorageUnavailable):
-                self.reconcile(record)
-        self.assert_phase(record, "entered")
-
-    def test_failed_table_removal_rolls_back_and_cannot_be_replayed(self):
-        from branespace.data_layer.sqlserver.database.catalog import require_catalog
-        from branespace.data_layer.sqlserver.extensions import record_recovery
+    def _workspace_failure(self, *, lost_ack):
+        from branespace.data_layer.sqlserver.database.catalog import identifier, require_catalog
+        from branespace.data_layer.sqlserver.runtime.privileges import recovery_database
         from tests.unit.extensions.test_native_record_fields import record_declaration
 
         self.create()
         self.prepare_record_schema((record_declaration(),))
-        with open_connection(self.operator) as connection:
-            before = require_catalog(connection)
+        later = self.later_message()
         record = self.prepare()
-        execute = record_recovery.execute
-        removed = []
+        workspace = recovery_database(self.operator.database)
+        with open_connection(self.operator) as connection:
+            before = require_catalog(connection)
+        files_before = set(self.operator.backup_media.local_directory.iterdir())
+        native_restore, native_command = archive._restore, archive._command
+        dispatched = []
 
-        def interrupted(connection, statement, *args, **kwargs):
-            result = execute(connection, statement, *args, **kwargs)
-            if statement.startswith("DROP TABLE "):
-                removed.append(statement)
-                raise OSError("Synthetic interruption after native table removal.")
+        def restore(connection, database, *args, **kwargs):
+            self.assertEqual(database, workspace, "Original database replacement was dispatched")
+            dispatched.append(database)
+            native_restore(connection, database, *args, **kwargs)
+            if lost_ack:
+                raise OSError("Synthetic workspace restore acknowledgement loss")
+
+        def command(connection, statement, *args, **kwargs):
+            result = native_command(connection, statement, *args, **kwargs)
+            if statement.startswith("DBCC CHECKDB("):
+                raise CoreStorageUnavailable("Synthetic native verification failure")
             return result
 
         with (
-            patch.object(record_recovery, "execute", side_effect=interrupted),
-            patch.object(archive.SQLServerTools, "transfer", side_effect=AssertionError("import")),
-            self.assertRaises(archive.NativeRestoreOutcomeUnknown),
+            patch.object(archive, "_restore", restore),
+            patch.object(archive, "_command", command),
+            self.assertRaises((CoreStorageUnavailable, OSError)),
         ):
             self.apply(record)
-        self.assertEqual(len(removed), 1)
+        self.assertEqual(dispatched, [workspace])
+        self.assert_phase(record, "prepared")
         with open_connection(self.operator) as connection:
             self.assertEqual(require_catalog(connection), before)
             self.assertIsNotNone(
-                row(connection, "SELECT id FROM branes WHERE id=%(1)s", (self.message.message_id,))
+                row(connection, "SELECT id FROM branes WHERE id=%(1)s", (later.message_id,))
             )
-        self.assert_phase(record, "entered")
-        with patch.object(
-            archive.PreparedNativeReplacement,
-            "replace",
-            side_effect=AssertionError("replacement replay"),
-        ):
+            self.assertGreater(
+                row(
+                    connection,
+                    "SELECT COUNT(*) AS n FROM "
+                    + identifier(workspace)
+                    + ".sys.objects WHERE is_ms_shipped=0",
+                )["n"],
+                0,
+            )
+        retained = set(self.operator.backup_media.local_directory.iterdir()) - files_before
+        self.assertEqual(len(retained), 2)
+        self.assertTrue(all(path.stat().st_size > 0 for path in retained))
+        # A retained nonempty workspace requires inspection; it cannot be replayed.
+        with patch.object(archive, "_restore", side_effect=AssertionError("workspace replay")):
             with self.assertRaises(CoreStorageUnavailable):
                 self.apply(record)
             with self.assertRaises(CoreStorageUnavailable):
                 self.reconcile(record)
-        self.assert_phase(record, "entered")
+        self.assert_phase(record, "prepared")
 
-    def test_partial_native_import_stays_closed_without_replay(self):
-        self.create()
-        self.later_message()
-        record = self.prepare()
-        transfer = archive.SQLServerTools.transfer
-        imported = []
+    def test_workspace_verification_failure_retains_media_and_preserves_original_database(self):
+        self._workspace_failure(lost_ack=False)
 
-        def interrupted(tools, direction, destination, table, path, **kwargs):
-            result = transfer(tools, direction, destination, table, path, **kwargs)
-            if direction == "in":
-                imported.append(table)
-                raise OSError("Synthetic interruption after one native import.")
-            return result
-
-        with (
-            patch.object(archive.SQLServerTools, "transfer", interrupted),
-            self.assertRaises(archive.NativeRestoreOutcomeUnknown),
-        ):
-            self.apply(record)
-        self.assertEqual(len(imported), 1)
-        self.assert_phase(record, "entered")
-        with patch.object(
-            archive.SQLServerTools, "transfer", side_effect=AssertionError("native replay")
-        ):
-            with self.assertRaises(CoreStorageUnavailable):
-                self.apply(record)
-            with self.assertRaises(CoreStorageUnavailable):
-                self.reconcile(record)
-        self.assert_phase(record, "entered")
+    def test_lost_workspace_restore_ack_cannot_replay_or_touch_original_database(self):
+        self._workspace_failure(lost_ack=True)
 
     def test_preexisting_writer_prevents_replacement_and_releases_cleanly(self):
         self.create()
@@ -580,9 +526,7 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
             self.apply(record)
         self.assertEqual(observed, [1])
         self.assert_phase(record, "entered")
-        with patch.object(
-            archive.SQLServerTools, "transfer", side_effect=AssertionError("native replay")
-        ):
+        with patch.object(archive, "_restore", side_effect=AssertionError("native replay")):
             with self.assertRaises(CoreStorageUnavailable):
                 self.apply(record)
             self.assertEqual(self.reconcile(record).phase, "settled")
@@ -592,18 +536,23 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
         self.create()
         later = self.later_message()
         record = self.prepare()
+        native_restore, dispatched = archive._restore, []
+
+        def interrupted(connection, database, *args, **kwargs):
+            if database == self.operator.database:
+                dispatched.append(database)
+                raise OSError("Synthetic native replacement outcome unknown")
+            return native_restore(connection, database, *args, **kwargs)
+
         with (
-            patch.object(
-                archive.PreparedNativeReplacement, "replace", side_effect=OSError("interrupted")
-            ),
-            self.assertRaises(CoreStorageUnavailable),
+            patch.object(archive, "_restore", interrupted),
+            self.assertRaises(archive.NativeRestoreOutcomeUnknown),
         ):
             self.apply(record)
+        self.assertEqual(dispatched, [self.operator.database])
         self.assert_phase(record, "entered")
         with (
-            patch.object(
-                archive.PreparedNativeReplacement, "replace", side_effect=AssertionError("replay")
-            ),
+            patch.object(archive, "_restore", side_effect=AssertionError("native replay")),
             self.assertRaises(CoreStorageUnavailable),
         ):
             self.reconcile(record)

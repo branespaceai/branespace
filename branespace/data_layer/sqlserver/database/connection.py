@@ -215,6 +215,7 @@ class SQLServerDestination:
     tls_trust: str = "system"
     tls_server_name: str = ""
     local_tcp: bool = False
+    backup_media: object = None
 
     def __post_init__(self):
         if (

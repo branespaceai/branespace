@@ -1,8 +1,7 @@
-"""Real Microsoft BCP recovery in an explicitly owned disposable database."""
+"""Native SQL Server database recovery in an explicitly owned disposable database."""
 
 import json
 import os
-import shutil
 import sys
 import tempfile
 import time
@@ -113,12 +112,13 @@ def publish_native_record(provider, request, declaration, document):
     return principal, key
 
 
-@unittest.skipUnless(
-    SQLSERVER_AVAILABLE and shutil.which("bcp"), "requires owned SQLServer and BCP"
-)
+@unittest.skipUnless(SQLSERVER_AVAILABLE, "requires disposable SQL Server and native media")
 class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
     def setUp(self):
+        from tests.support.substrate.sqlserver import provision_recovery_workspace
+
         super().setUp()
+        provision_recovery_workspace(self, self.native)
         disposable_profile(self)
 
     def test_native_rows_preserve_computed_values_unicode_nulls_and_large_binary(self):
@@ -127,10 +127,6 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
         from branespace.data_layer.sqlserver.database.connection import open_connection
         from branespace.data_layer.sqlserver.database.statements import execute, execute_many, rows
 
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        path = directory / "native.bcp"
-        tools = archive._tools()
-        table = "native_backup_probe"
         with open_connection(self.operator) as connection:
             execute(
                 connection,
@@ -155,9 +151,18 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                 ],
             )
             before = rows(connection, "SELECT * FROM native_backup_probe ORDER BY id")
-            tools.transfer("out", self.operator, table, path, deadline=time.monotonic() + 30)
-            execute(connection, "DELETE FROM native_backup_probe")
-            tools.transfer("in", self.operator, table, path, deadline=time.monotonic() + 30)
+            with (
+                archive.shared_media(self.operator.backup_media) as shared,
+                shared.create() as media,
+            ):
+                files = archive._logical(archive._files(connection))
+                workspace, targets = archive._workspace(connection)
+                archive._backup(connection, self.operator.database, media, time.monotonic() + 30)
+                execute(connection, "DELETE FROM native_backup_probe")
+                archive._restore(
+                    connection, workspace, media, files, targets, time.monotonic() + 30
+                )
+                media.remove()
             self.assertEqual(
                 rows(connection, "SELECT * FROM native_backup_probe ORDER BY id"), before
             )
@@ -206,6 +211,7 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                 )
 
     def test_completed_restore_with_lost_ack_is_inspected_without_replay(self):
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
         from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 
         history, namespace, departed = self.prepare()
@@ -215,16 +221,13 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
             lease.snapshot() as snapshot,
         ):
             artifact = archive.export_core(snapshot, path)
-        native_execute = archive.execute
-        commits = []
+        native_restore = archive._restore
+        replacements = []
 
-        def lose_final_ack(connection, statement, parameters=None):
-            result = native_execute(connection, statement, parameters)
-            if statement == "COMMIT TRANSACTION":
-                commits.append(statement)
-                if len(commits) == 2:
-                    raise OSError("synthetic completed-replacement acknowledgement loss")
-            return result
+        def lose_final_ack(*args, **kwargs):
+            native_restore(*args, **kwargs)
+            replacements.append(args[1])
+            raise OSError("synthetic completed-replacement acknowledgement loss")
 
         with (
             namespace.restoration(expected_history=history, departed=departed) as lease,
@@ -234,19 +237,17 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                 expected_archive_digest=artifact.archive_digest,
                 expected_fingerprint=artifact.fingerprint,
             ) as prepared,
-            patch.object(archive, "execute", side_effect=lose_final_ack),
+            patch.object(archive, "_restore", side_effect=lose_final_ack),
         ):
             with self.assertRaises(archive.NativeRestoreOutcomeUnknown):
                 prepared.replace()
-            self.assertEqual(len(commits), 2)
+            self.assertEqual(replacements, [self.operator.database])
             with self.assertRaises((CoreStorageUnavailable, NamespaceAdmissionError)):
                 prepared.replace()
-        with self.assertRaises(NamespaceAdmissionError):
+        with self.assertRaises((NamespaceAdmissionError, ConversationStorageError)):
             namespace.start_service()
         with (
-            patch.object(
-                archive.SQLServerTools, "transfer", side_effect=AssertionError("native replay")
-            ),
+            patch.object(archive, "_restore", side_effect=AssertionError("native replay")),
             namespace.restoration(
                 expected_history=history, departed=departed, recovery=True
             ) as recovered,
@@ -255,7 +256,7 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                 recovered.confirm_replacement(artifact.fingerprint), artifact.fingerprint
             )
 
-    def test_partial_native_import_keeps_runtime_closed_and_cannot_retry(self):
+    def test_unconfirmed_native_restore_keeps_runtime_closed_and_cannot_retry(self):
         from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 
         history, namespace, departed = self.prepare()
@@ -265,13 +266,11 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
             lease.snapshot() as snapshot,
         ):
             artifact = archive.export_core(snapshot, path)
-        imported = []
-        native_transfer = archive.SQLServerTools.transfer
+        dispatched = []
 
-        def fail_import(tools, direction, destination, table, path, **kwargs):
-            imported.append(table)
-            native_transfer(tools, direction, destination, table, path, **kwargs)
-            raise OSError("synthetic partial replacement")
+        def unconfirmed(connection, database, *args, **kwargs):
+            dispatched.append(database)
+            raise OSError("synthetic unconfirmed native replacement")
 
         with (
             namespace.restoration(expected_history=history, departed=departed) as lease,
@@ -281,13 +280,11 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                 expected_archive_digest=artifact.archive_digest,
                 expected_fingerprint=artifact.fingerprint,
             ) as prepared,
-            patch.object(
-                archive.SQLServerTools, "transfer", autospec=True, side_effect=fail_import
-            ),
+            patch.object(archive, "_restore", side_effect=unconfirmed),
         ):
             with self.assertRaises(archive.NativeRestoreOutcomeUnknown):
                 prepared.replace()
-            self.assertEqual(len(imported), 1)
+            self.assertEqual(dispatched, [self.operator.database])
             with self.assertRaises((CoreStorageUnavailable, NamespaceAdmissionError)):
                 prepared.replace()
         with self.assertRaises((CoreStorageUnavailable, NamespaceAdmissionError)):
@@ -365,102 +362,79 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
             self.assertEqual(dict(restored), document)
 
 
-class NativeSQLServerProcessTests(unittest.TestCase):
-    def tools(self, code):
-        tools = archive.SQLServerTools(Path(sys.executable))
-        self.enterContext(
-            patch.object(
-                archive.SQLServerTools,
-                "_command",
-                side_effect=lambda arguments: [sys.executable, "-B", "-c", code, *arguments],
-            )
-        )
-        return tools
+class NativeSQLServerCommandTests(unittest.TestCase):
+    def connection(self, result_sets=()):
+        from unittest.mock import MagicMock
 
-    def test_password_uses_private_stdin_and_tls_identity_is_preserved(self):
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        observed = directory / "observed.json"
-        tools = self.tools(
-            "import json,sys,os;from pathlib import Path;"
-            f"Path({str(observed)!r}).write_text(json.dumps("
-            "dict(arguments=sys.argv[1:],environment=dict(os.environ),password=sys.stdin.read())))"
-        )
-        password = "synthetic-only-password"
-        destination = SimpleNamespace(
-            host="db.example.invalid",
-            port=1433,
-            namespace="dbo",
-            database="dedicated",
-            user="core_operator",
-            password=lambda: password,
-            local_tcp=False,
-            tls_server_name="db.example.invalid",
-        )
-        tools.transfer(
-            "in", destination, "events", directory / "rows.bcp", deadline=time.monotonic() + 5
-        )
-        facts = json.loads(observed.read_text())
-        self.assertEqual(facts["password"], password + "\n")
-        self.assertNotIn(password, json.dumps(facts["arguments"]))
-        self.assertNotIn(password, json.dumps(facts["environment"]))
-        self.assertNotIn("-P", facts["arguments"])
-        self.assertNotIn("-J", facts["arguments"])
-        self.assertNotIn("-u", facts["arguments"])
-        self.assertIn("-Ys", facts["arguments"])
-        self.assertEqual(facts["arguments"][-4:], ["-H", destination.tls_server_name, "-E", "-k"])
+        native = SimpleNamespace(timeout=17)
+        cursor = MagicMock()
+        sets = iter(result_sets)
 
-    def test_native_failure_reports_codes_without_rows_or_credentials(self):
-        tools = self.tools(
-            'import sys;sys.stderr.write("NativeError = 1045 synthetic-private-content");sys.exit(2)'
+        def advance():
+            current = next(sets, False)
+            cursor.description = None if current is None or current is False else ("diagnostic",)
+            cursor.__iter__.side_effect = lambda: iter(current or ())
+            return current is not False
+
+        cursor.execute.side_effect = lambda *_: advance()
+        cursor.nextset.side_effect = advance
+        return SimpleNamespace(_native=native, cursor=lambda: cursor), cursor
+
+    def test_all_result_sets_are_consumed_before_closing_native_command(self):
+        connection, cursor = self.connection((None, [(1,)], None, [(2,)]))
+        self.assertEqual(
+            archive._command(connection, "synthetic native command", deadline=time.monotonic() + 5),
+            ((1,), (2,)),
+        )
+        self.assertEqual(cursor.nextset.call_count, 4)
+        cursor.close.assert_called_once()
+        self.assertEqual(connection._native.timeout, 17)
+
+    def test_parameters_stay_bound_and_native_timeout_is_scoped(self):
+        connection, cursor = self.connection()
+        observed = []
+
+        def execute(*arguments):
+            observed.append((arguments, connection._native.timeout))
+
+        cursor.execute.side_effect = execute
+        cursor.description = None
+        cursor.nextset.return_value = False
+        cursor.nextset.side_effect = None
+        private = "synthetic private path'; another statement"
+        archive._command(
+            connection, "BACKUP %(path)s", {"path": private}, deadline=time.monotonic() + 5
+        )
+        self.assertEqual(observed[0][0], ("BACKUP ?", private))
+        self.assertGreaterEqual(observed[0][1], 1)
+        self.assertLessEqual(observed[0][1], 5)
+        self.assertEqual(connection._native.timeout, 17)
+
+    def test_expired_deadline_dispatches_nothing(self):
+        connection, cursor = self.connection()
+        with self.assertRaisesRegex(CoreStorageUnavailable, "deadline"):
+            archive._command(connection, "must not dispatch", deadline=time.monotonic() - 1)
+        cursor.execute.assert_not_called()
+        self.assertEqual(connection._native.timeout, 17)
+
+    def test_excessive_native_diagnostics_are_bounded_and_cursor_is_closed(self):
+        connection, cursor = self.connection(([(i,) for i in range(129)],))
+        with self.assertRaisesRegex(CoreStorageUnavailable, "unexpected results"):
+            archive._command(connection, "synthetic verification", deadline=time.monotonic() + 5)
+        cursor.close.assert_called_once()
+        self.assertEqual(connection._native.timeout, 17)
+
+    def test_driver_failure_never_discloses_statement_paths_or_credentials(self):
+        connection, cursor = self.connection()
+        cursor.execute.side_effect = archive.pyodbc.Error(
+            "42000", "[SQL Server]synthetic-private-credential-and-path (3201) (SQLExecDirectW)"
         )
         with self.assertRaises(CoreStorageUnavailable) as failed:
-            tools._run([], deadline=time.monotonic() + 5)
-        self.assertIn("1045", str(failed.exception))
-        self.assertNotIn("synthetic-private-content", str(failed.exception))
-
-    def test_timed_out_child_is_terminated_and_reaped(self):
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        pid_file = directory / "pid"
-        tools = self.tools(
-            "import os,time;from pathlib import Path;"
-            f"Path({str(pid_file)!r}).write_text(str(os.getpid()));time.sleep(30)"
-        )
-        with self.assertRaises(CoreStorageUnavailable):
-            tools._run([], deadline=time.monotonic() + 0.5)
-        self.assertTrue(pid_file.exists())
-        with self.assertRaises(ProcessLookupError):
-            os.kill(int(pid_file.read_text()), 0)
-
-    def test_transfer_output_is_discarded_and_metadata_is_bounded(self):
-        tools = self.tools("import sys;sys.stdout.buffer.write(b'x'*20000)")
-        self.assertEqual(tools._run([], deadline=time.monotonic() + 5), b"")
-        with self.assertRaises(CoreStorageUnavailable):
-            tools._run([], deadline=time.monotonic() + 5, metadata=True)
-
-    def test_unsupported_password_input_is_refused_before_dispatch(self):
-        tools = archive.SQLServerTools(Path(sys.executable))
-        with patch.object(archive.subprocess, "Popen", side_effect=AssertionError("dispatched")):
-            for password in ("", "line\nline", "line\rline", "zero\0byte"):
-                with (
-                    self.subTest(password=repr(password)),
-                    self.assertRaises(CoreStorageUnavailable),
-                ):
-                    tools._run([], deadline=time.monotonic() + 5, password=password)
-
-    def test_missing_tools_and_unsupported_native_versions_are_explicit(self):
-        with (
-            patch.object(archive.shutil, "which", return_value=None),
-            self.assertRaisesRegex(CoreStorageUnavailable, "Install Microsoft BCP"),
-        ):
-            archive._tools()
-        tools = archive.SQLServerTools(Path(sys.executable))
-        with patch.object(archive.SQLServerTools, "_run", return_value=b"Version: 18.6.0002.1"):
-            self.assertEqual(tools.version(deadline=time.monotonic() + 5), "18.6.0002.1")
-        with (
-            patch.object(archive.SQLServerTools, "_run", return_value=b"Version: 19.0.0.0"),
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            tools.version(deadline=time.monotonic() + 5)
+            archive._command(connection, "synthetic-private-query", deadline=time.monotonic() + 5)
+        self.assertNotIn("synthetic-private", str(failed.exception))
+        self.assertIn("3201", str(failed.exception))
+        cursor.close.assert_called_once()
+        self.assertEqual(connection._native.timeout, 17)
 
 
 @unittest.skipUnless(SQLSERVER_AVAILABLE, "requires an owned disposable SQL Server fixture")

@@ -508,8 +508,11 @@ class SQLServerManagedNamespace(_RuntimeNamespace):
             reader = SQLServerHistoryReader(connection, transactions)
             reader.require_current(admission)
             require_catalog(connection)
-            # SQLServer replacement preserves objects and their owner. Privileges
-            # are nevertheless restored from this deployment's trusted binding.
+            from branespace.data_layer.sqlserver.runtime.archive import finish_native_restoration
+
+            # The exact canonical receipt and retained namespace locks still
+            # fence runtime admission while SQL connectivity is restored.
+            finish_native_restoration(connection)
             grant_runtime_access(connection, self._runtime)
             with open_connection(self._runtime) as runtime:
                 self._require_runtime_privileges(runtime)

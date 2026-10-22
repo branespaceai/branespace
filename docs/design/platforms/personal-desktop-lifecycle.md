@@ -5,7 +5,7 @@ the bounded personal desktop startup amendment; ADR-164 retains child recovery
 and settlement, and ADR-174 retains managed-service authority. This document is
 an implementation plan, not additional architecture authority.
 
-## Current goal status — 2026-10-22
+## Current goal status — 2026-10-23
 
 The five-part goal remains active in R&D. The implementation is on private
 branches; the main development checkout has not received the completed integration.
@@ -17,31 +17,45 @@ A focused pass is not a qualified distributable release.
 | Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
-| Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration and complete Chocolatey workflow with running Core |
-| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; SQLite/PostgreSQL/MySQL/Oracle candidate backup and forward-recovery checks pass; native Linux backup coordination and retained-repair checks pass | SQL Server native backup product integration and forward recovery; required-backup composition for Windows and direct updates; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
+| Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
+| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; SQLite/PostgreSQL/MySQL/Oracle candidate backup and forward-recovery checks pass; SQL Server native current-schema backup/restore and Windows media custody pass focused checks; native Linux backup coordination and retained-repair checks pass | SQL Server forward-schema recovery; required-backup composition for Windows and direct updates; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
-transport and restore were demonstrated with separate Core/database OS users,
-but the product still uses its earlier BCP archive path. The approved native path
-must replace that path before this backup work is complete. The owner will assess
-performance during fresh-environment testing; no benchmark is required here.
+transport and restore were demonstrated with separate Core/database OS users.
+The R&D implementation replaces the BCP archive path and passes native personal
+backup, restoration, writer-exclusion, plugin-record and lost-acknowledgment checks.
+Windows shared-media custody and the converted native regressions also pass.
+Forward-schema recovery and update-backup composition remain open; this is not a
+completed adapter release. The owner will assess performance during fresh-environment
+testing; no benchmark is required here.
 
 The four web apps have successful credentialed GitHub staging deployments. This
 is separate from signed desktop/application release automation. All work remains
 private/staging; no production or package-manager publication is authorized here.
 
+The owner chose SSL.com individual code signing with eSigner as the intended
+Windows public-signing route and deferred Chocolatey as optional for this goal's
+closeout. Standalone PowerShell delivery remains required. Both channels use the
+same authenticated application; deferring Chocolatey does not remove signature
+verification or authorize an unsigned public release. Certificate issuance and
+production credential setup remain external dependencies. No purchase, account
+creation or signing credential was performed or obtained by this work.
+
 The remaining completion checklist, in dependency order, is:
 
-1. Finish SQL Server native backup/archive/restore through the existing storage
-   ports, including forward recovery and the approved shared-media access checks.
+1. Finish SQL Server forward-schema recovery and candidate update backup through
+   the existing storage ports. Current-schema native backup/restoration passes on
+   Linux, including plugin records and application-only updates; shared-media
+   handling also passes native Windows checks.
 2. Finish required-backup update composition on every supported installation
    owner. The POSIX package participant now captures before replacement; Windows
    and standalone direct paths still refuse updates that need a schema backup.
    Complete explicit recovery for interruptions before owner/file settlement.
-3. Resolve supported Homebrew upgrade/removal behavior and complete the Windows
-   desktop/Chocolatey workflow with real Core, including removal and repair.
+3. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
+   Windows desktop workflow with real Core, including removal and repair.
    The private Homebrew prototype is not an adopted upstream capability.
+   Chocolatey is an optional follow-up under the owner's 2026-10-23 scope change.
 4. Finish signed application-release CI/CD and integrate the private source
    branches. Production signing credentials and trust are separate from disposable
    test identities; passing web deployment CI does not close this item.
@@ -21039,3 +21053,106 @@ direct schema-changing updates still fail closed. A failed/uncertain backup keep
 its pre-replacement hold and old application; the user-facing explicit recovery
 for that interruption remains unfinished. SQL Server native archive integration
 and the combined supported-platform workflow remain separate work.
+
+
+### SQL Server native personal restoration checkpoint — 2026-10-22
+
+The R&D working tree replaces per-table BCP archives with native `BACKUP DATABASE`
+and `RESTORE DATABASE`, using explicit local/server shared-directory mappings.
+Native media is copied in bounded chunks into the private archive. Recovery first
+checks the database in the separately provisioned restricted recovery workspace;
+the source is replaced only under its retained native writer exclusion and the
+closed personal admission anchor.
+
+The first complete personal restore reached new-history publication and physical
+file restoration but left SQL access restricted, preventing subsequent Core
+selection. The corrected participant restores SQL connectivity while its session
+lock still excludes writers and the host admission remains closed, before the
+atomic history transaction. This leaves a lost history acknowledgment resolvable
+by exact receipt readback, without repeating either native replacement or SQL
+access changes. Managed finalization has its corresponding access-mode call, but
+that composed workflow has not yet been exercised with this new path.
+
+Disposable SQL Server 2025, strict TLS, separate database owner/runtime accounts,
+and a temporary shared volume passed:
+
+- Native personal backup and private archive: one test, 16.654 seconds.
+- Database plus physical-file restoration and fresh writes; writer exclusion
+  through restored SQL access; lost native replacement acknowledgment; and lost
+  canonical history acknowledgment: four tests, 131.838 seconds.
+- Native macOS shared-file custody: eight tests, 0.021 seconds, including a file
+  larger than the former 1 MiB concern, retained partial media, changed objects,
+  links, broad permissions and extended ACL rejection. This verifies local media
+  handling, not a macOS-to-SQL-Server mounted share.
+
+Commands used the disposable runner `/private/tmp/brane-run-sqlserver-native-media.py`
+with exact methods in `SQLServerPersonalBackupTests` and `SQLServerPersonalRestoreTests`,
+and `python -B -m unittest -v tests.unit.substrate.storage.test_sqlserver_media`.
+The failures and successful runs are retained separately in
+`/private/tmp/brane-sqlserver-native-product-restore-first.log`,
+`/private/tmp/brane-sqlserver-native-product-restore-corrected.log`, and
+`/private/tmp/brane-sqlserver-shared-media-local-corrected.log`.
+Containers and the temporary native volume were removed. No user database,
+Windows task, production credential, compatibility pin or release artifact changed.
+
+This checkpoint is partial implementation evidence. Windows media handle sharing,
+forward-schema recovery, required-backup update composition, the remaining native
+regression conversion and release qualification remain unfinished. Source remains
+on the isolated private R&D branch; these changes have not been integrated into
+main or the user's running development instance.
+
+
+### SQL Server native archive and media checks — R&D, 2026-10-23
+
+Current-schema product recovery now uses native database backup/restore throughout.
+The adapter's saved configuration carries explicit local/server folder mappings
+and the service identity; ordinary runtime connections receive no media mapping.
+Configuration parsing opens no database, creates no share, and refuses incomplete
+mappings. Final archives remain private and stream native bytes in bounded chunks.
+
+The native Windows probe exposed a real file-sharing error: a metadata-only held
+handle did not prevent a rename while SQL Server wrote its backup. The correction
+retains a shared read handle, releases the Core write handle before the server's
+write, and acquires a sealed reader before archive transfer. The first failed
+run remains recorded. The corrected private CI run
+https://github.com/branespaceai/branespace/actions/runs/39862516336 passed all
+**13 checks in 0.941 seconds**: five shared-media checks and eight existing private
+SQLite/archive cases. The probe covers native Windows handles, access lists,
+large streamed media, links/extra streams, changed identity and retained failures.
+It does not claim an actual SQL Server service running on Windows was exercised.
+
+Disposable SQL Server 2025 over strict TLS exercised native computed columns,
+Unicode, nulls, a large binary value, identity sequences, plugin fields and a
+backup concurrent with an uncommitted write. Those four checks passed; the same
+five-test batch exposed an obsolete expected exception in the lost-acknowledgment
+case. Its correction is covered by the subsequent passing failure-contract run:
+
+- Lost native restore acknowledgment, failed workspace validation, lost workspace
+  restore acknowledgment, and refused replay of an uncertain source replacement:
+  **4 passed in 107.358 seconds**.
+- Removing later plugin tables/grants, recovering missing plugin tables/native
+  values, recovery after an application-only update, and reconciliation of that
+  update's lost native restore acknowledgment: **4 passed in 192.335 seconds**.
+- Saved mapping roundtrip/maintenance-only access, incomplete-mapping refusal,
+  bounded native command/result handling and existing backup architecture checks:
+  **16 passed in 0.033 seconds**. Scoped Ruff, format and diff checks passed.
+
+Native commands used `/private/tmp/brane-run-sqlserver-native-media.py` with only
+the named methods in `SQLServerNativeToolRecoveryTests`,
+`SQLServerPersonalBackupTests` and `SQLServerPersonalRestoreTests`. Tests used a
+fresh dedicated database, a separately provisioned restricted recovery database,
+and a temporary shared native-media volume; each runner removed its containers
+and volume. The local command was `python -B -m unittest -v` with
+`tests.integration.substrate.restore.sqlserver.test_setup.SQLServerBackupMappingTests`,
+`tests.integration.substrate.restore.sqlserver.test_native_tools.NativeSQLServerCommandTests`
+and `tests.architecture.application.test_backup_storage_boundary`.
+
+Logs retain the earlier failures and corrected runs:
+`/private/tmp/brane-windows-media-ci-first-20261023.log`,
+`/private/tmp/brane-windows-media-ci-corrected-20261023.log`,
+`/private/tmp/brane-sqlserver-native-contracts-20261023.log`,
+`/private/tmp/brane-sqlserver-native-failure-contracts-20261023.log`, and
+`/private/tmp/brane-sqlserver-native-records-recovery-20261023.log`.
+No user database, signing trust, service registration, release artifact or source
+pin changed. Forward-schema recovery, required update backup, full integrated
+installation workflows and release qualification remain open.

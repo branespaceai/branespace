@@ -456,7 +456,7 @@ class SQLServerPersonalCoreRestoration:
         ):
             transactions = SQLServerUnitOfWork(connection)
             # The session lock excludes ordinary writers across the separate
-            # native BCP connections and replacement commits. The row gate
+            # native database replacement and history commits. The row gate
             # still establishes ordinary transaction admission first.
             with transactions.transaction(defer_unstarted=True):
                 self._selection(connection, expected, transactions, revision=revision)
@@ -554,6 +554,14 @@ class SQLServerPersonalRestoreLease:
             raise CoreStorageUnavailable(
                 "SQLServer history publication lacks confirmed replacement."
             )
+        from branespace.data_layer.sqlserver.runtime.archive import finish_native_restoration
+
+        # The private admission anchor is still closed, and the native session
+        # lock still excludes every runtime writer. Restore SQL connectivity
+        # before the atomic history publication, so its lost acknowledgment is
+        # reconciled by receipt readback alone.
+        finish_native_restoration(self._connection)
+        self._require_open()
         session = SQLServerConversationSession(
             self._connection,
             self._namespace._revision.identity.store_id,

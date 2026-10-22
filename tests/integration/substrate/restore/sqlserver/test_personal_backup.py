@@ -1,7 +1,6 @@
 """Personal selected SQLServer backup through real native export and host archive custody."""
 
 import hashlib
-import shutil
 import tempfile
 import time
 import unittest
@@ -48,10 +47,10 @@ from tests.integration.substrate.restore.sqlserver.test_native_tools import disp
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, initialize_fixture
 
-NATIVE_AVAILABLE = bool(SQLSERVER_AVAILABLE and shutil.which("bcp"))
+NATIVE_AVAILABLE = SQLSERVER_AVAILABLE
 
 
-@unittest.skipUnless(NATIVE_AVAILABLE, "requires disposable TLS SQLServer and native utilities")
+@unittest.skipUnless(NATIVE_AVAILABLE, "requires disposable TLS SQLServer and shared native media")
 class SQLServerPersonalBackupTests(PhysicalArtifactBackupContract, unittest.TestCase):
     native_archive = archive
     native_roster = staticmethod(capture_object_roster)
@@ -59,8 +58,11 @@ class SQLServerPersonalBackupTests(PhysicalArtifactBackupContract, unittest.Test
     artifact_binds = ("%(1)s", "%(2)s", "%(3)s")
 
     def setUp(self):
+        from tests.support.substrate.sqlserver import provision_recovery_workspace
+
         self.native = initialize_fixture(self, initialize=False)
         self.operator, self.runtime = self.native.owner, self.native.runtime
+        provision_recovery_workspace(self, self.native)
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = ensure_home(self.root / "home")
         self.target = SQLServerCoreDestination(
@@ -73,6 +75,18 @@ class SQLServerPersonalBackupTests(PhysicalArtifactBackupContract, unittest.Test
             operator_secret_ref="env:TEST_OPERATOR",
             database=self.operator.database,
             tls_server_name="localhost",
+            backup_local_directory=str(self.operator.backup_media.local_directory)
+            if self.operator.backup_media
+            else "",
+            backup_server_directory=self.operator.backup_media.server_directory
+            if self.operator.backup_media
+            else "",
+            backup_service_identity=self.operator.backup_media.service_identity
+            if self.operator.backup_media
+            else "",
+            backup_group_identity=self.operator.backup_media.group_identity
+            if self.operator.backup_media
+            else "",
         )
         passwords = {"TEST_RUNTIME": self.runtime.password, "TEST_OPERATOR": self.operator.password}
         self.vault = SimpleNamespace(
@@ -138,31 +152,28 @@ class SQLServerPersonalBackupTests(PhysicalArtifactBackupContract, unittest.Test
             )
         return current
 
-    def test_native_export_reads_while_the_writer_gate_is_held(self):
-        path = self.root / "gate.bcp"
-        path.touch(mode=0o600)
-        tools = archive._tools()
-        tools.transfer(
-            "out", self.operator, "core_write_serialization", path, deadline=time.monotonic() + 3
-        )
-        baseline = path.read_bytes()
-        self.assertTrue(baseline)
-        with open_connection(self.operator) as connection:
-            execute(connection, "SET LOCK_TIMEOUT 1234")
+    def test_native_backup_retains_committed_gate_while_a_writer_is_uncommitted(self):
+        with open_connection(self.operator) as connection, open_connection(self.operator) as native:
+            baseline = row(connection, "SELECT event_head FROM core_write_serialization")
             transactions = SQLServerUnitOfWork(connection)
             with transactions.transaction(defer_unstarted=True):
-                self.assertEqual(row(connection, "SELECT @@LOCK_TIMEOUT AS value")["value"], 1234)
                 execute(
                     connection, "UPDATE core_write_serialization SET event_head=event_head+1000"
                 )
-                tools.transfer(
-                    "out",
-                    self.operator,
-                    "core_write_serialization",
-                    path,
-                    deadline=time.monotonic() + 3,
-                )
-                self.assertEqual(path.read_bytes(), baseline)
+                with (
+                    archive.shared_media(self.operator.backup_media) as shared,
+                    shared.create() as media,
+                ):
+                    files = archive._logical(archive._files(native))
+                    workspace, targets = archive._workspace(native)
+                    archive._backup(native, self.operator.database, media, time.monotonic() + 30)
+                    archive._restore(
+                        native, workspace, media, files, targets, time.monotonic() + 30
+                    )
+                    self.assertEqual(
+                        row(native, "SELECT event_head FROM core_write_serialization"), baseline
+                    )
+                    media.remove()
                 execute(
                     connection, "UPDATE core_write_serialization SET event_head=event_head-1000"
                 )

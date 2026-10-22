@@ -91,6 +91,72 @@ class SQLServerSetupAvailabilityTests(unittest.TestCase):
         self.assertTrue(all(p["available"] and p["unavailable_reason"] is None for p in choices))
 
 
+@unittest.skipUnless(importlib.util.find_spec("pyodbc"), "requires optional ODBC binding")
+class SQLServerBackupMappingTests(unittest.TestCase):
+    def destination(self, **mapping):
+        from branespace.data_layer.sqlserver.database.destination import SQLServerCoreDestination
+
+        return SQLServerCoreDestination(
+            host="sql.example.invalid",
+            port=1433,
+            database="brane_core",
+            namespace="dbo",
+            runtime_user="brane_runtime",
+            operator_user="brane_owner",
+            runtime_secret_ref="env:TEST_RUNTIME",
+            operator_secret_ref="env:TEST_OPERATOR",
+            **mapping,
+        )
+
+    def test_unconfigured_backup_mapping_keeps_runtime_available_without_inventing_paths(self):
+        from unittest.mock import Mock
+
+        vault = Mock()
+        destination = self.destination()
+        self.assertIsNone(destination.media_location())
+        self.assertIsNone(destination.runtime(vault).backup_media)
+        self.assertIsNone(destination.operator(vault).backup_media)
+        vault.read_secret.assert_not_called()
+
+    def test_exact_mapping_roundtrips_and_is_supplied_only_to_maintenance(self):
+        import os
+        from unittest.mock import Mock
+
+        from branespace.data_layer.sqlserver.database.destination import SQLServerCoreDestination
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        mapping = dict(
+            backup_local_directory=str(root / "not-created"),
+            backup_server_directory="/server-backups",
+            backup_service_identity="10001" if os.name == "posix" else "S-1-5-19",
+            backup_group_identity="10002" if os.name == "posix" else "",
+        )
+        with patch(
+            "branespace.data_layer.sqlserver.database.connection.pyodbc.connect",
+            side_effect=AssertionError("Configuration must not open a database"),
+        ):
+            destination = self.destination(**mapping)
+            loaded = SQLServerCoreDestination.from_bytes(destination.to_bytes())
+            vault = Mock()
+            self.assertEqual(loaded, destination)
+            self.assertIsNone(loaded.runtime(vault).backup_media)
+            self.assertEqual(loaded.operator(vault).backup_media, destination.media_location())
+            vault.read_secret.assert_not_called()
+        self.assertFalse((root / "not-created").exists())
+
+    def test_partial_or_nontext_mapping_is_refused_without_fallback(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        for mapping in (
+            {"backup_server_directory": "/server-backups"},
+            {"backup_service_identity": "10001"},
+            {"backup_local_directory": None},
+            {"backup_group_identity": 10002},
+        ):
+            with self.subTest(mapping=tuple(mapping)), self.assertRaises(CoreStorageUnavailable):
+                self.destination(**mapping)
+
+
 @unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
 class SQLServerDatabaseOwnershipTests(unittest.TestCase):
     def setUp(self):
