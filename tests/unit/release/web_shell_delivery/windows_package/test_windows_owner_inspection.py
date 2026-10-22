@@ -368,6 +368,7 @@ class PrivateRepairObservationTests(unittest.TestCase):
 
         failure = RuntimeError("private fixture failure text")
         output = io.StringIO()
+        protocol = io.StringIO()
 
         def fails(paths, plan, attempt, phase):
             phase("private-completion")
@@ -380,6 +381,7 @@ class PrivateRepairObservationTests(unittest.TestCase):
             patch.object(recovery_rehearsal.faulthandler, "dump_traceback_later") as arm,
             patch.object(recovery_rehearsal.faulthandler, "cancel_dump_traceback_later") as cancel,
             patch.object(recovery_rehearsal.sys, "stderr", output),
+            patch.object(recovery_rehearsal.sys, "stdout", protocol),
             self.assertRaises(RuntimeError) as raised,
         ):
             recovery_rehearsal.exercise_completed_repair(None, None, None)
@@ -389,3 +391,4 @@ class PrivateRepairObservationTests(unittest.TestCase):
         self.assertEqual(cancel.call_count, 2)
         self.assertIn("phase=private-completion elapsed_ms=", output.getvalue())
         self.assertNotIn(str(failure), output.getvalue())
+        self.assertEqual(protocol.getvalue(), "native-private-repair-private-completion\n")

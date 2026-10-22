@@ -19866,7 +19866,13 @@ storage, unchanged runtime state, protected receipt, public registration and
 fixture task/certificate cleanup passed. The log is retained at
 `/private/tmp/brane-windows-repair-diagnostic-119776689039.log`.
 The successful run confirms the final anchor correction on the native fixture,
-but it does not locate the earlier aggregate timeout; that timing uncertainty
+but it does not locate the earlier aggregate timeout. The observer now consumes
+closed progress markers for each of the five independent inspect/apply calls,
+instead of charging their combined duration to one opaque wait. Each observation
+retains its 60-second bound; the existing 6-minute step and 9-minute job bounds,
+product deadlines and no-retry behavior are unchanged. The phase diagnostic still
+captures a stack after 20 seconds. All 15 owner/observer tests pass; native
+confirmation of this observer change is pending. The earlier timing uncertainty
 remains recorded. Discovery-only inventory is 22,208 IDs/1,808 modules. Earlier
 owner/file phases, running-instance recovery, whole-workflow integration and
 qualification remain open.

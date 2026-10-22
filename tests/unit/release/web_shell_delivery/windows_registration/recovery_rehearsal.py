@@ -29,6 +29,7 @@ def exercise_completed_repair(paths, plan, attempt):
             file=sys.stderr,
             flush=True,
         )
+        print("native-private-repair-" + value, flush=True)
         faulthandler.dump_traceback_later(20, file=sys.stderr)
 
     try:

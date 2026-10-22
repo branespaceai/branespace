@@ -534,6 +534,14 @@ try {
             Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
         } else {
             if ($scenario -in @('stop','complete')) {
+                if ($scenario -ceq 'complete') {
+                    # Observe each independent repair check, rather than charging
+                    # five complete inspect/apply calls to one opaque wait. The
+                    # job/step deadlines and each individual wait remain bounded.
+                    foreach ($phase in @('initial-state','completed-inspection','interrupted-inspection','private-completion','completed-readback','explicit-completed-readback','unchanged-state','finished')) {
+                        Line $client ('native-private-repair-'+$phase) 60000
+                    }
+                }
                 Line $client $(if ($scenario -ceq 'complete') {'native-stopped-private-update-completed-with-state-unchanged'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
                 Line $server $(if ($scenario -ceq 'complete') {'update-complete'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
             } elseif ($scenario -ceq 'unreserved') {
