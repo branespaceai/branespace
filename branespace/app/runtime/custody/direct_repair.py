@@ -48,6 +48,7 @@ from branespace.bootstrap.storage.runtime import (
 from . import direct_update as update
 from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard
 from .handoff import InstanceUpdateObservation
+from .personal_backup import verify_update_backups
 from .receiver import (
     receive_native_update_custody,
     recover_native_update_custody,
@@ -356,6 +357,7 @@ def inspect_pending(anchor, spec, snapshot):
         intent,
         completed_application=completed_application,
         exchanged=exchanged,
+        backup_attempt=attempt,
     )
     inspected = update._Inspection(intent, plans, scopes, worker)
     # The original reviewed digest includes the original migration scopes even
@@ -456,11 +458,9 @@ def finish_pending(snapshot, pending):
                         custody=storage[home],
                     )
                     scope.storage.require_compatible_forward()
-                    if (
-                        scope.storage.database_backup_required
-                        or scope.intent.migration_digest != pending.migrations[index]
-                    ):
+                    if scope.intent.migration_digest != pending.migrations[index]:
                         raise DesktopServiceError("update_storage_recovery_required")
+                    update.update_backup_arguments(pending.attempt, plan, scope=scope)
                     scopes[index] = scope
             with NativeApplicationGuard(
                 pending.attempt / "BranespacePackageGuard",
@@ -470,6 +470,7 @@ def finish_pending(snapshot, pending):
                 if not pending.exchanged:
                     if guard.state == "completed":
                         raise DesktopServiceError("application_guard_unconfirmed")
+                    verify_update_backups(pending.attempt, inspected.plans, scopes, storage)
                     phase = "replacing"
                     update._phase(pending.attempt, phase)
                     bundles.swap(inspected.intent.application, pending.attempt / "Retained.app")
@@ -485,13 +486,16 @@ def finish_pending(snapshot, pending):
                             plan.after.spec.app_home,
                             custody=storage[plan.after.spec.app_home],
                             expected=publication,
-                            source_migration_digest=publication.migration_digest,
+                            **update.update_backup_arguments(
+                                pending.attempt, plan, publication=publication
+                            ),
                         )
                     elif scope is not None:
                         admit_selected_core_update(
                             plan.after.spec.app_home,
                             custody=storage[plan.after.spec.app_home],
                             expected=scope,
+                            **update.update_backup_arguments(pending.attempt, plan, scope=scope),
                         )
                 phase = "registering"
                 update._phase(pending.attempt, phase)

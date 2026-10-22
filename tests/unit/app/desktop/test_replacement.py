@@ -16,6 +16,7 @@ from branespace.app.runtime.desktop.launchd import LaunchAgent
 from branespace.app.runtime.desktop.selection import ServicePaths, load
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.app.desktop.fixtures import NormalDirectUpdateFixture, prepared
 
 
@@ -578,7 +579,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertIsNone(self.service.poll())
         self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
 
-    def test_required_schema_recovery_blocks_before_staging_or_stop(self):
+    def test_undeclared_schema_recovery_blocks_before_staging_or_stop(self):
         from branespace.app.runtime.custody import direct_update
         from branespace.bootstrap.storage.maintenance import capture_settled_binding
         from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
@@ -605,7 +606,9 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             patch.object(
                 direct_update, "inspect_selected_core_update", side_effect=requires_backup
             ),
-            self.assertRaisesRegex(DesktopServiceError, "update_storage_recovery_required"),
+            self.assertRaisesRegex(
+                CoreStorageUnavailable, "Storage update scope changed before backup inspection"
+            ),
         ):
             self.inspect()
         self.assertEqual(capture_settled_binding(other.home), before)

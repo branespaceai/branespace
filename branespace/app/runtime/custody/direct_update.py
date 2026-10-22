@@ -57,6 +57,7 @@ from branespace.bootstrap.storage.runtime import (
 
 from .application_guard import ApplicationUpdateIntent, NativeApplicationGuard, _owner_request
 from .handoff import InstanceUpdateGroup
+from .native_resume import restart_posix_registered_consumers as _restart
 from .personal_backup import (
     backup_liveness,
     capture_update_backups,
@@ -200,9 +201,7 @@ def _candidate_for_target(anchor, spec, target):
     return worker
 
 
-def _inspect_consumer_plans(
-    spec, snapshot, *, target, update_id, replace_unchanged=False, package_backups=False
-):
+def _inspect_consumer_plans(spec, snapshot, *, target, update_id, replace_unchanged=False):
     """Same-user preflight shared by direct and native package update owners.
 
     The caller has already admitted the candidate's exact release/runtime. These
@@ -248,8 +247,6 @@ def _inspect_consumer_plans(
                     paths.home, before=before_storage, after=after_storage
                 )
                 scope.storage.require_compatible_forward()
-                if scope.storage.database_backup_required and not package_backups:
-                    raise DesktopServiceError("update_storage_recovery_required")
             elif select_core_storage(paths.home).binding != before_storage:
                 raise DesktopServiceError("storage_selection_changed")
         if scope is not None and scope.storage.database_backup_required:
@@ -331,7 +328,6 @@ def inspect_package_update(
             target=installed,
             update_id=update_id,
             replace_unchanged=True,
-            package_backups=True,
         )
         snapshot.require_current()
         yield snapshot, inspected
@@ -786,6 +782,7 @@ def _stage(anchor, inspected):
             }
         ),
     )
+    stage_update_backups(attempt, inspected.plans, inspected.scopes)
     return attempt, staged, helper
 
 
@@ -825,25 +822,6 @@ def _receive(observation):
         raise DesktopServiceError("update_incomplete")
     # Mutation is outside the read-only observation loop, including lost replies.
     return receive_native_update_custody(observation)
-
-
-def _restart(received, observations, intent):
-    for home, custody in received.items():
-        # Observe the independent completion pipe even after a lost socket
-        # acknowledgement; never resend this one-shot command.
-        with suppress(WebShellControlError):
-            custody.resume_service(observations[home], intent.payload())
-    deadline = time.monotonic() + 65
-    pending = dict(received)
-    while pending:
-        for home, custody in tuple(pending.items()):
-            state = custody.inspect_takeover(timeout_seconds=0.05)
-            if state == "service_running":
-                del pending[home]
-            elif state != "pending":
-                raise DesktopServiceError("update_restart_unconfirmed")
-        if pending and time.monotonic() >= deadline:
-            raise DesktopServiceError("update_restart_unconfirmed")
 
 
 def apply_update(
@@ -920,7 +898,13 @@ def apply_update(
                             )
                         )
                 with NativeApplicationGuard(helper, inspected.intent) as guard:
-                    phase, stopping = "replacing", True
+                    phase, stopping = "backing_up", True
+                    _phase(attempt, phase)
+                    snapshot.require_current()
+                    capture_update_backups(
+                        attempt, snapshot.consumers, inspected.plans, inspected.scopes, storage
+                    )
+                    phase = "replacing"
                     _phase(attempt, phase)
                     snapshot.require_current()
                     bundles.swap(inspected.intent.application, staged)
@@ -933,6 +917,7 @@ def apply_update(
                                 plan.after.spec.app_home,
                                 custody=storage[plan.after.spec.app_home],
                                 expected=scope,
+                                **update_backup_arguments(attempt, plan, scope=scope),
                             )
                     phase = "registering"
                     _phase(attempt, phase)

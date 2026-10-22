@@ -32,6 +32,7 @@ from branespace.app.runtime.desktop.files import (
 )
 from branespace.app.runtime.desktop.selection import load, paths_for
 from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.web_shell.control import WebShellControlError
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
 from branespace.bootstrap.storage.runtime import borrow_native_storage_maintenance
 
@@ -477,6 +478,25 @@ def restart_windows_registered_consumer(preparation, plan, receipt, request, *, 
             if _read(consumer.paths) != {**plan.evidence(), "phase": "completed"}:
                 raise DesktopServiceError("update_incomplete")
         return "completed"
+
+
+def restart_posix_registered_consumers(received, observations, intent):
+    for home, custody in received.items():
+        # Observe the independent completion pipe even after a lost socket
+        # acknowledgement; never resend this one-shot command.
+        with suppress(WebShellControlError):
+            custody.resume_service(observations[home], intent.payload())
+    deadline = time.monotonic() + 65
+    pending = dict(received)
+    while pending:
+        for home, custody in tuple(pending.items()):
+            state = custody.inspect_takeover(timeout_seconds=0.05)
+            if state == "service_running":
+                del pending[home]
+            elif state != "pending":
+                raise DesktopServiceError("update_restart_unconfirmed")
+        if pending and time.monotonic() >= deadline:
+            raise DesktopServiceError("update_restart_unconfirmed")
 
 
 if __name__ == "__main__":

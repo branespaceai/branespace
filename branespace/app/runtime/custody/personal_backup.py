@@ -307,6 +307,26 @@ def update_backup_arguments(attempt, plan, *, scope=None, publication=None):
     }
 
 
+def verify_update_backups(attempt, plans, scopes, storage):
+    """Recheck retained archives before an interrupted updater replaces files."""
+    from .storage import verify_selected_core_update_backup
+
+    for plan, scope in zip(plans, scopes, strict=True):
+        options = update_backup_arguments(attempt, plan, scope=scope)
+        if "backup_directory" not in options:
+            continue
+        home = plan.before.spec.app_home
+        manifest = verify_selected_core_update_backup(
+            home,
+            custody=storage[home],
+            expected=scope.intent,
+            directory=options["backup_directory"],
+            manifest_digest=options["backup_manifest_digest"],
+        )
+        if manifest.fingerprint.migration_digest != options["source_migration_digest"]:
+            raise DesktopServiceError("update_storage_recovery_required")
+
+
 @contextmanager
 def backup_liveness(reply, *, interval=5.0):
     """Keep only the native backup wait alive; all storage work stays on its owner.

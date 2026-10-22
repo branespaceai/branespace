@@ -24,7 +24,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and retained-repair checks pass | Required-backup composition for direct updates; native Windows schema-changing backup rehearsal; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct-update backup/repair checks pass | Native Windows schema-changing backup rehearsal; interrupted pre-replacement recovery and complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -34,8 +34,9 @@ backup, restoration, writer-exclusion, plugin-record and lost-acknowledgment che
 Windows shared-media custody and the converted native regressions also pass.
 SQL Server's candidate pre-update capture and forward-schema recovery now pass
 focused native checks, including plugin relationships and interrupted preparation.
-Installation-owner backup composition remains open; this is not a completed adapter
-release. The owner will assess performance during fresh-environment
+All three installation-owner paths now compose required backups; complete native
+Windows schema-changing and combined lifecycle rehearsals remain open. This is not
+a completed adapter release. The owner will assess performance during fresh-environment
 testing; no benchmark is required here.
 
 The four web apps have successful credentialed GitHub staging deployments. This
@@ -52,10 +53,10 @@ creation or signing credential was performed or obtained by this work.
 
 The remaining completion checklist, in dependency order, is:
 
-1. Finish required-backup update composition on every supported installation
-   owner. The POSIX package participant now captures before replacement; Windows
-   and standalone direct paths still refuse updates that need a schema backup.
-   Complete explicit recovery for interruptions before owner/file settlement.
+1. Finish the native Windows schema-changing backup rehearsal and explicit
+   recovery for interruptions before owner/file settlement. POSIX packages,
+   Windows packages and direct updates now compose verified required backups;
+   direct repair after a completed capture reuses that exact recovery point.
 2. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
    Windows desktop workflow with real Core, including removal and repair.
    The private Homebrew prototype is not an adopted upstream capability.
@@ -21302,3 +21303,79 @@ native runs above; no full release verifier was rerun or qualification claimed.
 This is not qualification or proof of the complete real-Core schema-changing update
 workflow. Direct-update backup composition, pre-replacement interruption recovery and
 the final integrated install/update/recovery/remove rehearsal remain open.
+
+
+### Direct-update required backups — R&D, 2026-10-23
+
+Direct updates now use the same selected-adapter backup contract as package
+updates. Preflight requires a demonstrated recovery route. The private attempt
+records the source catalog and backup requirement before stopping; capture runs
+under native application custody and exclusive per-instance storage custody,
+before file exchange. Admission consumes the recorded manifest and original
+source migration digest. Code-only updates still need no database archive.
+
+Exact repair uses the original receipt, including when canonical database
+admission committed before its boot-binding acknowledgement. It never repeats
+capture, exchange or committed maintenance. Before an unexchanged repair replaces
+files, it re-verifies the saved database archive, configuration, physical files
+and recovery identity. A damaged archive or unrecorded capture retains the hold.
+The POSIX restart helper moved into the existing native-resumption module without
+changing its one-shot behavior, keeping affected files below 1,000 lines.
+
+Focused checks on this Mac:
+
+- The four initial cases in
+  `tests.system.substrate.migration_profiles.test_direct_update_backup.DirectUpdateBackupTests`
+  passed in 44.977 seconds. These exercise real SQLite backup/migration, native
+  application exchange and saved registrations; release authentication uses the
+  existing synthetic fixture. The candidate has one declared additive migration.
+- The final three system cases (`test_repair_before_exchange_uses_original_backup`,
+  `test_damaged_saved_backup_prevents_repair_from_replacing_files`, and
+  `test_repair_publishes_committed_schema_admission_without_replay`) passed together
+  with seven existing direct-update cases in 136.838 seconds. The latter cover
+  missing recovery prerequisites, running/stopped consumers, lost updater processes,
+  committed/unpublished admission and partial registration publication.
+- Two initial stopped-update/native-repair cases passed in 8.722 seconds.
+  Across these invocations, **15 distinct behavioral cases passed**.
+- The eight backup-storage architecture checks passed. Of thirteen desktop
+  architecture checks, twelve passed immediately; one stale quotation of ADR-175's
+  amendment metadata was corrected to the accepted current wording and its
+  focused rerun passed. No ADR or policy changed. Scoped Ruff/format and diff
+  checks passed.
+
+The exact behavioral commands were `python -B -m unittest -v` with the full
+`DirectUpdateBackupTests` class initially, then these selected methods:
+
+```text
+tests.system.substrate.migration_profiles.test_direct_update_backup.DirectUpdateBackupTests.test_repair_before_exchange_uses_original_backup
+tests.system.substrate.migration_profiles.test_direct_update_backup.DirectUpdateBackupTests.test_damaged_saved_backup_prevents_repair_from_replacing_files
+tests.system.substrate.migration_profiles.test_direct_update_backup.DirectUpdateBackupTests.test_repair_publishes_committed_schema_admission_without_replay
+tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_undeclared_schema_recovery_blocks_before_staging_or_stop
+tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_and_stopped_consumers_complete_in_one_operation
+tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_update_recovers_after_controller_exits_before_app_guard
+tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_update_recovers_before_any_native_handles_were_dispatched
+tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_update_recovers_committed_but_unpublished_database_admission
+tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_repair_finishes_admitted_database_binding_without_maintenance_replay
+tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_partial_publication_repair_does_not_repeat_database_admission
+```
+
+The initial two methods were `NormalDirectUpdateTests.test_stopped_update_replaces_and_registers_without_start_or_pairing`
+and `NormalDirectUpdateTests.test_unexchanged_interruption_finishes_only_the_exact_pending_candidate`
+from that same desktop test module. Architecture invocations used
+`tests.architecture.application.test_backup_storage_boundary` and
+`tests.architecture.application.test_desktop_service_boundary`, followed by
+`DesktopServiceBoundaryTests.test_normal_updates_retain_work_storage_and_package_ownership`
+from the latter module. Tests used the shared project Python with `-B`.
+
+The repository structure command `python -B tools/repository/architecture_guard.py --check`
+passed: 7,387 source files, 1,363 Git-owned directories and 949 legacy Python
+packages, with 486 existing warning-threshold observations. Its output is retained
+in `/private/tmp/brane-direct-backup-structure-20261023.log`. No limits or exclusions
+were relaxed.
+
+This closes direct-update backup composition for the demonstrated paths, not the
+whole lifecycle goal. Recovery when interrupted before capture completes, the
+native Windows schema-changing rehearsal, integrated platform workflows and
+release qualification remain separate. Linux native execution, public signing,
+production delivery, main-checkout integration and dev-environment reset were
+not performed in this checkpoint.

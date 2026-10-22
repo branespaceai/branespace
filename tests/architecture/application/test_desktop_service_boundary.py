@@ -301,7 +301,7 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
         ):
             self.assertIn(clause, runtime)
         for clause in (
-            "Owner-approved in-place amendment, 2026-10-16",
+            "Owner-approved 2026-10-16: ADR-162 updates delegate exact compatible-storage admission only.",
             "for the already selected provider, destination, namespace and store identity",
             "backup/recovery prerequisites before replacing files",
             "Existing maintenance exclusion and canonical admission receipts",

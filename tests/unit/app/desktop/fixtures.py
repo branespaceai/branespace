@@ -51,7 +51,6 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         from branespace.app.runtime.custody import direct_update, registration_update
         from branespace.app.runtime.desktop import systemd
         from branespace.app.runtime.desktop.selection import DesktopSelection, save
-        from branespace.app.runtime.storage.selection import initialize_selected_core
         from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
         from branespace.bootstrap.home.installed_runtime import (
             InstalledRuntimeMetadata,
@@ -82,8 +81,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
             if sys.platform == "linux"
             else Path("Contents/MacOS/BranespaceCLI")
         )
-        self.home = self.root / "home"
-        initialize_selected_core(self.home)
+        self.home = self.initialize_home()
         self.paths = ServicePaths(self.home, self.user, sys.platform)
         self.paths.prepare()
         self.metadata = persist_installed_runtime_metadata(
@@ -139,6 +137,13 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
                     },
                 )
             )
+
+    def initialize_home(self):
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+
+        home = self.root / "home"
+        initialize_selected_core(home)
+        return home
 
     def publish_definition(self, paths, selected):
         from branespace.app.runtime.desktop import systemd
