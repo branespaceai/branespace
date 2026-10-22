@@ -166,13 +166,15 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                 rows(connection, "SELECT id FROM native_backup_probe ORDER BY id")[-1]["id"], 16
             )
 
-    def test_native_restore_preserves_an_unrelated_schema(self):
+    def test_recovery_refuses_an_unrelated_schema_in_the_core_database(self):
         from contextlib import closing
 
         import pyodbc
 
         from branespace.data_layer.sqlserver.database.connection import open_connection
-        from branespace.data_layer.sqlserver.database.statements import row
+        from branespace.data_layer.sqlserver.runtime.privileges import (
+            require_maintenance_privileges,
+        )
 
         stage = Path(os.environ["BRANESPACE_TEST_SQLSERVER_FIXTURE"])
         password = (stage / "admin-password").read_text()
@@ -192,9 +194,11 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                     "CREATE TABLE cohost.sentinel (id BIGINT PRIMARY KEY,value NVARCHAR(40))"
                 )
                 cursor.execute("INSERT INTO cohost.sentinel VALUES (1,'unrelated data')")
-            with open_connection(self.operator) as connection, self.assertRaises(pyodbc.Error):
-                row(connection, "SELECT value FROM cohost.sentinel")
-            super().test_replacement_publishes_new_history_and_never_replays_newer_work()
+            with (
+                open_connection(self.operator) as connection,
+                self.assertRaisesRegex(CoreStorageUnavailable, "unrelated schema"),
+            ):
+                require_maintenance_privileges(connection, self.runtime)
             with closing(admin.cursor()) as cursor:
                 self.assertEqual(
                     cursor.execute("SELECT value FROM cohost.sentinel").fetchone()[0],
@@ -385,8 +389,8 @@ class NativeSQLServerProcessTests(unittest.TestCase):
         destination = SimpleNamespace(
             host="db.example.invalid",
             port=1433,
-            namespace="core",
-            database="shared",
+            namespace="dbo",
+            database="dedicated",
             user="core_operator",
             password=lambda: password,
             local_tcp=False,

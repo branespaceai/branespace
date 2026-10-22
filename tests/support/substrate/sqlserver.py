@@ -20,6 +20,7 @@ class SQLServerFixture:
     owner: object
     runtime: object
     identity: object
+    admin: object
 
 
 def initialize_fixture(test, *, initialize=True):
@@ -79,17 +80,15 @@ def initialize_fixture(test, *, initialize=True):
             )
             created.append(user)
         cursor.execute("USE " + database)
-        for user in passwords:
-            cursor.execute(
-                "CREATE USER " + user + " FOR LOGIN " + user + " WITH DEFAULT_SCHEMA=core"
-            )
-        cursor.execute("CREATE SCHEMA core AUTHORIZATION " + operator)
-        cursor.execute("GRANT CREATE TABLE,CREATE VIEW,CREATE FUNCTION TO " + operator)
+        cursor.execute("ALTER AUTHORIZATION ON DATABASE::" + database + " TO " + operator)
+        cursor.execute(
+            "CREATE USER " + runtime + " FOR LOGIN " + runtime + " WITH DEFAULT_SCHEMA=dbo"
+        )
     owner = SQLServerDestination(
         "127.0.0.1",
         ready["port"],
         database,
-        "core",
+        "dbo",
         operator,
         lambda: passwords[operator],
         tls_server_name="localhost",
@@ -100,4 +99,4 @@ def initialize_fixture(test, *, initialize=True):
         initialize_sqlserver_core(owner, identity)
         with open_connection(owner) as connection:
             grant_runtime_access(connection, member)
-    return SQLServerFixture(owner, member, identity)
+    return SQLServerFixture(owner, member, identity, admin)

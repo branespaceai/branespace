@@ -209,13 +209,16 @@ Driver 18.1 or later** with the platform's driver manager. This profile requires
 database. The tested stack used ODBC **18.7.1.1** and server **17.0.5005.3**.
 Missing native driver registration keeps the SQL Server setup choices unavailable.
 
-A DBA provisions a dedicated database, an empty named Core schema, and two SQL
-login/database-user pairs. Both users' default schema is the Core schema. The
-operator owns that schema and receives `CREATE TABLE`, `CREATE VIEW` and
-`CREATE FUNCTION` in the selected database. The runtime user initially needs
-`CONNECT`, without ownership, inherited application roles, DDL or access to other
-application databases. Setup grants its exact Core object privileges. Do not use
-`sa`, `dbo` or server-administrator accounts as Core credentials.
+A DBA provisions an empty database dedicated to this Core instance, using its
+`dbo` schema. A separate maintenance login must be the recorded database owner
+(`ALTER AUTHORIZATION ON DATABASE`); membership in the `db_owner` role alone is
+insufficient. It must have no server administrator or database-creation privileges.
+`TRUSTWORTHY` and cross-database ownership chaining stay off. The separate runtime
+login/database user has default schema `dbo` and initially needs only `CONNECT`,
+without ownership, inherited application roles, DDL, backup authority or access to
+other application databases. Setup grants its exact Core object privileges. Use
+named logins for both accounts; do not configure `sa`, `dbo` or a server administrator
+as a Core login. SQL Server maps the actual database-owner login to `dbo` internally.
 
 The driver uses strict encryption and normal certificate-chain, expiration and
 hostname checks against the host's CA trust store. Configure that trust before
@@ -227,7 +230,7 @@ connection; this changes the expected name and does not disable validation.
   "host": "database.example.internal",
   "port": 1433,
   "database": "branespace",
-  "namespace": "brane_core",
+  "namespace": "dbo",
   "operator_user": "core_operator",
   "runtime_user": "core_runtime",
   "operator_secret_ref": "os:core_sqlserver_operator.password",
@@ -240,8 +243,10 @@ Personal initialization uses `--storage-engine sqlserver`; managed initializatio
 uses `--storage-provider branespace.storage.sqlserver.bundled`. The HTTP setup
 form also supports both profiles and owned-vault password entry. Ordinary restart
 needs only the runtime credential. Operator migration/restore access is separate.
-ID can own a different schema with separate credentials and migrations where its
-own adapter supports SQL Server; that ID deployment has not been qualified here.
+ID and other applications need separate databases, optionally on the same server.
+An ID deployment remains subject to its own adapter support and qualification.
+Whole-database native backup/restore integration is still R&D work; the ownership
+and HTTP setup checks do not qualify that recovery path.
 
 Both Python database packages retain their released permissive license texts in
 their distributions. Exact pinned package metadata and texts were inspected in

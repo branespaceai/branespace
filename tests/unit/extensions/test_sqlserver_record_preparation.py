@@ -137,16 +137,17 @@ class SQLServerRecordPreparationTests(unittest.TestCase):
         from branespace.data_layer.sqlserver.database.connection import SQLServerDestination
 
         owner = SQLServerDestination(
-            "127.0.0.1", 1433, "coredb", "core", "operator", lambda: "unused", local_tcp=True
+            "127.0.0.1", 1433, "coredb", "dbo", "operator", lambda: "unused", local_tcp=True
         )
         runtime = replace(owner, user="runtime")
+        with self.assertRaises(ValueError):
+            replace(runtime, namespace="other")
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "1" * 64)
         revision = CoreStorageRevision(identity, 1, "2" * 64, identity.bootstrap_digest)
         self.native.SQLServerRecordSchemaMaintenance(owner, runtime, revision)
         for candidate in (
             owner,
             replace(runtime, database="otherdb"),
-            replace(runtime, namespace="other"),
             replace(runtime, local_tcp=False),
             replace(runtime, tls_server_name="different"),
         ):

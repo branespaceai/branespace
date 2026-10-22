@@ -1,4 +1,4 @@
-"""Dedicated SQL Server accounts; authority stops at the selected Core schema."""
+"""Dedicated SQL Server database ownership and separately restricted runtime access."""
 
 from branespace.data_layer.sqlserver.database.connection import (
     _RECORD_PREPARATION_TABLES,
@@ -43,49 +43,67 @@ def _permissions(connection, name, kind):
     }
 
 
+def recovery_database(database):
+    from hashlib import sha256
+
+    return "brane_recovery_" + sha256(database.encode("ascii")).hexdigest()[:32]
+
+
 def _base(connection, destination, *, operator=False):
     facts = row(
-        connection, "SELECT DB_NAME() AS db,USER_NAME() AS principal,SCHEMA_NAME() AS namespace"
+        connection,
+        "SELECT DB_NAME() AS db,USER_NAME() AS principal,SCHEMA_NAME() AS namespace,"
+        "ORIGINAL_LOGIN() AS login,CASE WHEN SUSER_SID()=(SELECT owner_sid FROM "
+        "sys.databases WHERE database_id=DB_ID()) THEN 1 ELSE 0 END AS owns_database,"
+        "(SELECT is_trustworthy_on FROM sys.databases WHERE database_id=DB_ID()) AS trustworthy,"
+        "(SELECT is_db_chaining_on FROM sys.databases WHERE database_id=DB_ID()) AS chaining",
     )
     if facts != {
         "db": destination.database,
-        "principal": destination.user,
-        "namespace": destination.namespace,
+        "principal": "dbo" if operator else destination.user,
+        "namespace": "dbo",
+        "login": destination.user,
+        "owns_database": 1 if operator else 0,
+        "trustworthy": False,
+        "chaining": False,
     }:
-        raise CoreStorageUnavailable("SQL Server principal differs from its selected schema.")
+        raise CoreStorageUnavailable(
+            "SQL Server requires its exact dedicated database owner/runtime."
+        )
     if not _permissions(connection, None, "SERVER") <= {"CONNECT SQL", "VIEW ANY DATABASE"}:
         raise CoreStorageUnavailable("SQL Server account has unrelated server authority.")
-    allowed = (
-        {"CONNECT", "CREATE TABLE", "CREATE VIEW", "CREATE FUNCTION"} if operator else {"CONNECT"}
-    )
-    # SQL Server grants these metadata-only permissions through public by default.
-    # They reveal key definitions, never key material or application row access.
-    allowed |= {
-        "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION",
-        "VIEW ANY COLUMN MASTER KEY DEFINITION",
-    }
-    if not _permissions(connection, None, "DATABASE") <= allowed:
-        raise CoreStorageUnavailable("SQL Server account has unrelated database authority.")
-    if rows(
+    if not operator:
+        # Public metadata permissions expose definitions, never key material.
+        allowed = {
+            "CONNECT",
+            "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION",
+            "VIEW ANY COLUMN MASTER KEY DEFINITION",
+        }
+        if not _permissions(connection, None, "DATABASE") <= allowed:
+            raise CoreStorageUnavailable("SQL Server runtime has database maintenance authority.")
+    other_databases = rows(
         connection,
-        "SELECT name FROM sys.databases WHERE database_id>4 AND database_id<>DB_ID() AND HAS_DBACCESS(name)=1",
+        "SELECT name,CASE WHEN owner_sid=SUSER_SID() THEN 1 ELSE 0 END AS owned "
+        "FROM sys.databases WHERE database_id>4 AND database_id<>DB_ID() AND HAS_DBACCESS(name)=1",
+    )
+    if any(
+        not operator or item != {"name": recovery_database(destination.database), "owned": 1}
+        for item in other_databases
     ):
         raise CoreStorageUnavailable("SQL Server account can access an unrelated database.")
+    roles = rows(
+        connection,
+        "SELECT p.name,p.is_fixed_role FROM sys.database_role_members m JOIN sys.database_principals p "
+        "ON p.principal_id=m.role_principal_id WHERE m.member_principal_id=USER_ID()",
+    )
+    if any(not operator or item != {"name": "db_owner", "is_fixed_role": True} for item in roles):
+        raise CoreStorageUnavailable("SQL Server account must not inherit application roles.")
     if rows(
         connection,
-        "SELECT role_principal_id FROM sys.database_role_members WHERE member_principal_id=USER_ID()",
-    ):
-        raise CoreStorageUnavailable("SQL Server account must not inherit application roles.")
-    foreign = rows(
-        connection,
         "SELECT s.name AS namespace,o.name FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id "
-        "WHERE o.is_ms_shipped=0 AND o.schema_id<>SCHEMA_ID() AND o.type IN ('U','V','P','FN','IF','TF') "
-        "AND (HAS_PERMS_BY_NAME(QUOTENAME(s.name)+'.'+QUOTENAME(o.name),'OBJECT','SELECT')=1 "
-        "OR HAS_PERMS_BY_NAME(QUOTENAME(s.name)+'.'+QUOTENAME(o.name),'OBJECT','EXECUTE')=1 "
-        "OR HAS_PERMS_BY_NAME(QUOTENAME(s.name)+'.'+QUOTENAME(o.name),'OBJECT','CONTROL')=1)",
-    )
-    if foreign:
-        raise CoreStorageUnavailable("SQL Server account has unrelated schema authority.")
+        "WHERE o.is_ms_shipped=0 AND o.schema_id<>SCHEMA_ID()",
+    ):
+        raise CoreStorageUnavailable("SQL Server database contains an unrelated schema's objects.")
 
 
 def require_runtime_privileges(connection, runtime):
@@ -95,7 +113,7 @@ def require_runtime_privileges(connection, runtime):
     objects = rows(
         connection,
         "SELECT name,RTRIM(type) AS type FROM sys.objects "
-        "WHERE schema_id=SCHEMA_ID() AND type IN ('U','V','P','FN','IF','TF')",
+        "WHERE schema_id=SCHEMA_ID() AND is_ms_shipped=0 AND type IN ('U','V','P','FN','IF','TF')",
     )
     tables = {item["name"] for item in objects if item["type"] == "U"}
     record_tables = set()
@@ -134,26 +152,13 @@ def _prepared_tables(connection):
 
 
 def _require_operator(connection):
-    target = connection.destination
-    _base(connection, target, operator=True)
-    if "CONTROL" not in _permissions(connection, target.namespace, "SCHEMA") or not {
-        "CREATE TABLE",
-        "CREATE VIEW",
-        "CREATE FUNCTION",
-    } <= _permissions(connection, None, "DATABASE"):
-        raise CoreStorageUnavailable(
-            "SQL Server operator requires control of its dedicated schema."
-        )
-    owner = row(
-        connection,
-        "SELECT USER_NAME(principal_id) AS owner FROM sys.schemas WHERE schema_id=SCHEMA_ID()",
-    )
-    if owner != {"owner": target.user}:
-        raise CoreStorageUnavailable("SQL Server operator must own its dedicated schema.")
+    # Native RESTORE requires the recorded database owner, not membership in
+    # db_owner. No server-wide create/restore role belongs to this account.
+    _base(connection, connection.destination, operator=True)
 
 
 def require_maintenance_privileges(connection, _runtime):
-    """Observe the existing dedicated-schema operator profile without granting it."""
+    """Observe preprovisioned database ownership without granting it."""
     _require_operator(connection)
 
 
@@ -180,8 +185,8 @@ def probe_initialization_credentials(operator, runtime):
         )
     with open_connection(operator, namespace_required=False) as connection:
         _require_operator(connection)
-        if rows(connection, "SELECT name FROM sys.objects WHERE schema_id=SCHEMA_ID()"):
-            raise CoreStorageUnavailable("SQL Server setup requires an empty dedicated schema.")
+        if rows(connection, "SELECT name FROM sys.objects WHERE is_ms_shipped=0"):
+            raise CoreStorageUnavailable("SQL Server setup requires an empty dedicated database.")
     with open_connection(runtime, namespace_required=False) as connection:
         require_runtime_privileges(connection, runtime)
 

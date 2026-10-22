@@ -20841,3 +20841,31 @@ directories; 484 existing size warnings). Logs:
 passed. Production migration/recovery allowlists remain empty. Native installer
 backup-progress integration, SQL Server native archive composition and release
 qualification remain unfinished.
+
+
+### SQL Server dedicated database admission — R&D checkpoint, 2026-10-22
+
+The approved ownership boundary is implemented for personal and managed Core
+setup. The maintenance login must be the recorded database owner; a `db_owner`
+role grant alone is rejected. Runtime credentials remain separate and cannot
+change schema or protected history tables. Only the exact, separately provisioned
+recovery database may be accessible to the maintenance login in addition to Core.
+Unrelated schema objects and server-wide creation privileges are rejected.
+
+Focused native verification used fresh network-isolated SQL Server 2025 fixtures:
+
+- `SQLServerDatabaseOwnershipTests` and `SQLServerSetupTests`: **7 tests passed in
+  31.054s**, including TLS refusal and both HTTP setup/runtime-only restart paths.
+  Log: `/private/tmp/brane-sqlserver-dedicated-owner-http-corrected.log`.
+- `test_runtime_privileges_exclude_operator_tables_and_ddl` and
+  `test_recovery_refuses_an_unrelated_schema_in_the_core_database`: **2 tests
+  passed in 15.946s**. Log:
+  `/private/tmp/brane-sqlserver-dedicated-owner-runtime.log`.
+
+The first probes identified SQL Server's built-in `dbo` objects and the actual
+owner's implicit `db_owner` membership. Those native facts are allowed only with
+recorded ownership; user objects still make initialization refuse a nonempty
+database. The HTTP fixture now supplies the existing explicit TLS field. Earlier
+failed logs are retained; all owned containers were removed. Native `.bak` media
+transport and whole-database restoration are separate unfinished implementation
+work. These checks are not release qualification.

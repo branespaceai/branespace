@@ -202,7 +202,9 @@ MySQL and SQL Server are also available for these two Core profiles. Install the
 `mysql` or `sqlserver` extra and provision the adapter's restricted runtime and
 separate migration accounts. The current native profiles target **MySQL 8.4** and
 **SQL Server 2025**; SQL Server additionally requires registered **Microsoft ODBC
-Driver 18.1 or later** and its native driver manager. See the
+Driver 18.1 or later** and its native driver manager. SQL Server requires a
+dedicated Core database with a separate database-owner maintenance login; ID uses
+a different database. See the
 [MySQL destination](docs/design/platforms/managed-core-storage-rd.md#mysql-destination)
 and [SQL Server destination](docs/design/platforms/managed-core-storage-rd.md#sql-server-destination)
 instructions for TLS, database privileges and CLI coordinates. These are focused

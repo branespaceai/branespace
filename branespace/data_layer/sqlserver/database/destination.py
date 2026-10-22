@@ -58,8 +58,9 @@ _CONNECTION_FIELDS = (
         "",
         limit=64,
         help=(
-            "The existing SQL Server database for Core. Have its administrator provision the "
-            "dedicated schema, runtime login and migration login before continuing."
+            "An existing database dedicated to this Branespace instance. Its administrator must "
+            "provision a separate runtime login and database-owner maintenance login. "
+            "braneID and other applications need separate databases."
         ),
         section="connection",
     ),
@@ -67,13 +68,9 @@ _CONNECTION_FIELDS = (
         "namespace",
         "Core schema",
         "text",
-        "brane_core",
+        "dbo",
         limit=64,
-        help=(
-            "The dedicated SQL Server schema that will contain Core tables, for example "
-            "brane_core. It is separate from the database name and isolates this Core from "
-            "other applications."
-        ),
+        help="Use dbo within the database dedicated to this Branespace instance.",
         section="accounts",
     ),
     StorageSetupField(
@@ -96,9 +93,9 @@ _CONNECTION_FIELDS = (
         "",
         limit=64,
         help=(
-            "An existing, separate account allowed to create and update Core tables during "
-            "setup and maintenance. Its password is kept in the OS vault and is not used for "
-            "everyday Core operations."
+            "The existing owner of the dedicated database, without server administrator or "
+            "database-creation roles. Its password is kept in the OS vault and used only for "
+            "setup, maintenance and native backup/recovery."
         ),
         section="accounts",
     ),

@@ -227,7 +227,7 @@ class SQLServerDestination:
                 for value in (self.database, self.namespace, self.user)
             )
             or self.database in {"master", "tempdb", "model", "msdb"}
-            or self.namespace in {"sys", "information_schema", "guest", "dbo"}
+            or self.namespace != "dbo"
             or self.user in {"sa", "dbo", "guest"}
             or not callable(self.password)
             or self.tls_trust != "system"
@@ -339,17 +339,21 @@ def open_connection(
             connection,
             "SELECT CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) AS version,"
             "DB_NAME() AS db,USER_NAME() AS principal,SCHEMA_NAME() AS namespace,"
+            "ORIGINAL_LOGIN() AS login,CASE WHEN SUSER_SID()=(SELECT owner_sid FROM "
+            "sys.databases WHERE database_id=DB_ID()) THEN 1 ELSE 0 END AS owns_database,"
             "(SELECT snapshot_isolation_state FROM sys.databases WHERE database_id=DB_ID()) AS snapshots",
         )
         if facts != {
             "version": 17,
             "db": destination.database,
-            "principal": destination.user,
+            "principal": "dbo" if facts["owns_database"] == 1 else destination.user,
             "namespace": destination.namespace,
+            "login": destination.user,
+            "owns_database": facts["owns_database"],
             "snapshots": 1,
         }:
             raise ConversationStorageError(
-                "SQL Server requires its exact 2025 schema and snapshot profile."
+                "SQL Server requires its exact 2025 database and snapshot profile."
             )
         if namespace_required:
             present = {

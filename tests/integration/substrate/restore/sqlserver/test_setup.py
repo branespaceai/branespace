@@ -31,6 +31,7 @@ class SQLServerSetupTests(NativeSetupContract, unittest.TestCase):
             "operator_user": owner.user,
             "runtime_user": runtime.user,
             "tls_server_name": owner.tls_server_name,
+            "transport": "tls",
         }
 
     def invalid_tls_destination(self):
@@ -88,3 +89,114 @@ class SQLServerSetupAvailabilityTests(unittest.TestCase):
             choices = [p for p in setup_catalog(home) if p["engine"] == "sqlserver"]
         self.assertEqual(len(choices), 2)
         self.assertTrue(all(p["available"] and p["unavailable_reason"] is None for p in choices))
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
+class SQLServerDatabaseOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        self.native = initialize_fixture(self, initialize=False)
+
+    def test_native_owner_and_runtime_have_separate_database_authority(self):
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.statements import row
+        from branespace.data_layer.sqlserver.runtime.privileges import (
+            probe_initialization_credentials,
+        )
+
+        probe_initialization_credentials(self.native.owner, self.native.runtime)
+        for destination, owner, backup in (
+            (self.native.owner, "dbo", 1),
+            (self.native.runtime, self.native.runtime.user, 0),
+        ):
+            with open_connection(destination, namespace_required=False) as connection:
+                facts = row(
+                    connection,
+                    "SELECT USER_NAME() AS principal,HAS_PERMS_BY_NAME(NULL,'DATABASE',"
+                    "'BACKUP DATABASE') AS backup_allowed,IS_SRVROLEMEMBER('dbcreator') AS creator,"
+                    "IS_SRVROLEMEMBER('sysadmin') AS administrator",
+                )
+                self.assertEqual(
+                    facts, dict(principal=owner, backup_allowed=backup, creator=0, administrator=0)
+                )
+
+    def test_db_owner_membership_is_not_database_ownership(self):
+        from contextlib import closing
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.runtime.privileges import _require_operator
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with closing(self.native.admin()) as admin, closing(admin.cursor()) as cursor:
+            cursor.execute("USE " + self.native.owner.database)
+            cursor.execute("ALTER ROLE db_owner ADD MEMBER " + self.native.runtime.user)
+        with (
+            open_connection(self.native.runtime, namespace_required=False) as connection,
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            _require_operator(connection)
+
+    def test_server_authority_and_unrelated_schema_objects_are_rejected(self):
+        from contextlib import closing
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.statements import execute
+        from branespace.data_layer.sqlserver.runtime.privileges import _require_operator
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with closing(self.native.admin()) as admin, closing(admin.cursor()) as cursor:
+            cursor.execute("GRANT CREATE ANY DATABASE TO " + self.native.owner.user)
+            try:
+                with (
+                    open_connection(self.native.owner, namespace_required=False) as connection,
+                    self.assertRaisesRegex(CoreStorageUnavailable, "server authority"),
+                ):
+                    _require_operator(connection)
+            finally:
+                cursor.execute("REVOKE CREATE ANY DATABASE FROM " + self.native.owner.user)
+        with open_connection(self.native.owner, namespace_required=False) as connection:
+            execute(connection, "CREATE SCHEMA unrelated")
+            execute(connection, "CREATE TABLE unrelated.sentinel (id INT PRIMARY KEY)")
+            with self.assertRaisesRegex(CoreStorageUnavailable, "unrelated schema"):
+                _require_operator(connection)
+            execute(connection, "DROP TABLE unrelated.sentinel")
+            execute(connection, "DROP SCHEMA unrelated")
+            _require_operator(connection)
+
+    def test_only_the_exact_owned_recovery_database_is_allowed(self):
+        from contextlib import closing
+        from uuid import uuid4
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.runtime.privileges import (
+            _require_operator,
+            recovery_database,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        workspace = recovery_database(self.native.owner.database)
+        unrelated = "brane_other_" + uuid4().hex[:12]
+        created = []
+
+        def cleanup():
+            with closing(self.native.admin()) as admin, closing(admin.cursor()) as cursor:
+                for database in reversed(created):
+                    cursor.execute("DROP DATABASE " + database)
+
+        self.addCleanup(cleanup)
+        with closing(self.native.admin()) as admin, closing(admin.cursor()) as cursor:
+            for database in (workspace, unrelated):
+                cursor.execute("CREATE DATABASE " + database)
+                created.append(database)
+                cursor.execute(
+                    "ALTER AUTHORIZATION ON DATABASE::" + database + " TO " + self.native.owner.user
+                )
+        with (
+            open_connection(self.native.owner, namespace_required=False) as connection,
+            self.assertRaisesRegex(CoreStorageUnavailable, "unrelated database"),
+        ):
+            _require_operator(connection)
+        with closing(self.native.admin()) as admin, closing(admin.cursor()) as cursor:
+            cursor.execute("DROP DATABASE " + unrelated)
+            created.remove(unrelated)
+        with open_connection(self.native.owner, namespace_required=False) as connection:
+            _require_operator(connection)
