@@ -18805,3 +18805,18 @@ owners, registration journal and service runner remain real. Its inert session
 opens no database and starts no Core/Shell. The Windows result is still pending;
 complete running-Core/Shell package composition and interrupted repair remain
 separate work.
+
+
+The first native run for this slice, `39697448773` at `b1433acc1611ef6c4e28e8afc7b22e6a047cb1d8`,
+passed the separate stopped-completion job `119558189126`. Inspection job
+`119558189410` passed all four storage-transfer checks, both new service-resume
+checks (4.938 seconds), 12 listener/control checks and four retirement checks.
+The service-resume check closes all updater-held resources and originals while
+the independent receiver remains running; it does not terminate its fixture parent.
+The job then failed at a later preflight observer with `service_busy`: its ordinary
+child had exited, but the native coordinator still held the public inventory.
+The fixture now waits for observed native coordinator exit before asking the
+ordinary observer to inspect public records. This changes no product lock or
+retry semantics. Both original logs are retained under `/private/tmp` as
+`brane-windows-resume-inspection-119558189410.log` and
+`brane-windows-resume-completion-119558189126.log`. The combined rerun remains pending.

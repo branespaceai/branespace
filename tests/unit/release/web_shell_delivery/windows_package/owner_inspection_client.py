@@ -169,6 +169,12 @@ try:
                     write_bytes(paths.state, before_state, replace=True)
                 if scenario == "changed":
                     write_bytes(paths.selection, original, replace=True)
+            # The ordinary child can finish before its native coordinator
+            # releases the frozen public inventory. Let the fixture parent
+            # observe actual coordinator exit before checking public records.
+            print("native-owner-command-returned", flush=True)
+            if json.loads(input()) != {"operation": "owner-scope-released", "id": command["id"]}:
+                raise AssertionError("Native coordinator settlement was not confirmed")
             if scenario == "complete":
                 from branespace.app.runtime.storage.selection import (
                     _binding_descriptor,

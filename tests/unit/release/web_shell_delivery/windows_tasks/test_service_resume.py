@@ -545,7 +545,7 @@ class WindowsServiceResumeNativeTests(unittest.TestCase):
             deadline=time.monotonic() + 30,
         )
 
-    def test_runner_adopts_own_locks_and_preserves_both_listeners_after_updater_exits(self):
+    def test_runner_adopts_own_locks_and_preserves_listeners_after_updater_releases_custody(self):
         self.assertEqual(self.invoke(), "completed")
         self.assertEqual(self.line(), "resumed-service-ready")
         self.assertEqual(registration_update._read(self.paths)["phase"], "completed")

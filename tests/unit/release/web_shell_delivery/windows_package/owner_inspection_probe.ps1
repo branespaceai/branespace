@@ -433,6 +433,9 @@ try {
         Line $server 'candidate-ready' 45000
         AwaitOwnerListener $server $id
         Send $client @{operation='native-preflight';candidate=$destination;id=$id;scenario=$scenario}
+        Line $client 'native-owner-command-returned' 60000
+        if (-not $server.Process.WaitForExit(30000)) { throw 'Native coordinator did not settle before public observation.' }
+        Send $client @{operation='owner-scope-released';id=$id}
         Line $client 'native-preflight-checked' 60000
         Line $server $(if ($scenario -ceq 'valid') {'preflight-result=1'} else {'preflight-result=-1'})
         Finished $server
@@ -458,6 +461,9 @@ try {
         Line $server 'candidate-ready' 45000
         AwaitOwnerListener $server $id
         Send $client @{operation='native-prepare';candidate=$destination;id=$id;scenario=$scenario}
+        Line $client 'native-owner-command-returned' 60000
+        if (-not $server.Process.WaitForExit(30000)) { throw 'Native coordinator did not settle before public observation.' }
+        Send $client @{operation='owner-scope-released';id=$id}
         if ($scenario -ceq 'valid') {
             Line $client 'native-preparation-cancelled-with-private-data-unchanged' 60000
             Line $server 'preparation-result=1' 60000
