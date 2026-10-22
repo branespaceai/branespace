@@ -347,6 +347,19 @@ Branespace is currently a local-first, same-user, trusted-host system:
   application custody. Any unready owner postpones before reservation; uncertainty
   after reservation retains the hold. Closing this scope deletes no application,
   database or physical file and cannot clear that hold.
+  The native file-removal owner accepts a one-time transfer only after all those
+  accounts have retired. Before deleting application files it retains the current
+  trusted installer bytes and an exact owners-settled record in a separate
+  administrator-only directory. A full metadata preflight refuses reparse paths,
+  hardlinks, named streams, foreign/writable files and changed root identities.
+  File deletion streams directory metadata without reading application contents;
+  no private instance path is accepted. The retained helper's explicit finish
+  command checks its own hash, the original root identity, exact pending intent
+  and a fresh empty inventory. Partial deletion and failed completion keep the
+  startup hold; only verified application absence archives its exact receipt.
+  Repeated completed repair observes absence and the receipt, never deletes a
+  replacement. This file-phase repair does not infer missing owner settlement or
+  resolve an interruption before the owners-settled record was retained.
   The read-only Windows owner inspection entry derives the application from its
   own native image and the account from the current ordinary OS identity. Only
   an administrator-owned, verified local channel supplies the bounded public

@@ -416,7 +416,7 @@ void bw_owner_removal_release(BwOwnerRemoval *owner) {
  * The original inventory is borrowed; the fresh empty inventory and native
  * image-write custody stay owned here until the installer finishes or exits. */
 enum removal_phase { REMOVAL_INSPECTED, REMOVAL_PREPARING, REMOVAL_PREPARED,
-    REMOVAL_RESERVING, REMOVAL_RETIRING, REMOVAL_HELD, REMOVAL_CANCELLING, REMOVAL_CANCELLED };
+    REMOVAL_RESERVING, REMOVAL_RETIRING, REMOVAL_HELD, REMOVAL_TRANSFERRED, REMOVAL_CANCELLING, REMOVAL_CANCELLED };
 struct bw_removal_group {
     BwConsumerSnapshot *inventory, *empty;
     BwOwnerRemoval **owners;
@@ -539,5 +539,19 @@ int bw_removal_group_retire(BwRemovalGroup *group) {
         branespace_windows_update_guard_claim(group->guard) != BRANESPACE_GUARD_OK ||
         !bw_consumers_current(group->empty)) return 0;
     group->phase = REMOVAL_HELD;
+    return 1;
+}
+
+int bw_removal_group_take_files(BwRemovalGroup *group, BranespaceWindowsUpdateGuard **guard,
+    BwConsumerSnapshot **empty) {
+    size_t count = 1;
+    if (!guard || !empty) return 0;
+    *guard = NULL; *empty = NULL;
+    if (!group || group->thread != GetCurrentThreadId() || group->phase != REMOVAL_HELD ||
+        !group->guard || !bw_consumers_records(group->empty, &count) || count ||
+        !bw_consumers_current(group->empty)) return 0;
+    group->phase = REMOVAL_TRANSFERRED;
+    *guard = group->guard; group->guard = NULL;
+    *empty = group->empty; group->empty = NULL;
     return 1;
 }

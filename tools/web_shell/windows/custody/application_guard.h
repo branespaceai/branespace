@@ -52,4 +52,18 @@ int branespace_windows_update_guard_publish(BranespaceWindowsUpdateGuard *instal
  * The retained old application stays blocked; no private record/task is changed. */
 int branespace_windows_update_guard_complete(BranespaceWindowsUpdateGuard *installed,
     BranespaceWindowsUpdateGuard *staged);
+/* Installer removal custody. Only the coordinated removal owner may create its
+ * durable owners-settled record. Resume requires that retained record separately;
+ * a generic update reservation alone is never removal authority. These helpers
+ * expose no instance path and never retire a registration. */
+struct branespace_windows_removal_facts {
+    wchar_t application[32768];
+    char intent[192];
+    DWORD intent_size;
+    BY_HANDLE_FILE_INFORMATION root;
+};
+int branespace_windows_removal_facts(BranespaceWindowsUpdateGuard *guard,
+    struct branespace_windows_removal_facts *facts);
+int branespace_windows_removal_images(BranespaceWindowsUpdateGuard *guard);
+int branespace_windows_removal_complete(BranespaceWindowsUpdateGuard *guard);
 #endif

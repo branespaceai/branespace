@@ -59,20 +59,23 @@ def exercise(paths, application, selection, shared, command):
         assert connection.execute("SELECT value FROM retained").fetchall() == [(41,)]
     attempt = paths.directory.parent.parent / "package-removals" / identity
     assert not is_locked(paths.directory / "runner.lock")
-    if scenario in {"retire", "group-retire"}:
+    if scenario in {"retire", "group-retire", "group-files"}:
         assert read_json(attempt / "state.json")["phase"] == "completed"
         assert not paths.selection.exists() and not paths.state.exists()
         assert paths.label not in windows.task_names(paths)
-        try:
-            shared.phase()
-        except DesktopServiceError as error:
-            assert str(error) == "update_incomplete"
+        if scenario == "group-files":
+            assert not application.exists()
         else:
-            raise AssertionError("Native removal cleared the pending startup hold")
+            try:
+                shared.phase()
+            except DesktopServiceError as error:
+                assert str(error) == "update_incomplete"
+            else:
+                raise AssertionError("Native removal cleared the pending startup hold")
     else:
         assert read_json(attempt / "state.json")["phase"] == "cancelled"
         assert paths.selection.read_bytes() == before
         windows.WindowsUserTask(paths).require_definition(selection)
         shared.require_active()
     print("native-removal-" + scenario + "-private-data-preserved", flush=True)
-    return scenario in {"retire", "group-retire"}
+    return scenario in {"retire", "group-retire", "group-files"}

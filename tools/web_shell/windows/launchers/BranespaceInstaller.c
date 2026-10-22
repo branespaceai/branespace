@@ -5,6 +5,7 @@
 #include "owner_preparation.h"
 #include "application_files.h"
 #include "application_guard.h"
+#include "../removal/files.h"
 #include <stdio.h>
 #include <strsafe.h>
 #include <string.h>
@@ -90,7 +91,37 @@ static int locations(const wchar_t *requested, int update, wchar_t *application,
 
 static void notice(const char *text) { puts(text); fflush(stdout); }
 
+static int remove_application(const wchar_t *application, const wchar_t *operation) {
+    char id[37];
+    BwConsumerSnapshot *inventory = NULL;
+    BwRemovalGroup *group = NULL;
+    int result = 75;
+    if (!ascii(operation, id, sizeof(id)) || strlen(id) != 36) return 64;
+    if (bw_consumers_freeze(application, 0, &inventory) != BW_CONSUMERS_OK) goto done;
+    group = bw_removal_group_open(inventory, id);
+    if (!group) goto done;
+    if (!bw_removal_group_prepare(group)) {
+        if (bw_removal_group_cancel(group)) notice("removal-preparation-cancelled");
+        goto done;
+    }
+    if (!bw_removal_group_retire(group)) goto done;
+    result = bw_removal_files_begin(group);
+    if (!result) notice("removal-complete-instance-data-retained");
+done:
+    bw_removal_group_release(group);
+    bw_consumers_release(inventory);
+    if (result) fputs("Branespace removal did not complete. Retain the application, pending record and recovery helper for explicit repair.\n", stderr);
+    return result;
+}
+
 int wmain(int count, wchar_t **args) {
+    if (count == 2 && !wcscmp(args[1], L"finish-remove")) {
+        int result = bw_removal_files_finish();
+        if (!result) notice("removal-complete-instance-data-retained");
+        return result;
+    }
+    if (count == 4 && !wcscmp(args[1], L"remove")) return remove_application(args[2], args[3]);
+
     struct request request = {0};
     if (!parse(count, args, &request)) {
         fputs("Usage: BranespaceInstaller.exe install|update APPLICATION REQUEST_ID VERSION ARCHITECTURE COMPATIBILITY_SHA256 ARCHIVE_SHA256 ARCHIVE_BYTES SIGNER_SHA256 [SIGNER_SHA256 ...]\n", stderr);

@@ -85,5 +85,10 @@ BwRemovalGroup *bw_removal_group_open(BwConsumerSnapshot *inventory, const char 
 int bw_removal_group_prepare(BwRemovalGroup *group);
 int bw_removal_group_cancel(BwRemovalGroup *group);
 int bw_removal_group_retire(BwRemovalGroup *group);
+/* One-time transfer after every account has retired and exclusive image custody
+ * is held. The recipient owns both handles and must retain an owners-settled
+ * recovery record before removing files. Release alone never clears the hold. */
+int bw_removal_group_take_files(BwRemovalGroup *group, BranespaceWindowsUpdateGuard **guard,
+    BwConsumerSnapshot **empty);
 void bw_removal_group_release(BwRemovalGroup *group);
 #endif

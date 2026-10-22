@@ -683,4 +683,84 @@ done:
     bw_free_principals(&p);
     return result;
 }
+
+/* Reading these facts grants no removal authority. The removal coordinator must
+ * retain all-owner settlement before calling the destructive image transition. */
+int branespace_windows_removal_facts(BranespaceWindowsUpdateGuard *g,
+    struct branespace_windows_removal_facts *facts) {
+    struct bw_principals p = {0}; char id[37];
+    int valid = g && facts && !g->publishing &&
+        ((g->mode == BRANESPACE_GUARD_RESERVE && g->claimed) || g->mode == BRANESPACE_GUARD_RESUME) &&
+        g->length < sizeof(facts->intent) && publication_identity(g->intent, g->length, id) &&
+        bw_principals(&p) && guard_record(g->record, &p, g->intent, g->length);
+    if (valid) {
+        memset(facts, 0, sizeof(*facts));
+        valid = SUCCEEDED(StringCchCopyW(facts->application, 32768, g->space.application));
+        memcpy(facts->intent, g->intent, g->length);
+        facts->intent_size = g->length; facts->root = g->root;
+    }
+    bw_free_principals(&p);
+    return valid;
+}
+
+int branespace_windows_removal_images(BranespaceWindowsUpdateGuard *g) {
+    struct bw_principals p = {0};
+    int result = BRANESPACE_GUARD_INVALID;
+    if (!g || g->publishing ||
+        !((g->mode == BRANESPACE_GUARD_RESERVE && g->claimed) || g->mode == BRANESPACE_GUARD_RESUME)) return result;
+    g->publishing = 5; /* One attempt; partial deletion retains the pending hold. */
+    result = BRANESPACE_GUARD_REVIEW;
+    if (!bw_principals(&p) || !guard_record(g->record, &p, g->intent, g->length)) goto done;
+    for (unsigned i = 0; i < 2; ++i) {
+        HANDLE image = g->images[i];
+        if (!image || image == INVALID_HANDLE_VALUE) {
+            if (g->mode != BRANESPACE_GUARD_RESUME) goto done;
+            continue;
+        }
+        BY_HANDLE_FILE_INFORMATION fact;
+        FILE_BASIC_INFO basic;
+        FILE_DISPOSITION_INFO disposition = {TRUE};
+        if (!bw_facts(image, 0) || bw_access_profile(image, &p, 2, 0) != 2 ||
+            !GetFileInformationByHandle(image, &fact) || !same_object(&fact, &g->entries[i]) ||
+            !GetFileInformationByHandleEx(image, FileBasicInfo, &basic, sizeof(basic))) goto done;
+        if (basic.FileAttributes & FILE_ATTRIBUTE_READONLY) {
+            basic.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
+            if (!basic.FileAttributes) basic.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+            if (!SetFileInformationByHandle(image, FileBasicInfo, &basic, sizeof(basic))) goto done;
+        }
+        if (!SetFileInformationByHandle(image, FileDispositionInfo, &disposition, sizeof(disposition))) goto done;
+        g->images[i] = INVALID_HANDLE_VALUE;
+        if (!CloseHandle(image)) goto done;
+    }
+    g->publishing = 6;
+    result = BRANESPACE_GUARD_OK;
+done:
+    bw_free_principals(&p);
+    return result;
+}
+
+int branespace_windows_removal_complete(BranespaceWindowsUpdateGuard *g) {
+    struct bw_principals p = {0}; char id[37];
+    wchar_t *receipt = NULL;
+    int result = BRANESPACE_GUARD_INVALID;
+    if (!g || g->publishing != 6 || !publication_identity(g->intent, g->length, id)) return result;
+    g->publishing = 7;
+    result = BRANESPACE_GUARD_REVIEW;
+    receipt = HeapAlloc(GetProcessHeap(), 0, PATH_CAPACITY*sizeof(wchar_t));
+    if (!receipt || !bw_principals(&p) ||
+        GetFileAttributesW(g->space.application) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND ||
+        !guard_record(g->record, &p, g->intent, g->length) ||
+        !publication_path(g->space.application, id, L"removed", receipt)) goto done;
+    if (GetFileAttributesW(receipt) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND ||
+        !completion_reopen(&g->record, g->space.marker, &p, GENERIC_READ | GENERIC_WRITE | DELETE) ||
+        !guard_record(g->record, &p, g->intent, g->length) || !publication_rename(g->record, receipt) ||
+        !FlushFileBuffers(g->record) || !completion_reopen(&g->record, receipt, &p, GENERIC_READ) ||
+        !guard_record(g->record, &p, g->intent, g->length)) goto done;
+    g->publishing = 8;
+    result = BRANESPACE_GUARD_OK;
+done:
+    if (receipt) HeapFree(GetProcessHeap(), 0, receipt);
+    bw_free_principals(&p);
+    return result;
+}
 #endif

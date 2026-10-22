@@ -10,6 +10,7 @@
 #include "owner_launch.h"
 #include "owner_inspection.h"
 #include "owner_preparation.h"
+#include "../removal/files.h"
 #include "application_guard.h"
 #include "application_lease.h"
 
@@ -286,7 +287,8 @@ static int removal_group(const wchar_t *app, const wchar_t *operation, const wch
     BwRemovalGroup *group = NULL;
     int code = 4, stage = 0;
     if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, operation, -1, id, sizeof(id), NULL, NULL) ||
-        (wcscmp(scenario, L"cancel") && wcscmp(scenario, L"busy") && wcscmp(scenario, L"retire"))) return 2;
+        (wcscmp(scenario, L"cancel") && wcscmp(scenario, L"busy") && wcscmp(scenario, L"retire") &&
+         wcscmp(scenario, L"files") && wcscmp(scenario, L"receipt-block"))) return 2;
     if (bw_consumers_freeze(app, 0, &snapshot) != BW_CONSUMERS_OK) goto done;
     stage = 1; puts("ready"); fflush(stdout);
     group = bw_removal_group_open(snapshot, id);
@@ -305,7 +307,33 @@ static int removal_group(const wchar_t *app, const wchar_t *operation, const wch
         } else if (!bw_removal_group_retire(group) || bw_removal_group_retire(group) ||
             bw_removal_group_cancel(group) || !bw_consumers_thawed(snapshot)) goto done;
     }
-    stage = 4; code = 0;
+    stage = 4;
+    if (!wcscmp(scenario, L"files") || !wcscmp(scenario, L"receipt-block")) {
+        HANDLE held = INVALID_HANDLE_VALUE;
+        if (!wcscmp(scenario, L"receipt-block")) {
+            wchar_t *path = HeapAlloc(GetProcessHeap(), 0, PATH_CAPACITY*sizeof(wchar_t));
+            if (!path || FAILED(StringCchCopyW(path, PATH_CAPACITY, app))) {
+                if (path) HeapFree(GetProcessHeap(), 0, path);
+                goto done;
+            }
+            wchar_t *name = wcsrchr(path, L'\\');
+            if (!name) { HeapFree(GetProcessHeap(), 0, path); goto done; }
+            *name = L'\0';
+            wchar_t *pending = HeapAlloc(GetProcessHeap(), 0, PATH_CAPACITY*sizeof(wchar_t));
+            if (pending && SUCCEEDED(StringCchPrintfW(pending, PATH_CAPACITY, L"%s\\.%s.branespace-update-pending", path, name+1)))
+                held = CreateFileW(pending, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+            if (pending) HeapFree(GetProcessHeap(), 0, pending);
+            HeapFree(GetProcessHeap(), 0, path);
+            if (held == INVALID_HANDLE_VALUE) goto done;
+        }
+        int result = bw_removal_files_begin(group);
+        if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+        if (result != (!wcscmp(scenario, L"files") ? 0 : 75) ||
+            bw_removal_files_begin(group) != 75) goto done;
+        if (GetFileAttributesW(app) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
+    }
+    code = 0;
 done:
     bw_removal_group_release(group);
     bw_consumers_release(snapshot);
@@ -314,7 +342,21 @@ done:
     return code;
 }
 
+static int hold_root(const wchar_t *path) {
+    HANDLE directory = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (directory == INVALID_HANDLE_VALUE) return 1;
+    puts("root-held"); fflush(stdout);
+    char line[16];
+    int ok = fgets(line, sizeof(line), stdin) && !strcmp(line, "release\n");
+    if (!CloseHandle(directory)) ok = 0;
+    return ok ? 0 : 1;
+}
+
 int wmain(int argc,wchar_t **argv) {
+    if (argc==2 && !wcscmp(argv[1],L"finish-remove")) return bw_removal_files_finish();
+    if (argc==3 && !wcscmp(argv[1],L"hold-root")) return hold_root(argv[2]);
+
     if (argc==5 && !wcscmp(argv[1],L"remove-group")) return removal_group(argv[2],argv[3],argv[4]);
     if (argc==6 && !wcscmp(argv[1],L"remove")) return removal(argv[2],argv[3],argv[4],argv[5]);
     if (argc == 3 && !wcscmp(argv[1], L"lease")) {

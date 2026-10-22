@@ -55,6 +55,23 @@ Record 'native-owner-removal-completed-hold-retained'
 # disposable pending marker before constructing a fresh two-account transaction.
 Remove-Item -LiteralPath $reservation -Force
 $reservation=$null
+# A fresh operation with no registered consumers must also acquire real custody.
+# Reset only this completed disposable marker; no product retry clears it.
+Remove-Item -LiteralPath $reservation -Force
+$reservation=$null
+$id=[guid]::NewGuid().ToString()
+$server=StartChild $probe ('remove-group "{0}" {1} retire' -f $shared,$id) $false 'native-removal-empty'
+Line $server 'ready'
+Line $server 'native-removal-group-settled'
+Finished $server
+$reservation=Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
+if ([IO.File]::ReadAllText($reservation) -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) {
+    throw 'Empty-inventory removal did not retain its exact hold.'
+}
+Record 'empty-inventory-removal-claimed-native-custody-and-retained-hold'
+
+Remove-Item -LiteralPath $reservation -Force
+$reservation=$null
 $participants=@()
 for ($number=0; $number -lt 2; ++$number) {
     if ($number -eq 1) {CreateOrdinaryAccount}
@@ -63,7 +80,7 @@ for ($number=0; $number -lt 2; ++$number) {
     $participants+=@{Account=$account;Client=$peer}
 }
 $participants=@($participants | Sort-Object {$_.Account.Sid.Value})
-foreach ($scenario in @('cancel','busy','retire')) {
+foreach ($scenario in @('cancel','busy','files')) {
     $id=[guid]::NewGuid().ToString()
     $server=StartChild $probe ('remove-group "{0}" {1} {2}' -f $shared,$id,$scenario) $false ('native-removal-group-'+$scenario)
     Line $server 'ready'
@@ -83,36 +100,31 @@ foreach ($scenario in @('cancel','busy','retire')) {
         Line $entry.Client ('native-removal-'+$mode+'-private-data-preserved')
         CheckRemovalTask $entry.Account.Sid.Value $id ($scenario -ceq 'busy' -and $number -eq 1)
     }
-    foreach ($path in $inventory.Keys) {
-        if ((Get-FileHash -LiteralPath $path).Hash -cne $inventory[$path]) {throw 'All-account removal changed application bytes.'}
-    }
     $pending=Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
-    if ($scenario -ceq 'retire') {
-        $reservation=$pending
-        $retained=[IO.File]::ReadAllText($reservation)
-        if ($retained -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) {throw 'All-account removal lost its native hold.'}
-        [IO.File]::WriteAllText((Join-Path $work 'group-removal-pending.txt'),$retained)
-    } elseif ([IO.File]::Exists($pending)) {throw 'Cancelled or postponed group removal reserved application files.'}
-    Record ('two-account-native-removal-'+$scenario+'-data-and-app-preserved')
+    if ($scenario -ceq 'files') {
+        if ([IO.Directory]::Exists($shared) -or [IO.File]::Exists($pending)) {throw 'Application removal did not complete.'}
+        $receipt=$shared+'.branespace-removed.'+$id
+        $recovery=$shared+'.branespace-removal.'+$id
+        $completionFiles.Add($receipt);$materializations.Add($recovery)
+        if ([IO.File]::ReadAllText($receipt) -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) {
+            throw 'Application removal lost its completion receipt.'
+        }
+        foreach ($name in @('BranespaceInstaller.exe','request.bin')) {
+            if (-not [IO.File]::Exists((Join-Path $recovery $name))) {throw 'Native removal recovery material was not retained.'}
+        }
+        Record 'two-account-native-removal-deleted-application-and-preserved-instance-data'
+    } else {
+        foreach ($path in $inventory.Keys) {
+            if ((Get-FileHash -LiteralPath $path).Hash -cne $inventory[$path]) {throw 'Unsettled removal changed application bytes.'}
+        }
+        if ([IO.File]::Exists($pending)) {throw 'Cancelled or postponed group removal reserved application files.'}
+        Record ('two-account-native-removal-'+$scenario+'-data-and-app-preserved')
+    }
 }
 foreach ($entry in $participants) {
     Send $entry.Client @{operation='finish'}
     Line $entry.Client 'ordinary-owner-cleanup-complete'
     Finished $entry.Client
 }
-Record 'two-account-removal-claimed-native-custody-and-retained-hold'
-
-# A fresh operation with no registered consumers must also acquire real custody.
-# Reset only this completed disposable marker; no product retry clears it.
-Remove-Item -LiteralPath $reservation -Force
-$reservation=$null
-$id=[guid]::NewGuid().ToString()
-$server=StartChild $probe ('remove-group "{0}" {1} retire' -f $shared,$id) $false 'native-removal-empty'
-Line $server 'ready'
-Line $server 'native-removal-group-settled'
-Finished $server
-$reservation=Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
-if ([IO.File]::ReadAllText($reservation) -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) {
-    throw 'Empty-inventory removal did not retain its exact hold.'
-}
-Record 'empty-inventory-removal-claimed-native-custody-and-retained-hold'
+Record 'two-account-removal-complete-startup-absent-and-private-data-retained'
+. (Join-Path $fixtures '..\windows_removal\file_removal.ps1')

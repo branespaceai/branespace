@@ -22,13 +22,15 @@ $developer=Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
 $sources=@('launchers/BranespaceInstaller.c',
     'installation/owner_launch.c','installation/owner_inspection.c','installation/owner_preparation.c','installation/owner_group.c',
     'installation/candidate.c','installation/payload.c','installation/extract.c',
+    'removal/files.c','removal/recovery.c','removal/tree.c',
     'custody/owner_channel.c','custody/application_files.c','custody/application_lease.c',
     'custody/consumer_registry.c','custody/consumer_record.c')
 $inputs=$sources+@('launchers/BranespaceInstaller.rc','launchers/BranespaceInstaller.manifest','launchers/arguments.h',
     'installation/extract.rc','installation/extract.ps1','installation/extract.h','installation/candidate.h',
     'installation/payload.h','installation/owner_launch.h','installation/owner_inspection.h','installation/owner_preparation.h',
     'custody/owner_channel.h','custody/owner_command.h','custody/application_files.h','custody/application_lease.h',
-    'custody/application_guard.h','custody/consumer_registry.h','preparation/installer.ps1')
+    'custody/application_guard.h','custody/consumer_registry.h','preparation/installer.ps1',
+    'removal/files.h','removal/recovery.h','removal/tree.h')
 $hashes=[ordered]@{}
 foreach ($name in $inputs) {$hashes[$name]=(Get-FileHash -LiteralPath (Join-Path $root $name) -Algorithm SHA256).Hash.ToLowerInvariant()}
 $null=New-Item -ItemType Directory -Path $directory
