@@ -30,10 +30,18 @@ def main():
     selected = SimpleNamespace(interpreter=app / "runtime/python.exe")
     running_package_support._task_diagnostics(home, windows)
     outcome = "incomplete"
+    requests = []
+    observed = set()
     try:
         # In particular, no preceding inspect call warms PowerShell discovery.
         for operation in ("publish", "inspect", "remove", "publish", "remove"):
-            result = windows._task_request(paths, operation, selected)
+            try:
+                result = windows._task_request(paths, operation, selected)
+            finally:
+                for path in (home / "logs").glob("fixture-task-*.json"):
+                    if path not in observed:
+                        observed.add(path)
+                        requests.append(json.loads(path.read_bytes()))
             expected = operation != "remove"
             assert result["registered"] is expected and result["instances"] == 0, result
             assert result["state"] in ({1, 3} if expected else {0}), result
@@ -44,10 +52,7 @@ def main():
             "outcome": outcome,
             "task_started": False,
             "database_opened": False,
-            "requests": [
-                json.loads(path.read_bytes())
-                for path in (home / "logs").glob("fixture-task-*.json")
-            ],
+            "requests": requests,
         }
         files.write_bytes(home / "logs/result.json", files.json_bytes(report))
         print(json.dumps(report, sort_keys=True), file=sys.stderr, flush=True)

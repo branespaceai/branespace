@@ -19679,3 +19679,30 @@ are never launched as Core. Production signing, installed desktop entry/setup,
 running-Core update/removal and interrupted recovery composition still need their
 own combined checks. Nothing was published to Chocolatey's public repository,
 production Workers or public GitHub. The overall goal remains active in R&D.
+
+
+### Cold Windows task-registration investigation — R&D, 2026-10-22
+
+A focused hosted scope now publishes the first startup task under each of three
+fresh ordinary accounts, before any PowerShell inspection can warm that account.
+It then inspects, removes, republishes and removes the task through the unchanged
+product boundary. Fixed phase labels and elapsed milliseconds are retained on
+both success and timeout; arbitrary stderr and request contents are excluded.
+No task action, Core, database, signing identity or existing instance is opened.
+The original package-owner fixture now retains the same first-publication
+diagnostic and restores its ordinary helpers immediately afterward.
+
+Run [39748464076](https://github.com/branespaceai/branespace/actions/runs/39748464076),
+job `119722724165`, source `14b631a9ebcf691a00ad638fc8c9420e9f010d52`, passed all
+three accounts and all 15 native requests. Request times ranged from 0.692 to
+1.776 seconds. The Task Scheduler registration calls took 22–26 milliseconds.
+The first JSON report emitted records in filesystem order; subsequent source
+keeps request order explicitly. These results do not reproduce or explain the
+earlier 15-second timeout in the package-owner fixture. The original failure
+remains open, the product deadline is unchanged, and no uncertain publication is
+retried. The next check uses these diagnostics in that original package context.
+
+Two focused diagnostic regressions, Ruff check/format, Python/workflow parsing,
+whitespace and affected structural checks passed. The full native log is retained
+at `/private/tmp/brane-windows-cold-registration-119722724165.log`. This is focused
+R&D evidence, not Windows release qualification or a running-update result.

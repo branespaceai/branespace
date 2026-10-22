@@ -50,7 +50,22 @@ agent = windows.WindowsUserTask(paths)
 published = False
 try:
     client.prepare()
-    agent.publish(selected)
+    from tests.unit.release.web_shell_delivery.windows_tasks import running_package_support
+
+    original_script, original_request = windows._TASK_SCRIPT, windows._task_request
+    running_package_support._task_diagnostics(home, windows)
+    try:
+        agent.publish(selected)
+    finally:
+        windows._TASK_SCRIPT, windows._task_request = original_script, original_request
+        for path in (home / "logs").glob("fixture-task-*.json"):
+            # Only this first publication is instrumented; later fixture homes
+            # and protocol stdout retain their existing behavior.
+            print(
+                "first-task-publication " + json.dumps(json.loads(path.read_bytes())),
+                file=sys.stderr,
+                flush=True,
+            )
     published = True
     client.activate()
     original = paths.selection.read_bytes()
